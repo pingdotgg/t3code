@@ -146,14 +146,19 @@ describe("IssueTrackerConnections", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  // A saved key that Linear cannot be asked about is not a rejected key: the settings row shows
-  // `connected` with no account as "Credential rejected" and hides the team pickers.
+  // A saved key that Linear cannot be asked about is not a rejected key, and it costs only its
+  // own row: Jira stays listed, and the Linear key can still be removed.
   it.effect.each([
     { reason: "rate-limited", detail: "Linear's rate limit was reached." },
     { reason: "failed", detail: "Linear could not be reached." },
     { reason: "unauthenticated", detail: "Linear rejected the API key." },
   ] as const)("lists a saved key whose probe fails as $reason", ({ reason, detail }) => {
-    const tracker = {
+    const JIRA = IssueTrackerKind.make("jira");
+    const secrets = new Map([
+      ["issue-tracker-bGluZWFy-token", "saved-key"],
+      ["issue-tracker-amlyYQ-token", "jira-key"],
+    ]);
+    const linear = {
       kind: LINEAR,
       standalone: {
         tracker: LINEAR,
@@ -165,19 +170,36 @@ describe("IssueTrackerConnections", () => {
           new IssueTrackerError({ tracker: LINEAR, operation: "viewer", reason, detail }),
         ),
     } as unknown as StandaloneIssueTrackerApi;
+    const jira = {
+      kind: JIRA,
+      standalone: {
+        tracker: JIRA,
+        host: "atlassian.net",
+        credential: { label: "API token", helpUrl: null },
+      },
+      probeCredential: () =>
+        Effect.succeed({ account: "jira-user", scopes: [{ key: "OPS", name: "Ops" }] }),
+    } as unknown as StandaloneIssueTrackerApi;
     const layer = IssueTrackerConnections.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            IssueTrackerRegistry.fromTrackers([linear, jira]),
           ),
           Layer.mock(ServerSecretStore.ServerSecretStore)({
-            get: () => Effect.succeedSome(new TextEncoder().encode("saved-key")),
+            get: (name) =>
+              Effect.succeed(
+                Option.map(Option.fromNullishOr(secrets.get(name)), (value) =>
+                  new TextEncoder().encode(value),
+                ),
+              ),
+            remove: (name) => Effect.sync(() => void secrets.delete(name)),
           }),
           Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
             list: () => Effect.succeed(new Map()),
             listAccounts: Effect.succeed([]),
+            removeAccount: () => Effect.void,
           }),
           Layer.succeed(
             SecureRandom.SecureRandom,
@@ -188,11 +210,15 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
-      const result = yield* Effect.result(connections.list);
-      const rejected =
-        result._tag === "Success" &&
-        result.success.trackers.some((row) => row.connected && row.account === null);
-      expect(rejected).toBe(reason === "unauthenticated");
+      const { trackers } = yield* connections.list;
+      expect(trackers).toMatchObject([
+        { tracker: LINEAR, connected: true, account: null, detail },
+        { tracker: JIRA, connected: true, account: "jira-user", scopes: [{ key: "OPS" }] },
+      ]);
+      expect(trackers[0]?.unavailable).toBe(reason === "unauthenticated" ? undefined : true);
+      expect(trackers[1]).not.toHaveProperty("unavailable");
+      yield* connections.connect({ tracker: LINEAR, token: null });
+      expect([...secrets.keys()]).toEqual(["issue-tracker-amlyYQ-token"]);
     }).pipe(Effect.provide(layer));
   });
 });

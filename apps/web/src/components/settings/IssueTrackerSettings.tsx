@@ -103,6 +103,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
             bindings={issueTrackerBindings(query.data)}
             refreshing={query.isPending}
             refreshFailed={query.error !== null}
+            onRetry={query.refresh}
             canAddAccount={canAddAccount && account.accountId === undefined}
           />
         ));
@@ -117,6 +118,7 @@ function TrackerRow({
   bindings,
   refreshing,
   refreshFailed,
+  onRetry,
   canAddAccount,
 }: {
   readonly environmentId: EnvironmentId;
@@ -124,6 +126,7 @@ function TrackerRow({
   readonly bindings: IssueTrackerConnectionList["bindings"];
   readonly refreshing: boolean;
   readonly refreshFailed: boolean;
+  readonly onRetry: () => void;
   readonly canAddAccount: boolean;
 }) {
   const gt = useGT();
@@ -204,7 +207,7 @@ function TrackerRow({
             {tracker.workspace ? (
               <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
             ) : null}
-            {tracker.connected && tracker.account === null ? (
+            {tracker.connected && tracker.account === null && !tracker.unavailable ? (
               <Badge variant="destructive" size="sm">
                 <T>Credential rejected</T>
               </Badge>
@@ -212,6 +215,11 @@ function TrackerRow({
           </div>
           <p className="text-xs leading-normal text-muted-foreground/80">{summary}</p>
         </div>
+        {tracker.unavailable ? (
+          <Button size="xs" variant="outline" disabled={refreshing} onClick={onRetry}>
+            <T>Retry</T>
+          </Button>
+        ) : null}
         <Button
           size="icon-xs"
           variant="ghost-muted"

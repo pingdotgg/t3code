@@ -679,6 +679,11 @@ export const IssueTrackerConnection = Schema.Struct({
   account: Schema.NullOr(TrimmedNonEmptyString),
   /** Why a stored credential did not work, when it did not. */
   detail: Schema.NullOr(TrimmedNonEmptyString),
+  /**
+   * The tracker could not be asked about the stored credential (a rate limit, an outage), so a
+   * null `account` here is not a refusal. Absent from older servers.
+   */
+  unavailable: Schema.optional(Schema.Boolean),
   /** The workspace the credential reaches, as its issue URLs name it; links elsewhere are foreign. */
   workspace: Schema.optional(TrimmedNonEmptyString),
   scopes: Schema.Array(IssueTrackerScope),

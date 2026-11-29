@@ -14,9 +14,11 @@ import {
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
@@ -198,6 +200,16 @@ export function SettingsIssueTrackerRouteScreen({
           <Text selectable className="px-2 text-sm text-foreground-muted">
             {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
           </Text>
+          {tracker.unavailable ? (
+            <View className="px-2">
+              <Button
+                label={gt("Try again")}
+                tone="secondary"
+                disabled={query.isPending}
+                onPress={query.refresh}
+              />
+            </View>
+          ) : null}
           <SettingsSection title={tracker.credential.label}>
             <IssueTrackerCredentialForm
               environmentId={environmentId}

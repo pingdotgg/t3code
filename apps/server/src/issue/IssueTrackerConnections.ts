@@ -120,7 +120,7 @@ const make = Effect.gen(function* () {
 
   /**
    * The tracker's view of a stored credential; a refusal is status, not a failure. Any other
-   * error (a rate limit, an outage) says nothing about the credential and fails the listing.
+   * error (a rate limit, an outage) says nothing about the credential, so the row is unavailable.
    */
   const status = (
     api: StandaloneIssueTrackerApi,
@@ -139,24 +139,16 @@ const make = Effect.gen(function* () {
         fields: credential.fields,
       })),
       Effect.catch((error) =>
-        error.reason === "unauthenticated"
-          ? Effect.succeed<IssueTrackerConnection>({
-              ...api.standalone,
-              ...accountFields(accountId),
-              connected: true,
-              account: null,
-              detail: IssueService.trackerDetail(error),
-              scopes: [],
-              fields: credential.fields,
-            })
-          : Effect.fail(
-              new IssueTrackerConnectionError({
-                tracker: api.kind,
-                reason: "failed",
-                detail: IssueService.trackerDetail(error),
-                cause: error,
-              }),
-            ),
+        Effect.succeed<IssueTrackerConnection>({
+          ...api.standalone,
+          ...accountFields(accountId),
+          connected: true,
+          account: null,
+          detail: IssueService.trackerDetail(error),
+          ...(error.reason === "unauthenticated" ? {} : { unavailable: true }),
+          scopes: [],
+          fields: credential.fields,
+        }),
       ),
     );
 
