@@ -8,7 +8,8 @@ type PhoneInteraction = Pick<
   "begin" | "move" | "end" | "cancel"
 >;
 
-const TOUCH_PRESSABLE_CONTROL = "[data-device-touch-controls] button";
+const TOUCH_CONTROLS = "[data-device-touch-controls]";
+const TOUCH_PRESSABLE_CONTROL = `${TOUCH_CONTROLS} button`;
 const TAP_SLOP_PX = 10;
 const ALL_CONTACTS = 0;
 
@@ -52,6 +53,19 @@ const controlAt = (x: number, y: number) => {
   return disabled ? null : control;
 };
 
+// The rail scrolls when the panel is too short for it, and native capture owns its contacts.
+const scrollerOf = (target: Element) => {
+  const rail = target.closest(TOUCH_CONTROLS);
+  for (
+    let at = target instanceof HTMLElement ? target : target.parentElement;
+    at && rail?.contains(at);
+    at = at.parentElement
+  )
+    if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY))
+      return at;
+  return null;
+};
+
 /**
  * Feeds the desktop's native touchscreen contacts over `canvas` into its 3D interaction. While
  * the canvas is registered, AppKit sends those contacts here instead of as mouse events, so a
@@ -65,7 +79,14 @@ export function bindDirectTouch(canvas: HTMLCanvasElement, interaction: PhoneInt
   const region = ++nextRegion;
   const down = new Set<number>();
   const contacts = new Set<number>();
-  let tap: { contact: number; control: HTMLElement; x: number; y: number } | null = null;
+  let tap: {
+    contact: number;
+    target: Element;
+    control: HTMLElement | null;
+    x: number;
+    y: number;
+  } | null = null;
+  let swipe: { contact: number; scroller: HTMLElement; y: number; top: number } | null = null;
   let registered: string | null = null;
 
   const measure = () => {
@@ -99,6 +120,7 @@ export function bindDirectTouch(canvas: HTMLCanvasElement, interaction: PhoneInt
 
   const cancel = () => {
     tap = null;
+    swipe = null;
     if (contacts.size === 0) return;
     contacts.clear();
     interaction.cancel();
@@ -108,15 +130,25 @@ export function bindDirectTouch(canvas: HTMLCanvasElement, interaction: PhoneInt
       if (event.phase === "begin") tap = null;
       return;
     }
-    if (
-      event.phase === "cancel" ||
-      Math.hypot(event.x - current.x, event.y - current.y) > TAP_SLOP_PX
-    ) {
+    if (event.phase === "cancel") {
       tap = null;
+    } else if (Math.hypot(event.x - current.x, event.y - current.y) > TAP_SLOP_PX) {
+      tap = null;
+      const scroller = event.phase === "move" ? scrollerOf(current.target) : null;
+      if (!scroller) return;
+      swipe = { contact: current.contact, scroller, y: current.y, top: scroller.scrollTop };
+      updateSwipe(swipe, event);
     } else if (event.phase === "end") {
       tap = null;
-      if (controlAt(event.x, event.y) === current.control) current.control.click();
+      if (current.control && controlAt(event.x, event.y) === current.control)
+        current.control.click();
     }
+  };
+
+  const updateSwipe = (current: NonNullable<typeof swipe>, event: DesktopDirectTouchEvent) => {
+    if (event.contact !== current.contact) return;
+    if (event.phase === "move") current.scroller.scrollTop = current.top - (event.y - current.y);
+    else swipe = null;
   };
 
   const unsubscribe = onDirectTouch((event) => {
@@ -130,15 +162,17 @@ export function bindDirectTouch(canvas: HTMLCanvasElement, interaction: PhoneInt
     if (event.phase === "begin") down.add(event.contact);
     else if (event.phase !== "move") down.delete(event.contact);
     if (tap) return updateTap(tap, event);
+    if (swipe) return updateSwipe(swipe, event);
     const id = -event.contact;
     if (first) {
       measure();
-      const control = controlAt(event.x, event.y);
-      if (control) {
-        tap = { contact: event.contact, control, x: event.x, y: event.y };
+      const target = document.elementFromPoint(event.x, event.y);
+      if (target?.closest(TOUCH_CONTROLS)) {
+        const control = controlAt(event.x, event.y);
+        tap = { contact: event.contact, target, control, x: event.x, y: event.y };
         return;
       }
-      if (document.elementFromPoint(event.x, event.y) !== canvas) return;
+      if (target !== canvas) return;
     } else if (event.phase === "begin" ? contacts.size === 0 : !contacts.has(id)) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return cancel();

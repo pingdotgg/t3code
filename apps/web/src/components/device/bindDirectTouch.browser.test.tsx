@@ -2,6 +2,7 @@ import "~/index.css";
 import type { DesktopDirectTouchEvent, DesktopDirectTouchRegion } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { AlertDialog, AlertDialogPopup, AlertDialogTitle } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
@@ -179,6 +180,50 @@ it("opens a menu from a tapped trigger, and pauses capture while a popup or dial
   expect(regions.at(-1)!.rect).toBeNull();
   await screen.rerender(<Panel />);
   await expect.poll(() => regions.at(-1)!.rect).toEqual(registered);
+
+  await screen.rerender(
+    <>
+      <Panel />
+      <AlertDialog open>
+        <AlertDialogPopup>
+          <AlertDialogTitle>Erase device?</AlertDialogTitle>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>,
+  );
+  expect(regions.at(-1)!.rect).toBeNull();
+  await screen.rerender(<Panel />);
+  await expect.poll(() => regions.at(-1)!.rect).toEqual(registered);
+  binding.dispose();
+});
+
+it("scrolls an overflowing control rail with a swipe that starts on a control", async () => {
+  const { bridge, interaction, touch } = setup();
+  using _bridge = bridge;
+  await using screen = await render(<Panel />, { router: false });
+  const canvas = screen.container.querySelector("canvas")!;
+  const rail = screen.container.querySelector<HTMLElement>("[data-device-touch-controls]")!;
+  rail.style.height = "40px";
+  rail.style.overflowY = "auto";
+  const binding = bindDirectTouch(canvas, interaction)!;
+  const button = screen.container.querySelector('[aria-label="Home"]')!;
+  const { x, y } = (() => {
+    const rect = button.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })();
+  home.mockClear();
+
+  await touch("begin", 1, { x, y });
+  await touch("move", 1, { x, y: y - 6 });
+  await touch("move", 1, { x, y: y - 20 });
+  expect(rail.scrollTop).toBe(20);
+  await touch("end", 1, { x, y: y - 20 });
+  await touch("begin", 2, { x, y });
+  await touch("move", 2, { x, y: y - 30 });
+  await touch("end", 2, { x, y: y - 30 });
+  expect(rail.scrollTop).toBeGreaterThan(20);
+  expect(home).not.toHaveBeenCalled();
+  expect(interaction.begin).not.toHaveBeenCalled();
   binding.dispose();
 });
 
