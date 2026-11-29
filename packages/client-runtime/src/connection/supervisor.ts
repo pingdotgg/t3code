@@ -30,6 +30,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
+import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -161,7 +162,10 @@ export interface EnvironmentSupervisorOptions {
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
-  }) => Effect.Effect<Option.Option<ConnectionCatalogEntry>>;
+  }) => Effect.Effect<
+    Option.Option<ConnectionCatalogEntry>,
+    ConnectionAttemptError | ConnectionPersistenceError
+  >;
 }
 
 function retryDelayMs(failureCount: number, random: number): number {
@@ -367,14 +371,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     const activeRoute = lease.activeRoute;
     if (activeRoute === undefined) return;
+    let handled: string | undefined;
     yield* lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
       Stream.runForEach((reported) =>
         Effect.gen(function* () {
-          const updated = yield* learn({ activeRoute, reported });
+          const fingerprint = JSON.stringify(reported);
+          if (fingerprint === handled) return;
+          const updated = yield* learn({ activeRoute, reported }).pipe(
+            Effect.catch(() => Effect.succeed(undefined)),
+          );
+          handled = updated === undefined ? undefined : fingerprint;
+          if (updated === undefined) return;
           if (Option.isSome(updated)) {
             yield* Ref.set(currentEntry, updated.value);
             yield* requestBetterRouteCheck(lease);
