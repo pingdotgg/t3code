@@ -39,10 +39,10 @@ export function NoProjectMachineSettings({
     },
     ...offering.map((environment) => ({
       value: environment.environmentId,
-      label:
-        sharesLabel(environment.label) && environment.displayUrl !== null
-          ? `${environment.label} (${environment.displayUrl})`
-          : environment.label,
+      // Relay machines have no address, so a short id tells them apart.
+      label: sharesLabel(environment.label)
+        ? `${environment.label} (${environment.displayUrl ?? environment.environmentId.slice(0, 8)})`
+        : environment.label,
     })),
     ...(preferred !== null && !offering.some((entry) => entry.environmentId === preferred)
       ? [{ value: preferred, label: gt("Unavailable machine") }]
