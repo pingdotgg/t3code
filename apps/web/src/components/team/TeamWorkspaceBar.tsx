@@ -63,6 +63,7 @@ export function useSidebarWorkspace(
   const states = useTeamStatesByEnvironment();
   const teams = useWorkspaceTeams();
   const selected = useAtomValue(workspaceAtom);
+  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
   const projectTeam = (project: Project) =>
     resolveOwningTeamEnvironment({ environmentId: project.environmentId, teamStates: states })
       ?.teamState.team?.id ??
@@ -86,15 +87,26 @@ export function useSidebarWorkspace(
   const routeTeam = routeWorkspace?.teamId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the workspace registry and session storage in sync with thread navigation
   useLayoutEffect(() => {
-    if (routeKey !== null) selectSidebarWorkspace(routeTeam);
-  }, [routeKey, routeTeam]);
-  const activeTeam = teams.some((team) => team.id === selected) ? selected : null;
+    if (routeKey !== null && (routeTeam !== null || personalEnabled))
+      selectSidebarWorkspace(routeTeam);
+  }, [routeKey, routeTeam, personalEnabled]);
+  const activeTeam = teams.some((team) => team.id === selected)
+    ? selected
+    : personalEnabled
+      ? null
+      : (teams[0]?.id ?? null);
   return {
-    enabled: teams.length > 0,
+    enabled: !personalEnabled || teams.length > 0,
     activeTeam,
-    projectVisible: (project: Project) => teams.length === 0 || projectTeam(project) === activeTeam,
-    threadVisible: (thread: Thread) => teams.length === 0 || threadTeam(thread) === activeTeam,
-    select: selectSidebarWorkspace,
+    projectVisible: (project: Project) =>
+      (personalEnabled && teams.length === 0) ||
+      ((personalEnabled || activeTeam !== null) && projectTeam(project) === activeTeam),
+    threadVisible: (thread: Thread) =>
+      (personalEnabled && teams.length === 0) ||
+      ((personalEnabled || activeTeam !== null) && threadTeam(thread) === activeTeam),
+    select: (teamId: TeamId | null) => {
+      if (teamId !== null || personalEnabled) selectSidebarWorkspace(teamId);
+    },
   };
 }
 
@@ -105,8 +117,12 @@ export function TeamWorkspaceBar({
   const gt = useGT();
   const teams = useWorkspaceTeams();
   const personalIcon = useClientSettings((settings) => settings.personalWorkspaceIcon);
-  if (teams.length === 0) return null;
-  const tabs = [{ id: null, name: "me", icon: personalIcon }, ...teams];
+  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
+  const tabs = [
+    ...(personalEnabled ? [{ id: null, name: "me", icon: personalIcon }] : []),
+    ...teams,
+  ];
+  if (tabs.length < 2) return null;
   return (
     <div
       role="tablist"

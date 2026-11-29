@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useClientSettings } from "~/hooks/useSettings";
 import { T, useGT } from "gt-react";
 
 import {
@@ -11,12 +12,20 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { TeamJoinForm } from "./TeamJoinForm";
+import { useWorkspaceTeams } from "./TeamWorkspaceBar";
 import { closeTeamJoinDialog, teamJoinDialogRequestAtom } from "./teamJoinDialogState";
 
 export function TeamJoinDialogHost() {
   const request = useAtomValue(teamJoinDialogRequestAtom);
   const gt = useGT();
-  if (request === null) return null;
+  const usage = useClientSettings();
+  const teams = useWorkspaceTeams();
+  if (
+    request === null ||
+    usage.usageModeConfiguredAt === null ||
+    (!usage.personalWorkspaceEnabled && teams.length === 0)
+  )
+    return null;
 
   return (
     <Dialog

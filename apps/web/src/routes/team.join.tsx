@@ -3,6 +3,10 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect } from "react";
 
+import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
+import { useWorkspaceTeams } from "../components/team/TeamWorkspaceBar";
+import { TeamUsageModeGate } from "../components/team/TeamUsageModeGate";
+import { closeTeamJoinDialog } from "../components/team/teamJoinDialogState";
 import { TeamJoinForm } from "../components/team/TeamJoinForm";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { toastManager } from "../components/ui/toast";
@@ -57,6 +61,13 @@ function TeamJoinRouteView() {
   const gt = useGT();
   const navigate = useNavigate();
   const { teamJoinParams } = Route.useRouteContext();
+  const usage = useClientSettings();
+  const hydrated = useClientSettingsHydrated();
+  const teams = useWorkspaceTeams();
+  const canJoin =
+    hydrated &&
+    usage.usageModeConfiguredAt !== null &&
+    (usage.personalWorkspaceEnabled || teams.length > 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the cached invite secret when leaving /team/join via browser navigation
   useEffect(
@@ -70,6 +81,13 @@ function TeamJoinRouteView() {
 
   return (
     <StandalonePage>
+      <TeamUsageModeGate
+        inviteRequest={{
+          serverUrl: teamJoinParams.serverUrl,
+          token: teamJoinParams.token,
+          prefilledPseudo: teamJoinParams.pseudo,
+        }}
+      />
       <StandalonePageHeader
         context={gt("Team invite")}
         title={gt("Join a team server")}
@@ -77,26 +95,30 @@ function TeamJoinRouteView() {
           "Confirm your pseudo to redeem this invite and link the shared team server to your app.",
         )}
       />
-      <div className="mt-6">
-        <TeamJoinForm
-          initialServerUrl={teamJoinParams.serverUrl}
-          initialToken={teamJoinParams.token}
-          initialPseudo={teamJoinParams.pseudo}
-          onCancel={() => {
-            lastParsedTeamJoinParams = null;
-            void navigate({ to: "/", replace: true });
-          }}
-          onJoined={(result) => {
-            lastParsedTeamJoinParams = null;
-            toastManager.add({
-              type: "success",
-              title: gt("Joined {teamName}", { teamName: result.team.name }),
-              description: gt("Connected as {pseudo}.", { pseudo: result.member.pseudo }),
-            });
-            void navigate({ to: "/", replace: true });
-          }}
-        />
-      </div>
+      {canJoin ? (
+        <div className="mt-6">
+          <TeamJoinForm
+            initialServerUrl={teamJoinParams.serverUrl}
+            initialToken={teamJoinParams.token}
+            initialPseudo={teamJoinParams.pseudo}
+            onCancel={() => {
+              lastParsedTeamJoinParams = null;
+              closeTeamJoinDialog();
+              void navigate({ to: "/", replace: true });
+            }}
+            onJoined={(result) => {
+              lastParsedTeamJoinParams = null;
+              closeTeamJoinDialog();
+              toastManager.add({
+                type: "success",
+                title: gt("Joined {teamName}", { teamName: result.team.name }),
+                description: gt("Connected as {pseudo}.", { pseudo: result.member.pseudo }),
+              });
+              void navigate({ to: "/", replace: true });
+            }}
+          />
+        </div>
+      ) : null}
     </StandalonePage>
   );
 }

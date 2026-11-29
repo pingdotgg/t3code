@@ -1,17 +1,23 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+import { makeState } from "../t3.ts";
 import { startTeamTopology } from "./topology.ts";
-import { selectTeamWorkspace, openTeamInviteForm } from "./ui-helpers.ts";
+import {
+  selectTeamWorkspace,
+  openTeamInviteForm,
+  selectTeamSettingsTab,
+  confirmDestructiveActionDialog,
+} from "./ui-helpers.ts";
 
-test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues thread filter across two live apps", async ({
+test("mandatory usage choice, company-only join, GitHub setup, workspace filtering and pseudo prefixes across two live apps", async ({
   app,
 }) => {
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
     members: [
-      { pseudo: "alice", role: "owner" },
-      { pseudo: "bob", role: "regular" },
+      { pseudo: "alice", role: "owner", usageMode: "unconfigured" },
+      { pseudo: "bob", role: "regular", usageMode: "unconfigured" },
     ],
   });
 
@@ -19,6 +25,18 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
   const bob = topology.member("bob");
 
   await topology.teamServer.project("team-app");
+  const personalProject = await bob.project("Bob private project");
+  await makeState(bob.home).state.thread({
+    project: personalProject,
+    title: "Private local thread",
+    messages: ["private"],
+  });
+  await alice.open("/");
+  await alice.page.getByTestId("team-usage-mode-gate").waitFor({ state: "visible" });
+  await alice.page.getByTestId("team-usage-personal").click();
+  await alice.page.getByTestId("team-usage-mode-gate").waitFor({ state: "hidden" });
+  expect(await alice.page.getByTestId("workspace-personal").count()).toBe(0);
+  expect(await alice.page.getByTestId("workspace-team").count()).toBe(0);
 
   // 1. Alice links her local app to the shared Team Server and initializes the team.
   await alice.pairWithRemoteServer({
@@ -35,6 +53,9 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
   await alice.page.getByTestId("team-init-submit").click();
 
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
+  expect(await alice.page.getByTestId("team-github-onboarding").count()).toBe(0);
+  expect(await alice.page.getByTestId("workspace-personal").count()).toBe(1);
+  expect(await alice.page.getByTestId("workspace-team").count()).toBe(1);
 
   // 2. Alice generates an invite for Bob with prefilled pseudo "bob".
   await alice.page.getByRole("button", { name: "Change icon" }).first().click();
@@ -63,19 +84,29 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
 
   // 3. Bob redeems the web join link in his isolated browser + local app.
   await bob.page.goto(bobJoinUrl, { waitUntil: "domcontentloaded" });
-  await bob.page.getByTestId("team-join-preview").waitFor({ state: "visible", timeout: 15_000 });
-  expect(await bob.page.getByTestId("team-join-preview").textContent()).toContain(
+  await bob.page.getByTestId("team-usage-mode-gate").waitFor({ state: "visible" });
+  await bob.page.getByTestId("team-usage-company").click();
+  const companyGate = bob.page.getByTestId("team-company-gate");
+  await companyGate.waitFor({ state: "visible" });
+  await bob.page.getByRole("tab", { name: "Create a new team", exact: true }).click();
+  await bob.page
+    .getByRole("button", { name: "Connect to a Team Server", exact: true })
+    .waitFor({ state: "visible" });
+  await bob.page.getByRole("tab", { name: "Join a team", exact: true }).click();
+  await companyGate.getByTestId("team-join-preview").waitFor({ state: "visible", timeout: 15_000 });
+  expect(await companyGate.getByTestId("team-join-preview").textContent()).toContain(
     "Acme Engineering",
   );
-  expect(await bob.page.getByTestId("team-join-pseudo-input").inputValue()).toBe("bob");
-  await bob.page.getByTestId("team-join-submit").click();
-  await bob.page.getByTestId("workspace-personal").waitFor({ state: "visible" });
-  expect(await bob.page.getByTestId("workspace-personal").getAttribute("aria-selected")).toBe(
-    "true",
-  );
-  expect(await bob.page.getByTestId("team-colleagues-toggle").count()).toBe(0);
-  expect(await bob.page.getByTestId("workspace-team").textContent()).toBe("🌿");
-  await selectTeamWorkspace(bob.page);
+  expect(await companyGate.getByTestId("team-join-pseudo-input").inputValue()).toBe("bob");
+  await companyGate.getByTestId("team-join-submit").click();
+  await bob.page.getByTestId("team-github-onboarding").waitFor({ state: "visible" });
+  await bob.page.getByTestId("team-github-skip").click();
+  await bob.page.getByTestId("team-company-gate").waitFor({ state: "hidden" });
+  expect(await bob.page.getByTestId("workspace-personal").count()).toBe(0);
+  expect(await bob.page.getByTestId("workspace-team").count()).toBe(0);
+  expect(
+    await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent(),
+  ).not.toContain("Bob private project");
 
   await bob.page
     .getByTestId("team-colleagues-toggle")
@@ -94,6 +125,10 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
 
   const aliceComposer = alice.page.locator('[contenteditable="true"]').first();
   await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
+  await alice.page.getByTestId("team-github-missing-banner").waitFor({ state: "visible" });
+  await alice.page.getByTestId("team-github-setup").click();
+  await alice.page.getByTestId("team-github-onboarding").waitFor({ state: "visible" });
+  await alice.page.getByTestId("team-github-skip").click();
   await aliceComposer.click();
   await aliceComposer.fill("Fix login bug");
   await aliceComposer.press("Enter");
@@ -107,6 +142,7 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
     )
     .toContain("alice: Fix login bug");
 
+  await alice.page.getByTestId("team-github-missing-banner").waitFor({ state: "visible" });
   const aliceThreadPath = new URL(alice.page.url()).pathname;
   await alice.page.getByTestId("workspace-personal").click();
   expect(
@@ -167,4 +203,23 @@ test("deep-link invite with prefilled pseudo, pseudo prefixing, and colleagues t
   expect(
     (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "",
   ).toContain("bob: Bob personal task");
+  await bob.open("/settings/teams");
+  const personalSwitch = bob.page.getByTestId("team-personal-workspace-switch");
+  await personalSwitch.click();
+  await bob.page.getByTestId("workspace-personal").waitFor({ state: "visible" });
+  await bob.open("/");
+  await bob.page.getByTestId("workspace-personal").click();
+  await expect
+    .poll(() => bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent())
+    .toContain("Private local thread");
+  await bob.open("/settings/teams");
+  await personalSwitch.click();
+  await bob.page.getByTestId("workspace-personal").waitFor({ state: "hidden" });
+  await selectTeamSettingsTab(bob.page, "overview");
+  await bob.page.getByTestId("team-leave-button").click();
+  await confirmDestructiveActionDialog(bob.page);
+  await bob.page.getByTestId("team-company-gate").waitFor({ state: "visible" });
+  await bob.page.getByTestId("team-enable-personal").click();
+  await bob.page.getByTestId("team-company-gate").waitFor({ state: "hidden" });
+  expect(await bob.page.getByTestId("workspace-personal").count()).toBe(0);
 });

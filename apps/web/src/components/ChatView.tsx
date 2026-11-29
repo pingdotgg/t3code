@@ -232,6 +232,7 @@ import {
   teamNoteModeComposerBannerItem,
   teamPendingNotesComposerBannerItem,
   teamReadOnlyComposerBannerItem,
+  teamMissingGitHubComposerBannerItem,
 } from "./team/teamComposerBanner";
 import {
   openTeamForkDialog,
@@ -3177,7 +3178,9 @@ export default function ChatView(props: ChatViewProps) {
       isServerThread && teamInaccessibleEnvBanner === null && !effectiveTeamNoteMode
         ? teamReadOnlyComposerBannerItem(teamThreadPostPermission, messages)
         : null;
+    const missingGitHubBanner = teamMissingGitHubComposerBannerItem(teamThreadContext, messages);
     const teamReadOnlyItems = [
+      ...(missingGitHubBanner ? [missingGitHubBanner] : []),
       ...(teamNoteModeBanner ? [teamNoteModeBanner] : []),
       ...(teamInaccessibleEnvBanner ? [teamInaccessibleEnvBanner] : []),
       ...(teamPendingNotesBanner ? [teamPendingNotesBanner] : []),

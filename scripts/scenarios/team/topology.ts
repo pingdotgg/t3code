@@ -34,6 +34,7 @@ import { environmentId, makeState, runPromise } from "../t3.ts";
 export interface TeamMemberSpec {
   readonly pseudo: string;
   readonly role: TeamRole;
+  readonly usageMode?: "personal" | "unconfigured";
 }
 
 export interface RecordedBrowserNotification {
@@ -463,7 +464,7 @@ function startFakeGitHubServer(input: {
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
         const bodyBuf = Buffer.concat(chunks);
-        const fullUrl = new URL(req.url ?? "/", `http://127.0.0.1:${input.port}`);
+        const fullUrl = new URL(req.url ?? "/", `http://github.localhost:${input.port}`);
         const pathname = fullUrl.pathname;
 
         // Fake GitHub OAuth authorize endpoint (browser redirect with PKCE S256)
@@ -518,7 +519,7 @@ function startFakeGitHubServer(input: {
             JSON.stringify({
               device_code: deviceCode,
               user_code: userCode,
-              verification_uri: `http://127.0.0.1:${input.port}/login/device`,
+              verification_uri: `http://github.localhost:${input.port}/login/device`,
               expires_in: 900,
               interval: 1,
             }),
@@ -700,6 +701,29 @@ function startFakeGitHubServer(input: {
           res.end(JSON.stringify(user));
           return;
         }
+        if (req.method === "GET" && pathname === "/search/issues") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              total_count: 1,
+              incomplete_results: false,
+              items: [
+                {
+                  id: 1,
+                  number: 1,
+                  title: "Fix auth",
+                  state: "open",
+                  user: { login: user.login },
+                  labels: [{ name: "bug" }],
+                  repository_url: `http://github.localhost:${input.port}/repos/org/repo`,
+                  html_url: `http://github.localhost:${input.port}/org/repo/issues/1`,
+                  updated_at: "2026-01-01T00:00:00Z",
+                },
+              ],
+            }),
+          );
+          return;
+        }
         if (pathname === "/user/emails") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify([{ email: user.email, primary: true, verified: true }]));
@@ -740,8 +764,8 @@ function startFakeGitHubServer(input: {
     server.on("error", reject);
     server.listen(input.port, "127.0.0.1", () =>
       resolve({
-        origin: `http://127.0.0.1:${input.port}`,
-        repoUrl: `http://127.0.0.1:${input.port}/org/repo.git`,
+        origin: `http://github.localhost:${input.port}`,
+        repoUrl: `http://github.localhost:${input.port}/org/repo.git`,
         bareRepoPath,
         tokens,
         revokeToken: (token) => {
@@ -951,8 +975,8 @@ export async function startTeamTopology(input: {
       throw new Error(`Invalid shared Vite URL: ${input.viteUrl}`);
     }
 
-    const runId = await Effect.runPromise(randomUuid);
-    const runDir = `${TEAM_SCENARIOS_HOME}/run-${runId}`;
+    NodeFS.mkdirSync(TEAM_SCENARIOS_HOME, { recursive: true });
+    const runDir = NodeFS.mkdtempSync(NodePath.join(TEAM_SCENARIOS_HOME, "run-"));
     stack.defer(async () => {
       await runPromise(
         Effect.gen(function* () {
@@ -1161,6 +1185,31 @@ export async function startTeamTopology(input: {
 
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       stack.defer(() => context.close());
+
+      await context.addInitScript(() => {
+        const key = "t3code:client-settings:v1";
+        const current = JSON.parse(localStorage.getItem(key) ?? "{}");
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...current, onboardingCompletedAt: "2026-01-01T00:00:00.000Z" }),
+        );
+      });
+      if (allocation.spec.usageMode !== "unconfigured") {
+        await context.addInitScript(() => {
+          const key = "t3code:client-settings:v1";
+          const current = JSON.parse(localStorage.getItem(key) ?? "{}");
+          if (current.usageModeConfiguredAt == null) {
+            localStorage.setItem(
+              key,
+              JSON.stringify({
+                ...current,
+                personalWorkspaceEnabled: true,
+                usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+              }),
+            );
+          }
+        });
+      }
 
       await context.addInitScript(() => {
         const recorded: Array<{

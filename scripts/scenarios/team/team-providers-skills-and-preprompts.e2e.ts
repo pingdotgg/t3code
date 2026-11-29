@@ -198,7 +198,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await input.invitee.page.getByTestId("team-join-submit").click();
-  await selectTeamWorkspace(input.invitee.page);
+  await selectTeamWorkspace(input.invitee.page, true);
   await input.invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });

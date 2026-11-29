@@ -214,7 +214,7 @@ test("unmodified upstream mobile client inherits member identity via standard pa
   await bob.page.goto(bobJoinUrl, { waitUntil: "domcontentloaded" });
   await bob.page.getByTestId("team-join-preview").waitFor({ state: "visible", timeout: 15_000 });
   await bob.page.getByTestId("team-join-submit").click();
-  await selectTeamWorkspace(bob.page);
+  await selectTeamWorkspace(bob.page, true);
   await bob.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });

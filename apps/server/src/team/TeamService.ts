@@ -251,6 +251,7 @@ import {
 } from "./TeamProviderLeaseService.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamRepository from "./TeamRepository.ts";
+import { DEFAULT_GITHUB_PREPROMPT } from "./defaultGitHubPreprompt.ts";
 import { validateTeamPrepromptPayload, validateTeamSkillPayload } from "./TeamSkillValidation.ts";
 import {
   formatUpstreamCompatLocalEnvironmentBlockedMessage,
@@ -2205,6 +2206,21 @@ const make = Effect.gen(function* () {
                   ),
               }),
             );
+          if (Option.isSome(assetsRepositoryOption)) {
+            const validated = yield* validateTeamPrepromptPayload(DEFAULT_GITHUB_PREPROMPT).pipe(
+              Effect.mapError(toInternalError),
+            );
+            yield* assetsRepositoryOption.value
+              .upsertPreprompt({
+                ...DEFAULT_GITHUB_PREPROMPT,
+                id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+                teamId,
+                contentHash: validated.contentHash,
+                updatedByMemberId: ownerId,
+                now: nowIso,
+              })
+              .pipe(Effect.mapError(toInternalError));
+          }
           return yield* ensureDefaultEnvironmentForTeam(team);
         }),
       ),

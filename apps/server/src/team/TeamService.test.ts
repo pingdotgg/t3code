@@ -145,6 +145,16 @@ describe("TeamService", () => {
           sessionId: ownerSession.sessionId,
           payload: { name: "Acme Engineering", ownerPseudo: "Alice" },
         });
+        const seeded = (yield* team.getState(ownerSession.sessionId)).preprompts;
+        expect(seeded).toEqual([
+          expect.objectContaining({
+            name: "GitHub access via T3 Code tools",
+            providerDriver: "*",
+            injectionScope: "thread",
+            enabled: true,
+          }),
+        ]);
+
         expect(init.team.name).toBe("Acme Engineering");
         expect(init.owner.pseudo).toBe("Alice");
         expect(init.owner.role).toBe("owner");
@@ -3514,7 +3524,7 @@ describe("TeamService", () => {
         const bobState = yield* team.getState(bobSession.sessionId);
         expect(bobState.providers).toHaveLength(1);
         expect(bobState.skills).toHaveLength(1);
-        expect(bobState.preprompts).toHaveLength(1);
+        expect(bobState.preprompts).toHaveLength(2);
         expect(bobState.assetsRevision).toBeGreaterThanOrEqual(2);
 
         // C5: regular and modo sessions MUST NOT hold AuthProvidersManageScope.

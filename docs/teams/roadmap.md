@@ -21,7 +21,7 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 | **Audit Follow-ups**               | Security/Multi-Env Hardening & Settings UX / Reverse States Polish                     | Merged (PR #15–#16) |
 | **Post-Audit UX**                  | Remove `displayName` (`scheduled: ` Prefix), Universal Follow & Per-Member Snooze      | Merged (PR #17)     |
 | **Workspaces & Dual Schedules**    | Sidebar `me`/Team Circle Bar + Logos, Team vs. Member Scheduled Tasks & Offline GitHub | Merged (PR #18)     |
-| **Onboarding & GitHub MCP Polish** | `>= 2` Circle Bar, Personal Toggle + First-Run Gate, GitHub Join UX & GitHub MCP Tools | Planned             |
+| **Onboarding & GitHub MCP Polish** | `>= 2` Circle Bar, Personal Toggle + First-Run Gate, GitHub Join UX & GitHub MCP Tools | In review           |
 
 ---
 

@@ -1478,6 +1478,11 @@ export interface RequestRemoteTurnLeaseInput {
 export class TeamGitHubBroker extends Context.Service<
   TeamGitHubBroker,
   {
+    readonly resolveMcpCredential: (input: {
+      readonly threadId?: ThreadId;
+      readonly authorKind: TeamGitHubTurnAuthorKind;
+      readonly authorMemberId: TeamMemberId | null;
+    }) => Effect.Effect<ResolvedBrokerCredential | null>;
     readonly getEndpoint: () => Effect.Effect<string | null>;
     readonly getCredentialGeneration: (input: {
       readonly authorKind: TeamGitHubTurnAuthorKind;
@@ -1619,6 +1624,7 @@ const make = Effect.gen(function* () {
   });
 
   const channelsRef = yield* Ref.make<ReadonlyMap<string, SessionBrokerChannel>>(new Map());
+  const mcpLeasedThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
   const activeTurnLeasesRef = yield* Ref.make<ReadonlyMap<string, ActiveTurnLease>>(new Map());
   const remoteLeasesRef = yield* Ref.make<ReadonlyMap<string, IssuedRemoteTurnLease>>(new Map());
   const memberCredGenRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
@@ -2641,6 +2647,44 @@ const make = Effect.gen(function* () {
   );
 
   return TeamGitHubBroker.of({
+    resolveMcpCredential: Effect.fn("TeamGitHubBroker.resolveMcpCredential")(function* (input) {
+      const leases = yield* Ref.get(activeTurnLeasesRef);
+      const now = yield* Clock.currentTimeMillis;
+      // MCP credential IDs differ from provider session IDs; the immutable actor and thread bind this lease.
+      for (const lease of leases.values()) {
+        if (lease.threadId !== input.threadId) continue;
+        if (
+          lease.authorKind !== input.authorKind ||
+          lease.authorMemberId !== input.authorMemberId ||
+          lease.revoked ||
+          lease.expiresAtMs <= now ||
+          !(yield* canUseScheduledMemberLease(lease))
+        )
+          return null;
+        return lease.source.kind === "remote"
+          ? yield* resolveRemoteLeaseFromServer(lease)
+          : yield* resolveLocalCredential({
+              teamId: lease.source.teamId,
+              authorKind: lease.authorKind,
+              authorMemberId: lease.authorMemberId,
+              expectedUpdatedAt: lease.source.credentialUpdatedAt,
+              enforceDefaultEnvironmentAcl: true,
+            });
+      }
+      if (input.threadId !== undefined && (yield* Ref.get(mcpLeasedThreads)).has(input.threadId))
+        return null;
+      if (Option.isNone(teamRepoOption)) return null;
+      const workspace = yield* teamRepoOption.value
+        .getWorkspace()
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(workspace)) return null;
+      return yield* resolveLocalCredential({
+        teamId: workspace.value.id,
+        authorKind: input.authorKind,
+        authorMemberId: input.authorMemberId,
+        enforceDefaultEnvironmentAcl: true,
+      });
+    }),
     getEndpoint: Effect.fn("TeamGitHubBroker.getEndpoint")(() =>
       Effect.succeed(listener?.endpoint ?? null),
     ),
@@ -2890,6 +2934,7 @@ const make = Effect.gen(function* () {
     ),
 
     activateLocalTurnLease: Effect.fn("TeamGitHubBroker.activateLocalTurnLease")(function* (input) {
+      yield* Ref.update(mcpLeasedThreads, (threads) => new Set([...threads, input.threadId]));
       if (Option.isNone(teamRepoOption)) return;
       const workspaceOpt = yield* teamRepoOption.value
         .getWorkspace()
@@ -2977,6 +3022,7 @@ const make = Effect.gen(function* () {
 
     activateRemoteTurnLease: Effect.fn("TeamGitHubBroker.activateRemoteTurnLease")(
       function* (input) {
+        yield* Ref.update(mcpLeasedThreads, (threads) => new Set([...threads, input.threadId]));
         const expiresAtMs = Date.parse(input.expiresAt);
         const nowMs = yield* Clock.currentTimeMillis;
         const lease: ActiveTurnLease = {

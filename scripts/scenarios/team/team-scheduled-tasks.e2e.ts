@@ -319,6 +319,8 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
+  await invitee.page.getByTestId("team-github-skip").waitFor({ state: "visible" });
+  await invitee.page.getByTestId("team-github-skip").click();
   if (input.verifySidebar !== false) {
     await selectTeamWorkspace(invitee.page);
     await invitee.page

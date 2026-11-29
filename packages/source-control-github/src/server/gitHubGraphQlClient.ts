@@ -216,8 +216,13 @@ const capResponse = Effect.fn("gitHubGraphQlClient.capResponse")(function* (
 
 // Endpoint URLs isolate hosts. Disable client tracing to protect SHAs and branches in url.full.
 const layerProtocol = GraphQLProtocol.layerHttp({
-  url: ({ context }) =>
-    GitHubRequestPolicy.gitHubApiUrls(Context.getUnsafe(context, GitHubGraphQlTarget).host).graphql,
+  url: ({ context }) => {
+    const target = Context.getUnsafe(context, GitHubGraphQlTarget);
+    const pinned = Context.get(context, GitHubRequestPolicy.PinnedGitHubCredential);
+    return pinned?.host === target.host && pinned.apiBaseUrl !== undefined
+      ? `${pinned.apiBaseUrl.replace(/\/api\/v3\/?$/, "/api").replace(/\/+$/, "")}/graphql`
+      : GitHubRequestPolicy.gitHubApiUrls(target.host).graphql;
+  },
 }).pipe(
   Layer.provide(
     Layer.effect(

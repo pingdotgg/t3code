@@ -32,6 +32,10 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Team GitHub cases
+
+`cases/team-github.ndjson` checks active-member identity lookup, issue search, and setup guidance when no GitHub account is connected. The runner imports the shipped team pre-prompt and tool schemas directly. Run the two cases with `--case team-github-search-active-member,team-github-missing-auth-fail-closed`.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/t3code/pull/25661) and adds seven cases from t3dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/t3code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.

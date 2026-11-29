@@ -35,6 +35,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 
+import { useClientSettings } from "~/hooks/useSettings";
 import { useEnvironmentScope } from "~/state/session";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
@@ -102,8 +103,12 @@ export function useTeamCommandPaletteActions(
 
   const items: CommandPaletteActionItem[] = [];
   const workspaces = useWorkspaceTeams();
+  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
   if (workspaces.length > 0) {
-    for (const workspace of [{ id: null, name: "me" }, ...workspaces]) {
+    for (const workspace of [
+      ...(personalEnabled ? [{ id: null, name: "me" }] : []),
+      ...workspaces,
+    ]) {
       items.push({
         kind: "action",
         value: `action:team-switch-workspace:${workspace.id ?? "me"}`,

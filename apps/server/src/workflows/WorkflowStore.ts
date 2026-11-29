@@ -948,7 +948,7 @@ export const make = Effect.gen(function* () {
                   UPDATE workflow_runs SET pauses = 0
                   WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
                 `
-              : Effect.void,
+              : Effect.succeed([]),
           ),
         ),
       );

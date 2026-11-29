@@ -89,6 +89,7 @@ function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
 }
 
 export function TeamGitHubSettingsSection({
+  memberOnly = false,
   environmentId,
   serverBaseUrl,
   currentMember,
@@ -97,6 +98,7 @@ export function TeamGitHubSettingsSection({
   automationGitHubIdentity,
   githubAppConfig,
 }: {
+  readonly memberOnly?: boolean;
   readonly environmentId: EnvironmentId;
   readonly serverBaseUrl: string;
   readonly currentMember: TeamMember | null;
@@ -1196,7 +1198,7 @@ export function TeamGitHubSettingsSection({
         ) : null}
       </SettingsRow>
 
-      {currentMember !== null && canManageTeamGitHubAppConfig(currentMember.role) ? (
+      {!memberOnly && currentMember !== null && canManageTeamGitHubAppConfig(currentMember.role) ? (
         <SettingsRow
           id="teams-github-oauth-app"
           title={gt("GitHub OAuth / GitHub App sign-in")}
@@ -1476,7 +1478,9 @@ export function TeamGitHubSettingsSection({
         </SettingsRow>
       ) : null}
 
-      {currentMember !== null && canManageTeamAutomationGitHub(currentMember.role) ? (
+      {!memberOnly &&
+      currentMember !== null &&
+      canManageTeamAutomationGitHub(currentMember.role) ? (
         <SettingsRow
           id="teams-github-automation"
           title={gt("Team automation GitHub account (optional)")}

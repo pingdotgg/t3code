@@ -9,6 +9,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
+import { echoToolPrompt } from "./dev-replay/echo-tool.ts";
 
 interface LogicalFrame {
   readonly kind: "notification" | "request" | "response";
@@ -44,6 +45,11 @@ const FIXTURES = "../src/orchestration-v2/testkit/fixtures";
 // Use acpRegistry transcripts: vendor transcripts carry state in frames this agent drops.
 export const SCENARIOS = [
   { id: "showcase", name: "Showcase", file: "./dev-replay/showcase_transcript.ndjson" },
+  {
+    id: "echo-tool",
+    name: "Prompt echo + dummy tool",
+    file: "./dev-replay/echo_tool_transcript.ndjson",
+  },
   {
     id: "todo-list",
     name: "Plan and reads",
@@ -148,9 +154,17 @@ export function streamChunks(text: string): ReadonlyArray<string> {
 /** Fills the live session, workspace, and per-prompt tool ids, so repeated turns add rows. */
 function materialize(
   value: unknown,
-  live: { readonly sessionId: string; readonly workspace: string; readonly turnKey: string },
+  live: {
+    readonly sessionId: string;
+    readonly workspace: string;
+    readonly turnKey: string;
+    readonly promptEcho: string;
+  },
 ): unknown {
-  if (typeof value === "string") return value.replaceAll("<workspace>", live.workspace);
+  if (typeof value === "string")
+    return value
+      .replaceAll("<workspace>", live.workspace)
+      .replaceAll("<prompt-echo>", live.promptEcho);
   if (Array.isArray(value)) return value.map((entry) => materialize(entry, live));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
@@ -212,20 +226,28 @@ function runAgent(): void {
         resolve();
       });
     });
-  const sleep = (ms: number, signal: AbortSignal) =>
-    untilAbort(
-      new Promise((resolve) => setTimeout(resolve, Math.min(ms, MAX_RECORDED_DELAY_MS))),
-      signal,
-    );
+  const sleep = (ms: number, signal: AbortSignal, limit = MAX_RECORDED_DELAY_MS) =>
+    untilAbort(new Promise((resolve) => setTimeout(resolve, Math.min(ms, limit))), signal);
 
   const playTurn = async (
     sessionId: string,
     turn: ReplayTurn,
     signal: AbortSignal,
+    prompt: unknown,
   ): Promise<"cancelled" | undefined> => {
     const session = sessions.get(sessionId)!;
     // Random, so a session loaded after a restart cannot reuse earlier tool rows.
-    const live = { sessionId, workspace: session.cwd, turnKey: NodeCrypto.randomUUID() };
+    const live = {
+      sessionId,
+      workspace: session.cwd,
+      turnKey: NodeCrypto.randomUUID(),
+      promptEcho: session.model === "echo-tool" ? echoToolPrompt(prompt) : "",
+    };
+    const configuredDelay = Number(process.env.T3_DEV_ECHO_TOOL_DELAY_MS ?? 30_000);
+    const toolDelay =
+      session.model === "echo-tool" && Number.isFinite(configuredDelay)
+        ? Math.max(0, Math.min(configuredDelay, 300_000))
+        : MAX_RECORDED_DELAY_MS;
     for (const recorded of turn.frames) {
       const frame = materialize(recorded.frame, live) as LogicalFrame;
       if (frame.kind === "request") {
@@ -266,7 +288,7 @@ function runAgent(): void {
       const firstDelay = recorded.afterMs ?? (text === undefined ? FRAME_DELAY_MS : CHUNK_DELAY_MS);
       const chunks = text === undefined ? [undefined] : streamChunks(text);
       for (const [index, chunk] of chunks.entries()) {
-        await sleep(index === 0 ? firstDelay : CHUNK_DELAY_MS, signal);
+        await sleep(index === 0 ? firstDelay : CHUNK_DELAY_MS, signal, toolDelay);
         if (signal.aborted) return;
         send({
           method: frame.method,
@@ -335,7 +357,8 @@ function runAgent(): void {
         session.cancel = () => controller.abort();
         let ended: "cancelled" | undefined;
         try {
-          if (turn !== undefined) ended = await playTurn(sessionId, turn, controller.signal);
+          if (turn !== undefined)
+            ended = await playTurn(sessionId, turn, controller.signal, params.prompt);
         } finally {
           session.cancel = undefined;
         }
