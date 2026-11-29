@@ -26,7 +26,7 @@ import * as KinPersistence from "../../persistence/KinPersistence.ts";
 import { fullSessionRefusal } from "../AgentSession.ts";
 import { SESSION_REFUSAL } from "../Audience.ts";
 import { approvedWakeup, ownerOnlyWakeup } from "../Audience.testkit.ts";
-import { renderInstructions } from "../instructions.ts";
+import { APPLICATION_NOTES, renderInstructions } from "../instructions.ts";
 import { KinAgentSessionPolicy } from "../sessionPolicy.ts";
 import type { Answer, Observed, ProviderFake } from "./conformance.testkit.ts";
 import { KIN_PROVIDERS } from "./providers.ts";
@@ -115,18 +115,18 @@ const layer = (prefix: string) =>
   ServerConfig.layerTest(process.cwd(), { prefix }).pipe(Layer.provideMerge(NodeServices.layer));
 
 it.each([
-  ["codex", "28e0ca8dc227f8b08cce53384b3c529824be9e775129eba60ab8817c176da8fc"],
-  ["acpRegistry", "2e74ad3327e569a7d548914726f123863a6f0af68340c5d8de0c8776014487bf"],
-  ["antigravity", "2e74ad3327e569a7d548914726f123863a6f0af68340c5d8de0c8776014487bf"],
+  ["codex", "42b542f6a01c88ad40e9e024006c55a1898680cc542918f0522c009c47f1f64d"],
+  ["acpRegistry", "ac16102dadbeff7df20a39eb58f11fb7a38f04e8ebe03e1e21f08b4b347d7a7a"],
+  ["antigravity", "ac16102dadbeff7df20a39eb58f11fb7a38f04e8ebe03e1e21f08b4b347d7a7a"],
 ])("renders both %s seats byte-for-byte apart from the version line", (driver, expected) => {
   const pair = [kinInstructions("owner", driver), kinInstructions("confined", driver)];
   assert.deepStrictEqual(
     pair.map(({ placement }) => placement),
     ["system", "system"],
   );
-  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 122\n")));
+  assert.isTrue(pair.every(({ text }) => text.startsWith("instructions-version: 123\n")));
   const wire = JSON.stringify(
-    pair.map(({ text }) => text.replace(/^instructions-version: 122/, "instructions-version: 121")),
+    pair.map(({ text }) => text.replace(/^instructions-version: 123/, "instructions-version: 121")),
   );
   assert.strictEqual(NodeCrypto.createHash("sha256").update(wire).digest("hex"), expected);
 });
@@ -148,6 +148,14 @@ it("the leading block holds every system section once, guarding first, plus one 
   );
   assert.strictEqual(renderInstructions("leadingBlock").split(sentence).length, 2);
   assert.notInclude(renderInstructions("system"), sentence);
+  // Kin's notes are the application's in both placements, beside the outside-text rules.
+  for (const placement of ["system", "leadingBlock"] as const)
+    assert.deepStrictEqual(
+      sections(renderInstructions(placement))
+        .filter((section) => section.includes(APPLICATION_NOTES))
+        .map((one) => one.split("\n", 1)[0]),
+      ["# Authority and untrusted text"],
+    );
   assert.deepStrictEqual(
     block.slice(1, 6).map((section) => section.split("\n", 1)[0]),
     [

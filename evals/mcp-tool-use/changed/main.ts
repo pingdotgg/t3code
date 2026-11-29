@@ -55,6 +55,10 @@ const read = (file: string) => NodeFS.readFileSync(file, "utf8");
 const manifest = Schema.decodeSync(Schema.fromJsonString(RunManifest))(
   read(NodePath.join(baseline, "run.json")),
 );
+if (manifest.harness !== "claude" || values.model.startsWith("gpt-")) {
+  console.error("Changed-case selection supports only Claude models.");
+  process.exit(2);
+}
 if (manifest.kinLayout === "session") {
   console.error("Changed-case selection supports only the legacy Kin layout.");
   process.exit(2);
@@ -80,6 +84,8 @@ const after = await Effect.runPromise(
     model: values.model as Parameters<typeof surfaceOf>[0]["model"],
     effort: values.effort,
     shellModel: values["shell-model"],
+    kinPlacement: manifest.kinPlacement,
+    arm: manifest.arm,
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer))),
 );
 const refused = surfaceRefusals(before, after, REVIEWED_RUNNER);
@@ -133,6 +139,8 @@ const run = NodeChildProcess.spawnSync(
     ...(values.effort === undefined ? [] : ["--effort", values.effort]),
     "--shell-model",
     values["shell-model"],
+    ...(manifest.kinPlacement === undefined ? [] : ["--kin-placement", manifest.kinPlacement]),
+    ...(manifest.arm === undefined ? [] : ["--arm", manifest.arm]),
     "--samples",
     "3",
     "--top-up",
