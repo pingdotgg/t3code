@@ -580,6 +580,44 @@ describe("VoiceOutbox", () => {
     expect(h.stored.size).toBe(0);
   });
 
+  it("says when a delivery the chat refused tries again, and tries now on request", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.jobs.set("voice-1", {
+      ...h.queued({ status: "sending", transcript: "hallo" }),
+      attempts: 3,
+      retryInSeconds: 90,
+      lastError: "server down",
+    });
+    await h.outbox.poll();
+    expect(h.outbox.getProgress("voice-1")).toEqual({
+      stage: "delivery-retry",
+      retryInSeconds: 90,
+    });
+
+    await h.outbox.retry("voice-1");
+    expect(h.client.retry).toHaveBeenCalledWith("voice-1");
+    expect(h.outbox.getProgress("voice-1")).toBeNull();
+    expect(h.stored.get("voice-1")?.phase).toBe("processing");
+  });
+
+  it("puts the words of a delivery that gave up into the draft", async () => {
+    const h = harness();
+    await h.finish("send");
+    h.jobs.set("voice-1", {
+      ...h.done("hallo"),
+      status: "failed",
+      lastError: "Could not deliver to the chat: server down",
+    });
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ phase: "failed", transcript: "hallo" });
+
+    await h.outbox.dismiss("voice-1");
+    expect(h.drafts.get("owner")).toBe("typed\n\nhallo");
+    expect(h.client.acknowledge).toHaveBeenCalledWith("voice-1");
+    expect(h.stored.size).toBe(0);
+  });
+
   it("fails an upload the service never takes, then uploads it again on retry", async () => {
     let clock = 0;
     const h = harness({ now: () => clock });

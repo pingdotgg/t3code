@@ -196,6 +196,15 @@ describe("the progress of a recording", () => {
       notice: "No connection, trying again",
     });
   });
+
+  it("says when a chat that would not take the message is tried again", () => {
+    const sending = item({ phase: "processing", remoteStatus: "sending" });
+    const notice = (retryInSeconds: number) =>
+      voiceProgressDisplay(sending, { stage: "delivery-retry", retryInSeconds }).notice;
+    expect(notice(40)).toBe("Chat not reachable, next try in 40 s");
+    expect(notice(150)).toBe("Chat not reachable, next try in 3 min");
+    expect(notice(0)).toBe("Chat not reachable, trying again");
+  });
 });
 
 describe("the label of a failed recording", () => {
@@ -206,6 +215,9 @@ describe("the label of a failed recording", () => {
     );
     expect(failed("every engine failed (cloud: cap; local: no model)")).toBe(
       "Your computer could not transcribe it. The audio is kept, retry later.",
+    );
+    expect(failed("Could not deliver to the chat: Error: exit 1")).toBe(
+      "Could not reach the chat. Retry, or put the words in the draft.",
     );
     expect(failed("The recording could not be saved.")).toBe("The recording could not be saved.");
   });
