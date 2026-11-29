@@ -1421,7 +1421,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("first_block" as const)),
   ),
   kinSessionCarry: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  kinSessionUpkeep: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   kinSessionCompactAtTokens: KinSessionCompactAtTokens.pipe(
     Schema.withDecodingDefault(Effect.succeed(500_000)),
   ),

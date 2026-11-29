@@ -73,6 +73,7 @@ const tableNames = [
   "kin_budget",
   "kin_budget_charges",
   "kin_budget_limits",
+  "kin_cache_parts",
   "kin_card_plans",
   "kin_chat_levels",
   "kin_chat_members",
@@ -580,6 +581,7 @@ describe("Kin migrations", () => {
           { name: "idx_kin_bill_reads_batch" },
           { name: "idx_kin_bill_reads_event" },
           { name: "idx_kin_bill_reads_preview" },
+          { name: "idx_kin_cache_parts_recent" },
           { name: "idx_kin_chat_members_agent" },
           { name: "idx_kin_chat_members_person" },
           { name: "idx_kin_chat_pins_source" },
@@ -656,6 +658,7 @@ describe("Kin migrations", () => {
           { name: "idx_kin_waiting_message_id" },
           { name: "idx_kin_waiting_open_widget_person" },
           { name: "idx_kin_waiting_person_resolved_at" },
+          { name: "idx_kin_wakeups_cache_part" },
           { name: "idx_kin_wakeups_running_lead" },
           { name: "idx_kin_wakeups_started" },
           { name: "idx_kin_wakeups_unretired_agent" },
@@ -809,6 +812,8 @@ describe("Kin migrations", () => {
       yield* sql`ALTER TABLE kin_events DROP COLUMN held_by`;
       yield* sql`ALTER TABLE kin_events DROP COLUMN replied_at`;
       yield* sql`ALTER TABLE kin_events DROP COLUMN budget_deferred`;
+      yield* sql`DROP INDEX idx_kin_wakeups_cache_part`;
+      yield* sql`DROP TABLE kin_cache_parts`;
       for (const column of [
         "enqueued_at",
         "prepared_at",
@@ -825,6 +830,9 @@ describe("Kin migrations", () => {
         "context_tokens",
         "last_request_at",
         "last_request_kin_at",
+        "cache_part",
+        "cache_request_started_at",
+        "cache_measurement",
         "ending",
       ])
         yield* sql`ALTER TABLE kin_wakeups DROP COLUMN ${sql(column)}`;
@@ -2389,6 +2397,7 @@ describe("Kin migrations", () => {
           [242, "RemovedRuleLimits"],
           [243, "BillCorrections"],
           [244, "CarryClocks"],
+          [245, "CacheParts"],
         ]);
         assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads`, [
           {
@@ -2459,6 +2468,7 @@ describe("Kin migrations", () => {
           [242, "RemovedRuleLimits"],
           [243, "BillCorrections"],
           [244, "CarryClocks"],
+          [245, "CacheParts"],
         ]);
         assert.deepStrictEqual(yield* ids, [
           { org: "org-ambermill", attachment: ambermill, preview: billPhotoPreviewId(ambermill) },
@@ -2485,6 +2495,7 @@ describe("Kin migrations", () => {
           [242, "RemovedRuleLimits"],
           [243, "BillCorrections"],
           [244, "CarryClocks"],
+          [245, "CacheParts"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT * FROM kin_bill_reads ORDER BY org_id, sha256`,
@@ -2590,12 +2601,13 @@ describe("Kin migrations", () => {
         [242, "RemovedRuleLimits"],
         [243, "BillCorrections"],
         [244, "CarryClocks"],
+        [245, "CacheParts"],
       ]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM kin_bill_reads ORDER BY sha256`, [
         { ...before[0], preview_id: billPhotoPreviewId(photo) },
         { ...before[1], preview_id: null },
       ]);
-      assert.deepStrictEqual(kinMigrations.at(-1), [244, "CarryClocks"]);
+      assert.deepStrictEqual(kinMigrations.at(-1), [245, "CacheParts"]);
       assert.deepStrictEqual(yield* runKinMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -3191,13 +3203,17 @@ describe("Kin migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("K244 adds a nullable company timestamp without reinterpreting old requests", () =>
+  it.effect("K244 and K245 add cache clocks and parts without reinterpreting old requests", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runKinMigrations();
       const [column] = yield* sql`SELECT name FROM pragma_table_info('kin_wakeups')
         WHERE name = 'last_request_kin_at'`;
       if (column !== undefined) yield* sql`ALTER TABLE kin_wakeups DROP COLUMN last_request_kin_at`;
+      yield* sql`DROP INDEX idx_kin_wakeups_cache_part`;
+      yield* sql`DROP TABLE kin_cache_parts`;
+      for (const name of ["cache_part", "cache_request_started_at", "cache_measurement"])
+        yield* sql`ALTER TABLE kin_wakeups DROP COLUMN ${sql(name)}`;
       yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 244`;
       yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('org', 'Kin', 1)`;
       yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
@@ -3210,13 +3226,24 @@ describe("Kin migrations", () => {
         VALUES ('org', 'lead', 'Lead', 1, '{}', '[]', 'chat')`;
       yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, started_at, status, event_ids, last_request_at)
         VALUES ('org', 'lead', 'turn', 'test', 1, 'completed', '[]', 42)`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[244, "CarryClocks"]]);
-      const requests = sql`SELECT last_request_at, last_request_kin_at FROM kin_wakeups`;
-      assert.deepStrictEqual(yield* requests, [{ last_request_at: 42, last_request_kin_at: null }]);
+      assert.deepStrictEqual(yield* runKinMigrations(), [
+        [244, "CarryClocks"],
+        [245, "CacheParts"],
+      ]);
+      const requests = sql`SELECT last_request_at, last_request_kin_at, cache_part FROM kin_wakeups`;
+      assert.deepStrictEqual(yield* requests, [
+        { last_request_at: 42, last_request_kin_at: null, cache_part: null },
+      ]);
+      assert.isEmpty(yield* sql`SELECT * FROM kin_cache_parts`);
       yield* sql`UPDATE kin_wakeups SET last_request_kin_at = 100`;
-      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 244`;
-      assert.deepStrictEqual(yield* runKinMigrations(), [[244, "CarryClocks"]]);
-      assert.deepStrictEqual(yield* requests, [{ last_request_at: 42, last_request_kin_at: 100 }]);
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 244`;
+      assert.deepStrictEqual(yield* runKinMigrations(), [
+        [244, "CarryClocks"],
+        [245, "CacheParts"],
+      ]);
+      assert.deepStrictEqual(yield* requests, [
+        { last_request_at: 42, last_request_kin_at: 100, cache_part: null },
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -3422,6 +3449,9 @@ describe("Kin migrations", () => {
           context_tokens: null,
           last_request_at: null,
           last_request_kin_at: null,
+          cache_part: null,
+          cache_request_started_at: null,
+          cache_measurement: null,
           ending: null,
         },
         kin_events: {

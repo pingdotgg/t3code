@@ -205,6 +205,10 @@ const AgentIdentityRow = Schema.Struct({
   ...KinAgent.fields,
   retiredAt: Schema.NullOr(IsoDateTime),
 });
+const AgentActivityRow = Schema.Struct({
+  ...AgentIdentityRow.fields,
+  pausedAt: Schema.NullOr(IsoDateTime),
+});
 const agentColumns = `agent_id AS "agentId", org_id AS "orgId", display_name AS "displayName", role AS "role", owner_person_id AS "ownerPersonId"`;
 const ChatRow = KinChat;
 const chatColumns = `org_id AS "orgId", chat_id AS "chatId", kind AS "kind", title AS "title", team_id AS "teamId", last_seq AS "lastSeq", last_message_at AS "lastMessageAt", created_at AS "createdAt", archived_at AS "archivedAt", lead_agent_id AS "leadAgentId"`;
@@ -547,7 +551,7 @@ export class KinChatRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<KinPerson>, RepositoryError>;
     readonly getAgent: (
       input: Scope & { readonly agentId: KinAgentId },
-    ) => Effect.Effect<Option.Option<typeof AgentIdentityRow.Type>, RepositoryError>;
+    ) => Effect.Effect<Option.Option<typeof AgentActivityRow.Type>, RepositoryError>;
     readonly getChat: (
       input: Scope & { readonly chatId: KinChatId },
     ) => Effect.Effect<Option.Option<KinChat>, RepositoryError>;
@@ -990,9 +994,10 @@ const make = Effect.gen(function* () {
     function (input: Scope & { readonly agentId: KinAgentId }) {
       return SqlSchema.findOneOption({
         Request: Schema.Unknown,
-        Result: AgentIdentityRow,
+        Result: AgentActivityRow,
         execute: () =>
-          sql`SELECT ${sql.literal(agentColumns)}, retired_at AS "retiredAt" FROM kin_agents WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}`,
+          sql`SELECT ${sql.literal(agentColumns)}, retired_at AS "retiredAt", paused_at AS "pausedAt"
+            FROM kin_agents WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}`,
       })(input).pipe(NodeSqliteClient.readOnly);
     },
     Effect.mapError(toRepositoryError("KinChatRepository.getAgent")),
