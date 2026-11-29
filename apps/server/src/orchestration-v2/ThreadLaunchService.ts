@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadToolOverrides,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -114,6 +115,7 @@ export interface ThreadLaunchInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly requestTags?: ReadonlyArray<string>;
+  readonly toolOverrides?: ThreadToolOverrides;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1587,6 +1589,9 @@ const make = Effect.gen(function* () {
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
                 ...(input.requestTags === undefined ? {} : { requestTags: input.requestTags }),
+                ...(input.toolOverrides === undefined
+                  ? {}
+                  : { toolOverrides: input.toolOverrides }),
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),

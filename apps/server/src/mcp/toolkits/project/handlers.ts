@@ -482,6 +482,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           runtimeMode: startedRuntimeMode,
           interactionMode,
           ...(requestTags === undefined ? {} : { requestTags }),
+          // A worker gets its caller's tools as they are now; later changes stay with the caller.
+          ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
           workspaceStrategy: strategy ?? { type: "root" },
           // A blank message is no message: clients that fill every optional field send "".
           ...(!input.message?.trim() && attachments.length === 0

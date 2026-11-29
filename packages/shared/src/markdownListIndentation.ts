@@ -107,7 +107,8 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   const prefix = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
   const base = columns(prefix + marker) + 5;
   const end = columns(/^[\t ]*/.exec(value)![0], base);
-  return value.replace(/^[\t ]+/gm, (indent) => {
+  // Not the `m` flag: its `^` also matches after U+2028/U+2029, which Markdown treats as text.
+  return value.replace(/(?<=^|[\r\n])[\t ]+/g, (indent) => {
     let col = base;
     let at = 0;
     while (at < indent.length && col < end) col = columns(indent[at++]!, col);

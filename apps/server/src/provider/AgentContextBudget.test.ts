@@ -135,8 +135,8 @@ const codexAdditionalContext = () =>
 const FORK_MCP_TOOL_LIST_BYTES = 232;
 // "HYR Code" is one byte longer than upstream's "T3 Code" at each mention.
 const FORK_BRAND_BYTES = {
-  claudeSystemAppendBytes: 3,
-  codexAdditionalContextBytes: 5,
+  claudeSystemAppendBytes: 4,
+  codexAdditionalContextBytes: 6,
   mcpToolListJsonBytes: 4,
 };
 
