@@ -1,0 +1,338 @@
+import * as Schema from "effect/Schema";
+
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const SLACK_DEFAULT_COMMAND = "mcp-gateway";
+export const SLACK_PREVIEW_MAX_CHARS = 160;
+export const SLACK_SEARCH_PER_MINUTE = 10;
+export const SLACK_SEARCH_PER_DAY = 500;
+export const SLACK_LIST_STALE_MS = 300_000;
+
+export const SlackChannelId = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[CDG][A-Z0-9]{2,}$/),
+).pipe(Schema.brand("SlackChannelId"));
+export type SlackChannelId = typeof SlackChannelId.Type;
+
+export const SlackUserId = TrimmedNonEmptyString.check(Schema.isPattern(/^[UW][A-Z0-9]{2,}$/)).pipe(
+  Schema.brand("SlackUserId"),
+);
+export type SlackUserId = typeof SlackUserId.Type;
+
+export const SlackTeamId = TrimmedNonEmptyString.check(Schema.isPattern(/^[TE][A-Z0-9]{2,}$/)).pipe(
+  Schema.brand("SlackTeamId"),
+);
+export type SlackTeamId = typeof SlackTeamId.Type;
+
+export const SlackTs = TrimmedNonEmptyString.check(Schema.isPattern(/^\d{1,12}\.\d{6}$/)).pipe(
+  Schema.brand("SlackTs"),
+);
+export type SlackTs = typeof SlackTs.Type;
+
+export const SlackConversationKind = Schema.Literals([
+  "channel",
+  "private-channel",
+  "dm",
+  "group-dm",
+]);
+export type SlackConversationKind = typeof SlackConversationKind.Type;
+
+export const SlackActivityReason = Schema.Literals(["mention", "dm", "thread"]);
+export type SlackActivityReason = typeof SlackActivityReason.Type;
+
+export const SlackListTab = Schema.Literals(["dms", "threads", "channels"]);
+export type SlackListTab = typeof SlackListTab.Type;
+
+export const SlackErrorReason = Schema.Literals([
+  "missing-tool",
+  "unauthenticated",
+  "not-found",
+  "rate-limited",
+  "missing-scope",
+  "unavailable",
+  "failed",
+]);
+export type SlackErrorReason = typeof SlackErrorReason.Type;
+
+export const SlackNotConnectedReason = Schema.Literals([
+  "missing-tool",
+  "unauthenticated",
+  "no-slack",
+  "unavailable",
+]);
+export type SlackNotConnectedReason = typeof SlackNotConnectedReason.Type;
+
+export class SlackError extends Schema.TaggedError<SlackError>()("SlackError", {
+  reason: SlackErrorReason,
+  message: Schema.String,
+  retryAfterSeconds: Schema.optional(NonNegativeInt),
+  neededScope: Schema.optional(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
+export const SlackConversationRef = Schema.Struct({
+  channelId: SlackChannelId,
+  threadTs: Schema.optional(SlackTs),
+});
+export type SlackConversationRef = typeof SlackConversationRef.Type;
+
+export const SlackPerson = Schema.Struct({
+  id: Schema.optional(SlackUserId),
+  name: Schema.NullOr(Schema.String),
+  isBot: Schema.Boolean,
+});
+export type SlackPerson = typeof SlackPerson.Type;
+
+export const SlackConversationSummary = Schema.Struct({
+  id: SlackChannelId,
+  kind: SlackConversationKind,
+  name: Schema.NullOr(Schema.String),
+  teamId: Schema.optional(SlackTeamId),
+});
+export type SlackConversationSummary = typeof SlackConversationSummary.Type;
+
+export const SlackRow = Schema.Struct({
+  key: Schema.String,
+  ref: SlackConversationRef,
+  conversation: SlackConversationSummary,
+  author: Schema.NullOr(SlackPerson),
+  ts: SlackTs,
+  preview: Schema.String,
+  reason: Schema.optional(SlackActivityReason),
+  unread: Schema.Boolean,
+  /** Only DM list rows carry counts Slack provided. A read DM with a known count shows zero. */
+  unreadCount: Schema.NullOr(NonNegativeInt),
+  /** A row Slack refuses to read can still link to the conversation in Slack. */
+  readable: Schema.Boolean,
+  permalink: Schema.String,
+  replyCount: Schema.optional(NonNegativeInt),
+});
+export type SlackRow = typeof SlackRow.Type;
+
+export const SlackMessage = Schema.Struct({
+  ts: SlackTs,
+  threadTs: Schema.optional(SlackTs),
+  author: Schema.NullOr(SlackPerson),
+  text: Schema.String,
+  replyCount: Schema.optional(NonNegativeInt),
+  latestReplyTs: Schema.optional(SlackTs),
+  files: Schema.Array(
+    Schema.Struct({ name: Schema.String, permalink: Schema.optional(Schema.String) }),
+  ),
+});
+export type SlackMessage = typeof SlackMessage.Type;
+
+export const SlackConversation = Schema.Struct({
+  ref: SlackConversationRef,
+  conversation: SlackConversationSummary,
+  messages: Schema.Array(SlackMessage),
+  nextCursor: Schema.optional(Schema.String),
+  unread: Schema.Boolean,
+  slackLastReadTs: Schema.optional(SlackTs),
+  seenTs: Schema.optional(SlackTs),
+  permalink: Schema.String,
+});
+export type SlackConversation = typeof SlackConversation.Type;
+
+export const SlackConversationList = Schema.Struct({
+  tab: SlackListTab,
+  rows: Schema.Array(SlackRow),
+  fetchedAt: IsoDateTime,
+  stale: Schema.Boolean,
+  degraded: Schema.Boolean,
+});
+export type SlackConversationList = typeof SlackConversationList.Type;
+
+export const SlackSearchHit = Schema.Struct({
+  row: SlackRow,
+  text: Schema.optional(Schema.String),
+});
+export type SlackSearchHit = typeof SlackSearchHit.Type;
+
+export const SlackSearchResult = Schema.Struct({
+  query: Schema.String,
+  hits: Schema.Array(SlackSearchHit),
+  nextCursor: Schema.optional(Schema.String),
+});
+export type SlackSearchResult = typeof SlackSearchResult.Type;
+
+export const SlackConnectionStatus = Schema.Union([
+  Schema.TaggedStruct("connected", {
+    userId: SlackUserId,
+    teamId: Schema.optional(SlackTeamId),
+  }),
+  Schema.TaggedStruct("not-connected", {
+    reason: SlackNotConnectedReason,
+    command: Schema.String,
+  }),
+  Schema.TaggedStruct("reconnecting", {
+    userId: Schema.optional(SlackUserId),
+    teamId: Schema.optional(SlackTeamId),
+    retryAt: Schema.optional(IsoDateTime),
+  }),
+]);
+export type SlackConnectionStatus = typeof SlackConnectionStatus.Type;
+
+export const SlackStreamEvent = Schema.Union([
+  Schema.TaggedStruct("snapshot", {
+    status: SlackConnectionStatus,
+    activity: Schema.Array(SlackRow),
+  }),
+  Schema.TaggedStruct("status", { status: SlackConnectionStatus }),
+  Schema.TaggedStruct("activity-upsert", { row: SlackRow }),
+  Schema.TaggedStruct("activity-remove", { key: Schema.String }),
+  Schema.TaggedStruct("lists-invalidated", { tabs: Schema.Array(SlackListTab) }),
+]);
+export type SlackStreamEvent = typeof SlackStreamEvent.Type;
+
+export interface SlackActivityState {
+  readonly status: SlackConnectionStatus;
+  readonly rows: ReadonlyArray<SlackRow>;
+  readonly listsVersion: Readonly<Record<SlackListTab, number>>;
+}
+
+export const SlackListInput = Schema.Struct({ tab: SlackListTab });
+export type SlackListInput = typeof SlackListInput.Type;
+
+export const SlackSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+  cursor: Schema.optional(Schema.String),
+});
+export type SlackSearchInput = typeof SlackSearchInput.Type;
+
+const SlackReadLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+
+export const SlackReadInput = Schema.Struct({
+  ...SlackConversationRef.fields,
+  limit: Schema.optional(SlackReadLimit),
+  cursor: Schema.optional(Schema.String),
+  after: Schema.optional(SlackTs),
+});
+export type SlackReadInput = typeof SlackReadInput.Type;
+
+export const SlackReadThreadInput = Schema.Struct({
+  channelId: SlackChannelId,
+  threadTs: SlackTs,
+  limit: Schema.optional(SlackReadLimit),
+});
+export type SlackReadThreadInput = typeof SlackReadThreadInput.Type;
+
+export const SlackMarkSeenInput = Schema.Struct({
+  ...SlackConversationRef.fields,
+  ts: SlackTs,
+});
+export type SlackMarkSeenInput = typeof SlackMarkSeenInput.Type;
+
+export const SlackActivityKeyInput = Schema.Struct({ key: Schema.String });
+export type SlackActivityKeyInput = typeof SlackActivityKeyInput.Type;
+
+export function compareSlackTs(a: SlackTs, b: SlackTs): number {
+  const seconds = Number(a.slice(0, -7)) - Number(b.slice(0, -7));
+  return seconds || Number(a.slice(-6)) - Number(b.slice(-6));
+}
+
+export function maxSlackTs(...values: ReadonlyArray<SlackTs | undefined>): SlackTs | undefined {
+  let latest: SlackTs | undefined;
+  for (const value of values) {
+    if (value !== undefined && (latest === undefined || compareSlackTs(value, latest) > 0)) {
+      latest = value;
+    }
+  }
+  return latest;
+}
+
+/** A message is unread when it is newer than both read markers. Missing markers impose no bound. */
+export function isSlackUnread(input: {
+  latestTs: SlackTs | undefined;
+  slackLastReadTs: SlackTs | undefined;
+  seenTs: SlackTs | undefined;
+}): boolean {
+  if (input.latestTs === undefined) return false;
+  const latestRead = maxSlackTs(input.slackLastReadTs, input.seenTs);
+  return latestRead === undefined || compareSlackTs(input.latestTs, latestRead) > 0;
+}
+
+/** Seen state uses the channel ID alone or the compound key `<channelId>/<threadTs>`. */
+export function slackConversationKey(ref: SlackConversationRef): string {
+  return ref.threadTs === undefined ? ref.channelId : `${ref.channelId}/${ref.threadTs}`;
+}
+
+/** Activity rows and dismissals share the key `<channelId>@<ts>`. */
+export function slackMessageKey(channelId: SlackChannelId, ts: SlackTs): string {
+  return `${channelId}@${ts}`;
+}
+
+const slackEntities = { amp: "&", lt: "<", gt: ">" };
+
+export function slackPreviewText(mrkdwn: string): string {
+  const text = mrkdwn
+    .replace(/<@([UW][A-Z0-9]{2,})(?:\|([^<>]*))?>/g, (_match, id, name) => `@${name || id}`)
+    .replace(/<#([CDG][A-Z0-9]{2,})(?:\|([^<>]*))?>/g, (_match, id, name) => `#${name || id}`)
+    .replace(
+      /<([a-z][a-z\d+.-]*:[^<>\s|]+)(?:\|([^<>]*))?>/gi,
+      (_match, url, label) => label || url,
+    )
+    .replace(
+      /&(amp|lt|gt);/g,
+      (_match, entity: keyof typeof slackEntities) => slackEntities[entity],
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text.length <= SLACK_PREVIEW_MAX_CHARS) return text;
+
+  let count = 0;
+  let end = 0;
+  for (const character of text) {
+    if (count === SLACK_PREVIEW_MAX_CHARS) return `${text.slice(0, end)}…`;
+    count++;
+    if (count < SLACK_PREVIEW_MAX_CHARS) end += character.length;
+  }
+  return text;
+}
+
+export function slackWebUrl(input: {
+  teamId: SlackTeamId;
+  channelId: SlackChannelId;
+  threadTs?: SlackTs;
+}): string {
+  const channelUrl = `https://app.slack.com/client/${input.teamId}/${input.channelId}`;
+  return input.threadTs === undefined
+    ? channelUrl
+    : `${channelUrl}/thread/${input.channelId}-${input.threadTs}`;
+}
+
+export function applySlackStreamEvent(
+  state: SlackActivityState | undefined,
+  event: SlackStreamEvent,
+): SlackActivityState | undefined {
+  if (event._tag === "snapshot") {
+    return {
+      status: event.status,
+      rows: event.activity,
+      listsVersion: state?.listsVersion ?? { dms: 0, threads: 0, channels: 0 },
+    };
+  }
+  if (state === undefined) return undefined;
+
+  switch (event._tag) {
+    case "status":
+      return { ...state, status: event.status };
+    case "activity-upsert": {
+      const rows = state.rows.filter((row) => row.key !== event.row.key);
+      rows.push(event.row);
+      rows.sort((a, b) => compareSlackTs(b.ts, a.ts));
+      return { ...state, rows };
+    }
+    case "activity-remove":
+      return { ...state, rows: state.rows.filter((row) => row.key !== event.key) };
+    case "lists-invalidated": {
+      const listsVersion = { ...state.listsVersion };
+      for (const tab of event.tabs) listsVersion[tab]++;
+      return { ...state, listsVersion };
+    }
+  }
+}
+
+export function slackUnseenCount(state: SlackActivityState | undefined): number {
+  return state?.rows.reduce((total, row) => total + Number(row.unread), 0) ?? 0;
+}
