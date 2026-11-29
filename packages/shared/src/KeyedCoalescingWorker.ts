@@ -20,12 +20,24 @@ export const makeKeyedCoalescingWorker = Effect.fn(
   readonly merge: (current: V, next: V) => V;
   readonly process: (key: K, value: V) => Effect.Effect<void, E, R>;
 }): Effect.fn.Return<KeyedCoalescingWorker<K, V>, never, Scope.Scope | R> {
-  const queue = yield* Effect.acquireRelease(TxQueue.unbounded<K>(), TxQueue.shutdown);
   const stateRef = yield* TxRef.make<KeyedCoalescingWorkerState<K, V>>({
     latestByKey: new Map(),
     queuedKeys: new Set(),
     activeKeys: new Set(),
   });
+  const close = (queue: TxQueue.TxQueue<K>, keepActive: boolean) =>
+    TxQueue.shutdown(queue).pipe(
+      Effect.andThen(
+        TxRef.update(stateRef, (state) => ({
+          latestByKey: new Map<K, V>(),
+          queuedKeys: new Set<K>(),
+          activeKeys: keepActive ? state.activeKeys : new Set<K>(),
+        })),
+      ),
+      Effect.tx,
+    );
+  // Also runs when the scope is already closed and the worker fiber can never start.
+  const queue = yield* Effect.acquireRelease(TxQueue.unbounded<K>(), (queue) => close(queue, true));
 
   const completeKey = (key: K): Effect.Effect<void> =>
     TxRef.modify(stateRef, (state) => {
@@ -76,10 +88,12 @@ export const makeKeyedCoalescingWorker = Effect.fn(
           ),
     ),
     Effect.forever,
+    // Runs after in-flight work has finished, so dropping every claimed key is safe.
+    Effect.ensuring(close(queue, false)),
     Effect.forkScoped,
   );
 
-  const enqueue: KeyedCoalescingWorker<K, V>["enqueue"] = (key, value) =>
+  const recordPending = (key: K, value: V) =>
     TxRef.modify(stateRef, (state) => {
       const latestByKey = new Map(state.latestByKey);
       const existing = latestByKey.get(key);
@@ -94,6 +108,11 @@ export const makeKeyedCoalescingWorker = Effect.fn(
       return [true, { ...state, latestByKey, queuedKeys }] as const;
     }).pipe(
       Effect.flatMap((shouldOffer) => (shouldOffer ? TxQueue.offer(queue, key) : Effect.void)),
+    );
+
+  const enqueue: KeyedCoalescingWorker<K, V>["enqueue"] = (key, value) =>
+    TxQueue.isShutdown(queue).pipe(
+      Effect.flatMap((closed) => (closed ? Effect.void : recordPending(key, value))),
       Effect.tx,
       Effect.asVoid,
     );

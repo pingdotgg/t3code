@@ -2,6 +2,9 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
 
 import { makeKeyedCoalescingWorker } from "./KeyedCoalescingWorker.ts";
 
@@ -203,5 +206,65 @@ describe("makeKeyedCoalescingWorker", () => {
           expect(processed).toEqual(["second:healthy", "first:recovered"]);
         }),
       ),
+  );
+
+  it.effect("settles drains for keys still pending when the worker scope closes", () =>
+    Effect.gen(function* () {
+      const processed: string[] = [];
+      const activeStarted = yield* Deferred.make<void>();
+      const workerScope = yield* Scope.make();
+
+      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+        merge: (_current, next) => next,
+        process: (key, value) =>
+          Effect.gen(function* () {
+            processed.push(`${key}:${value}`);
+            yield* Deferred.succeed(activeStarted, undefined);
+            return yield* Effect.never;
+          }),
+      }).pipe(Scope.provide(workerScope));
+
+      yield* worker.enqueue("active", "one");
+      yield* Deferred.await(activeStarted);
+      yield* worker.enqueue("active", "two");
+      yield* worker.enqueue("queued", "one");
+      const queuedDrain = yield* Effect.forkChild(worker.drainKey("queued"), {
+        startImmediately: true,
+      });
+      const activeDrain = yield* Effect.forkChild(worker.drainKey("active"), {
+        startImmediately: true,
+      });
+
+      yield* Scope.close(workerScope, Exit.void);
+      yield* Fiber.join(queuedDrain);
+      yield* Fiber.join(activeDrain);
+
+      yield* worker.enqueue("late", "one");
+      yield* worker.drainKey("late");
+      expect(processed).toEqual(["active:one"]);
+    }),
+  );
+
+  it.effect(
+    "settles drains when the worker scope closes before the worker starts or is already closed",
+    () =>
+      Effect.gen(function* () {
+        const workerScope = yield* Scope.make();
+        const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+          merge: (_current, next) => next,
+          process: () => Effect.void,
+        }).pipe(Scope.provide(workerScope));
+
+        yield* worker.enqueue("queued", "one");
+        yield* Scope.close(workerScope, Exit.void);
+        yield* worker.drainKey("queued");
+
+        const closedWorker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+          merge: (_current, next) => next,
+          process: () => Effect.void,
+        }).pipe(Scope.provide(workerScope));
+        yield* closedWorker.enqueue("late", "one");
+        yield* closedWorker.drainKey("late");
+      }),
   );
 });
