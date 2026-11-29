@@ -7,9 +7,8 @@
 //! to the providers (`conn_provider::LiveManifest`). New models reach users through an audit
 //! refresh of `bundled.json` (the `audit-t3-providers` skill) and a Conn Server release.
 //!
-//! `bundled.json` is hand-owned since upstream T3 Code `05e3674636`, where it equals
-//! `apps/server/src/provider/model-manifest.json`, except that Claude Fable 5.2 has its own
-//! `fable-5-2` profile with Fast Mode, as in the next upstream manifest.
+//! `bundled.json` is hand-owned. It equals `apps/server/src/provider/model-manifest.json` at
+//! upstream T3 Code `1068d8a6c6`, Claude Fable 5.2's `fable-5-2` profile with Fast Mode included.
 
 use std::path::Path;
 
@@ -108,6 +107,38 @@ mod tests {
             Some(Some(_))
         ));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The compatibility rows of upstream `1068d8a6c6`: version patterns, and Antigravity
+    /// 1.5.12 or newer recommended for T3 0.1.10 and later, below 1.5 broken. Fable 5.2 keeps
+    /// its Fast Mode.
+    #[test]
+    fn the_bundled_compatibility_follows_upstream() {
+        let bundled: Value = serde_json::from_str(BUNDLED).unwrap();
+        let rows = bundled["compatibility"].as_array().unwrap();
+        let antigravity = rows
+            .iter()
+            .find(|r| r["driver"] == "antigravity" && r["t3CodeRange"] == ">=0.1.10")
+            .unwrap();
+        assert_eq!(antigravity["recommendedRange"], ">=1.5.12 <2");
+        assert_eq!(
+            antigravity["ranges"],
+            serde_json::json!([{"range": ">=1.5.0 <2", "status": "supported"},
+                {"range": "<1.5.0", "status": "broken"}])
+        );
+        assert_eq!(
+            antigravity["versionPattern"],
+            r"^(?:agy_acp_server_)?(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?$"
+        );
+        for driver in ["cursor", "muse"] {
+            assert!(
+                rows.iter()
+                    .any(|r| r["driver"] == driver && r["versionPattern"].is_string()),
+                "{driver}"
+            );
+        }
+        let fable = &bundled["providers"]["claudeAgent"]["profiles"]["fable-5-2"];
+        assert!(fable.to_string().contains("fastMode"), "{fable}");
     }
 
     /// Each Claude model the bundled manifest lists decodes as the config's wire type, so an
