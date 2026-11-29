@@ -130,11 +130,6 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsProviderAccounts: [
     msg("provider accounts", { $context: "settings search keyword" }),
-    msg("inference accounts", { $context: "settings search keyword" }),
-    msg("inference routing", { $context: "settings search keyword" }),
-    msg("CLIProxyAPI", { $context: "settings search keyword" }),
-    msg("host accounts", { $context: "settings search keyword" }),
-    msg("route requests", { $context: "settings search keyword" }),
     "codex",
     "claude",
     "cursor",

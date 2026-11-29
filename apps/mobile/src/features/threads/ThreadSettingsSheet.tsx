@@ -388,12 +388,7 @@ function ThreadSettingsSessionProvider(
       : props.providerGroups.flatMap((group) => group.models);
   const providerGroups = groupModelOptionsWithProviderNotices(
     modelOptions,
-    buildProviderUpdateRequiredGroups(
-      config,
-      props.lockedProviderInstanceId,
-      props.projectId,
-      props.selectedModel?.instanceId,
-    ),
+    buildProviderUpdateRequiredGroups(config, props.lockedProviderInstanceId, props.projectId),
   );
   const legacyFavorites = AsyncResult.isSuccess(preferences)
     ? (preferences.value.modelFavorites ?? EMPTY_MODEL_FAVORITES)
@@ -1591,7 +1586,6 @@ export function ExistingThreadSettingsRouteScreen({
           serverConfig,
           lockedProviderInstanceId,
           selectedThread.projectId,
-          modelSelection.instanceId,
         ),
       )}
       selectedModel={modelSelection}
