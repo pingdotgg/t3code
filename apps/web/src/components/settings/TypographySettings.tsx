@@ -436,7 +436,7 @@ function FontFamilySettingsRow({
   const [adopted, setAdopted] = useState({ value, generation: 0 });
   if (adopted.value !== value) {
     setAdopted({ value, generation: adopted.generation + 1 });
-    setDraft(value);
+    if (draft.trim() !== value) setDraft(value);
     setDraftSettled(true);
   }
   const readAdoptedGeneration = useEffectEvent(() => adopted.generation);
@@ -451,14 +451,17 @@ function FontFamilySettingsRow({
     isFontFamilyAvailable(candidate) && (!requireMonospace || isMonospaceFamily(candidate));
   const commitDraft = (next: string) => {
     setDraftSettled(true);
-    if (next.trim().length === 0 || acceptsFamily(next)) {
-      onValueChange(next);
+    const normalized = next.trim();
+    if (normalized.length === 0 || acceptsFamily(normalized)) {
+      if (normalized !== value) onValueChange(normalized);
     }
   };
   const flushDraft = () => {
     const pending = commitTimerRef.current;
     cancelPendingCommit();
     if (pending !== null && pending.value === value) commitDraft(draft);
+    const accepted = pending?.value === value && (!draftTrimmed || acceptsFamily(draftTrimmed));
+    if (draftTrimmed === value || accepted) setDraft(draftTrimmed);
   };
   const draftTrimmed = draft.trim();
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
