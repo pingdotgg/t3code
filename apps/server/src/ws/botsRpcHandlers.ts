@@ -26,6 +26,7 @@ import {
   type BotRoutineDeleteInput,
   type BotRoutineListInput,
   type BotRoutineRunTestInput,
+  type BotRoutineSummary,
   type BotRoutineUpsertInput,
   type BotSettingsGetInput,
   type BotSettingsUpdateInput,
@@ -49,6 +50,7 @@ export interface BotsWsHandlerDeps {
   readonly botHandoffs: BotHandoffService.BotHandoffService["Service"];
   readonly botConnectedApps: BotConnectedAppsService.BotConnectedAppsService["Service"];
   readonly botEventRouter: BotEventRouter.BotEventRouter["Service"];
+  readonly canViewRoutineWebhooks: boolean;
 }
 
 const mapMemoryError = (cause: BotMemoryService.BotMemoryError) =>
@@ -169,7 +171,16 @@ export function makeBotsWsHandlers(deps: BotsWsHandlerDeps) {
         Effect.map((deleted) => ({ deleted })),
       ),
     [BOT_WS_METHODS.botsRoutinesList]: (input: BotRoutineListInput) =>
-      deps.botService.listRoutines(input.botId).pipe(Effect.map((routines) => ({ routines }))),
+      deps.botService.listRoutines(input.botId).pipe(
+        Effect.map((routines): { readonly routines: ReadonlyArray<BotRoutineSummary> } => ({
+          routines: deps.canViewRoutineWebhooks
+            ? routines
+            : routines.map(({ task: { webhook: _webhook, ...task }, ...routine }) => ({
+                ...routine,
+                task,
+              })),
+        })),
+      ),
     [BOT_WS_METHODS.botsRoutinesUpsert]: (input: BotRoutineUpsertInput) =>
       deps.botService.upsertRoutine(input, "human_ui").pipe(Effect.map((routine) => ({ routine }))),
     [BOT_WS_METHODS.botsRoutinesDelete]: (input: BotRoutineDeleteInput) =>

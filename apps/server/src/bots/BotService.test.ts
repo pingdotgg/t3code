@@ -605,6 +605,56 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
               (r) => r.scheduledTaskId === routine.scheduledTaskId,
             );
             assert.equal(updatedRoutine?.task.lastRunStatus, "failed");
+
+            // Bot deletion must delete all owned scheduled tasks (timed + webhook) and invalidate webhooks.
+            yield* bots.updateSettings({ maxAutonomousRunsPerHour: 30 });
+            const webhookRoutine = yield* bots.upsertRoutine({
+              botId: bot.id,
+              title: "Webhook Ops",
+              prompt: "Handle incoming hook.",
+              projectId: projA,
+              schedule: { type: "webhook" },
+              enabled: true,
+            });
+            const webhookPath = webhookRoutine.task.webhook?.path ?? "";
+            const webhookToken = webhookPath.split("/").pop() ?? "";
+            assert.isAbove(webhookToken.length, 0, "Webhook routine should expose a token path");
+
+            const deleted = yield* bots.delete(bot.id);
+            assert.isTrue(deleted);
+            const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+            const remainingTasks = yield* scheduledTasks.list();
+            assert.equal(
+              remainingTasks.tasks.length,
+              0,
+              "Deleting a bot must delete all owned scheduled tasks",
+            );
+
+            // Advancing the clock must not fire the deleted interval routine.
+            yield* TestClock.adjust("120 seconds");
+            assert.equal(
+              capturedLaunches.length,
+              1,
+              "Deleted bot interval routine must never fire again",
+            );
+
+            // Triggering the previously authorized webhook must return not_found and never dispatch.
+            const hookResult = yield* scheduledTasks.triggerWebhook({
+              hookId: webhookRoutine.scheduledTaskId,
+              token: webhookToken,
+              method: "POST",
+              path: webhookPath,
+              query: "",
+              headers: {},
+              bodyText: "{}",
+              body: new TextEncoder().encode("{}"),
+            });
+            assert.equal(hookResult._tag, "not_found");
+            assert.equal(
+              capturedLaunches.length,
+              1,
+              "Deleted bot webhook routine must never dispatch",
+            );
           }).pipe(Effect.provide(fullLayer));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),

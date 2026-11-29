@@ -3963,6 +3963,7 @@ export const layerWsRpc = (
           botHandoffs,
           botConnectedApps,
           botEventRouter,
+          canViewRoutineWebhooks: currentSession.scopes.includes(AuthOrchestrationOperateScope),
         }),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;

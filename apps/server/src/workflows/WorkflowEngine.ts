@@ -942,8 +942,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const watchSubscribers = yield* Ref.make(0);
   const countsSubscribers = yield* Ref.make(0);
   const latestBroadcastFrame = yield* Ref.make<BroadcastWorkflowFrame | undefined>(undefined);
-  const snapshotBroadcast = yield* PubSub.unbounded<BroadcastWorkflowFrame>();
-  const countsBroadcast = yield* PubSub.unbounded<WorkflowCounts>();
+  const snapshotBroadcast = yield* PubSub.sliding<BroadcastWorkflowFrame>(64);
+  const countsBroadcast = yield* PubSub.sliding<WorkflowCounts>(16);
   const sharedChangeSubscription = yield* PubSub.subscribe(store.changes);
   yield* Stream.fromSubscription(sharedChangeSubscription).pipe(
     Stream.debounce(WATCH_SETTLE),

@@ -200,6 +200,7 @@ const make = Effect.gen(function* () {
   const budgetLock = yield* Semaphore.make(1);
   const snapshotLock = yield* Semaphore.make(1);
   const inFlightManualTestRuns = new Set<ScheduledTaskId>();
+  const deletingBotIds = new Set<BotId>();
   const pendingPreLinkedRoutines = new Map<ScheduledTaskId, ThreadId>();
   let sharedSnapshot: {
     readonly atMs: number;
@@ -733,13 +734,46 @@ const make = Effect.gen(function* () {
 
   const deleteBot: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(
     function* (botId) {
-      const existing = yield* store.getBot(botId).pipe(Effect.mapError(mapStoreError));
-      if (existing === null) return false;
-      const deleted = yield* store.deleteBot(botId).pipe(Effect.mapError(mapStoreError));
-      if (deleted) {
-        yield* memory.deleteBotMemory(existing).pipe(Effect.ignore);
-      }
-      return deleted;
+      return yield* writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const existing = yield* store.getBot(botId).pipe(Effect.mapError(mapStoreError));
+          if (existing === null) return false;
+          const scheduleLinks = yield* store
+            .listScheduleLinks(botId)
+            .pipe(Effect.mapError(mapStoreError));
+          if (scheduleLinks.length > 0 && Option.isNone(scheduledTasksOpt)) {
+            return yield* new BotOperationError({
+              code: "internal_error",
+              message: "ScheduledTaskService is unavailable.",
+            });
+          }
+          deletingBotIds.add(botId);
+          return yield* Effect.gen(function* () {
+            if (Option.isSome(scheduledTasksOpt)) {
+              for (const link of scheduleLinks) {
+                yield* scheduledTasksOpt.value
+                  .delete({ id: link.scheduledTaskId })
+                  .pipe(
+                    Effect.mapError(
+                      (err) => new BotOperationError({ code: "io_error", message: err.message }),
+                    ),
+                  );
+              }
+            }
+            const deleted = yield* store.deleteBot(botId).pipe(Effect.mapError(mapStoreError));
+            if (deleted) {
+              yield* memory.deleteBotMemory(existing).pipe(Effect.ignore);
+            }
+            return deleted;
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                deletingBotIds.delete(botId);
+              }),
+            ),
+          );
+        }),
+      );
     },
   );
 
@@ -1133,11 +1167,15 @@ const make = Effect.gen(function* () {
     "BotService.upsertRoutine",
   )(function* (input, origin = "human_ui") {
     yield* assertHumanInitiatedRoutineMutation(origin);
-    const bot = yield* store.getBot(input.botId).pipe(Effect.mapError(mapStoreError));
-    if (bot === null || bot.archivedAt !== null) {
-      return yield* new BotOperationError({ code: "not_found", message: "Bot not found." });
-    }
-    return yield* upsertRoutineInternal(bot, input);
+    return yield* writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const bot = yield* store.getBot(input.botId).pipe(Effect.mapError(mapStoreError));
+        if (bot === null || bot.archivedAt !== null) {
+          return yield* new BotOperationError({ code: "not_found", message: "Bot not found." });
+        }
+        return yield* upsertRoutineInternal(bot, input);
+      }),
+    );
   });
 
   const deleteRoutine: BotService["Service"]["deleteRoutine"] = Effect.fn(
@@ -1239,6 +1277,12 @@ const make = Effect.gen(function* () {
         );
         if (scheduleLink === null) return undefined;
 
+        if (deletingBotIds.has(scheduleLink.botId)) {
+          return yield* new ScheduledTaskError({
+            message: "Routine owning bot is being deleted.",
+            taskId: input.task.id,
+          });
+        }
         const bot = yield* store.getBot(scheduleLink.botId).pipe(
           Effect.mapError(
             (err) =>
@@ -1347,7 +1391,7 @@ const make = Effect.gen(function* () {
         const scheduleLink = yield* store
           .getScheduleLink(input.task.id)
           .pipe(Effect.orElseSucceed(() => null));
-        if (scheduleLink === null) return;
+        if (scheduleLink === null || deletingBotIds.has(scheduleLink.botId)) return;
         const bot = yield* store.getBot(scheduleLink.botId).pipe(Effect.orElseSucceed(() => null));
         yield* store.unlinkThread(preLinkedId).pipe(Effect.ignore);
         const nowIso = DateTime.formatIso(yield* DateTime.now);
