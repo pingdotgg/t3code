@@ -35,6 +35,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -428,6 +429,58 @@ const LegacyProviderSettingsJson = fromLenientJson(
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
 
 /**
+ * An MCP server written the way other agents' configs and server docs write one, as
+ * `{command, args, env}` or `{url, headers}`, read as T3's shape. Its env and headers count
+ * as secrets, so the load moves them to the secret store and rewrites the entry.
+ */
+function readMcpServerSnippet(entry: unknown): unknown {
+  if (!Predicate.isObject(entry) || "transport" in entry) return entry;
+  const variables = (values: unknown) =>
+    Predicate.isObject(values)
+      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive: true }))
+      : values;
+  const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
+  if (typeof entry.command === "string") {
+    const { args, env } = entry;
+    const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
+    return { ...enabled, transport: withoutUndefined(transport) };
+  }
+  if (typeof entry.url === "string") {
+    const transport = { type: "http", url: entry.url, headers: variables(entry.headers) };
+    return { ...enabled, transport: withoutUndefined(transport) };
+  }
+  return entry;
+}
+
+const withoutUndefined = (value: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
+
+function readMcpServerSnippets(file: unknown): unknown {
+  if (!Predicate.isObject(file)) return file;
+  const servers = (value: unknown) =>
+    Predicate.isObject(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([name, entry]) => [name, readMcpServerSnippet(entry)]),
+        )
+      : value;
+  const projects = file.projectSettingsOverrides;
+  return withoutUndefined({
+    ...file,
+    mcpServers: servers(file.mcpServers),
+    projectSettingsOverrides: Predicate.isObject(projects)
+      ? Object.fromEntries(
+          Object.entries(projects).map(([id, overrides]) => [
+            id,
+            Predicate.isObject(overrides) && overrides.mcpServers !== undefined
+              ? { ...overrides, mcpServers: servers(overrides.mcpServers) }
+              : overrides,
+          ]),
+        )
+      : projects,
+  });
+}
+
+/**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
  */
@@ -438,7 +491,7 @@ function decodeSettingsFile(
   const parsed = decodeSettingsFileJsonExit(raw);
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(parsed.value));
+    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -838,10 +891,29 @@ const make = Effect.gen(function* () {
           );
         if (stored) moved.add(secret.secretName);
       }
-      if (moved.size === 0) return settings;
-      return mapSettingsSecrets(settings, (secret) =>
-        moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
+      const withMoved =
+        moved.size === 0
+          ? settings
+          : mapSettingsSecrets(settings, (secret) =>
+              moved.has(secret.secretName) ? { value: "", redacted: true } : secret,
+            );
+      // MCP values written into the file by hand move too; on a failure they stay for the next load.
+      const mcp = planMcpServerSecrets(withMoved, withMoved);
+      const writes = mcp.changes.flatMap((change) => (change.kind === "write" ? [change] : []));
+      if (writes.length === 0) return withMoved;
+      const mcpStored = yield* Effect.forEach(
+        writes,
+        (write) => secretStore.set(write.secretName, textEncoder.encode(write.value)),
+        { discard: true },
+      ).pipe(
+        Effect.as(true),
+        Effect.catch(() =>
+          Effect.logWarning("failed to move an MCP server secret into the secret store").pipe(
+            Effect.as(false),
+          ),
+        ),
       );
+      return mcpStored ? mcp.settings : withMoved;
     },
   );
 

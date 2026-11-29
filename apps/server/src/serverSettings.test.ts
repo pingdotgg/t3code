@@ -2342,40 +2342,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
-  it.effect("moves a sensitive MCP value written into settings.json into the secret store", () =>
+  it.effect("reads MCP servers pasted into settings.json and moves their secrets out", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const linear = (value: string, valueRedacted?: boolean) => ({
-        enabled: true,
-        transport: {
-          type: "http" as const,
-          url: "https://mcp.linear.app/mcp",
-          headers: [
-            {
-              name: "Authorization",
-              value,
-              sensitive: true,
-              ...(valueRedacted === undefined ? {} : { valueRedacted }),
-            },
-          ],
-        },
-      });
+      // The shape servers' docs and other agents' configs use.
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
-        JSON.stringify({ mcpServers: { linear: linear("Bearer hand-edited") } }),
+        JSON.stringify({
+          defaultRuntimeMode: "full-access",
+          mcpServers: {
+            linear: {
+              url: "https://mcp.linear.app/mcp",
+              headers: { Authorization: "Bearer hand-edited" },
+            },
+            docs: { command: "npx", args: ["-y", "docs-mcp"] },
+          },
+          projectSettingsOverrides: {
+            "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
+          },
+        }),
       );
 
-      // A client edit sends the header back redacted, as it always sees it.
-      const saved = yield* serverSettings.updateSettings({
-        mcpServers: { linear: linear("", true) },
-      });
+      const settings = yield* serverSettings.getSettings;
 
-      const headers = saved.mcpServers.linear?.transport;
-      assert.equal(
-        headers?.type === "http" ? headers.headers[0]?.value : undefined,
-        "Bearer hand-edited",
+      // The rest of the file still counts.
+      assert.equal(settings.defaultRuntimeMode, "full-access");
+      assert.deepEqual(settings.mcpServers, {
+        linear: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: [
+              {
+                name: "Authorization",
+                value: "Bearer hand-edited",
+                sensitive: true,
+                valueRedacted: true,
+              },
+            ],
+          },
+        },
+        docs: {
+          enabled: true,
+          transport: { type: "stdio", command: "npx", args: ["-y", "docs-mcp"], env: [] },
+        },
+      });
+      // A project's server is added, not read as a switch for one it lacks.
+      assert.deepEqual(
+        settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
+        { enabled: true, transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] } },
       );
       assert.notInclude(yield* fileSystem.readFileString(serverConfig.settingsPath), "hand-edited");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
