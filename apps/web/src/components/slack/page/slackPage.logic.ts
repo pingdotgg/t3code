@@ -1,5 +1,6 @@
 import {
   SlackChannelId,
+  SlackError,
   SlackListTab,
   SlackTs,
   type SlackConversationRef,
@@ -21,6 +22,7 @@ export const SLACK_SEARCH_QUERY_MAX_CHARS = 500;
 const isListTab = Schema.is(SlackListTab);
 const isChannelId = Schema.is(SlackChannelId);
 const isSlackTs = Schema.is(SlackTs);
+const isSlackError = Schema.is(SlackError);
 
 // Own keys with undefined values replace raw parameters in the router's search merge.
 export function slackPageSearchFromUrl(raw: Record<string, unknown>): SlackPageSearch {
@@ -67,4 +69,12 @@ export function groupSlackSearchRows(
     group.push(row);
   }
   return { recent, older };
+}
+
+export function slackRateLimit(
+  failure: unknown,
+): { readonly retryAfterSeconds: number | undefined } | null {
+  return isSlackError(failure) && failure.reason === "rate-limited"
+    ? { retryAfterSeconds: failure.retryAfterSeconds }
+    : null;
 }

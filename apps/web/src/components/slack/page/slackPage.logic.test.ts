@@ -1,4 +1,11 @@
-import { SlackChannelId, SlackTs, SlackUserId, type SlackRow } from "@t3tools/contracts";
+import {
+  SlackChannelId,
+  SlackError,
+  SlackTs,
+  SlackUserId,
+  type SlackRow,
+} from "@t3tools/contracts";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +13,7 @@ import {
   groupSlackSearchRows,
   slackPageConversation,
   slackPageSearchFromUrl,
+  slackRateLimit,
   slackSearchQuery,
   slackUnreadRowCount,
 } from "./slackPage.logic";
@@ -244,5 +252,38 @@ describe("groupSlackSearchRows", () => {
     const older = row("older", SlackTs.make(`${yesterdayMidnight - 1}.000000`));
     expect(groupSlackSearchRows([recent], now)).toStrictEqual({ recent: [recent], older: [] });
     expect(groupSlackSearchRows([older], now)).toStrictEqual({ recent: [], older: [older] });
+  });
+});
+
+describe("slackRateLimit", () => {
+  it("returns the wait Slack asked for, including a zero wait", () => {
+    const busy = (retryAfterSeconds: number) =>
+      new SlackError({ reason: "rate-limited", message: "busy", retryAfterSeconds });
+    expect(slackRateLimit(busy(30))).toStrictEqual({ retryAfterSeconds: 30 });
+    expect(slackRateLimit(busy(0))).toStrictEqual({ retryAfterSeconds: 0 });
+  });
+
+  it("returns an unknown wait for a rate-limited error without one", () => {
+    expect(
+      slackRateLimit(new SlackError({ reason: "rate-limited", message: "busy" })),
+    ).toStrictEqual({ retryAfterSeconds: undefined });
+  });
+
+  it.each(["failed", "unavailable", "not-found", "unauthenticated"] as const)(
+    "returns null for a Slack error with reason %s",
+    (reason) => {
+      expect(slackRateLimit(new SlackError({ reason, message: "nope" }))).toBeNull();
+    },
+  );
+
+  it("returns null for a dropped connection and for no error at all", () => {
+    expect(
+      slackRateLimit(
+        new EnvironmentRpcUnavailableError({ environmentId: "environment", message: "offline" }),
+      ),
+    ).toBeNull();
+    expect(slackRateLimit(null)).toBeNull();
+    expect(slackRateLimit(undefined)).toBeNull();
+    expect(slackRateLimit({ reason: "rate-limited" })).toBeNull();
   });
 });
