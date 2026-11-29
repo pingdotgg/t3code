@@ -61,7 +61,9 @@ export function ProvisionedEnvironmentRows(props: {
   const navigation = useNavigation();
   const [actions, setActions] = useState<Readonly<Record<string, ProvisionedRowAction>>>({});
   const [forgotten, setForgotten] = useState(forgottenProvisions.ids);
-  const rows = (query.data ?? []).filter(({ requestId }) => !forgotten.has(requestId));
+  const rows = (query.data ?? []).filter(
+    ({ requestId, lifecycle }) => !(lifecycle === "disposed" && forgotten.has(requestId)),
+  );
   const { managerId } = props;
 
   async function act(

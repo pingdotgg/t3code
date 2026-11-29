@@ -267,7 +267,9 @@ export function ProvisionedEnvironmentConnections({
       return result.value.kind === "restored" ? null : result.value.message;
     });
 
-  const rows = query.data?.filter(({ requestId }) => !forgotten.has(requestId));
+  const rows = query.data?.filter(
+    ({ requestId, lifecycle }) => !(lifecycle === "disposed" && forgotten.has(requestId)),
+  );
   if (!supported || (!query.error && !rows?.length)) return null;
   return (
     <div className="space-y-3 border-t border-border px-4 py-3">

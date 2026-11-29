@@ -258,3 +258,10 @@ it("removes a deleted machine from this device once confirmed, and keeps it gone
   expect(buttons(view)).toEqual([]);
   expect(state.dispose).not.toHaveBeenCalled();
 });
+
+it("lists a removed machine again once it is restored and running", async () => {
+  setup();
+  state.forgotten = new Set(["11111111-1111-4111-a111-111111111111"]);
+  await using screen = await mount();
+  expect(buttons(screen.container)).toEqual(["Refresh", "Delete"]);
+});
