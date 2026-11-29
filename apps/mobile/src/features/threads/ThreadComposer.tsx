@@ -298,19 +298,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextCountsRef = useRef(new Map<string, number>());
   const pendingNativeImagePasteCountsRef = useRef(new Map<string, number>());
-  const pendingNativeImageDecodeOwnersRef = useRef<Array<{ ownerKey: string; count: number }>>([]);
+  const pendingNativeImageDecodeOwnersRef = useRef<
+    Array<{ ownerKey: string; draftKey: string; count: number }>
+  >([]);
   const [pendingNativeImageCounts, setPendingNativeImageCounts] = useState<
     Readonly<Record<string, number>>
   >({});
   const [pendingPastedTextCounts, setPendingPastedTextCounts] = useState<
     Readonly<Record<string, number>>
   >({});
-  const settingsRoutePresentedRef = useRef(false);
+  const settingsRoutePresentedOwnerRef = useRef<string | null>(null);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
     onPresent: () => {
-      if (settingsRoutePresentedRef.current) return;
-      settingsRoutePresentedRef.current = true;
+      if (settingsRoutePresentedOwnerRef.current !== null) return;
+      settingsRoutePresentedOwnerRef.current = composerOwnerKey;
       // The draft composer edits the new-task flow, which owns its own settings route.
       navigation.dispatch(
         props.isDraft
@@ -323,7 +325,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     },
   });
-  const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
+  const disposeSettingsSheetPresentation = useEffectEvent((ownerKey: string) => {
+    if (settingsRoutePresentedOwnerRef.current === ownerKey) {
+      settingsRoutePresentedOwnerRef.current = null;
+    }
+    settingsSheetPresentation.dispose();
+  });
   const wasExpandedBeforePreviewRef = useRef(false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
 
@@ -565,9 +572,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason === null &&
     !modelUnavailable;
 
-  // A pending sheet presentation or focus restore has no composer left to act on.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
-  useEffect(() => () => disposeSettingsSheetPresentation(), []);
+  // A pending sheet presentation or focus restore belongs to the thread that opened it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes pending settings sheet presentation and focus restore on thread switch or unmount
+  useEffect(() => () => disposeSettingsSheetPresentation(composerOwnerKey), [composerOwnerKey]);
 
   const onPressPreview = (source: FilePreviewSource) => {
     wasExpandedBeforePreviewRef.current = isFocused;
@@ -688,11 +695,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
 
   useFocusEffect(() => {
-    if (!settingsRoutePresentedRef.current) {
+    if (settingsRoutePresentedOwnerRef.current === null) {
       return;
     }
 
-    settingsRoutePresentedRef.current = false;
+    settingsRoutePresentedOwnerRef.current = null;
     settingsSheetPresentation.onDismissed();
   });
 
@@ -977,6 +984,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImages={(uris) => {
                     if (isSubmissionLocked) return;
                     const ownerKey = composerOwnerKey;
+                    const draftKey = composerDraftKey;
+                    // Discard async native image decodes started on another thread/draft so they never attach to the current draft.
+                    if (
+                      pendingNativeImageDecodeOwnersRef.current.some(
+                        (entry) => entry.ownerKey !== ownerKey || entry.draftKey !== draftKey,
+                      )
+                    ) {
+                      return;
+                    }
                     adjustScopedCountMap(pendingNativeImagePasteCountsRef.current, ownerKey, 1);
                     setPendingNativeImageCounts((current) =>
                       adjustScopedCountRecord(current, ownerKey, uris.length),
@@ -991,7 +1007,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={(delta) => {
                     if (delta > 0) {
                       const ownerKey = composerOwnerKey;
-                      pendingNativeImageDecodeOwnersRef.current.push({ ownerKey, count: delta });
+                      const draftKey = composerDraftKey;
+                      pendingNativeImageDecodeOwnersRef.current.push({
+                        ownerKey,
+                        draftKey,
+                        count: delta,
+                      });
                       setPendingNativeImageCounts((current) =>
                         adjustScopedCountRecord(current, ownerKey, delta),
                       );

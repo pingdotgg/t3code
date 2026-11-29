@@ -109,9 +109,10 @@ export function InspectorColumnScreens(props: {
 /** The inspector's panes where it has no column: a native stack with the active one attached. */
 export function InspectorPanes(props: {
   readonly content: InspectorContent | undefined;
+  readonly visible?: boolean;
   readonly onClose: () => void;
 }) {
-  const panes = useMountedInspectorPanes(props.content);
+  const panes = useMountedInspectorPanes(props.content, { visible: props.visible });
   if (panes.length === 0) return null;
   return (
     <Stack.Host>

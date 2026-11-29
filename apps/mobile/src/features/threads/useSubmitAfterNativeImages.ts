@@ -13,9 +13,12 @@ export function useSubmitAfterNativeImages(props: {
     readonly generation: number;
     readonly followUp?: ActiveTurnComposerAction;
   };
-  const pendingCount = useRef(0);
-  const failed = useRef(false);
-  const heldSend = useRef<HeldSend | null>(null);
+  type DraftPendingState = {
+    pendingCount: number;
+    failed: boolean;
+    heldSend: HeldSend | null;
+  };
+  const pendingByDraft = useRef(new Map<string, DraftPendingState>());
   const [releasedSend, setReleasedSend] = useState<HeldSend | null>(null);
   const consumedSend = useRef<HeldSend | null>(null);
   const sendReleased = useEffectEvent((held: HeldSend) => {
@@ -31,8 +34,9 @@ export function useSubmitAfterNativeImages(props: {
   }, [releasedSend, props.blocked]);
   return {
     deferSend: (followUp?: ActiveTurnComposerAction) => {
-      if (pendingCount.current === 0) return false;
-      heldSend.current = {
+      const state = pendingByDraft.current.get(props.draftKey);
+      if (!state || state.pendingCount === 0) return false;
+      state.heldSend = {
         draftKey: props.draftKey,
         generation: props.readResetGeneration(),
         followUp,
@@ -40,15 +44,22 @@ export function useSubmitAfterNativeImages(props: {
       return true;
     },
     pasteImages: (uris: ReadonlyArray<string>) => {
-      if (pendingCount.current === 0) failed.current = false;
-      pendingCount.current += 1;
+      const draftKey = props.draftKey;
+      let state = pendingByDraft.current.get(draftKey);
+      if (!state) {
+        state = { pendingCount: 0, failed: false, heldSend: null };
+        pendingByDraft.current.set(draftKey, state);
+      }
+      if (state.pendingCount === 0) state.failed = false;
+      state.pendingCount += 1;
       const finish = (success: boolean) => {
-        if (!success) failed.current = true;
-        pendingCount.current -= 1;
-        if (pendingCount.current === 0) {
-          const held = heldSend.current;
-          heldSend.current = null;
-          if (held && !failed.current) setReleasedSend(held);
+        if (!success) state.failed = true;
+        state.pendingCount -= 1;
+        if (state.pendingCount === 0) {
+          const held = state.heldSend;
+          const hadFailure = state.failed;
+          pendingByDraft.current.delete(draftKey);
+          if (held && !hadFailure) setReleasedSend(held);
         }
       };
       return props.onPasteImages(uris).then(finish, (error: unknown) => {
