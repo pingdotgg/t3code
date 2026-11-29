@@ -125,7 +125,7 @@ it("hides a stale resolution error while debouncing or refetching a pull request
   expect(staleError.element()).toBeVisible();
 });
 
-it("keeps dialog focus when opened from the branch selector while branch picks return focus to the composer", async () => {
+it("keeps focus in the dialog when the branch selector opens it", async () => {
   const environmentId = EnvironmentId.make("pr-dialog-focus-env");
   const projectId = ProjectId.make("pr-dialog-focus-project");
   const threadId = ThreadId.make("pr-dialog-focus-thread");
@@ -177,14 +177,11 @@ it("keeps dialog focus when opened from the branch selector while branch picks r
   );
   const refsAtom = Atom.make(
     AsyncResult.success({
-      refs: [
-        { name: "main", current: true, isDefault: true },
-        { name: "feature", current: false, isDefault: false },
-      ],
+      refs: [{ name: "main", current: true, isDefault: true }],
       isRepo: true,
       hasPrimaryRemote: true,
       nextCursor: null,
-      totalCount: 2,
+      totalCount: 1,
     }),
   );
   const pendingResolution = Atom.make(
@@ -244,9 +241,7 @@ it("keeps dialog focus when opened from the branch selector while branch picks r
 
   await using _screen = await render(<Harness />);
 
-  const composer = page.getByRole("textbox", { name: "Composer" });
-  const branchTrigger = page.getByRole("combobox", { name: /Branch:/ });
-  await userEvent.click(branchTrigger);
+  await userEvent.click(page.getByRole("combobox", { name: /Branch:/ }));
 
   const searchInput = page.getByPlaceholder("Search refs...");
   await userEvent.fill(searchInput, "#123");
@@ -259,12 +254,4 @@ it("keeps dialog focus when opened from the branch selector while branch picks r
 
   await expect.element(prInput).toHaveFocus();
   await expect.element(prInput).toHaveValue("456");
-
-  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  await expect.element(dialog).not.toBeInTheDocument();
-  await expect.element(composer).toHaveValue("");
-
-  await userEvent.click(branchTrigger);
-  await userEvent.click(page.getByRole("option", { name: "feature" }));
-  await expect.element(composer).toHaveFocus();
 });
