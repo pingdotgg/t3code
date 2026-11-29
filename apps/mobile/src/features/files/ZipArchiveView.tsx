@@ -780,7 +780,10 @@ function ZipEntryView(props: {
 
   const text = content.status === "text" ? content : null;
   const delimiter = filePreviewDelimiter({ name: entry.name, mimeType });
-  const table = text && delimiter ? parseDelimitedPreview(text.text, delimiter) : null;
+  const table =
+    text && delimiter
+      ? parseDelimitedPreview(text.text, delimiter, { inputComplete: !text.truncated })
+      : null;
   const uri = content.status === "file" ? content.uri : null;
   const { renderedMode, activeMode } = attachmentDocumentPresentation({
     kind,
