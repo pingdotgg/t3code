@@ -23,6 +23,9 @@ describe("commandProgramName", () => {
     ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
     ['powershell -Command "git;pwd" > out.txt', "git"],
     ['cmd /c "git&&npm test" 2>&1', "git"],
+    ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
+    ["pwsh -Command '& git|Out-Null'", "git"],
+    ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -218,6 +221,18 @@ describe("commandProgramName", () => {
 });
 
 describe("commandDisplayText with shell option terminators", () => {
+  it.each([
+    ["sh -co errexit 'git status'", "git", "git status"],
+    ["bash -cO extglob 'pytest'", "pytest", "pytest"],
+    ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
+    ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
+    ["zsh -bc '-tool'", "-tool", "-tool"],
+    ["zsh +bc 'git status'", "git", "git status"],
+  ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
+    expect.soft(commandProgramName(input)).toBe(program);
+    expect.soft(commandDisplayText(input)).toBe(script);
+  });
+
   it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],

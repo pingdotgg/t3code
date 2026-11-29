@@ -499,6 +499,11 @@ function ThemeImportBody({
     else if (!error) onClose();
   };
 
+  const handleJsonChange = (nextJson: string) => {
+    setJson(nextJson);
+    setError(null);
+  };
+
   const handleSubmit = () => {
     if (pending.jsonError) {
       setError(pending.jsonError);
@@ -663,7 +668,7 @@ function ThemeImportBody({
               <ThemeJsonEditor
                 id="theme-json-editor"
                 onChange={(value) => {
-                  setJson(value);
+                  handleJsonChange(value);
                   if (!value.trim()) setJsonSource(null);
                 }}
                 value={json}

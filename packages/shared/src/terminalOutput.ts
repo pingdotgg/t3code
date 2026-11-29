@@ -367,10 +367,11 @@ function applySgr(attributes: Attributes, params: ReadonlyArray<number>): void {
 }
 
 const STRING_SEQUENCE_INTRODUCERS = new Set(["]", "P", "X", "_", "^"]);
+// C1 DCS, SOS, CSI, OSC, PM and APC, each equal to ESC followed by its code minus 0x40.
+const C1_INTRODUCERS = new Set([0x90, 0x98, 0x9b, 0x9d, 0x9e, 0x9f]);
 
 /** Length of a complete escape sequence whose introducer follows `index`, or -1 if unfinished. */
-function escapeLength(input: string, index: number): number {
-  const next = input[index + 1];
+function escapeLength(input: string, index: number, next = input[index + 1]): number {
   if (next === undefined) return -1;
   // A second ESC restarts the sequence.
   if (next === ESC) return 1;
@@ -398,7 +399,7 @@ function escapeLength(input: string, index: number): number {
     // ST (and BEL for OSC) ends string sequences; also stop at newlines so stray binary introducers cannot hide later output.
     for (let cursor = index + 2; cursor < input.length; cursor += 1) {
       if (next === "]" && input[cursor] === "\u0007") return cursor - index + 1;
-      if (input[cursor] === "\u0018" || input[cursor] === "\u001a") return cursor - index + 1;
+      if ("\u0018\u001a\u009c".includes(input[cursor]!)) return cursor - index + 1;
       if (input[cursor] === "\n") return cursor - index;
       // Like xterm.js, an ESC that does not start ST ends the string and begins the next sequence.
       if (input[cursor] === ESC) {
@@ -677,12 +678,18 @@ class Terminal {
       }
       flush(index);
       printable = index + 1;
-      if (code === 0x1b) {
-        let start = index + 1;
-        while (this.control(input.charCodeAt(start))) start += 1;
-        const length = escapeLength(input, start - 1);
+      const c1 = C1_INTRODUCERS.has(code) ? String.fromCharCode(code - 0x40) : undefined;
+      if (code === 0x1b || c1 !== undefined) {
+        // A C1 introducer stands in for ESC plus its 7-bit introducer, so parse it as that pair.
+        let start = c1 === undefined ? index + 1 : index;
+        while (c1 === undefined && this.control(input.charCodeAt(start))) start += 1;
+        const length = escapeLength(input, start - 1, c1);
         const end = length === -1 ? -1 : start - 1 + length;
-        let sequence = ESC + input.slice(start, end === -1 ? input.length : end);
+        const rest = input.slice(
+          c1 === undefined ? start : start + 1,
+          end === -1 ? input.length : end,
+        );
+        let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
           sequence = sequence.replace(/[\u0007\b\n\r]/gu, (control) => {

@@ -631,9 +631,14 @@ function WorkspaceDocumentPreview(props: {
   );
 }
 
-function clampFileLine(contents: string, requestedLine: number): number {
+/** Clamps to the file's last line; null while a file still loading has not reached the line. */
+function resolveRevealLine(contents: string | undefined, line: number | null, complete = true) {
+  if (line === null || contents === undefined) return null;
+  // A loading file's trailing line break ends its last line; the next one has not arrived.
+  const trim = complete ? 0 : contents.endsWith("\r\n") ? 2 : /[\r\n]$/.test(contents) ? 1 : 0;
+  const end = contents.length - trim;
   let lineCount = 1;
-  for (let index = 0; index < contents.length; index += 1) {
+  for (let index = 0; index < end && lineCount < line; index += 1) {
     const character = contents.charCodeAt(index);
     if (character === 10) {
       lineCount += 1;
@@ -642,7 +647,7 @@ function clampFileLine(contents: string, requestedLine: number): number {
       if (contents.charCodeAt(index + 1) === 10) index += 1;
     }
   }
-  return Math.min(Math.max(1, requestedLine), lineCount);
+  return lineCount >= line ? Math.max(1, line) : complete ? lineCount : null;
 }
 
 function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): void {
@@ -685,10 +690,10 @@ function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
-): (scroller: "virtualizer" | "codeView") => FilePostRender {
+): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
-  return (scroller) => (fileContainer, instance, phase) => {
+  return (scroller, complete) => (fileContainer, instance, phase) => {
     if (relativePath === null) return;
 
     const stateKey = positionKey ?? relativePath;
@@ -736,8 +741,7 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine =
-      revealLine === null || contents === undefined ? null : clampFileLine(contents, revealLine);
+    const targetLine = resolveRevealLine(contents, revealLine, complete);
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -790,6 +794,7 @@ function useFileLineReveal(
     if (state.handledRequestId === revealRequestId || state.frameId !== null) {
       return;
     }
+    if (targetLine === null && contents !== undefined && complete === false) return;
 
     const resolveScrollTarget = (line: number): number | null => {
       const linePosition = instance.getLinePosition(line);
@@ -881,8 +886,8 @@ function useFileLineReveal(
         // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
         // handled.
         const currentContents = instance.file?.contents;
-        const line =
-          currentContents === undefined ? null : clampFileLine(currentContents, revealLine);
+        const line = resolveRevealLine(currentContents, revealLine, complete);
+        if (line === null && currentContents !== undefined && complete === false) return;
         const targetTop = line === null ? null : resolveScrollTarget(line);
         if (line === null || targetTop === null) {
           if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
@@ -1915,7 +1920,7 @@ function FilePreviewPanelContent({
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
               sizeBytes={file.data?.byteLength ?? 0}
-              onPostRender={fileLineReveal("codeView")}
+              onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
               revealLine={revealLine}
