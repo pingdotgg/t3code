@@ -1,13 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { Text, useSafeAreaInsets, View } from "react-nitro-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
+import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   defaultWorkspaceMode,
   type NewChatDraft,
@@ -16,6 +18,7 @@ import {
   updateNewChat,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -24,10 +27,24 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
-import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Composer } from "../thread/Composer.tsx";
 
 const NO_REFS = Atom.make(AsyncResult.initial<never>());
+
+/** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
+const newChatTargetsAtom = Atom.make((get) =>
+  get(workspaceConnections.environmentsAtom).flatMap((environment) =>
+    environment.isEnabled
+      ? [
+          {
+            environmentId: environment.environmentId,
+            label: environment.environmentLabel,
+            connected: environment.connectionState === "connected",
+          },
+        ]
+      : [],
+  ),
+).pipe(Atom.withLabel("nitro:new-chat-targets"));
 
 /** A small inline control above the draft, like apps/mobile's ComposerInlineControl. */
 function InlineControl(props: {
@@ -87,10 +104,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
-  const targets = useAtomValue(settingsTargetsAtom);
+  const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const target =
-    targets.find((entry) => entry.environmentId === draft.environmentId) ?? targets[0] ?? null;
+    targets.find((entry) => entry.environmentId === draft.environmentId) ??
+    targets.find((entry) => entry.connected) ??
+    targets[0] ??
+    null;
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const projects = allProjects.filter(
@@ -178,20 +198,26 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   };
 
-  const send = async (text: string, attachments: ReadonlyArray<ChatAttachment>) => {
+  // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
+  const send = async (text: string, attachments: ReadonlyArray<DraftAttachment>) => {
     if (submitting) return "Starting the thread…";
-    if (branchesResult._tag === "Initial" && project !== null)
+    const ready = environmentId !== null && readEnvironmentReady(environmentId);
+    if (ready && branchesResult._tag === "Initial" && project !== null)
       return "Still reading the project's branches.";
     setSubmitting(true);
-    const failure = await startNewChat({
+    const result = await startNewChat({
       draft: effective,
       text,
       attachments,
       currentBranch,
-      isGitRepo,
+      isGitRepo: branchList === null && !ready ? null : isGitRepo,
     });
     setSubmitting(false);
-    if (failure !== null || environmentId === null) return failure;
+    if (result.failure !== null) return result.failure;
+    if (result.queued || environmentId === null) {
+      navigation.goBack();
+      return null;
+    }
     navigation.replace("Thread", {
       environmentId,
       threadId: draft.threadId,
@@ -207,7 +233,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <View layout={{ flexDirection: "row", alignItems: "center" }}>
           <InlineControl icon="folder" label={project.title} onPress={chooseProject} chevron />
           <InlineControl
-            icon="desktopcomputer"
+            icon={target?.connected === false ? "wifi.slash" : "desktopcomputer"}
             label={target?.label ?? "Environment"}
             {...(targets.length > 1 ? { onPress: chooseEnvironment } : {})}
             chevron

@@ -17,6 +17,7 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   attachmentSendBlockReason,
   clearDraftAttachments,
+  type DraftAttachment,
   discardAttachmentFiles,
   pickDraftAttachments,
   removeDraftAttachment,
@@ -230,10 +231,13 @@ export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
 export function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
-  /** Sends somewhere other than the thread (a new-thread draft); resolves an error or null. */
+  /**
+   * Sends somewhere other than the thread (a new-thread draft); resolves an error or null. The
+   * attachments are not uploaded yet, and on null their files belong to the receiver.
+   */
   readonly onSend?: (
     text: string,
-    attachments: ReadonlyArray<ChatAttachment>,
+    attachments: ReadonlyArray<DraftAttachment>,
   ) => Promise<string | null>;
   readonly placeholder?: string;
   /** Shown above the draft, like apps/mobile's new-task context controls. */
@@ -355,7 +359,7 @@ export function Composer(props: {
     setError(null);
     const sending = attachments;
     let references: ReadonlyArray<ChatAttachment> = [];
-    if (sending.length > 0) {
+    if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
@@ -386,7 +390,10 @@ export function Composer(props: {
     replaceDraft("");
     input.current?.blur();
     if (props.onSend) {
-      settle(await props.onSend(text, references));
+      // Held until it answers, so an upload already running finishes for its send.
+      const failure = await props.onSend(text, sending);
+      if (failure === null) release();
+      else settle(failure);
       return;
     }
     const approvals = props.run?.approvals ?? [];

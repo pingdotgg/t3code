@@ -23,7 +23,13 @@ import {
   deriveHomeEmptyState,
   workspaceConnectionStatusPresentation,
 } from "@t3tools/client-runtime/state/workspace";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+  sortHomeProjectScopes,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "react-nitro-navigation";
@@ -38,7 +44,7 @@ import {
 } from "react-nitro-renderer";
 
 import type { DetailRoutes, RootRoutes } from "../../routes.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -47,10 +53,17 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
+import {
+  launchingChatsAtom,
+  type PendingTask,
+  pendingTasksAtom,
+  withLaunchingThreads,
+} from "../../state/threadOutbox.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { MenuChips } from "../../ui/MenuChips.tsx";
 import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { HomeEmptyState, ListEmptyCard, ShelfHeader, ShowMoreRow } from "./ThreadListParts.tsx";
 import { ThreadListRow, threadRowContextsEqual, type ThreadRowContext } from "./ThreadListRow.tsx";
 
@@ -62,6 +75,12 @@ type Rows = {
     readonly item: ThreadListV2ThreadListItem;
     readonly context: ThreadRowContext;
     readonly onOpen: (thread: EnvironmentThreadShell) => void;
+  };
+  pending: {
+    readonly task: PendingTask;
+    readonly showDivider: boolean;
+    readonly environmentLabel: string | null;
+    readonly machine: EnvironmentMachineKind | undefined;
   };
   shelf: {
     readonly kind: ShelfKind;
@@ -83,6 +102,14 @@ const renderers: ListRenderers<Rows> = {
   chips: ({ item }) => <MenuChips groups={item.data.groups} />,
   thread: ({ item }) => (
     <ThreadListRow item={item.data.item} context={item.data.context} onOpen={item.data.onOpen} />
+  ),
+  pending: ({ item }) => (
+    <PendingTaskRow
+      task={item.data.task}
+      showDivider={item.data.showDivider}
+      environmentLabel={item.data.environmentLabel}
+      machine={item.data.machine}
+    />
   ),
   shelf: ({ item }) => (
     <ShelfHeader
@@ -172,7 +199,10 @@ export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const rootNavigation = useNavigation<StackNavigationProp<RootRoutes>>();
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const launching = useAtomValue(launchingChatsAtom);
+  const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
+  const allPendingTasks = useAtomValue(pendingTasksAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
@@ -182,58 +212,69 @@ export function HomeScreen() {
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
 
-  // apps/mobile's list chips: one machine or all, one project (by title, across machines) or all.
-  const [environmentFilter, setEnvironmentFilter] = useState<EnvironmentId | "all">("all");
-  const [projectFilter, setProjectFilter] = useState<string>("all");
+  // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const projectTitles = [
-    ...new Set(
-      projects
-        .filter(
-          (project) => environmentFilter === "all" || project.environmentId === environmentFilter,
-        )
-        .map((project) => project.title),
-    ),
-  ].toSorted((left, right) => left.localeCompare(right));
-  const projectRefs =
-    projectFilter === "all"
-      ? null
-      : projects
-          .filter(
-            (project) =>
-              project.title === projectFilter &&
-              (environmentFilter === "all" || project.environmentId === environmentFilter),
-          )
-          .map((project) => ({ environmentId: project.environmentId, projectId: project.id }));
+  const filterEnvironments = environments
+    .filter((environment) => environment.isEnabled)
+    .toSorted((left, right) => left.environmentLabel.localeCompare(right.environmentLabel));
+  const savedFilters = preferences.threadListFilters;
+  const environmentFilter: EnvironmentId | "all" =
+    savedFilters.environmentId !== null &&
+    filterEnvironments.some(
+      (environment) => environment.environmentId === savedFilters.environmentId,
+    )
+      ? savedFilters.environmentId
+      : "all";
+  const projectGroupingMode = preferences.projectGroupingMode;
+  const projectScopes = buildHomeProjectScopes({
+    projects,
+    environmentId: environmentFilter === "all" ? null : environmentFilter,
+    projectGroupingMode,
+  });
+  const projectOptions = pickableProjectGroups(
+    sortHomeProjectScopes({
+      scopes: projectScopes,
+      threads,
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    }),
+  );
+  const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
+    selectedProjectKey: savedFilters.projectKey,
+    projectGroupingMode,
+  });
+  const projectFilter = projectScope?.key ?? "all";
+  const projectRefs = projectScope?.projectRefs ?? null;
+  const saveFilters = (patch: Partial<typeof savedFilters>) =>
+    void savePreferences({
+      threadListFilters: { ...readPreferences().threadListFilters, ...patch },
+    });
   const chipGroups = [
     filterGroup(
       "Environments",
       [
         { value: "all" as const, label: "All environments" },
-        ...connectedEnvironments.map((environment) => ({
+        ...filterEnvironments.map((environment) => ({
           value: environment.environmentId,
           label: environment.environmentLabel,
         })),
       ],
       environmentFilter,
-      (value) => {
-        setEnvironmentFilter(value);
-        setProjectFilter("all");
-      },
+      (value) => saveFilters({ environmentId: value === "all" ? null : value }),
     ),
     filterGroup(
       "Projects",
       [
         { value: "all", label: "All projects" },
-        ...projectTitles.map((title) => ({ value: title, label: title })),
+        ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
       ],
       projectFilter,
-      setProjectFilter,
+      (value) => saveFilters({ projectKey: value === "all" ? null : value }),
     ),
   ];
-  const chipsKey = `${environmentFilter}:${projectFilter}:${connectedEnvironments.length}:${projectTitles.join("|")}`;
+  const chipsKey = `${environmentFilter}:${projectFilter}:${filterEnvironments.map((environment) => environment.environmentId).join("|")}:${projectOptions.map((scope) => `${scope.key}=${scope.title}`).join("|")}`;
 
   const searchEnvironmentIds =
     environmentFilter === "all"
@@ -313,9 +354,21 @@ export function HomeScreen() {
     snoozedShelfExpanded: preferences.threadListSnoozedShelfExpanded,
     settledShelfExpanded: preferences.threadListSettledShelfExpanded,
   });
+  const scopedProjectKeys =
+    projectRefs === null
+      ? null
+      : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+  const foldedQuery = searchQuery.toLocaleLowerCase();
+  const pendingTasks = allPendingTasks.filter(
+    (task) =>
+      (environmentFilter === "all" || task.environmentId === environmentFilter) &&
+      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
+      (foldedQuery === "" || task.title.toLocaleLowerCase().includes(foldedQuery)),
+  );
   const items = buildThreadListV2ListItems({
     items: layout.items,
-    pendingTasks: [],
+    pendingTasks,
     workingCount: layout.workingCount,
     workingShelfExpanded: preferences.threadListWorkingShelfExpanded,
     workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -394,9 +447,9 @@ export function HomeScreen() {
           }
         : searchQuery !== ""
           ? { title: "No results", detail: `No threads matching "${searchQuery}".` }
-          : projectFilter !== "all"
+          : projectScope !== null
             ? {
-                title: `No threads in ${projectFilter}`,
+                title: `No threads in ${projectScope.title}`,
                 detail: "Choose another project or create a new task.",
               }
             : selectedEnvironmentLabel !== null
@@ -413,6 +466,11 @@ export function HomeScreen() {
         thread: (left, right) =>
           threadListV2ListItemsAreEqual(left.data.item, right.data.item) &&
           threadRowContextsEqual(left.data.context, right.data.context),
+        pending: (left, right) =>
+          left.data.task === right.data.task &&
+          left.data.showDivider === right.data.showDivider &&
+          left.data.environmentLabel === right.data.environmentLabel &&
+          left.data.machine === right.data.machine,
         shelf: (left, right) =>
           left.data.count === right.data.count && left.data.expanded === right.data.expanded,
         showMore: (left, right) => left.data.hiddenCount === right.data.hiddenCount,
@@ -423,7 +481,9 @@ export function HomeScreen() {
   );
 
   const hasAnyThreads =
-    threads.some((thread) => thread.archivedAt === null) || layout.settledCount > 0;
+    threads.some((thread) => thread.archivedAt === null) ||
+    allPendingTasks.length > 0 ||
+    layout.settledCount > 0;
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -440,7 +500,20 @@ export function HomeScreen() {
           key: entry.key,
           data: { item: entry, context: contextFor(entry), onOpen: openThread },
         });
-      } else if (entry.type !== "v2-pending") {
+      } else if (entry.type === "v2-pending") {
+        const environmentId = entry.pendingTask.environmentId;
+        listRows.push({
+          type: "pending",
+          key: entry.key,
+          data: {
+            task: entry.pendingTask,
+            showDivider: entry.showPendingDivider,
+            environmentLabel:
+              environments.length > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+            machine: listEnvironments.machineByEnvironmentId.get(environmentId),
+          },
+        });
+      } else {
         const kind: ShelfKind =
           entry.type === "v2-working-shelf"
             ? "working"

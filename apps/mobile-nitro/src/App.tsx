@@ -43,6 +43,7 @@ import {
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
 import { loadPreferences } from "./state/preferences.ts";
+import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { installComposeTab, setComposeTabHidden } from "./ui/uikit.ts";
@@ -218,11 +219,13 @@ function UsageTab() {
 }
 
 export function App() {
-  // Restores the Clerk session and saved preferences; Clerk failures surface on the Connect screen.
+  // Restores the Clerk session, saved preferences and unsent threads; Clerk failures surface on the
+  // Connect screen.
   useEffect(() => {
     startCloudAccount().catch(() => undefined);
     void loadPreferences();
     installAppLinks();
+    void startThreadOutbox();
   }, []);
 
   return (

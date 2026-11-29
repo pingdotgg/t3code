@@ -447,6 +447,14 @@
       "types": "./src/state/threadListEnvironments.ts",
       "default": "./src/state/threadListEnvironments.ts"
     },
+    "./state/thread-outbox": {
+      "types": "./src/state/threadOutbox.ts",
+      "default": "./src/state/threadOutbox.ts"
+    },
+    "./state/home-project-scopes": {
+      "types": "./src/state/homeProjectScopes.ts",
+      "default": "./src/state/homeProjectScopes.ts"
+    },
     "./state/thread-order": {
       "types": "./src/state/threadOrder.ts",
       "default": "./src/state/threadOrder.ts"

@@ -34,6 +34,7 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
+      threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       pullRequestListFilters: {
         environmentId: null,
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },

@@ -2,7 +2,7 @@ import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
-import { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -27,6 +27,12 @@ const PullRequestListPreferences = Schema.Struct({
   controls: Schema.Record(Schema.String, PullRequestListControls),
 });
 
+/** The Chats list's environment and project filters, as apps/mobile saves them. */
+const ThreadListFilters = Schema.Struct({
+  environmentId: Schema.NullOr(EnvironmentId),
+  projectKey: Schema.NullOr(Schema.String),
+});
+
 const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
@@ -34,6 +40,7 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
+  threadListFilters: ThreadListFilters,
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   workingShelfEnabled: Schema.Boolean,
@@ -51,6 +58,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
+  threadListFilters: { environmentId: null, projectKey: null },
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestSavedViews: [],
   workingShelfEnabled: true,
@@ -90,6 +98,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       SidebarProjectGroupingMode,
       record.projectGroupingMode,
       DEFAULT_PREFERENCES.projectGroupingMode,
+    ),
+    threadListFilters: fieldOr(
+      ThreadListFilters,
+      record.threadListFilters,
+      DEFAULT_PREFERENCES.threadListFilters,
     ),
     pullRequestListFilters: fieldOr(
       PullRequestListPreferences,

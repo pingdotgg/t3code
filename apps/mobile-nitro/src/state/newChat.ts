@@ -1,9 +1,7 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type ChatAttachment,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
@@ -15,17 +13,17 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 
 import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
-import { randomUUID, t3Platform } from "../platform/native.ts";
+import { randomUUID } from "../platform/native.ts";
+import type { DraftAttachment } from "./composerAttachments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { composerSettingsAtom, environmentProjects, threadEnvironment } from "./threads.ts";
+import { enqueueNewChat } from "./threadOutbox.ts";
+import { composerSettingsAtom, environmentProjects } from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -128,96 +126,70 @@ export function defaultWorkspaceMode(
     : "local";
 }
 
-const randomHex = (byteLength: number) =>
-  Array.from(new Uint8Array(t3Platform().randomBytes(byteLength)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
 /**
- * Creates the thread with its first message, as apps/mobile's outbox delivers a new task: one
- * `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first.
- * Unlike apps/mobile it is not queued, so it needs the environment connected. Resolves an error
- * message, or null once the server has the thread.
+ * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
+ * delivers a new task. Resolves why it could not be saved or the server refused it, else whether
+ * it waits for its environment (`queued`) rather than being on the server already.
  */
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
   readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
   readonly currentBranch: string | null;
-  readonly isGitRepo: boolean;
-}): Promise<string | null> {
+  /** null while the project's refs are unread, as when its environment is offline. */
+  readonly isGitRepo: boolean | null;
+}): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
   const { draft, text } = input;
-  if (draft.environmentId === null || draft.projectId === null) return "Choose a project first.";
+  if (draft.environmentId === null || draft.projectId === null) {
+    return { failure: "Choose a project first." };
+  }
   const environmentId = draft.environmentId;
   const project = appAtomRegistry.get(
     environmentProjects.projectAtom({ environmentId, projectId: draft.projectId }),
   );
-  if (project === null) return "This project is not loaded yet.";
+  if (project === null) return { failure: "This project is not loaded yet." };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const settings = appAtomRegistry.get(
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const modelSelection = settings.modelSelection ?? defaultNewThreadModel(config, project);
-  if (modelSelection === null) return "No model is available on this environment.";
+  if (modelSelection === null) return { failure: "No model is available on this environment." };
   const runtimeMode =
     settings.runtimeMode !== undefined &&
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
   const workspaceMode =
-    draft.workspaceMode ?? (input.isGitRepo ? defaultWorkspaceMode(config, project) : "local");
-  const isWorktree = workspaceMode === "worktree";
-  const branch = isWorktree ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
-  const interactionMode = DEFAULT_PROVIDER_INTERACTION_MODE;
-  const createdAt = new Date().toISOString();
-  const title = deriveThreadTitleSeed({ text, attachments: input.attachments });
-  const startFromOrigin = projectSettingsOf(config, project).newWorktreesStartFromOrigin;
-
-  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+    draft.workspaceMode ??
+    (input.isGitRepo === false ? "local" : defaultWorkspaceMode(config, project));
+  const branch =
+    workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
+  const outcome = await enqueueNewChat({
     environmentId,
-    input: {
-      commandId: CommandId.make(randomUUID()),
-      creationSource: "mobile",
-      threadId: draft.threadId,
-      message: {
-        messageId: MessageId.make(randomUUID()),
-        role: "user",
-        text: restoreAttachmentOnlyBootstrapPrompt(text, input.attachments.length > 0),
-        attachments: input.attachments,
-      },
-      modelSelection,
-      titleSeed: title,
-      runtimeMode,
-      interactionMode,
-      bootstrap: {
-        createThread: {
-          projectId: project.id,
-          title,
-          modelSelection,
-          runtimeMode,
-          interactionMode,
-          branch,
-          worktreePath: null,
-          createdAt,
-        },
-        ...(isWorktree
-          ? {
-              prepareWorktree: {
-                projectCwd: project.workspaceRoot,
-                baseBranch: branch ?? "HEAD",
-                branch: buildTemporaryWorktreeBranchName(randomHex),
-                ...(startFromOrigin ? { startFromOrigin: true } : {}),
-              },
-              runSetupScript: true,
-            }
-          : {}),
-      },
-      createdAt,
-    },
+    threadId: draft.threadId,
+    messageId: MessageId.make(randomUUID()),
+    commandId: CommandId.make(randomUUID()),
+    text,
+    attachments: input.attachments,
+    title: deriveThreadTitleSeed({
+      text,
+      attachments: input.attachments.map((attachment) => ({
+        type: attachment.kind === "image" ? "image" : "file",
+        name: attachment.name,
+      })),
+    }),
+    modelSelection,
+    runtimeMode,
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    projectId: project.id,
+    projectTitle: project.title,
+    projectCwd: project.workspaceRoot,
+    workspaceMode,
+    branch,
+    startFromOrigin: projectSettingsOf(config, project).newWorktreesStartFromOrigin,
+    createdAt: new Date().toISOString(),
   });
-  if (result._tag === "Success") {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft(draft));
-    return null;
-  }
-  return "The thread could not be started.";
+  if (outcome._tag === "Failed") return { failure: outcome.message };
+  appAtomRegistry.set(newChatDraftAtom, freshDraft(draft));
+  return { failure: null, queued: outcome._tag === "Queued" };
 }
