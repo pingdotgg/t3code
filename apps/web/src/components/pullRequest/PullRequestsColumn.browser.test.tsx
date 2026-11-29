@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { PullRequestSearchInput } from "./PullRequestListFilters";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 
@@ -179,5 +180,60 @@ describe("PullRequestsColumn condensed search", () => {
     await expect
       .element(page.getByRole("button", { name: "Search pull requests" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("PullRequestChecksPopover", () => {
+  it("keeps clicks and key presses inside the trigger and popover from reaching the parent row", async () => {
+    const onSelect = vi.fn();
+    const onRowKeyDown = vi.fn();
+    await using screen = await render(
+      <button type="button" onClick={onSelect} onKeyDown={onRowKeyDown}>
+        <span>Open PR</span>
+        <PullRequestChecksPopover
+          checksState="failing"
+          checks={[
+            { name: "Lint", status: "failure", description: null, url: null },
+            { name: "Test", status: "success", description: null, url: null },
+          ]}
+        />
+      </button>,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Checks: Some checks were not successful",
+    });
+    await userEvent.click(trigger);
+    const heading = page.getByText("Some checks were not successful", { exact: true });
+    await expect.element(heading).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await userEvent.click(heading);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await userEvent.click(page.getByRole("button", { name: "Show all" }));
+    await expect.element(page.getByText("Test", { exact: true })).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Show all" })).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onRowKeyDown).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(heading).not.toBeInTheDocument();
+    expect(onRowKeyDown).not.toHaveBeenCalled();
+
+    trigger.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(heading).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onRowKeyDown).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(heading).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Open PR", { exact: true }));
+    expect(onSelect).toHaveBeenCalledOnce();
   });
 });
