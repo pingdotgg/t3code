@@ -4,6 +4,8 @@
 
 Before making any change in this fork, read [docs/BOT_FORK_GUIDE.md](docs/BOT_FORK_GUIDE.md). Its non-negotiable rules are: focus on Claude Code and Antigravity (ACP), leave Codex bot work out unless explicitly requested, isolate fork code in `packages/bot-*`, keep contracts under the collision-safe `botPlatform` namespace, treat engines as execution-only with platform-owned memory and MCP access, touch upstream files only through the documented thin hook points, merge upstream without rebasing, and run the fork's targeted verification before opening a PR.
 
+Never run a bare `vp lint` or `vp run lint`: a full-repo lint with JS plugins has hit 4.4 GB on the 16 GB leader. Use `vp run check:changed` or `vp lint --threads=2 <changed files>` instead.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.

@@ -104,6 +104,8 @@ Before opening a PR, the agent must run and pass:
 3. The fork's lean CI-equivalent changed-path checks (`vp run check:changed` locally).
 4. Diff hygiene check: `git diff --stat` must confirm no accidental formatting churn or edits outside `packages/bot-*`, `packages/contracts/src/botPlatform*`, fork-owned CI/tooling/docs, and the approved hook points.
 
+Never run a bare `vp lint` or `vp run lint`: a full-repo lint with JS plugins has hit 4.4 GB on the 16 GB leader. Lint only what changed, with `vp run check:changed` or `vp lint --threads=2 <changed files>`.
+
 ### Rule 10: Put These Rules in `AGENTS.md` at Repo Root
 
 - Keep a dedicated `## LieuGroup Fork Rules` section at the top of `AGENTS.md` in `LieuGroup/t3code` so Claude Code, Antigravity, and Devin automatically load these rules on every session start.
