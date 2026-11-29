@@ -241,7 +241,10 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    readonly detail: (
+      input: PullRequestRef,
+      options?: { readonly fresh?: boolean },
+    ) => Effect.Effect<PullRequestDetail, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -3613,7 +3616,8 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-  const detail: PullRequestService["Service"]["detail"] = (input) => {
+  const detail: PullRequestService["Service"]["detail"] = (input, options) => {
+    if (options?.fresh === true) return detailUncached(input);
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(

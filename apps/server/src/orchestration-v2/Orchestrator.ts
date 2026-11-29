@@ -233,6 +233,7 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1161,6 +1162,16 @@ function monitorPullRequestStamps(
   return [source.pullRequest, ...(source.otherPullRequests ?? [])];
 }
 
+function pullRequestWatchThreadInactive(thread: OrchestrationV2AppThread): boolean {
+  return (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.settledAt !== null ||
+    isProviderNativeSubagentThread(thread)
+  );
+}
+
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
@@ -1188,6 +1199,9 @@ function isStalePullRequestWatchStamp(
     return (
       !endedWithNotice ||
       link.endedWatch?.startedAt !== stamp.watchStartedAt ||
+      (stamp.remarks === undefined &&
+        stamp.headSha !== null &&
+        link.endedWatch.headSha !== stamp.headSha) ||
       pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
     );
   }
@@ -1200,50 +1214,14 @@ function isStalePullRequestWatchStamp(
   );
 }
 
-function isStalePullRequestWatchWake(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
-): boolean {
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
-  return (
-    stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
-  );
-}
-
-/**
- * A queued wake covering several pull requests, rebuilt from the ones still current, or
- * undefined when it needs no change.
- */
 function currentPullRequestWatchWake(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+  stamps: ReadonlyArray<MonitorPullRequestStamp>,
+  current: ReadonlyArray<MonitorPullRequestStamp>,
 ): OrchestrationV2ConversationMessage | undefined {
-  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length === 0) return undefined;
-  let changed = false;
-  const current = stamps.flatMap((stamp) => {
-    if (isStalePullRequestWatchStamp(projection, stamp)) {
-      changed = true;
-      return [];
-    }
-    if (stamp.remarks !== undefined && stamp.headSha !== null) {
-      const link = threadPullRequestsOf(projection.thread).find(
-        (candidate) =>
-          candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
-      );
-      if ((link?.watch ?? link?.endedWatch)?.headSha !== stamp.headSha) {
-        changed = true;
-        const { remarks, ...rest } = stamp;
-        return [{ ...rest, headSha: null, section: remarks }];
-      }
-    }
-    return [stamp];
-  });
   const [first, ...rest] = current;
-  if (first === undefined || !changed) return undefined;
+  if (first === undefined || stamps.every((stamp, index) => stamp === current[index]))
+    return undefined;
   const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
   if (sections.length !== current.length) return undefined;
   const wake = combinePullRequestWatchWakes(
@@ -1722,6 +1700,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const pullRequests = Option.getOrUndefined(yield* Effect.serviceOption(PullRequestService));
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -2591,6 +2570,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const checkQueuedPullRequestWake = Effect.fn("Orchestrator.checkQueuedPullRequestWake")(
+    function* (projection: OrchestrationV2ThreadProjection, run: OrchestrationV2Run) {
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const stamps = monitorPullRequestStamps(message?.notification?.source);
+      if (message === undefined || stamps.length === 0) return {};
+      if (pullRequestWatchThreadInactive(projection.thread)) return { stale: true };
+      const sections = yield* Effect.forEach(
+        stamps,
+        (stamp) =>
+          Effect.gen(function* () {
+            if (isStalePullRequestWatchStamp(projection, stamp)) return undefined;
+            if (stamp.headSha === null) return stamp;
+            const link = threadPullRequestsOf(projection.thread).find(
+              (candidate) =>
+                candidate.source !== "stack-dismissed" &&
+                threadPullRequestKeysEqual(candidate, stamp),
+            );
+            const watch = link?.watch ?? link?.endedWatch;
+            const head =
+              watch?.headSha !== stamp.headSha || pullRequests === undefined
+                ? watch?.headSha
+                : yield* pullRequests
+                    .detail(
+                      {
+                        projectId: projection.thread.projectId,
+                        host: stamp.host,
+                        repository: stamp.repository,
+                        number: stamp.number,
+                      },
+                      { fresh: true },
+                    )
+                    .pipe(
+                      Effect.map((detail) =>
+                        detail.state === "open" ? detail.headSha : undefined,
+                      ),
+                      Effect.orElseSucceed(() => undefined),
+                    );
+            if (head === stamp.headSha) return stamp;
+            if (stamp.remarks === undefined) return undefined;
+            const { remarks, ...rest } = stamp;
+            return { ...rest, headSha: null, section: remarks };
+          }),
+        { concurrency: 4 },
+      );
+      const current = sections.filter((stamp) => stamp !== undefined);
+      return current.length === 0
+        ? { stale: true }
+        : { message: currentPullRequestWatchWake(message, stamps, current) };
+    },
+  );
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -2622,10 +2652,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      while (
-        storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
-      ) {
+      let currentWake: OrchestrationV2ConversationMessage | undefined;
+      while (storedQueuedRun !== undefined) {
+        const checked = yield* checkQueuedPullRequestWake(projection, storedQueuedRun);
+        if (!checked.stale) {
+          currentWake = checked.message;
+          break;
+        }
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -2633,10 +2666,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedQueuedRun = nextQueuedRun(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
-      const currentWake =
-        storedQueuedRun === undefined
-          ? undefined
-          : currentPullRequestWatchWake(projection, storedQueuedRun);
       if (storedQueuedRun !== undefined && currentWake !== undefined) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
@@ -4390,11 +4419,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return { entry, key, link };
       });
-      const inactive =
-        thread.archivedAt !== null ||
-        thread.settledOverride === "settled" ||
-        thread.settledAt !== null ||
-        isProviderNativeSubagentThread(thread);
       // An idle thread dispatches immediately, bypassing queued-wake validation.
       const outdated = entries.map(
         ({ entry, link }) =>
@@ -4404,7 +4428,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         entries.some(({ entry, link }) => link?.watch?.startedAt !== entry.startedAt) ||
-        (wake && inactive) ||
+        (wake && pullRequestWatchThreadInactive(thread)) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
       ) {
@@ -4414,16 +4438,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The pull request watch ended or its thread settled while it was read.",
         });
       }
-      // A local push cleared the check answer while the host read was in flight.
-      // Leave the old-head observation unrecorded so the reactor reads the new head.
       if (
-        wake &&
         entries.some(
           ({ entry, link }) =>
-            entry.watch !== null &&
-            entry.includesRemarks !== true &&
-            entry.checksPendingBefore !== undefined &&
-            link?.watch?.checksPending === undefined,
+            (entry.headShaBefore !== undefined && link?.watch?.headSha !== entry.headShaBefore) ||
+            (wake !== undefined &&
+              entry.watch !== null &&
+              entry.includesRemarks !== true &&
+              entry.checksPendingBefore !== undefined &&
+              link?.watch?.checksPending === undefined),
         )
       ) {
         return yield* new OrchestratorDispatchError({

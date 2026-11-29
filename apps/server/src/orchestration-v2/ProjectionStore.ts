@@ -700,6 +700,10 @@ export interface ProjectionStoreV2Shape {
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
+  readonly getPullRequestCommentCommands: (
+    threadId: ThreadId,
+    urls: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -7164,6 +7168,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getPullRequestCommentCommands: ProjectionStoreV2Shape["getPullRequestCommentCommands"] = (
+      threadId,
+      urls,
+    ) =>
+      sql<PayloadRow>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND type = 'command_execution'
+          AND (status IN ('pending', 'running', 'waiting') OR (
+            status = 'completed' AND EXISTS (
+              SELECT 1 FROM json_each(${encodeIdList(urls)})
+              WHERE instr(lower(json_extract(payload_json, '$.output')), value) > 0
+            )
+          ))
+      `.pipe(
+        Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getRunProviderRecords: ProjectionStoreV2Shape["getRunProviderRecords"] = Effect.fn(
       "ProjectionStore.getRunProviderRecords",
     )(
@@ -10188,6 +10211,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
+      getPullRequestCommentCommands: readOnReader(getPullRequestCommentCommands),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),

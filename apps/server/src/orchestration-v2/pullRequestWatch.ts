@@ -17,11 +17,6 @@ const SNIPPET_LENGTH = 200;
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
-  | {
-      readonly kind: "checks-finished";
-      readonly passed: number;
-      readonly failing: ReadonlyArray<PullRequestCheck>;
-    }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
   | { readonly kind: "no-checks"; readonly minutes: number }
@@ -42,6 +37,20 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+function isAutomationRemark(remark: PullRequestComment): boolean {
+  const author = remark.author;
+  if (author === null) return false;
+  const login = author.login.toLowerCase();
+  const bot = author.isBot === true || login.endsWith("[bot]");
+  if (
+    bot &&
+    (login.replace(/\[bot\]$/, "") === "kromer-fleet" || remark.kind === "issue-comment")
+  ) {
+    return true;
+  }
+  return bot && isReviewAcknowledgement(remark);
+}
+
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
     remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&
@@ -49,6 +58,20 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
       remark.body.slice(0, 1_000),
     )
   );
+}
+
+const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+
+export function freshPullRequestRemarks(
+  watch: ThreadPullRequestWatch,
+  remarks: ReadonlyArray<PullRequestComment>,
+) {
+  const through = Date.parse(watch.remarksThrough);
+  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  return remarks.filter((remark) => {
+    const at = Date.parse(activeAt(remark));
+    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
+  });
 }
 
 export function evaluatePullRequestWatch(
@@ -78,8 +101,6 @@ export function evaluatePullRequestWatch(
   let failedChecks = headMoved ? [] : watch.failedChecks;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
-  let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
-  const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
   let approvalAnnounced = headMoved ? false : (watch.approvalAnnounced ?? false);
   // A watch with no answer (saved before the field, or since a push) waits only while the clock
@@ -88,8 +109,15 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
-  const failed = checks.filter(isFailedCheck);
-  const awaiting = checks.filter((check) => check.status === "action-required");
+  const hasRequired = checks.some((check) => check.required === true);
+  const gate = checks.filter((check) =>
+    hasRequired ? check.required === true : check.required !== false,
+  );
+  // A workflow awaiting approval may have jobs whose required status the host cannot yet report.
+  const awaiting = checks.filter(
+    (check) => check.status === "action-required" && check.required !== false,
+  );
+  const failed = gate.filter(isFailedCheck);
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
   if (checks.length > 0) {
@@ -97,7 +125,7 @@ export function evaluatePullRequestWatch(
     // An unfinished baseline read keeps the seed below for the next one.
     checksPending =
       checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
+      (unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
@@ -107,7 +135,9 @@ export function evaluatePullRequestWatch(
       if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
       approvalAnnounced = true;
     }
-    failedChecks = failed.map((check) => check.name);
+    failedChecks = [
+      ...new Set([...failed.map((check) => check.name), ...(unread ? failedBefore : [])]),
+    ].sort();
 
     // Approval reads can omit gated runs. Keep each hold until its jobs finish.
     const awaitingNow = [...new Set(awaiting.map(approvalKey))];
@@ -140,82 +170,32 @@ export function evaluatePullRequestWatch(
       ),
     ];
   }
-  const required = checks.filter((check) => check.required === true);
-  const gate = required.length > 0 ? required : checks;
-  const successes = gate.filter((check) => check.status === "success");
-  const passedNow =
-    successes.length > 0 &&
-    awaitingApproval.length === 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
-  if (checks.length > 0 && !(unread && passedNow)) {
-    const gateNames = successes.map((check) => check.name);
-    const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
-    // Checks can start and finish between sweeps; a new name in the gate is news.
-    const gateGrew = gateNames.some((name) => !told.includes(name));
-    // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
-    const owed =
-      passedNow && passed
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
-        : [];
-    const settled =
-      failed.length === 0 &&
+  if (checks.length > 0) {
+    const successes = [
+      ...new Set(gate.filter((check) => check.status === "success").map((check) => check.name)),
+    ].sort();
+    const told = passed && passedChecks.length === 0 ? successes : passedChecks;
+    const newlyPassed = successes.some((name) => !told.includes(name));
+    passed =
+      !unread &&
+      gate.length > 0 &&
       awaitingApproval.length === 0 &&
-      checks.every((check) => check.status !== "pending");
-    owedChecks = owed;
-    if (passedNow && (!passed || gateGrew)) {
-      // CI running at the start that has since settled green is news. The start rollup can be
-      // pending only on optional checks, so a passed gate alone is not.
-      if (!checksBaseline || (watch.checksPending === true && settled)) {
-        changes.push({
-          kind: "checks-passed",
-          count: successes.length,
-          required: required.length > 0,
-        });
-      }
-      owedChecks =
-        required.length > 0
-          ? checks
-              .filter((check) => check.required !== true && check.status === "pending")
-              .map((check) => check.name)
-          : [];
-    } else if (settled && owed.length > 0) {
-      if (checks.some((check) => check.status === "success" && owed.includes(check.name))) {
-        changes.push({
-          kind: "checks-passed",
-          count: checks.filter((check) => check.status === "success").length,
-          required: false,
-        });
-      }
-      owedChecks = [];
-    } else if (gate.some(isFailedCheck)) {
-      // A failed gate never sends the passed wake. A failure seen while other checks still run, or
-      // a failed check that ran again, owes one wake once every check has finished. Only whether
-      // the list is empty matters here, and the failed checks are never empty.
-      const rerun = failedBefore.some((name) => !failedChecks.includes(name));
-      const running =
-        unread ||
-        awaitingApproval.length > 0 ||
-        checks.some((check) => check.status === "pending" || check.status === "action-required");
-      if (running) {
-        if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
-      } else if (owedBefore.length > 0 || rerun) {
-        changes.push({
-          kind: "checks-finished",
-          passed: checks.filter((check) => check.status === "success").length,
-          failing: failed,
-        });
-      }
+      gate.every((check) => check.status === "success");
+    if (
+      passed &&
+      newlyPassed &&
+      (!checksBaseline || (watch.checksPending === true && !checksPending))
+    ) {
+      changes.push({ kind: "checks-passed", count: successes.length, required: hasRequired });
     }
-    passed = passedNow;
-    // Without required checks, told names add up, so a varying check list cannot wake twice.
-    passedChecks = !passedNow
-      ? []
-      : required.length > 0
-        ? gateNames
-        : [...new Set([...told, ...gateNames])];
+    const observed = new Set(gate.map((check) => check.name));
+    const absent = hasRequired ? [] : told.filter((name) => !observed.has(name));
+    passedChecks = [
+      ...new Set([
+        ...absent,
+        ...(unread ? told.filter((name) => successes.includes(name)) : successes),
+      ]),
+    ].sort();
   }
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
@@ -237,21 +217,12 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
-  });
+  const fresh = freshPullRequestRemarks(watch, remarks ?? []);
   const actionable = fresh.filter(
     (remark) =>
-      (own === undefined || remark.author?.login.toLowerCase() !== own) &&
-      (remark.url === null ||
-        remark.editedAt != null ||
-        !authoredCommentUrls.has(remark.url.toLowerCase())) &&
-      !isReviewAcknowledgement(remark),
+      (remark.url === null || !authoredCommentUrls.has(remark.url.toLowerCase())) &&
+      !isAutomationRemark(remark),
   );
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
@@ -304,7 +275,6 @@ export function evaluatePullRequestWatch(
       failedChecks,
       passed,
       passedChecks,
-      owedChecks,
       awaitingApproval,
       approvalAnnounced,
       remarksThrough,
@@ -430,11 +400,6 @@ function changeLines(
   switch (change.kind) {
     case "checks-failed":
       return [`- Checks failed${context.commit}:`, ...listed(change.failed, failedCheckLine)];
-    case "checks-finished":
-      return [
-        `- Every check has finished${context.commit}: ${change.passed} passed, ${change.failing.length} still failing:`,
-        ...listed(change.failing, failedCheckLine),
-      ];
     case "checks-awaiting-approval":
       return [
         `- Checks are waiting for approval or action from a maintainer${context.commit}:`,
@@ -472,7 +437,6 @@ function changeLines(
 const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
-  "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
   "no-checks": "no checks reported",
@@ -519,7 +483,9 @@ export function combinePullRequestWatchWakes(
 }
 
 export const isGitHubCommentCommand = (command: string): boolean =>
-  /\bgh\s+(?:pr|issue)\s+comment(?:\s|$)/u.test(command);
+  /^\s*(?:(?:\S*\/)?(?:ba|z)?sh\s+-[lc]+\s+["']\s*)?(?:(?:\S*\/)?gh-write\s+)?(?:\S*\/)?gh\s+(?:pr|issue)\s+comment(?:\s|$)/u.test(
+    command,
+  );
 
 /** The exact link reported by a successful GitHub CLI comment write. */
 export function authoredGitHubCommentUrl(command: string, output: string): string | undefined {
@@ -580,7 +546,6 @@ export function pullRequestWatchMessage(input: {
   const failed = changes.some(
     (change) =>
       change.kind === "checks-failed" ||
-      change.kind === "checks-finished" ||
       change.kind === "conflicting" ||
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
