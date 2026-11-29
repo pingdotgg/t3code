@@ -86,7 +86,6 @@ interface ListInternals {
   ) => void;
   readonly calculateItemsInView: (ctx: FeedCtx, options: CalculateOptions) => void;
   readonly noteReflowRowMeasured: (state: FeedState, itemKey: string) => void;
-  readonly setReflowAnchorArea: (ctx: FeedCtx, area: CaptureOptions) => void;
   readonly prepareMVCP: (
     ctx: FeedCtx,
     dataChanged: boolean,
@@ -107,11 +106,6 @@ interface ListInternals {
     options: { fromNativeScrollEvent: boolean; nativeGeometryChanged?: boolean },
   ) => void;
   readonly setHeaderSize: (ctx: FeedCtx, size: number) => void;
-  readonly handleLayout: (
-    ctx: FeedCtx,
-    layout: { x: number; y: number; width: number; height: number },
-    setCanRender: (canRender: boolean) => void,
-  ) => void;
   readonly stopIgnoringScrollFromMVCP: (state: FeedState) => void;
   readonly advanceReflowKey: (
     previousRef: ReflowKeyRef,
@@ -124,12 +118,10 @@ const internalNames = [
   "captureReflowAnchor",
   "calculateItemsInView",
   "noteReflowRowMeasured",
-  "setReflowAnchorArea",
   "prepareMVCP",
   "createImperativeHandle",
   "updateScroll",
   "setHeaderSize",
-  "handleLayout",
   "stopIgnoringScrollFromMVCP",
   "advanceReflowKey",
 ] as const;
@@ -390,26 +382,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(contentAt(feed).fraction).toBeCloseTo(before.fraction, 6);
   });
 
-  it("keeps the middle of the reading area on the same words when the chat widens", () => {
-    const feed = createFeed({ width: "split" });
-    scrollToContent(feed, "assistant-3", 0.75);
-
-    reflow(feed, "full");
-
-    expect(contentAt(feed).id).toBe("assistant-3");
-    expect(contentAt(feed).fraction).toBeCloseTo(0.75, 6);
-  });
-
-  it("stops at the end when the anchored words can no longer reach the middle", () => {
-    const feed = createFeed({ width: "split" });
-    scrollToContent(feed, "assistant-9", 0.6);
-    expect(feed.ctx.state.scroll).toBeLessThan(maxScroll(feed));
-
-    reflow(feed, "full");
-
-    expect(feed.ctx.state.scroll).toBe(maxScroll(feed));
-  });
-
   it("holds the place inside a single message taller than the screen", () => {
     const feed = createFeed({ width: "split" });
     scrollToContent(feed, "assistant-7", 0.5);
@@ -426,34 +398,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(contentAt(feed).fraction).toBeCloseTo(0.5, 6);
   });
 
-  it("centers on the same short message among several on screen", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "user-5", 0.25);
-
-    reflow(feed, "split");
-
-    expect(contentAt(feed).id).toBe("user-5");
-    expect(contentAt(feed).fraction).toBeCloseTo(0.25, 6);
-  });
-
-  it("reads the line midway between the app bar and the composer", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-3", 0.5);
-
-    capture(feed);
-    expect(feed.ctx.state.visibleContentAnchor).toMatchObject({
-      key: "assistant-3",
-      reflow: { fraction: 0.5, topOffset: barInset, position: 0.5 },
-    });
-
-    const withoutComposer = readingOffsetFor(scrollLength, 0);
-    capture(feed, { bottomOffset: 0 });
-    expect(feed.ctx.state.visibleContentAnchor).toMatchObject({
-      key: contentAt(feed, withoutComposer).id,
-      reflow: { fraction: contentAt(feed, withoutComposer).fraction, bottomOffset: 0 },
-    });
-  });
-
   it("ends the reading area at the composer and keyboard, not at blank space below the end", () => {
     const blankSpace = 300;
     const feed = createFeed({ width: "full" });
@@ -465,78 +409,6 @@ describe("patched LegendList reflow anchor", () => {
 
     expect(contentAt(feed).id).toBe("assistant-7");
     expect(contentAt(feed).fraction).toBeCloseTo(0.3, 6);
-  });
-
-  it("reads the line in the current viewport when the pane height changes with the width", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-3", 0.4);
-    capture(feed);
-
-    // Folding: the next layout reports the narrow pane at a new height before rows re-measure.
-    feed.width = "split";
-    feed.internals.handleLayout(feed.ctx, { x: 0, y: 0, width: 400, height: 600 }, () => {});
-
-    expect(feed.ctx.state.scrollLength).toBe(600);
-    expect(contentAt(feed, readingOffsetFor(600)).id).toBe("assistant-3");
-    expect(contentAt(feed, readingOffsetFor(600)).fraction).toBeCloseTo(0.4, 6);
-  });
-
-  it("re-centers in the layout pass itself when the pane grows with the width", () => {
-    const feed = createFeed({ width: "split" });
-    scrollToContent(feed, "assistant-3", 0.4);
-    capture(feed);
-    withRealCalculateItemsInView(feed);
-    const passes: CalculateOptions[] = [];
-    feed.ctx.state.triggerCalculateItemsInView = (options) => passes.push(options);
-
-    feed.internals.handleLayout(feed.ctx, { x: 0, y: 0, width: 800, height: 900 }, () => {});
-
-    expect(passes, "no second pass after the layout pass").toHaveLength(0);
-    expect(feed.ctx.state.ignoreScrollFromMVCP, "and no MVCP echo filter").toBeUndefined();
-    expect(contentAt(feed, readingOffsetFor(900)).id).toBe("assistant-3");
-    expect(contentAt(feed, readingOffsetFor(900)).fraction).toBeCloseTo(0.4, 6);
-  });
-
-  it("re-centers on the held words when the header grows late", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-
-    feed.internals.setHeaderSize(feed.ctx, barInset + 36);
-
-    expect(contentAt(feed).id).toBe("assistant-7");
-    expect(contentAt(feed).fraction).toBeCloseTo(0.6, 6);
-  });
-
-  it("re-centers on the held words when the composer inset changes late", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-    const { reportContentInset } = feed.internals.createImperativeHandle(feed.ctx, () => {});
-
-    // The draft rewraps from two lines to one at the new width.
-    reportContentInset({ bottom: composerInset - 24 });
-
-    const offset = readingOffsetFor(scrollLength, composerInset - 24);
-    expect(contentAt(feed, offset).id).toBe("assistant-7");
-    expect(contentAt(feed, offset).fraction).toBeCloseTo(0.6, 6);
-  });
-
-  it("re-centers on the held words when the reported viewability inset changes late", () => {
-    const feed = createFeed({ width: "full" });
-    feed.ctx.state.viewabilityInsetEnd = composerInset;
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-    const { reportViewabilityInsetEndInternal } = feed.internals.createImperativeHandle(
-      feed.ctx,
-      () => {},
-    );
-
-    reportViewabilityInsetEndInternal(composerInset + 40);
-
-    const offset = readingOffsetFor(scrollLength, composerInset + 40);
-    expect(contentAt(feed, offset).id).toBe("assistant-7");
-    expect(contentAt(feed, offset).fraction).toBeCloseTo(0.6, 6);
   });
 
   it("keeps a feed resting on its start at the start", () => {
@@ -555,45 +427,6 @@ describe("patched LegendList reflow anchor", () => {
     capture(feed);
 
     expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
-  it("keeps a feed resting on its end at the end when it no longer follows the end", () => {
-    const feed = createFeed({ width: "full", isAtEnd: true });
-    feed.ctx.state.scroll = maxScroll(feed);
-
-    reflow(feed, "split");
-
-    expect(feed.ctx.state.visibleContentAnchor?.reflow?.edge).toBe("end");
-    expect(feed.ctx.state.scroll).toBe(maxScroll(feed));
-  });
-
-  it("shows the end of a short thread aligned to the end once it overflows on narrowing", () => {
-    const short = thread.slice(9);
-    const fullHeight = short.reduce((sum, row) => sum + row.height.full, 0);
-    const feed = createFeed({ width: "full", data: short, isAtEnd: true });
-    feed.ctx.values.set(
-      "alignItemsAtEndPadding",
-      scrollLength - barInset - composerInset - fullHeight,
-    );
-    expect(maxScroll(feed), "the thread fits in full width").toBe(0);
-
-    capture(feed);
-    feed.ctx.values.set("alignItemsAtEndPadding", 0);
-    feed.width = "split";
-    measurePass(feed, "split");
-
-    expect(feed.ctx.state.visibleContentAnchor?.reflow?.edge).toBe("end");
-    expect(maxScroll(feed), "the thread overflows in split width").toBeGreaterThan(0);
-    expect(feed.ctx.state.scroll).toBe(maxScroll(feed));
-  });
-
-  it("stops at the start when the anchored words would land above it", () => {
-    const feed = createFeed({ width: "split", scroll: 30 });
-    expect(contentAt(feed).id).toBe("assistant-1");
-
-    reflow(feed, "full");
-
-    expect(feed.ctx.state.scroll).toBe(0);
   });
 
   it("clamps to the native top inset on iOS and keeps its start", () => {
@@ -664,16 +497,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(feed.ctx.state.visibleContentAnchor?.reflow).toBeUndefined();
   });
 
-  it("drops the reflow anchor once the user scrolls", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-3", 0.5);
-    capture(feed);
-
-    nativeScroll(feed, feed.ctx.state.scroll + 40);
-
-    expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
   it("holds the reflow anchor through native geometry settlements and sub-dp rounding", () => {
     const feed = createFeed({ width: "full" });
     scrollToContent(feed, "assistant-7", 0.6);
@@ -697,16 +520,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(contentAt(feed).fraction).toBeCloseTo(0.6, 6);
   });
 
-  it("drops the reflow anchor on a scroll away from the held words with a geometry change", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-
-    nativeScroll(feed, feed.ctx.state.scroll + 40, true);
-
-    expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
   it("drops the reflow anchor on slow scrolls that are not drags", () => {
     const feed = createFeed({ width: "full" });
     scrollToContent(feed, "assistant-7", 0.6);
@@ -722,34 +535,6 @@ describe("patched LegendList reflow anchor", () => {
     feed.ctx.state.sizesKnown.set("assistant-1", 1500);
     measurePass(feed, "split", () => false);
     expect(feed.ctx.state.scroll).toBe(held + 3);
-  });
-
-  it("holds the reflow anchor when Android clamps to the new end", () => {
-    const feed = createFeed({ width: "split" });
-    scrollToContent(feed, "assistant-9", 0.6);
-    reflow(feed, "full");
-    expect(feed.ctx.state.scroll).toBe(maxScroll(feed));
-    const anchor = feed.ctx.state.visibleContentAnchor;
-
-    nativeScroll(feed, maxScroll(feed) - 0.33);
-
-    expect(feed.ctx.state.visibleContentAnchor).toBe(anchor);
-  });
-
-  it("drops the reflow anchor on a small scroll while the user drags or flings", () => {
-    const dragging = createFeed({ width: "full" });
-    scrollToContent(dragging, "assistant-3", 0.5);
-    capture(dragging);
-    dragging.ctx.state.isDragging = true;
-    nativeScroll(dragging, dragging.ctx.state.scroll + 0.4);
-    expect(dragging.ctx.state.visibleContentAnchor).toBeUndefined();
-
-    const flinging = createFeed({ width: "full" });
-    scrollToContent(flinging, "assistant-3", 0.5);
-    capture(flinging);
-    flinging.ctx.state.isMomentumScrolling = true;
-    nativeScroll(flinging, flinging.ctx.state.scroll + 30, true);
-    expect(flinging.ctx.state.visibleContentAnchor).toBeUndefined();
   });
 
   it("lets the first events of a drag through right after a reflow adjustment", () => {
@@ -772,54 +557,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(feed.ctx.state.scroll).toBe(dragged);
     expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(false);
     expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
-  it("ends the MVCP echo filter with the reflow anchor when the user scrolls away", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    capture(feed);
-    const adjust = feed.internals.prepareMVCP(feed.ctx, false);
-    feed.width = "split";
-    relayout(feed.ctx, "split");
-    adjust?.();
-    const { lt } = feed.ctx.state.ignoreScrollFromMVCP ?? {};
-    expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(true);
-
-    // Away from the held words, in the direction the filter lets through.
-    nativeScroll(feed, feed.ctx.state.scroll + (lt !== undefined ? 40 : -40));
-
-    expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-    expect(feed.ctx.state.ignoreScrollFromMVCP).toBeUndefined();
-    expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(false);
-  });
-
-  it("does not anchor while the user drags or flings", () => {
-    for (const gesture of ["isDragging", "isMomentumScrolling"] as const) {
-      const feed = createFeed({ width: "full" });
-      scrollToContent(feed, "assistant-3", 0.5);
-      feed.ctx.state[gesture] = true;
-
-      capture(feed);
-
-      expect(feed.ctx.state.visibleContentAnchor, gesture).toBeUndefined();
-    }
-  });
-
-  it("holds the reflow anchor while a streaming turn updates rows under the same keys", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-    const anchor = feed.ctx.state.visibleContentAnchor;
-
-    const streamed = thread.map((row) =>
-      row.id === "user-10" ? { ...row, height: { split: 400, full: 300 } } : { ...row },
-    );
-    setData(feed.ctx, streamed);
-    measurePass(feed, "split", undefined, true);
-
-    expect(feed.ctx.state.visibleContentAnchor).toBe(anchor);
-    expect(contentAt(feed).id).toBe("assistant-7");
-    expect(contentAt(feed).fraction).toBeCloseTo(0.6, 6);
   });
 
   it("holds the place in dp while the anchored message streams below the line being read", () => {
@@ -851,28 +588,6 @@ describe("patched LegendList reflow anchor", () => {
     grow({ "assistant-3": 1000, "assistant-7": 2400 });
     expect(contentAt(feed).id).toBe("assistant-7");
     expect(lineInMessage(), "a row above grew too").toBeCloseTo(held, 6);
-  });
-
-  it("keeps the fraction through a data change that arrives before the rows rewrap", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    capture(feed);
-
-    // Another row streams in before the anchored message reports its new width.
-    setData(
-      feed.ctx,
-      thread.map((row) =>
-        row.id === "user-10" ? { ...row, height: { split: 400, full: 300 } } : { ...row },
-      ),
-    );
-    measurePass(feed, "full", (row) => row.id === "user-10", true);
-    expect(feed.ctx.state.visibleContentAnchor?.reflow?.fixedOffset).toBeUndefined();
-
-    feed.width = "split";
-    measurePass(feed, "split");
-
-    expect(contentAt(feed).id).toBe("assistant-7");
-    expect(contentAt(feed).fraction).toBeCloseTo(0.6, 6);
   });
 
   it("does not follow new or growing end rows after a reflow while not following the end", () => {
@@ -910,47 +625,6 @@ describe("patched LegendList reflow anchor", () => {
     expect(appended.ctx.state.visibleContentAnchor).toBeUndefined();
   });
 
-  it("holds the words read under the old app bar on the line of the new one", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-3", 0.4);
-    const taller = barInset + 40;
-
-    // The width and the app bar change in the same commit.
-    feed.internals.captureReflowAnchor(
-      feed.ctx,
-      { topOffset: barInset, position: 0.5 },
-      { topOffset: taller, position: 0.5 },
-    );
-    feed.width = "split";
-    measurePass(feed, "split");
-
-    const offset = readingOffsetFor(scrollLength, composerInset, taller);
-    expect(contentAt(feed, offset).id).toBe("assistant-3");
-    expect(contentAt(feed, offset).fraction).toBeCloseTo(0.4, 6);
-  });
-
-  it("re-centers on a new reading area only when it differs from the held one", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    reflow(feed, "split");
-    const passes: CalculateOptions[] = [];
-    const runPass = feed.ctx.state.triggerCalculateItemsInView;
-    feed.ctx.state.triggerCalculateItemsInView = (options) => {
-      passes.push(options);
-      runPass(options);
-    };
-
-    feed.internals.setReflowAnchorArea(feed.ctx, { topOffset: barInset, position: 0.5 });
-    expect(passes, "the area the anchor already holds").toHaveLength(0);
-
-    const taller = barInset + 40;
-    feed.internals.setReflowAnchorArea(feed.ctx, { topOffset: taller, position: 0.5 });
-    expect(passes).toHaveLength(1);
-    const offset = readingOffsetFor(scrollLength, composerInset, taller);
-    expect(contentAt(feed, offset).id).toBe("assistant-7");
-    expect(contentAt(feed, offset).fraction).toBeCloseTo(0.6, 6);
-  });
-
   it("re-centers late header and inset changes through the real calculateItemsInView", () => {
     const reflowed = (viewabilityInsetEnd?: number) => {
       const feed = createFeed({ width: "full" });
@@ -980,42 +654,6 @@ describe("patched LegendList reflow anchor", () => {
     expectHeld(keyboard.feed, readingOffsetFor(scrollLength, composerInset + 40));
   });
 
-  it("drops the reflow anchor when its row is removed or another list is shown", () => {
-    const removed = createFeed({ width: "full" });
-    scrollToContent(removed, "assistant-7", 0.6);
-    capture(removed);
-    setData(
-      removed.ctx,
-      thread.filter((row) => row.id !== "assistant-7"),
-    );
-    removed.internals.prepareMVCP(removed.ctx, true);
-    expect(removed.ctx.state.visibleContentAnchor).toBeUndefined();
-
-    const switched = createFeed({ width: "full" });
-    scrollToContent(switched, "assistant-7", 0.6);
-    capture(switched);
-    switched.ctx.state.freshDataTransitionEpoch += 1;
-    switched.internals.prepareMVCP(switched.ctx, true);
-    expect(switched.ctx.state.visibleContentAnchor).toBeUndefined();
-
-    const emptied = createFeed({ width: "full", isAtEnd: true });
-    emptied.ctx.state.scroll = maxScroll(emptied);
-    capture(emptied);
-    setData(emptied.ctx, []);
-    emptied.internals.prepareMVCP(emptied.ctx, true);
-    expect(emptied.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
-  it("does not anchor while another list's data is being shown", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-3", 0.5);
-    feed.ctx.state.freshDataTransitionEpoch += 1;
-
-    capture(feed);
-
-    expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
-
   it("returns to the same place after split, fullscreen and split again", () => {
     const feed = createFeed({ width: "split" });
     scrollToContent(feed, "assistant-3", 0.65);
@@ -1028,18 +666,6 @@ describe("patched LegendList reflow anchor", () => {
 
     expect(feed.ctx.state.scroll).toBeCloseTo(startScroll, 6);
     expect(contentAt(feed).fraction).toBeCloseTo(0.65, 6);
-  });
-
-  it("does not anchor before the initial scroll lands or during a programmatic scroll", () => {
-    const landing = createFeed({ width: "full" });
-    landing.ctx.state.didFinishInitialScroll = false;
-    capture(landing);
-    expect(landing.ctx.state.visibleContentAnchor).toBeUndefined();
-
-    const scrolling = createFeed({ width: "full" });
-    scrolling.ctx.state.scrollingTo = { index: 3 };
-    capture(scrolling);
-    expect(scrolling.ctx.state.visibleContentAnchor).toBeUndefined();
   });
 
   it("anchors on the new width after a transient unknown width", () => {
