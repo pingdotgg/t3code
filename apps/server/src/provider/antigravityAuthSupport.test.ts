@@ -661,7 +661,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.dirname(configLink), { recursive: true });
         yield* fs.makeDirectory(path.dirname(cliLink), { recursive: true });
         // A Cygwin-style fake symlink, as left by tools without native symlink support.
-        yield* fs.writeFileString(configLink, `!<symlink>﻿${configSkills}\0`);
+        yield* fs.writeFileString(configLink, `!<symlink>\uFEFF${configSkills}\0`);
         yield* fs.writeFileString(cliLink, "");
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
