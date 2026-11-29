@@ -19,7 +19,7 @@ export function watchDocument(renderer: Renderer) {
 
   const abandon = () => {
     documents.delete(renderer);
-    renderer.removeListener("did-start-navigation", onNavigation);
+    renderer.removeListener("did-navigate", abandon);
     renderer.removeListener("render-process-gone", abandon);
     renderer.removeListener("destroyed", abandon);
     for (const [token, claim] of claims) {
@@ -29,12 +29,8 @@ export function watchDocument(renderer: Renderer) {
       }
     }
   };
-  const onNavigation = (
-    event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-  ) => {
-    if (event.isMainFrame && !event.isSameDocument) abandon();
-  };
-  renderer.on("did-start-navigation", onNavigation);
+  // The old main frame can still invoke IPC until a cross-document navigation commits.
+  renderer.on("did-navigate", abandon);
   renderer.on("render-process-gone", abandon);
   renderer.on("destroyed", abandon);
   return claims;
