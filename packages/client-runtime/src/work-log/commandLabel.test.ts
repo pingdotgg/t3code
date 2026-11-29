@@ -18,6 +18,14 @@ describe("commandProgramName", () => {
     ["bash -c $'ls\\nnpm test'", "ls"],
     ["bash -c $'\\x6e\\160m test'", "npm"],
     ['powershell -NoP -exec bypass -c "git status"', "git"],
+    ["cmd /c env FOO=1 git status", "git"],
+    ["cmd /c bash -lc 'git status'", "git"],
+    ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
+    ['cmd /c "git status" 2>&1', "git"],
+    ['cmd /c "npm test" > out.txt', "npm"],
+    ['cmd /s /c "npm run build" --silent', "npm"],
+    ['powershell -NoProfile -Command "Get-Content x.txt" -Wait', "Get-Content"],
+    ['powershell -Command "npm test" extra', "npm"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
