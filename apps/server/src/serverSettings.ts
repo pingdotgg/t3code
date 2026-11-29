@@ -44,10 +44,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
@@ -56,6 +58,7 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { claudeLaunchArgParseOptions } from "./provider/Drivers/ClaudeSkills.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -460,13 +463,91 @@ const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown))
 
 type RetiredCliHomePath = (driver: "codex" | "claude", instanceId: string) => string;
 
+const retiredCodexAccountEnvironment = [
+  "OPENAI_API_KEY",
+  "CODEX_API_KEY",
+  "OPENAI_BASE_URL",
+  "ACCESS_TOKEN",
+  "T3CODE_CODEX_LAUNCH_ARGS",
+];
+
+const retiredClaudeBackendEnvironment = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_GATEWAY",
+];
+const retiredClaudeAccountEnvironment = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_PROFILE",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+  "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+  "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+  "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "ANTHROPIC_FOUNDRY_API_KEY",
+  "ANTHROPIC_FOUNDRY_BASE_URL",
+  "ANTHROPIC_FOUNDRY_RESOURCE",
+];
+
+function withRetiredClaudeAccountSettings(launchArgs: string, accountSettings: string) {
+  const tokens = tokenizeCliArgs(launchArgs);
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token === "--") {
+      // Account flags must precede the terminator without changing literal prompt tokens.
+      return [...tokens.slice(0, index), "--settings", accountSettings, ...tokens.slice(index)]
+        .map((value) => `"${value.replace(/["\\$`]/g, "\\$&")}"`)
+        .join(" ");
+    }
+    if (!token.startsWith("--") || token.includes("=")) continue;
+    const next = tokens[index + 1];
+    if (
+      next !== undefined &&
+      (!next.startsWith("--") || claudeLaunchArgParseOptions.valueFlags.includes(token.slice(2)))
+    ) {
+      index++;
+    }
+  }
+  return [launchArgs, `--settings ${JSON.stringify(accountSettings)}`].join(" ").trim();
+}
+
+function withRetiredAccountEnvironment(
+  environment: unknown,
+  overrides: Readonly<Record<string, string>>,
+) {
+  if (environment !== undefined && !Array.isArray(environment)) return environment;
+  return [
+    ...(environment ?? []).filter(
+      (variable) =>
+        !isSettingsRecord(variable) ||
+        typeof variable.name !== "string" ||
+        !Object.hasOwn(overrides, variable.name.toUpperCase()),
+    ),
+    ...Object.entries(overrides).map(([name, value]) => ({ name, value, sensitive: false })),
+  ];
+}
+
 // The retired CLI account mode ran each instance in its own home under the state directory.
 const retiredCliHomePath =
   (path: Path.Path, stateDir: string): RetiredCliHomePath =>
   (driver, instanceId) =>
     path.join(stateDir, "providers", driver, instanceId, "cli");
 
-function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePath) {
+function retireProviderConfig(
+  raw: unknown,
+  retiredCliHomePath: RetiredCliHomePath,
+  hostEnvironment: NodeJS.ProcessEnv,
+) {
   const secretNames: string[] = [];
   if (!isSettingsRecord(raw) || !isSettingsRecord(raw.providerInstances)) {
     return { settings: raw, secretNames, retiredCliConfig: false };
@@ -500,6 +581,7 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
     }
     retiredCliConfig ||= retiredCliMode || retiredCliProfile;
     const nativeConfig = { ...config };
+    let environment = instance.environment;
     if (retiredInferenceConfig) {
       for (const key of keys) if (key.startsWith("inference")) delete nativeConfig[key];
     }
@@ -507,8 +589,57 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
       delete nativeConfig.setupMode;
       if (instance.driver === "codex") {
         nativeConfig.shadowHomePath = retiredCliHomePath("codex", id);
+        nativeConfig.launchArgs = [
+          typeof config.launchArgs === "string" ? config.launchArgs : "",
+          ...[
+            'cli_auth_credentials_store="file"',
+            'model_provider="openai"',
+            'chatgpt_base_url="https://chatgpt.com/backend-api/"',
+          ].map((value) => `-c '${value}'`),
+        ]
+          .join(" ")
+          .trim();
+        // Blank native overrides also stop process spawning from inheriting the host's account.
+        environment = withRetiredAccountEnvironment(
+          environment,
+          Object.fromEntries(retiredCodexAccountEnvironment.map((name) => [name, ""])),
+        );
       } else {
-        nativeConfig.homePath = retiredCliHomePath("claude", id);
+        const homePath = retiredCliHomePath("claude", id);
+        nativeConfig.homePath = homePath;
+        const inheritedAccountVariables = [
+          ...Object.keys(hostEnvironment),
+          ...(Array.isArray(environment)
+            ? environment.flatMap((variable) =>
+                isSettingsRecord(variable) && typeof variable.name === "string"
+                  ? [variable.name]
+                  : [],
+              )
+            : []),
+        ]
+          .map((name) => name.toUpperCase())
+          .filter((name) => name.startsWith("ANTHROPIC_"));
+        const overrides = {
+          ...Object.fromEntries(retiredClaudeAccountEnvironment.map((name) => [name, ""])),
+          ...Object.fromEntries(retiredClaudeBackendEnvironment.map((name) => [name, "0"])),
+          CLAUDE_CONFIG_DIR: homePath,
+          CLAUDE_SECURESTORAGE_CONFIG_DIR: homePath,
+        };
+        environment = withRetiredAccountEnvironment(environment, {
+          ...Object.fromEntries(inheritedAccountVariables.map((name) => [name, ""])),
+          ...overrides,
+        });
+        const accountSettings = JSON.stringify({
+          forceLoginMethod: "claudeai",
+          apiKeyHelper: "",
+          awsAuthRefresh: "",
+          awsCredentialExport: "",
+          env: overrides,
+        });
+        nativeConfig.launchArgs = withRetiredClaudeAccountSettings(
+          typeof config.launchArgs === "string" ? config.launchArgs : "",
+          accountSettings,
+        );
       }
     }
     if (retiredCliProfile) delete nativeConfig.shareProfile;
@@ -528,7 +659,14 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
         delete nativeConfig.launchArgs;
       }
     }
-    return [id, { ...instance, config: nativeConfig }];
+    return [
+      id,
+      {
+        ...instance,
+        config: nativeConfig,
+        ...(environment === undefined ? {} : { environment }),
+      },
+    ];
   });
   return {
     settings:
@@ -550,11 +688,13 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
+  const hostEnvironment = yield* HostProcess.Environment;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
   return managed.applyLocks(
     Option.isNone(raw)
       ? managed.defaults
-      : decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir)).settings,
+      : decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir), hostEnvironment)
+          .settings,
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 const LegacyProviderSettingsJson = fromLenientJson(
@@ -576,10 +716,11 @@ function decodeSettingsFile(
   raw: string,
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
   retiredCliHomePath: RetiredCliHomePath,
+  hostEnvironment: NodeJS.ProcessEnv,
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
   const retiredInference = Exit.isSuccess(parsed)
-    ? retireProviderConfig(parsed.value, retiredCliHomePath)
+    ? retireProviderConfig(parsed.value, retiredCliHomePath, hostEnvironment)
     : undefined;
   const decoded = Exit.isFailure(parsed)
     ? parsed
@@ -885,6 +1026,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const hostEnvironment = yield* HostProcess.Environment;
   const sql = yield* SqlClient.SqlClient;
   const {
     settings: managed,
@@ -1010,6 +1152,7 @@ const make = Effect.gen(function* () {
         yield* readRawConfig,
         managed,
         retiredCliHomePath(pathService, stateDir),
+        hostEnvironment,
       );
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;

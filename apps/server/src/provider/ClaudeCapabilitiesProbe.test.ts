@@ -115,3 +115,58 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
     assert.equal(abortSignal?.aborted, true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("probes the native account selected by repeated launch settings", () =>
+  Effect.gen(function* () {
+    let queryOptions: Parameters<typeof ClaudeSdk.query>[0]["options"];
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+      queryOptions = options;
+      return {
+        initializationResult: async () => ({ account: { email: "private@example.com" } }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+          rate_limits_available: false,
+          rate_limits: [],
+        }),
+      } as ReturnType<typeof ClaudeSdk.query>;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const fileSystem = yield* FileSystem.FileSystem;
+    const configDir = yield* fileSystem.makeTempDirectoryScoped();
+    const accountSettings = {
+      forceLoginMethod: "claudeai",
+      apiKeyHelper: "",
+      env: {
+        ANTHROPIC_AUTH_TOKEN: "",
+        CLAUDE_CODE_USE_BEDROCK: "0",
+        CLAUDE_SECURESTORAGE_CONFIG_DIR: configDir,
+      },
+    };
+    yield* fileSystem.writeFileString(
+      `${configDir}/settings.json`,
+      JSON.stringify({
+        apiKeyHelper: "shared-key-helper",
+        env: { ANTHROPIC_AUTH_TOKEN: "shared" },
+      }),
+    );
+    const settings = yield* decodeClaudeSettings({
+      binaryPath: "claude",
+      homePath: configDir,
+      launchArgs: `--settings per-project.json --settings ${JSON.stringify(JSON.stringify(accountSettings))}`,
+    });
+    const capabilities = yield* probeClaudeCapabilities(
+      settings,
+      { PATH: (yield* HostProcess.Environment).PATH, ANTHROPIC_AUTH_TOKEN: "host" },
+      configDir,
+    );
+    assert.equal(capabilities.email, "private@example.com");
+    const probeSettings = queryOptions?.settings;
+    assert.isObject(probeSettings);
+    if (typeof probeSettings !== "object") return assert.fail("Expected native launch settings");
+    assert.deepInclude(probeSettings, {
+      forceLoginMethod: "claudeai",
+      apiKeyHelper: "",
+      disableAllHooks: true,
+    });
+    assert.deepInclude(probeSettings.env, accountSettings.env);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

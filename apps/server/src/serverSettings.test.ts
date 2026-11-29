@@ -2,6 +2,8 @@ import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegi
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ClaudeSettings,
+  CodexSettings,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   type ManagedPolicyDocument,
@@ -21,6 +23,11 @@ import {
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { parseCliArgs, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { resolveCodexLaunchArgs } from "./provider/codexLaunchArgs.ts";
+import { claudeLaunchArgParseOptions } from "./provider/Drivers/ClaudeSkills.ts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -57,6 +64,8 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
+const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
+const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
@@ -326,6 +335,168 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(yield* fs.readFileString(config.settingsPath), clean);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+  it.effect.each(["linux", "win32"] as const)(
+    "preserves retired CLI account authentication with %s environment names",
+    (platform) =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const instanceId = ProviderInstanceId.make("codex_private");
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            projectSettingsFolded: true,
+            providerInstances: {
+              [instanceId]: {
+                driver: "codex",
+                config: {
+                  setupMode: "cli",
+                  binaryPath: "/native/codex",
+                  launchArgs: "--profile work -c 'model_provider=\"other\"'",
+                },
+                environment: [
+                  { name: "OpenAI_Api_Key", value: "", sensitive: true, valueRedacted: true },
+                  { name: "T3code_Codex_Launch_Args", value: "--wrong-account", sensitive: false },
+                  { name: "AWS_PROFILE", value: "project-tools", sensitive: false },
+                ],
+              },
+            },
+          }),
+        );
+
+        const instance = (yield* service.getSettings).providerInstances[instanceId]!;
+        const config = decodeCodexSettings(instance.config);
+        const environment = yield* mergeProviderInstanceEnvironment(instance.environment, {
+          OPENAI_API_KEY: "host-key",
+          CODEX_API_KEY: "host-key",
+          OPENAI_BASE_URL: "https://other-provider.example",
+          ACCESS_TOKEN: "host-token",
+          T3CODE_CODEX_LAUNCH_ARGS: "--wrong-host-account",
+        }).pipe(Effect.provideService(HostProcess.Platform, platform));
+        for (const name of [
+          "OPENAI_API_KEY",
+          "CODEX_API_KEY",
+          "OPENAI_BASE_URL",
+          "ACCESS_TOKEN",
+          "T3CODE_CODEX_LAUNCH_ARGS",
+        ]) {
+          assert.equal(environment[name], "");
+        }
+        assert.equal(environment.AWS_PROFILE, "project-tools");
+        assert.notProperty(environment, "OpenAI_Api_Key");
+        assert.notProperty(environment, "T3code_Codex_Launch_Args");
+        const args = tokenizeCliArgs(resolveCodexLaunchArgs(config.launchArgs, environment));
+        assert.deepEqual(args.slice(0, 2), ["--profile", "work"]);
+        assert.deepEqual(args.slice(-6), [
+          "-c",
+          'cli_auth_credentials_store="file"',
+          "-c",
+          'model_provider="openai"',
+          "-c",
+          'chatgpt_base_url="https://chatgpt.com/backend-api/"',
+        ]);
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect.each([
+    {
+      name: "linux environment names",
+      platform: "linux",
+      launchArgs: '--settings ".claude/account-settings.json" --verbose',
+      rewrite: false,
+    },
+    {
+      name: "win32 environment names",
+      platform: "win32",
+      launchArgs: '--settings ".claude/account-settings.json" --verbose',
+      rewrite: false,
+    },
+    {
+      name: "an argument terminator",
+      platform: "linux",
+      launchArgs:
+        '--settings ".claude/account-settings.json" --append-system-prompt "line one\nline two with \\\\ and $token" -- "literal prompt"',
+      rewrite: true,
+    },
+    {
+      name: "a terminator used as a flag value",
+      platform: "linux",
+      launchArgs: '--append-system-prompt "--" --settings ".claude/account-settings.json"',
+      rewrite: false,
+    },
+  ] as const)(
+    "preserves retired CLI Claude account settings with $name",
+    ({ platform, launchArgs, rewrite }) =>
+      Effect.gen(function* () {
+        const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const instanceId = ProviderInstanceId.make("claude_private");
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            projectSettingsFolded: true,
+            providerInstances: {
+              [instanceId]: {
+                driver: "claudeAgent",
+                config: { setupMode: "cli", launchArgs },
+                environment: [
+                  { name: "Anthropic_Auth_Token", value: "", sensitive: true, valueRedacted: true },
+                  { name: "ANTHROPIC_CUSTOM_MODEL", value: "other-model", sensitive: false },
+                  { name: "CLAUDE_SECURESTORAGE_CONFIG_DIR", value: "/other", sensitive: false },
+                  { name: "AWS_PROFILE", value: "project-tools", sensitive: false },
+                ],
+              },
+            },
+          }),
+        );
+
+        const instance = (yield* service.getSettings).providerInstances[instanceId]!;
+        const config = decodeClaudeSettings(instance.config);
+        const environment = yield* mergeProviderInstanceEnvironment(instance.environment, {
+          ANTHROPIC_API_KEY: "host-key",
+          ANTHROPIC_AUTH_TOKEN: "host-token",
+          ANTHROPIC_MODEL: "host-model",
+          CLAUDE_CODE_USE_BEDROCK: "1",
+          CLAUDE_SECURESTORAGE_CONFIG_DIR: "/host-account",
+        }).pipe(Effect.provideService(HostProcess.Platform, platform));
+        const accountHome = path.join(stateDir, "providers", "claude", instanceId, "cli");
+        assert.equal(environment.ANTHROPIC_API_KEY, "");
+        assert.equal(environment.ANTHROPIC_AUTH_TOKEN, "");
+        assert.equal(environment.ANTHROPIC_MODEL, "");
+        assert.equal(environment.ANTHROPIC_CUSTOM_MODEL, "");
+        assert.equal(environment.CLAUDE_CODE_USE_BEDROCK, "0");
+        assert.equal(environment.CLAUDE_CONFIG_DIR, accountHome);
+        assert.equal(environment.CLAUDE_SECURESTORAGE_CONFIG_DIR, accountHome);
+        assert.equal(environment.AWS_PROFILE, "project-tools");
+        assert.notProperty(environment, "Anthropic_Auth_Token");
+        if (!rewrite) assert.isTrue(config.launchArgs.startsWith(`${launchArgs} --settings `));
+        const originalArgs = parseCliArgs(launchArgs, claudeLaunchArgParseOptions);
+        const migratedArgs = parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions);
+        assert.deepEqual(
+          { ...migratedArgs.flags, settings: originalArgs.flags.settings },
+          originalArgs.flags,
+        );
+        assert.deepEqual(migratedArgs.positionals, originalArgs.positionals);
+        const forced = JSON.parse(migratedArgs.flags.settings!);
+        assert.equal(forced.forceLoginMethod, "claudeai");
+        assert.equal(forced.apiKeyHelper, "");
+        assert.equal(forced.awsAuthRefresh, "");
+        assert.equal(forced.awsCredentialExport, "");
+        assert.equal(forced.env.ANTHROPIC_API_KEY, "");
+        assert.equal(forced.env.CLAUDE_CODE_USE_BEDROCK, "0");
+        assert.equal(forced.env.CLAUDE_SECURESTORAGE_CONFIG_DIR, accountHome);
+        // The old process scrub did not override unrelated values from project settings files.
+        assert.notProperty(forced.env, "ANTHROPIC_MODEL");
+        assert.notProperty(forced.env, "ANTHROPIC_CUSTOM_MODEL");
+      }).pipe(
+        Effect.provide(layerServerSettingsWithSecrets()),
+        Effect.provideService(HostProcess.Environment, { ANTHROPIC_MODEL: "host-model" }),
+      ),
+  );
+
   it.effect("rewrites retired CLI account settings once without changing clean bytes", () =>
     Effect.gen(function* () {
       const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
@@ -334,25 +505,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const retiredCliConfig = { setupMode: "cli" };
       const retiredCliProfile = { shareProfile: false };
+      const codexAuthArgs =
+        `-c 'cli_auth_credentials_store="file"' -c 'model_provider="openai"' ` +
+        `-c 'chatgpt_base_url="https://chatgpt.com/backend-api/"'`;
+      const codexEnvironment = [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
+        "ACCESS_TOKEN",
+        "T3CODE_CODEX_LAUNCH_ARGS",
+      ].map((name) => ({ name, value: "", sensitive: false }));
       const providerInstances = {
         codex_work: {
           driver: "codex",
+          environment: codexEnvironment,
           config: {
             homePath: "/native/codex",
-            launchArgs: "--native",
+            launchArgs: `--native ${codexAuthArgs}`,
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_work", "cli"),
           },
         },
         codex_shadow: {
           driver: "codex",
+          environment: codexEnvironment,
           config: {
+            launchArgs: codexAuthArgs,
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_shadow", "cli"),
           },
         },
         codex_second: {
           driver: "codex",
+          environment: codexEnvironment,
           config: {
             binaryPath: "/native/bin/codex",
+            launchArgs: codexAuthArgs,
             shadowHomePath: path.join(stateDir, "providers", "codex", "codex_second", "cli"),
           },
         },
@@ -376,7 +562,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           providerInstances: {
             codex_work: {
               ...providerInstances.codex_work,
-              config: { ...providerInstances.codex_work.config, ...retiredCliConfig },
+              config: {
+                ...providerInstances.codex_work.config,
+                launchArgs: "--native",
+                ...retiredCliConfig,
+              },
             },
             codex_shadow: {
               driver: "codex",
@@ -406,9 +596,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         }),
       );
       const upgraded = yield* service.getSettings;
-      assert.deepEqual(upgraded.providerInstances, providerInstances);
+      for (const [id, expected] of Object.entries(providerInstances)) {
+        const actual = upgraded.providerInstances[ProviderInstanceId.make(id)]!;
+        if (id === "claude_work" || id === "claude_second") {
+          assert.deepInclude(actual.config, expected.config);
+          assert.notProperty(actual.config, "setupMode");
+          assert.notProperty(actual.config, "shareProfile");
+          assert.includeDeepMembers(actual.environment!, [
+            {
+              name: "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+              value: path.join(stateDir, "providers", "claude", id, "cli"),
+              sensitive: false,
+            },
+          ]);
+        } else {
+          assert.deepEqual(actual, expected);
+        }
+      }
       const written = yield* fs.readFileString(settingsPath);
-      assert.deepEqual(JSON.parse(written).providerInstances, providerInstances);
+      assert.deepEqual(JSON.parse(written).providerInstances, upgraded.providerInstances);
       const clean = JSON.stringify(JSON.parse(written), null, 4) + "\n";
       yield* fs.writeFileString(settingsPath, clean);
       const reloaded = yield* Effect.gen(function* () {

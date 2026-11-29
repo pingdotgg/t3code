@@ -132,43 +132,50 @@ const reviewGuideInput = {
 };
 
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
-  it.effect("reads a relative settings path for a review guide from the project folder", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-guide-" });
-      const project = path.join(root, "project");
-      const checkout = path.join(root, "checkout");
-      for (const [directory, origin] of [
-        [project, "project"],
-        [checkout, "checkout"],
-      ] as const) {
-        yield* fs.makeDirectory(directory);
-        yield* fs.writeFileString(
-          path.join(directory, "claude.json"),
-          JSON.stringify({ env: { ORIGIN: origin } }),
+  it.effect(
+    "composes a review guide's account overrides with the project's relative settings file",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-guide-" });
+        const project = path.join(root, "project");
+        const checkout = path.join(root, "checkout");
+        for (const [directory, origin] of [
+          [project, "project"],
+          [checkout, "checkout"],
+        ] as const) {
+          yield* fs.makeDirectory(directory);
+          yield* fs.writeFileString(
+            path.join(directory, "claude.json"),
+            JSON.stringify({ env: { ORIGIN: origin, ANTHROPIC_AUTH_TOKEN: "project-token" } }),
+          );
+        }
+        const settingsLog = path.join(root, "settings.json");
+        yield* withFakeClaudeEnv(
+          {
+            output: JSON.stringify({ structured_output: { stops: [] } }),
+            expectedTools: "Read,Grep,Glob,Bash",
+            settingsLog,
+            claudeConfig: {
+              homePath: path.join(root, "home"),
+              launchArgs:
+                '--settings claude.json --settings \'{"forceLoginMethod":"claudeai","env":{"ANTHROPIC_AUTH_TOKEN":""}}\'',
+            },
+          },
+          (textGeneration) =>
+            textGeneration.generateReviewGuide({
+              ...reviewGuideInput,
+              cwd: checkout,
+              projectCwd: project,
+            }),
         );
-      }
-      const settingsLog = path.join(root, "settings.json");
-      yield* withFakeClaudeEnv(
-        {
-          output: JSON.stringify({ structured_output: { stops: [] } }),
-          expectedTools: "Read,Grep,Glob,Bash",
-          settingsLog,
-          claudeConfig: { homePath: path.join(root, "home"), launchArgs: "--settings claude.json" },
-        },
-        (textGeneration) =>
-          textGeneration.generateReviewGuide({
-            ...reviewGuideInput,
-            cwd: checkout,
-            projectCwd: project,
-          }),
-      );
-      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
-        env: { ORIGIN: "project", ...claudeTelemetryOptOut },
-        disableAllHooks: true,
-      });
-    }),
+        expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
+          env: { ORIGIN: "project", ANTHROPIC_AUTH_TOKEN: "", ...claudeTelemetryOptOut },
+          forceLoginMethod: "claudeai",
+          disableAllHooks: true,
+        });
+      }),
   );
 
   it.effect("gives a review guide the user's settings without their pre-approved tools", () =>

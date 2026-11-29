@@ -8,6 +8,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -23,6 +24,14 @@ class TranscriptPublicationError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("TranscriptPublicationError", { cause: Schema.Defect() }) {}
 
+const sameFileSnapshot = (before: NodeFS.BigIntStats, after: NodeFS.BigIntStats) =>
+  after.isFile() &&
+  before.dev === after.dev &&
+  before.ino === after.ino &&
+  before.size === after.size &&
+  before.mtimeNs === after.mtimeNs &&
+  before.ctimeNs === after.ctimeNs;
+
 const publishTranscript = Effect.fn("retiredInference.publishTranscript")(function* (
   source: string,
   destination: string,
@@ -30,6 +39,34 @@ const publishTranscript = Effect.fn("retiredInference.publishTranscript")(functi
   const path = yield* Path.Path;
   return yield* Effect.tryPromise({
     try: async (signal) => {
+      const matchesPublishedTranscript = async () => {
+        const [from, to] = await Promise.all([
+          NodeFSP.lstat(source, { bigint: true }),
+          NodeFSP.lstat(destination, { bigint: true }),
+        ]);
+        if (!from.isFile() || !to.isFile() || from.size !== to.size) return false;
+        if (from.dev === to.dev && from.ino === to.ino) return true;
+        // An interrupted cross-volume adoption leaves independent copies. Only exact, stable
+        // duplicates of this session's file can finish the pending database update.
+        const digest = async (entry: string) => {
+          const hash = NodeCrypto.createHash("sha256");
+          for await (const chunk of NodeFS.createReadStream(entry, { signal })) hash.update(chunk);
+          return hash.digest("hex");
+        };
+        const [sourceHash, destinationHash] = await Promise.all([
+          digest(source),
+          digest(destination),
+        ]);
+        const [sourceAfter, destinationAfter] = await Promise.all([
+          NodeFSP.lstat(source, { bigint: true }),
+          NodeFSP.lstat(destination, { bigint: true }),
+        ]);
+        return (
+          sourceHash === destinationHash &&
+          sameFileSnapshot(from, sourceAfter) &&
+          sameFileSnapshot(to, destinationAfter)
+        );
+      };
       // A hard link publishes atomically without rename's overwrite behavior, leaving the source
       // in place until SQLite commits. Across devices, publish a verified staging file instead.
       try {
@@ -37,17 +74,21 @@ const publishTranscript = Effect.fn("retiredInference.publishTranscript")(functi
         return true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          const [from, to] = await Promise.all([
-            NodeFSP.lstat(source, { bigint: true }),
-            NodeFSP.lstat(destination, { bigint: true }),
-          ]);
-          return from.isFile() && to.isFile() && from.dev === to.dev && from.ino === to.ino;
+          return await matchesPublishedTranscript();
         }
         if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      }
+      // link may report EXDEV before checking whether the destination already exists.
+      try {
+        return await matchesPublishedTranscript();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       const staging = await NodeFSP.mkdtemp(path.join(path.dirname(destination), ".t3-adopt-"));
       try {
         const partial = path.join(staging, "transcript");
+        const before = await NodeFSP.lstat(source, { bigint: true });
+        if (!before.isFile()) return false;
         const expected = NodeCrypto.createHash("sha256");
         await NodeStreamPromises.pipeline(
           NodeFS.createReadStream(source, { signal }),
@@ -63,12 +104,17 @@ const publishTranscript = Effect.fn("retiredInference.publishTranscript")(functi
         const actual = NodeCrypto.createHash("sha256");
         for await (const chunk of NodeFS.createReadStream(partial, { signal }))
           actual.update(chunk);
-        if (expected.digest("hex") !== actual.digest("hex")) return false;
+        if (
+          expected.digest("hex") !== actual.digest("hex") ||
+          !sameFileSnapshot(before, await NodeFSP.lstat(source, { bigint: true }))
+        )
+          return false;
         signal.throwIfAborted();
         try {
           await NodeFSP.link(partial, destination);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+          if ((error as NodeJS.ErrnoException).code === "EEXIST")
+            return await matchesPublishedTranscript();
           throw error;
         }
         return true;
@@ -107,6 +153,34 @@ const adopt = Effect.fn("retiredInference.adoptClaudeSessions")(function* () {
         () => Effect.succeed([]),
       ),
     );
+
+  const publishCompanions = Effect.fn("retiredInference.publishCompanions")(function* (
+    source: string,
+    destination: string,
+  ): Effect.fn.Return<
+    boolean,
+    PlatformError.PlatformError | TranscriptPublicationError,
+    Path.Path
+  > {
+    const existing = yield* stat(destination);
+    if (existing !== undefined && existing.type !== "Directory") return false;
+    const sourceStat = yield* stat(source);
+    if (sourceStat === undefined) return true;
+    if (sourceStat.type !== "Directory") return false;
+    yield* fs.makeDirectory(destination, { recursive: true, mode: 0o700 });
+    if ((yield* fs.lstat(destination)).type !== "Directory") return false;
+    for (const entry of yield* directories(source)) {
+      const from = path.join(source, entry);
+      const to = path.join(destination, entry);
+      const info = yield* fs.lstat(from);
+      if (info.type === "Directory") {
+        if (!(yield* publishCompanions(from, to))) return false;
+      } else if (info.type !== "File" || !(yield* publishTranscript(from, to))) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   const sessionsInHome = Effect.fn("retiredInference.sessionsInHome")(function* (
     sourceInstance: string,
@@ -211,8 +285,15 @@ const adopt = Effect.fn("retiredInference.adoptClaudeSessions")(function* () {
                   counts.collisions++;
                   return;
                 }
+                const companions = path.join(from, nativeId);
+                if (!(yield* publishCompanions(companions, path.join(to, nativeId)))) {
+                  counts.collisions++;
+                  return;
+                }
                 counts.records += yield* updateRecords(nativeId);
                 counts.adopted++;
+                // Keep the root transcript discoverable until companion cleanup finishes.
+                yield* fs.remove(companions, { recursive: true, force: true });
                 yield* fs.remove(source);
               }).pipe(Effect.catchCause(() => noteFailure));
             }
