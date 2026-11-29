@@ -122,11 +122,29 @@ it.effect("probes the native account selected by repeated launch settings", () =
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
       queryOptions = options;
       return {
-        initializationResult: async () => ({ account: { email: "private@example.com" } }),
-        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
-          rate_limits_available: false,
-          rate_limits: [],
+        initializationResult: async (): Promise<ClaudeSdk.SDKControlInitializeResponse> => ({
+          commands: [],
+          agents: [],
+          output_style: "default",
+          available_output_styles: [],
+          models: [],
+          account: { email: "private@example.com" },
         }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async (): Promise<ClaudeSdk.SDKControlGetUsageResponse> => ({
+            session: {
+              total_cost_usd: 0,
+              total_api_duration_ms: 0,
+              total_duration_ms: 0,
+              total_lines_added: 0,
+              total_lines_removed: 0,
+              model_usage: {},
+            },
+            subscription_type: null,
+            rate_limits_available: false,
+            rate_limits: null,
+            behaviors: null,
+          }),
       } as ReturnType<typeof ClaudeSdk.query>;
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));

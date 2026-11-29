@@ -475,10 +475,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         if (!rewrite) assert.isTrue(config.launchArgs.startsWith(`${launchArgs} --settings `));
         const originalArgs = parseCliArgs(launchArgs, claudeLaunchArgParseOptions);
         const migratedArgs = parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions);
-        assert.deepEqual(
-          { ...migratedArgs.flags, settings: originalArgs.flags.settings },
-          originalArgs.flags,
-        );
+        const migratedFlags: Partial<typeof originalArgs.flags> = {
+          ...migratedArgs.flags,
+          settings: originalArgs.flags.settings,
+        };
+        assert.deepEqual(migratedFlags, originalArgs.flags);
         assert.deepEqual(migratedArgs.positionals, originalArgs.positionals);
         const forced = JSON.parse(migratedArgs.flags.settings!);
         assert.equal(forced.forceLoginMethod, "claudeai");
@@ -517,7 +518,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       ].map((name) => ({ name, value: "", sensitive: false }));
       const providerInstances = {
         codex_work: {
-          driver: "codex",
+          driver: ProviderDriverKind.make("codex"),
           environment: codexEnvironment,
           config: {
             homePath: "/native/codex",
@@ -526,7 +527,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
         },
         codex_shadow: {
-          driver: "codex",
+          driver: ProviderDriverKind.make("codex"),
           environment: codexEnvironment,
           config: {
             launchArgs: codexAuthArgs,
@@ -534,7 +535,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
         },
         codex_second: {
-          driver: "codex",
+          driver: ProviderDriverKind.make("codex"),
           environment: codexEnvironment,
           config: {
             binaryPath: "/native/bin/codex",
@@ -543,17 +544,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
         },
         claude_work: {
-          driver: "claudeAgent",
+          driver: ProviderDriverKind.make("claudeAgent"),
           config: { homePath: path.join(stateDir, "providers", "claude", "claude_work", "cli") },
         },
         claude_second: {
-          driver: "claudeAgent",
+          driver: ProviderDriverKind.make("claudeAgent"),
           config: {
             binaryPath: "/native/bin/claude",
             homePath: path.join(stateDir, "providers", "claude", "claude_second", "cli"),
           },
         },
-        claude_other: { driver: "claudeAgent", config: { binaryPath: "/native/bin/claude" } },
+        claude_other: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          config: { binaryPath: "/native/bin/claude" },
+        },
       };
       yield* fs.writeFileString(
         settingsPath,
@@ -602,13 +606,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           assert.deepInclude(actual.config, expected.config);
           assert.notProperty(actual.config, "setupMode");
           assert.notProperty(actual.config, "shareProfile");
-          assert.includeDeepMembers(actual.environment!, [
-            {
-              name: "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-              value: path.join(stateDir, "providers", "claude", id, "cli"),
-              sensitive: false,
-            },
-          ]);
+          assert.includeDeepMembers(
+            [...actual.environment!],
+            [
+              {
+                name: "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+                value: path.join(stateDir, "providers", "claude", id, "cli"),
+                sensitive: false,
+              },
+            ],
+          );
         } else {
           assert.deepEqual(actual, expected);
         }

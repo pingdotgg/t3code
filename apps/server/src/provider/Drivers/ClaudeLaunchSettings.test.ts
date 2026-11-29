@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import { ClaudeSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,7 +24,7 @@ it.layer(NodeServices.layer)("ClaudeLaunchSettings", (it) => {
         forceLoginMethod: "claudeai",
         apiKeyHelper: "",
         env: { ANTHROPIC_AUTH_TOKEN: "", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/account" },
-      };
+      } satisfies ClaudeSdkSettings;
       const settings = decodeSettings({
         // A flag-shaped append prompt is a value, not another settings source.
         launchArgs: `--append-system-prompt --settings --settings profile.json --settings=${inlineSettings(overrides)}`,
@@ -61,7 +62,10 @@ it.layer(NodeServices.layer)("ClaudeLaunchSettings", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const cwd = yield* fileSystem.makeTempDirectoryScoped();
-        const overrides = { forceLoginMethod: "claudeai", env: { ANTHROPIC_API_KEY: "" } };
+        const overrides = {
+          forceLoginMethod: "claudeai",
+          env: { ANTHROPIC_API_KEY: "" },
+        } satisfies ClaudeSdkSettings;
         const settings = decodeSettings({
           launchArgs: `--settings per-project.json --settings ${inlineSettings(overrides)}`,
         });
