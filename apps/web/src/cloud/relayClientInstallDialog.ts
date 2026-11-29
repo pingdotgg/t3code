@@ -77,9 +77,9 @@ export function requestRelayClientInstallConfirmation(version: string): Promise<
   }
 
   publish({ status: "confirming", version });
-  return new Promise<boolean>((resolve) => {
-    resolveConfirmation = resolve;
-  });
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  resolveConfirmation = resolve;
+  return promise;
 }
 
 export function respondToRelayClientInstallConfirmation(confirmed: boolean): void {

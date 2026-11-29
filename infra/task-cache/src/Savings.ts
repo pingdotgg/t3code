@@ -53,9 +53,30 @@ const make = Effect.gen(function* () {
     summary: typeof Summary.Type,
     developer: string,
   ) {
-    const local = summary.tasks.filter((task) => task.source === "local");
-    const unspecified = summary.tasks.filter((task) => task.source === "unspecified");
-    const remote = summary.tasks.filter((task) => task.source === "remote");
+    let localMs = 0;
+    let remoteMs = 0;
+    let localHits = 0;
+    let remoteHits = 0;
+    let executed = 0;
+    let restoreFailures = 0;
+    let unspecifiedMs = 0;
+    let unspecifiedHits = 0;
+    for (const task of summary.tasks) {
+      if (task.source === "local") {
+        localHits += 1;
+        localMs += task.savedMs;
+      } else if (task.source === "remote") {
+        remoteHits += 1;
+        remoteMs += task.savedMs;
+      } else if (task.source === "unspecified") {
+        unspecifiedHits += 1;
+        unspecifiedMs += task.savedMs;
+      } else if (task.source === "executed") {
+        executed += 1;
+      } else if (task.source === "failed") {
+        restoreFailures += 1;
+      }
+    }
     // D1 batch is transactional. changes() gates the increment on the preceding receipt insertion.
     yield* Effect.tryPromise({
       try: () =>
@@ -76,14 +97,14 @@ const make = Effect.gen(function* () {
               summary.platform,
               summary.arch,
               Number(summary.ci),
-              local.reduce((sum, task) => sum + task.savedMs, 0),
-              remote.reduce((sum, task) => sum + task.savedMs, 0),
-              local.length,
-              remote.length,
-              summary.tasks.filter((task) => task.source === "executed").length,
-              summary.tasks.filter((task) => task.source === "failed").length,
-              unspecified.reduce((sum, task) => sum + task.savedMs, 0),
-              unspecified.length,
+              localMs,
+              remoteMs,
+              localHits,
+              remoteHits,
+              executed,
+              restoreFailures,
+              unspecifiedMs,
+              unspecifiedHits,
             ),
         ]),
       catch: (cause) => new SavingsError({ operation: "record", cause }),

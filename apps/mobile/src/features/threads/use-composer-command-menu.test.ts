@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  BotId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type BotSummary,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -22,6 +28,7 @@ vi.mock("../../state/server", () => ({
 
 import type { ModelOption } from "../../lib/modelOptions";
 import {
+  buildComposerBotItems,
   buildComposerModelItems,
   buildComposerSlashCommandItems,
   resolveComposerCommandSelection,
@@ -172,5 +179,65 @@ describe("mobile model mentions", () => {
     ["unavailable", [provider("traex", { availability: "unavailable" })]],
   ] as const)("does not suggest a preserved selection whose provider is %s", (_, providers) => {
     expect(buildComposerModelItems([option("traex:gpt-6.1")], "gpt", providers)).toEqual([]);
+  });
+});
+
+describe("mobile bot mentions", () => {
+  const makeBot = (overrides: {
+    readonly id: string;
+    readonly handle: string;
+    readonly name: string;
+    readonly title?: string;
+    readonly archivedAt?: string | null;
+  }): BotSummary => ({
+    id: BotId.make(overrides.id),
+    handle: overrides.handle,
+    name: overrides.name,
+    title: overrides.title,
+    avatar: { kind: "icon", value: "robot", color: "#3B82F6" },
+    preferredModelSelection: null,
+    defaultRuntimeMode: null,
+    assignedProjectIds: [],
+    skillNames: [],
+    connectedAppIds: [],
+    browserProfileId: null,
+    mainThreadId: null,
+    createdAt: "2026-11-28T00:00:00.000Z",
+    updatedAt: "2026-11-28T00:00:00.000Z",
+    archivedAt: overrides.archivedAt ?? null,
+    activity: "idle",
+    pendingApprovalsCount: 0,
+    pendingQuestionsCount: 0,
+    activeThreadsCount: 0,
+    unreadCount: 0,
+    identityDrift: false,
+  });
+
+  it("ranks active @bot mentions and inserts canonical @handle text", () => {
+    const bots = [
+      makeBot({
+        id: "bot-release",
+        handle: "release-shepherd",
+        name: "Release Shepherd",
+        title: "CI & releases",
+      }),
+      makeBot({
+        id: "bot-archived",
+        handle: "release-old",
+        name: "Old Release Bot",
+        archivedAt: "2026-11-20T00:00:00.000Z",
+      }),
+    ];
+
+    const items = buildComposerBotItems(bots, "rel");
+    expect(items.map((item) => item.label)).toEqual(["@release-shepherd"]);
+    expect(items[0]?.description).toBe("CI & releases");
+
+    const applied = resolveComposerCommandSelection({
+      draftMessage: "Hey @rel please check CI",
+      trigger: { rangeStart: 4, rangeEnd: 8 },
+      item: items[0]!,
+    });
+    expect(applied.text).toBe("Hey @release-shepherd  please check CI");
   });
 });

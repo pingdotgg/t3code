@@ -27,6 +27,54 @@ export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {
 };
 
 /**
+ * Returns a human-readable invariant violation if `state` encodes an illegal
+ * combination of thread sync status, data, and sequence, or `null` when valid.
+ */
+export function validateEnvironmentThreadState(state: EnvironmentThreadState): string | null {
+  if (!Number.isInteger(state.sequence) || state.sequence < 0) {
+    return `sequence must be a non-negative integer (got ${state.sequence})`;
+  }
+  switch (state.status) {
+    case "empty":
+      if (Option.isSome(state.data)) return "empty thread state must not carry projection data";
+      if (state.sequence !== 0) {
+        return `empty thread state must have sequence=0 (got ${state.sequence})`;
+      }
+      return null;
+    case "cached":
+      if (Option.isNone(state.data)) return "cached thread state requires projection data";
+      return null;
+    case "live":
+      if (Option.isNone(state.data)) return "live thread state requires projection data";
+      return null;
+    case "deleted":
+      if (Option.isSome(state.data)) return "deleted thread state must not carry projection data";
+      if (Option.isSome(state.error)) return "deleted thread state must not carry an error";
+      return null;
+    case "synchronizing":
+      return null;
+  }
+}
+
+export function isValidEnvironmentThreadState(state: EnvironmentThreadState): boolean {
+  return validateEnvironmentThreadState(state) === null;
+}
+
+export function assertValidEnvironmentThreadState(
+  state: EnvironmentThreadState,
+): EnvironmentThreadState {
+  const violation = validateEnvironmentThreadState(state);
+  if (violation !== null) {
+    throw new Error(`Invalid EnvironmentThreadState: ${violation}`);
+  }
+  return state;
+}
+
+export function createEnvironmentThreadState(next: EnvironmentThreadState): EnvironmentThreadState {
+  return assertValidEnvironmentThreadState(next);
+}
+
+/**
  * A thread holds a write once it has applied the write's commit sequence. A bounded
  * projection can page the message out later, so finding it is only a fallback for
  * servers that do not report the sequence.

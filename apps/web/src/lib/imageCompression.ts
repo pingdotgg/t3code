@@ -536,10 +536,7 @@ let heicPreparationQueue = Promise.resolve();
 function prepareHeicImage(file: File) {
   const cached = heicPreparations.get(file);
   if (cached) return cached;
-  let resolveThumbnail!: (src: string | null) => void;
-  const thumbnail = new Promise<string | null>((resolve) => {
-    resolveThumbnail = resolve;
-  });
+  const { promise: thumbnail, resolve: resolveThumbnail } = Promise.withResolvers<string | null>();
   const image = heicPreparationQueue
     .then(() => convertHeicImage(file, resolveThumbnail))
     .finally(() => resolveThumbnail(null));

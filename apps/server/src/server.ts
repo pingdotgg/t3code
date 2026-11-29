@@ -150,6 +150,7 @@ import * as InferenceStops from "./inference/InferenceStops.ts";
 import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import { TrainingLayer } from "./training/index.ts";
+import { BotsLayer } from "./bots/index.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -836,6 +837,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         InferenceImageChecks.layer,
         InferenceGatewayAccess.layerRefreshLinkedInstances,
         TrainingLayer,
+        BotsLayer,
       ),
     ),
     Layer.provideMerge(ProviderRegistry.layer),

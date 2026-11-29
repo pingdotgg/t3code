@@ -241,7 +241,7 @@ function uploadGone(error: unknown): boolean {
   return error instanceof Error && error.message.endsWith('(10024)');
 }
 
-export async function cleanup(env: Env): Promise<void> {
+export async function cleanup(env: Env): Promise<{ claimed: number; deleted: number }> {
   const limit = Number(env.GC_BATCH_SIZE);
   if (!Number.isInteger(limit) || limit < 1 || limit > 256)
     throw new Error('Invalid GC batch size');
@@ -257,26 +257,22 @@ export async function cleanup(env: Env): Promise<void> {
         blob_object: string;
         upload_id: string | null;
       }>();
-  let deleted = 0;
+  const readyForDelete: typeof claimed.results = [];
   for (const generation of claimed.results) {
+    if (!generation.upload_id) {
+      readyForDelete.push(generation);
+      continue;
+    }
     try {
       // A recorded upload may already be complete, aborted, or gone: R2 doesn't check that a
       // resumed upload still exists. Only an error that confirms this lets deletion go on. Any
       // other failure keeps the generation, its charge, and its upload ID for the next retry.
-      if (generation.upload_id)
-        await env.ARTIFACTS.resumeMultipartUpload(generation.blob_object, generation.upload_id)
-          .abort()
-          .catch((error: unknown) => {
-            if (!uploadGone(error)) throw error;
-          });
-      await env.ARTIFACTS.delete([generation.value_object, generation.blob_object]);
-      // FK deletion only removes entries still selecting this generation.
-      await env.INDEX.prepare(
-        `DELETE FROM generations WHERE generation_id = ? AND state = 'deleting' AND gc_claim = ?`,
-      )
-        .bind(generation.generation_id, claim)
-        .run();
-      deleted++;
+      await env.ARTIFACTS.resumeMultipartUpload(generation.blob_object, generation.upload_id)
+        .abort()
+        .catch((error: unknown) => {
+          if (!uploadGone(error)) throw error;
+        });
+      readyForDelete.push(generation);
     } catch {
       console.warn(
         JSON.stringify({
@@ -287,8 +283,71 @@ export async function cleanup(env: Env): Promise<void> {
       );
     }
   }
+
+  let deleted = 0;
+  if (readyForDelete.length > 0) {
+    // R2 accepts up to 1,000 keys per delete call (limit <= 256 => <= 512 keys) and D1 batch
+    // collapses N round-trips into one; fall back per generation on error to keep fault isolation.
+    const r2Deleted: typeof claimed.results = [];
+    try {
+      await env.ARTIFACTS.delete(
+        readyForDelete.flatMap((generation) => [generation.value_object, generation.blob_object]),
+      );
+      r2Deleted.push(...readyForDelete);
+    } catch {
+      for (const generation of readyForDelete) {
+        try {
+          await env.ARTIFACTS.delete([generation.value_object, generation.blob_object]);
+          r2Deleted.push(generation);
+        } catch {
+          console.warn(
+            JSON.stringify({
+              operation: 'cleanup',
+              error: 'deletion_failed',
+              generation: generation.generation_id,
+            }),
+          );
+        }
+      }
+    }
+
+    if (r2Deleted.length > 0) {
+      try {
+        // FK deletion only removes entries still selecting each generation.
+        await env.INDEX.batch(
+          r2Deleted.map((generation) =>
+            env.INDEX.prepare(
+              `DELETE FROM generations WHERE generation_id = ? AND state = 'deleting' AND gc_claim = ?`,
+            ).bind(generation.generation_id, claim),
+          ),
+        );
+        deleted = r2Deleted.length;
+      } catch {
+        for (const generation of r2Deleted) {
+          try {
+            await env.INDEX.prepare(
+              `DELETE FROM generations WHERE generation_id = ? AND state = 'deleting' AND gc_claim = ?`,
+            )
+              .bind(generation.generation_id, claim)
+              .run();
+            deleted++;
+          } catch {
+            console.warn(
+              JSON.stringify({
+                operation: 'cleanup',
+                error: 'deletion_failed',
+                generation: generation.generation_id,
+              }),
+            );
+          }
+        }
+      }
+    }
+  }
+
   await cleanAssociations(env.INDEX, limit);
   console.log(JSON.stringify({ operation: 'cleanup', claimed: claimed.results.length, deleted }));
+  return { claimed: claimed.results.length, deleted };
 }
 
 async function cleanAssociations(db: D1Database, limit: number): Promise<void> {
@@ -300,6 +359,15 @@ async function cleanAssociations(db: D1Database, limit: number): Promise<void> {
     .bind(limit)
     .all<{ scope_id: string; secondary_key: number[] }>();
   const last = batch.results.at(-1);
+  if (!last) {
+    await db
+      .prepare(
+        `UPDATE maintenance SET scope_id = '', secondary_key = ? WHERE id = 1 AND (scope_id != '' OR length(secondary_key) > 0)`,
+      )
+      .bind(binary(new Uint8Array([])))
+      .run();
+    return;
+  }
   await db.batch([
     db
       .prepare(`DELETE FROM associations WHERE (scope_id, secondary_key) IN (
@@ -310,6 +378,6 @@ async function cleanAssociations(db: D1Database, limit: number): Promise<void> {
       .bind(limit),
     db
       .prepare('UPDATE maintenance SET scope_id = ?, secondary_key = ? WHERE id = 1')
-      .bind(last?.scope_id ?? '', binary(new Uint8Array(last?.secondary_key ?? []))),
+      .bind(last.scope_id, binary(new Uint8Array(last.secondary_key))),
   ]);
 }

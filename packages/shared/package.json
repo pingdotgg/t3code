@@ -690,6 +690,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./testing/propertyCheck": {
+      "types": "./src/testing/propertyCheck.ts",
+      "import": "./src/testing/propertyCheck.ts"
     }
   },
   "scripts": {

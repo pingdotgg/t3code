@@ -11,7 +11,7 @@ permissions:
 jobs:
   publish:
     name: Publish PR comment
-    if: github.event.workflow_run.event == 'pull_request'
+    if: github.repository == 'pingdotgg/t3code' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       actions: read

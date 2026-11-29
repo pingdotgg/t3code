@@ -190,7 +190,12 @@ function WordTextLayer(props: {
                 follow(span.link);
             }}
             onKeyDown={(event) => {
-              if (span.link && event.key === "Enter") {
+              if (
+                span.link &&
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229
+              ) {
                 event.preventDefault();
                 follow(span.link);
               }

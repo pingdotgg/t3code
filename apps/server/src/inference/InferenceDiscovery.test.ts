@@ -445,4 +445,54 @@ describe("macOS lsof listening port discovery", () => {
       ).toBe("10.0.0.5");
     }),
   );
+
+  it.effect("blocks 0.0.0.0/8 and unspecified IPv6 addresses on non-loopback probes", () =>
+    Effect.gen(function* () {
+      expect(InferenceDiscovery.parseBareHost("0.0.0.0")).toBeUndefined();
+      expect(InferenceDiscovery.parseBareHost("0.1.2.3")).toBeUndefined();
+      expect(InferenceDiscovery.parseBareHost("[::]")).toBeUndefined();
+      expect(InferenceDiscovery.parseBareHost("[::ffff:0.0.0.0]")).toBeUndefined();
+      expect(
+        yield* InferenceDiscovery.resolveAllowedProbeHost("zero.attacker.test", async () => [
+          { address: "0.0.0.0" },
+        ]),
+      ).toBeUndefined();
+      expect(
+        yield* InferenceDiscovery.resolveAllowedProbeHost("zero-v6.attacker.test", async () => [
+          { address: "::ffff:0.0.0.1" },
+        ]),
+      ).toBeUndefined();
+      expect(
+        yield* InferenceDiscovery.resolveAllowedProbeHost("unspec.attacker.test", async () => [
+          { address: "::" },
+        ]),
+      ).toBeUndefined();
+    }),
+  );
+
+  it("pins HTTPS lookup callbacks and undici dispatchers to the validated IP", async () => {
+    const lookupV4 = InferenceDiscovery.makePinnedLookup("203.0.113.10");
+    const single = await new Promise<{ address: string; family: number }>((resolve, reject) => {
+      lookupV4("rebind.attacker.test", (err, address, family) => {
+        if (err) reject(err);
+        else resolve({ address, family });
+      });
+    });
+    expect(single).toEqual({ address: "203.0.113.10", family: 4 });
+
+    const all = await new Promise<ReadonlyArray<{ address: string; family: number }>>(
+      (resolve, reject) => {
+        lookupV4("rebind.attacker.test", { all: true }, (err, addresses) => {
+          if (err) reject(err);
+          else resolve(addresses as ReadonlyArray<{ address: string; family: number }>);
+        });
+      },
+    );
+    expect(all).toEqual([{ address: "203.0.113.10", family: 4 }]);
+
+    const dispatcher = InferenceDiscovery.makePinnedHttpsDispatcher("203.0.113.10");
+    expect(dispatcher).toBeDefined();
+    await dispatcher?.close();
+    expect(InferenceDiscovery.makePinnedHttpsDispatcher("not-an-ip")).toBeUndefined();
+  });
 });

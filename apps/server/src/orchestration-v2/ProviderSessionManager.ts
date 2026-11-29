@@ -78,6 +78,7 @@ import {
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { canReleaseForIdleGeneration } from "./ProviderSessionStateMachine.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
@@ -1473,8 +1474,7 @@ export const layerWithOptions = (
                 }
                 if (
                   input.onlyIfIdleGeneration !== undefined &&
-                  (existing.busyTurns.size > 0 ||
-                    existing.idleGeneration !== input.onlyIfIdleGeneration)
+                  !canReleaseForIdleGeneration(existing, input.onlyIfIdleGeneration)
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1684,11 +1684,7 @@ export const layerWithOptions = (
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
-          if (
-            entry === undefined ||
-            entry.busyTurns.size > 0 ||
-            entry.idleGeneration !== input.generation
-          ) {
+          if (entry === undefined || !canReleaseForIdleGeneration(entry, input.generation)) {
             return;
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
@@ -1715,8 +1711,7 @@ export const layerWithOptions = (
                 const latestEntry = latest.get(key);
                 if (
                   latestEntry === undefined ||
-                  latestEntry.busyTurns.size > 0 ||
-                  latestEntry.idleGeneration !== input.generation ||
+                  !canReleaseForIdleGeneration(latestEntry, input.generation) ||
                   latestEntry.runtime !== probedRuntime
                 ) {
                   return [false, latest] as const;

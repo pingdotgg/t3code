@@ -66,6 +66,37 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.trainingGetEval]: AuthOrchestrationReadScope,
   [WS_METHODS.trainingListArtifacts]: AuthOrchestrationReadScope,
   [WS_METHODS.trainingListEvals]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsEnsureMainThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsInboxList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsInboxRespond]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsInboxDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsThreadsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsThreadsLaunch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemoryList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsMemoryRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsMemoryWrite]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsMemoryDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsPlaybooksList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsPlaybooksSave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsPlaybooksDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRoutinesList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsRoutinesUpsert]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRoutinesDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRoutinesRunTest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsHandoffsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsHandoffsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsHandoffsCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsConnectedAppsCatalog]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsConnectedAppsSetupRecipe]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsConnectedAppsConfigure]: AuthSettingsWriteScope,
+  [WS_METHODS.botsSettingsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsSettingsUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
@@ -166,7 +197,10 @@ export function clientRpcRequiredScopes(
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
-  if (method === WS_METHODS.serverCheckSecretSource) {
+  if (
+    method === WS_METHODS.serverCheckSecretSource ||
+    method === WS_METHODS.botsConnectedAppsConfigure
+  ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   if (method === WS_METHODS.guestShareCreate) {

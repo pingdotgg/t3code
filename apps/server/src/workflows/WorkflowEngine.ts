@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -27,11 +28,7 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { DurableDeferred, WorkflowEngine } from "effect/workflow";
-import {
-  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  type WorkflowRunsUpdate,
-  workflowQuestionKey,
-} from "@t3tools/contracts";
+import { DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT, type WorkflowCounts } from "@t3tools/contracts";
 
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -74,6 +71,14 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import {
+  applyBroadcastWorkflowFrame,
+  buildBroadcastWorkflowFrame,
+  type BroadcastWorkflowFrame,
+  indexWorkflowSnapshot,
+  sameWorkflowCounts,
+  type SubscriberWorkflowCursor,
+} from "./WorkflowStateMachine.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -83,11 +88,6 @@ const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
 const WATCH_SETTLE = Duration.millis(100);
-// What a watcher was last sent, as text to compare against, by run and by question.
-interface Sent {
-  readonly runs: Map<string, string>;
-  readonly questions: Map<string, { runId: string; name: string; text: string }>;
-}
 const END_TRIES = 5;
 // How long a cancelled run's cleanup rests after each failed try before the sweep tries again.
 const END_AFTER = ["5 minutes", "20 minutes", "80 minutes", "5 hours"] as const;
@@ -937,50 +937,70 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     runs: Effect.map(store.runs(undefined), (rows) => rows.map(toRun)),
     questions,
   });
+
+  // One shared debounced fanout avoids N redundant SQLite reads and JSON diffs across watchers.
+  const watchSubscribers = yield* Ref.make(0);
+  const countsSubscribers = yield* Ref.make(0);
+  const latestBroadcastFrame = yield* Ref.make<BroadcastWorkflowFrame | undefined>(undefined);
+  const snapshotBroadcast = yield* PubSub.unbounded<BroadcastWorkflowFrame>();
+  const countsBroadcast = yield* PubSub.unbounded<WorkflowCounts>();
+  const sharedChangeSubscription = yield* PubSub.subscribe(store.changes);
+  yield* Stream.fromSubscription(sharedChangeSubscription).pipe(
+    Stream.debounce(WATCH_SETTLE),
+    Stream.mapEffect(() =>
+      Effect.gen(function* () {
+        const [watchers, countWatchers] = yield* Effect.all([
+          Ref.get(watchSubscribers),
+          Ref.get(countsSubscribers),
+        ]);
+        if (watchers > 0) {
+          const next = yield* snapshot;
+          const prev = yield* Ref.get(latestBroadcastFrame);
+          const frame = buildBroadcastWorkflowFrame(prev, next);
+          yield* Ref.set(latestBroadcastFrame, frame);
+          yield* PubSub.publish(snapshotBroadcast, frame);
+        }
+        if (countWatchers > 0) {
+          yield* PubSub.publish(countsBroadcast, yield* store.counts);
+        }
+      }),
+    ),
+    Stream.runDrain,
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.void
+        : Effect.logWarning("Workflow broadcast fanout failed", cause),
+    ),
+    Effect.forkIn(scope),
+  );
+
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
     Effect.gen(function* () {
-      // Subscribed before the first look, so a change in between is not missed.
-      const changes = yield* PubSub.subscribe(store.changes);
+      // Subscribe before the initial read so no debounced frame in between is missed.
+      const frames = yield* PubSub.subscribe(snapshotBroadcast);
+      yield* Ref.update(watchSubscribers, (count) => count + 1);
+      yield* Effect.addFinalizer(() =>
+        Ref.update(watchSubscribers, (count) => Math.max(0, count - 1)),
+      );
       return Stream.concat(
-        Stream.fromEffect(snapshot),
-        // A run writes several rows per step; one list answers a burst of them.
-        Stream.fromSubscription(changes).pipe(
-          Stream.debounce(WATCH_SETTLE),
-          Stream.mapEffect(() => snapshot),
+        Stream.fromEffect(
+          Effect.map(snapshot, (next): BroadcastWorkflowFrame => ({
+            rev: 0,
+            prevRev: null,
+            snapshot: next,
+            indexed: indexWorkflowSnapshot(next),
+            delta: null,
+          })),
         ),
+        Stream.fromSubscription(frames),
       ).pipe(
         // Each list is told as what differs from the one before, which this watcher already has.
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
-          () => undefined as Sent | undefined,
-          (sent, next) => {
-            const now: Sent = {
-              runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
-              questions: new Map(
-                next.questions.map((question) => [
-                  workflowQuestionKey(question),
-                  { runId: question.runId, name: question.name, text: JSON.stringify(question) },
-                ]),
-              ),
-            };
-            const update: WorkflowRunsUpdate =
-              sent === undefined
-                ? next
-                : {
-                    _tag: "changed",
-                    runs: next.runs.filter(
-                      (run) => sent.runs.get(run.runId) !== now.runs.get(run.runId),
-                    ),
-                    removed: [...sent.runs.keys()].filter((runId) => !now.runs.has(runId)),
-                    questions: next.questions.filter((question) => {
-                      const key = workflowQuestionKey(question);
-                      return sent.questions.get(key)?.text !== now.questions.get(key)?.text;
-                    }),
-                    closed: [...sent.questions]
-                      .filter(([key]) => !now.questions.has(key))
-                      .map(([, { runId, name }]) => ({ runId, name })),
-                  };
-            return [now, [update]] as const;
+          () => undefined as SubscriberWorkflowCursor | undefined,
+          (cursor, frame) => {
+            const { cursor: nextCursor, update } = applyBroadcastWorkflowFrame(cursor, frame);
+            return [nextCursor, [update]] as const;
           },
         ),
       );
@@ -989,15 +1009,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   const counts: Workflows["Service"]["counts"] = Stream.unwrap(
     Effect.gen(function* () {
-      const changes = yield* PubSub.subscribe(store.changes);
+      const frames = yield* PubSub.subscribe(countsBroadcast);
+      yield* Ref.update(countsSubscribers, (count) => count + 1);
+      yield* Effect.addFinalizer(() =>
+        Ref.update(countsSubscribers, (count) => Math.max(0, count - 1)),
+      );
       return Stream.concat(
         Stream.fromEffect(store.counts),
-        Stream.fromSubscription(changes).pipe(
-          Stream.debounce(WATCH_SETTLE),
-          Stream.mapEffect(() => store.counts),
-        ),
+        Stream.fromSubscription(frames),
         // Most changes move no count, and a badge has no use for hearing of those.
-      ).pipe(Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)));
+      ).pipe(Stream.changesWith(sameWorkflowCounts));
     }),
   );
 

@@ -31,6 +31,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { canUpdateTrainingJob } from "./TrainingJobStateMachine.ts";
+
 export class TrainingStoreError extends Schema.TaggedError<TrainingStoreError>()(
   "TrainingStoreError",
   {
@@ -496,49 +498,62 @@ const make = Effect.gen(function* () {
     }),
 
     updateJob: Effect.fn("TrainingStore.updateJob")(function* (jobId, patch) {
-      const existing = yield* sql<JobRow>`
-        SELECT job_id, dataset_id, name, backend, status, status_message, error_category,
-               config_json, job_dir, latest_metric_json, truncation_warnings_count, pid,
-               created_at, started_at, completed_at
-        FROM training_jobs
-        WHERE job_id = ${jobId}
-      `.pipe(mapSqlError("updateJob", jobId));
-      const current = existing[0];
-      if (current === undefined) return null;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const existing = yield* sql<JobRow>`
+              SELECT job_id, dataset_id, name, backend, status, status_message, error_category,
+                     config_json, job_dir, latest_metric_json, truncation_warnings_count, pid,
+                     created_at, started_at, completed_at
+              FROM training_jobs
+              WHERE job_id = ${jobId}
+            `;
+            const current = existing[0];
+            if (current === undefined) return null;
+            if (!canUpdateTrainingJob(current.status, patch.status)) {
+              return yield* getJob(jobId);
+            }
 
-      const status = patch.status ?? current.status;
-      const statusMessage =
-        patch.statusMessage === undefined ? current.status_message : patch.statusMessage;
-      const errorCategory =
-        patch.errorCategory === undefined ? current.error_category : patch.errorCategory;
-      const latestMetricJson =
-        patch.latestMetric === undefined
-          ? current.latest_metric_json
-          : patch.latestMetric === null
-            ? null
-            : encodeJson(patch.latestMetric);
-      const truncationWarningsCount =
-        patch.truncationWarningsCount ?? Number(current.truncation_warnings_count);
-      const pid =
-        patch.pid === undefined ? (current.pid === null ? null : Number(current.pid)) : patch.pid;
-      const startedAt = patch.startedAt === undefined ? current.started_at : patch.startedAt;
-      const completedAt =
-        patch.completedAt === undefined ? current.completed_at : patch.completedAt;
+            const status = patch.status ?? current.status;
+            const statusMessage =
+              patch.statusMessage === undefined ? current.status_message : patch.statusMessage;
+            const errorCategory =
+              patch.errorCategory === undefined ? current.error_category : patch.errorCategory;
+            const latestMetricJson =
+              patch.latestMetric === undefined
+                ? current.latest_metric_json
+                : patch.latestMetric === null
+                  ? null
+                  : encodeJson(patch.latestMetric);
+            const truncationWarningsCount =
+              patch.truncationWarningsCount ?? Number(current.truncation_warnings_count);
+            const pid =
+              patch.pid === undefined
+                ? current.pid === null
+                  ? null
+                  : Number(current.pid)
+                : patch.pid;
+            const startedAt = patch.startedAt === undefined ? current.started_at : patch.startedAt;
+            const completedAt =
+              patch.completedAt === undefined ? current.completed_at : patch.completedAt;
 
-      yield* sql`
-        UPDATE training_jobs
-        SET status = ${status},
-            status_message = ${statusMessage},
-            error_category = ${errorCategory},
-            latest_metric_json = ${latestMetricJson},
-            truncation_warnings_count = ${truncationWarningsCount},
-            pid = ${pid},
-            started_at = ${startedAt},
-            completed_at = ${completedAt}
-        WHERE job_id = ${jobId}
-      `.pipe(mapSqlError("updateJob", jobId));
+            yield* sql`
+              UPDATE training_jobs
+              SET status = ${status},
+                  status_message = ${statusMessage},
+                  error_category = ${errorCategory},
+                  latest_metric_json = ${latestMetricJson},
+                  truncation_warnings_count = ${truncationWarningsCount},
+                  pid = ${pid},
+                  started_at = ${startedAt},
+                  completed_at = ${completedAt}
+              WHERE job_id = ${jobId} AND status = ${current.status}
+            `;
 
-      return yield* getJob(jobId);
+            return yield* getJob(jobId);
+          }),
+        )
+        .pipe(mapSqlError("updateJob", jobId));
     }),
 
     getJob,

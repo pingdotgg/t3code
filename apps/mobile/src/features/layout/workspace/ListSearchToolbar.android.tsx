@@ -2,6 +2,7 @@ import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
 import { BackHandler, Keyboard } from "react-native";
+import { AppText as Text } from "../../../components/ui/AppText";
 import { AppBar } from "../../../components/ui/AppBar";
 import { appBarMenuItemsFromActions } from "../../../components/ui/menuActionItems";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -12,9 +13,9 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
 import { openSettings } from "../../settings/settings-navigation";
 
-/** Pull request and issue search share the thread list's Android header. */
+/** Pull request, issue, and bot search share the thread list's Android header. */
 export function ListSearchToolbar(props: {
-  readonly tab: SharedSlotTab;
+  readonly tab: SharedSlotTab | "bots";
   readonly filters?: PullRequestFilterMenu | null;
   readonly onRequestVisibility?: () => void;
 }) {
@@ -59,18 +60,29 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="T3 Code"
+      title="mncode"
       titleContent={
         <WorkspaceConnectionTitle
           grow
           onPress={() => openSettings(navigation, "SettingsEnvironments")}
-          brand={<SharedSlotTitle tab={section} />}
+          brand={
+            section === "bots" ? (
+              <Text className="text-xl font-t3-bold text-foreground">{gt("Bots")}</Text>
+            ) : (
+              <SharedSlotTitle tab={section} />
+            )
+          }
         />
       }
       search={{
         value: tab.query,
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
-        placeholder: section === "issues" ? gt("Search issues") : gt("Search pull requests"),
+        placeholder:
+          section === "bots"
+            ? gt("Search bots")
+            : section === "issues"
+              ? gt("Search issues")
+              : gt("Search pull requests"),
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,

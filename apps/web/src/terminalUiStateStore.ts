@@ -772,7 +772,7 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
               ),
           );
           // Metadata is ordered by activity, which does not change which terminals were seen.
-          const observedIds = [...serverIds].sort();
+          const observedIds = serverIds.toSorted();
           let serverObservationsByThreadKey = state.serverObservationsByThreadKey;
           if (observedIds.length === 0) {
             serverObservationsByThreadKey = removeRecordEntry(

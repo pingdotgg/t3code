@@ -7,8 +7,13 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: stale-needs-more-info
+  cancel-in-progress: false
+
 jobs:
   stale:
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ubuntu-latest
     permissions:
       actions: write

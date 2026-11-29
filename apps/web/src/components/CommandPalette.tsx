@@ -63,6 +63,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -83,7 +84,9 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PlusIcon,
   SlidersHorizontalIcon,
+  EggIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -135,6 +138,13 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import {
+  botsEnvironment,
+  useBotEditorDialogStore,
+  usePrimaryBotsEnvironmentId,
+} from "../state/bots";
+import { useUiStateStore } from "../uiStateStore";
+import { useHatchBotAction } from "./bots/useHatchBotAction";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -523,6 +533,14 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const botsEnvironmentId = usePrimaryBotsEnvironmentId();
+  const canCreateBotInPalette = useAtomValue(
+    botsEnvironment.create.permissionAtom(botsEnvironmentId),
+  );
+  const sidebarMode = useUiStateStore((store) => store.sidebarMode);
+  const toggleSidebarMode = useUiStateStore((store) => store.toggleSidebarMode);
+  const openCreateBotDialog = useBotEditorDialogStore((store) => store.openCreate);
+  const { hatchBot } = useHatchBotAction();
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1798,6 +1816,55 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  if (botsEnvironmentId !== null) {
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:bots-toggle-sidebar-mode",
+        searchTerms: ["bots", "bot mode", "projects mode", "sidebar", "switch"],
+        title: sidebarMode === "bots" ? gt("Switch to Projects Mode") : gt("Switch to Bot Mode"),
+        icon: <BotIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          toggleSidebarMode();
+        },
+      },
+      {
+        kind: "action",
+        value: "action:bots-open",
+        searchTerms: ["bots", "agents", "assistants", "routines", "playbooks", "memory"],
+        title: gt("Open Bots"),
+        icon: <BotIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: "/bots", search: { env: botsEnvironmentId } });
+        },
+      },
+      ...(canCreateBotInPalette
+        ? [
+            {
+              kind: "action" as const,
+              value: "action:bots-hatch",
+              searchTerms: ["hatch", "create bot", "new bot", "bot builder"],
+              title: gt("Hatch a Bot"),
+              icon: <EggIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                await hatchBot(botsEnvironmentId);
+              },
+            },
+            {
+              kind: "action" as const,
+              value: "action:bots-new",
+              searchTerms: ["new bot", "create bot", "manual bot"],
+              title: gt("New Bot"),
+              icon: <PlusIcon className={ITEM_ICON_CLASS} />,
+              run: async () => {
+                openCreateBotDialog(botsEnvironmentId);
+              },
+            },
+          ]
+        : []),
+    );
+  }
 
   if (workflowsReachable) {
     actionItems.push({

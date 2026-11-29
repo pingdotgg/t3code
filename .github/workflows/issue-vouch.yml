@@ -21,6 +21,7 @@ concurrency:
 jobs:
   label:
     name: Label issues by author trust
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

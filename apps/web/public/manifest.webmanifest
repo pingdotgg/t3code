@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "mn3code",
-  "short_name": "mn3code",
+  "name": "mncode",
+  "short_name": "mncode",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

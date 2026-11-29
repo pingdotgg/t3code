@@ -49,6 +49,16 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("scopes leaf package.json edits and treats upstream triage workflows as inert", () => {
+    const packages = readWorkspace();
+    const marketing = decide(["apps/marketing/package.json"], packages, false);
+    assert.deepStrictEqual(marketing.affected, ["@t3tools/marketing"]);
+    assert.isFalse(marketing.outputs.test_server);
+    assert.isFalse(marketing.outputs.rust);
+    assert.isFalse(marketing.outputs.release_smoke);
+    assert.deepStrictEqual(decide([".github/workflows/pr-size.yml"], packages, false).affected, []);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -327,6 +337,18 @@ it("compares against an explicit ref instead of the closest remote main", async 
   const result = await compare(project.root, Option.some("origin/main"));
   assert.strictEqual(result.base, project.commits.A);
   assert.strictEqual(result.ref, "origin/main");
+});
+
+it("prefers origin/marcus/mncode when it is closer than remote main", async () => {
+  using project = fixture({ origin: "A", upstream: "A" });
+  NodeChildProcess.execFileSync(
+    "git",
+    ["update-ref", "refs/remotes/origin/marcus/mncode", project.commits.B!],
+    { cwd: project.root, encoding: "utf8", env },
+  );
+  const result = await compare(project.root, Option.none());
+  assert.strictEqual(result.base, project.commits.B);
+  assert.strictEqual(result.ref, "origin/marcus/mncode");
 });
 
 it("lists the ignored inputs that main's pathspecs list, without entering node_modules", async () => {

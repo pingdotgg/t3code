@@ -9,13 +9,13 @@ export function T3Wordmark(props: {
   readonly color?: ColorValue;
   readonly colorClassName?: string;
 }) {
-  const aspectRatio = 132 / 58;
+  const aspectRatio = 92 / 58;
   return (
     <Svg
-      accessibilityLabel="mn3"
+      accessibilityLabel="mn"
       height={props.height}
       width={props.height * aspectRatio}
-      viewBox="0 0 132 58"
+      viewBox="0 0 92 58"
     >
       <ThemedText
         x="0"
@@ -27,7 +27,7 @@ export function T3Wordmark(props: {
         colorClassName={props.colorClassName}
         fill="currentColor"
       >
-        mn3
+        mn
       </ThemedText>
     </Svg>
   );

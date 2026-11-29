@@ -145,11 +145,11 @@ runs:
 
     # A filtered install that started from the current full store adds nothing
     # worth a second copy of it. A stacked PR, based on a branch other than the
-    # default, saves a ~1 GB store only its own reruns can read, so it only restores.
+    # default or marcus/mncode, saves a ~1 GB store only its own reruns can read, so it only restores.
     - name: Save pnpm store
       if: >-
         inputs.install == 'true' && inputs.cache == 'true' &&
-        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch) &&
+        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch || github.base_ref == 'marcus/mncode') &&
         steps.pnpm_cache.outputs.cache-hit != 'true' &&
         (steps.pnpm_store.outputs.namespace == 'full' ||
           steps.pnpm_cache.outputs.cache-matched-key != format('pnpm-full-v1-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json')))
@@ -157,6 +157,23 @@ runs:
       with:
         path: ${{ steps.pnpm_store.outputs.path }}
         key: ${{ steps.pnpm_cache.outputs.cache-primary-key }}
+
+    # Forks cannot use the private maintainer task cache; restore local Vite+ task cache
+    # entries saved by pushes to the integration branch instead (restore-only here so
+    # toolchain/cache safety invariants in workflow-credentials.test.cjs remain intact).
+    - name: Restore local Vite+ task cache
+      if: >-
+        inputs.install == 'true' && inputs.cache == 'true' &&
+        github.repository != 'pingdotgg/t3code'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          .vite-plus
+          apps/*/.vite-plus
+          packages/*/.vite-plus
+        key: vite-plus-tasks-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+        restore-keys: |
+          vite-plus-tasks-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
     - name: Enable shared task cache
       if: >-

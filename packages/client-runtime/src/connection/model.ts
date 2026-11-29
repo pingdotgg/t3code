@@ -228,3 +228,63 @@ export const AVAILABLE_CONNECTION_STATE: SupervisorConnectionState = Object.free
   retryAt: null,
   refusedRouteIds: NO_REFUSED_ROUTES,
 });
+
+/**
+ * Returns a human-readable invariant violation if `state` encodes an illegal
+ * combination of supervisor phase and payload fields, or `null` when valid.
+ */
+export function validateSupervisorConnectionState(state: SupervisorConnectionState): string | null {
+  if (!Number.isInteger(state.attempt) || state.attempt < 0) {
+    return `attempt must be a non-negative integer (got ${state.attempt})`;
+  }
+  if (!Number.isInteger(state.generation) || state.generation < 0) {
+    return `generation must be a non-negative integer (got ${state.generation})`;
+  }
+  if (state.phase === "connecting") {
+    if (state.stage === null) return "connecting state must specify an attempt stage";
+    if (!state.desired) return "connecting state requires desired=true";
+    if (state.retryAt !== null) return "connecting state must not carry retryAt";
+  } else if (state.stage !== null) {
+    return `${state.phase} state must not carry an attempt stage (${state.stage})`;
+  }
+
+  if (state.phase === "backoff") {
+    if (state.retryAt === null || !Number.isFinite(state.retryAt)) {
+      return "backoff state must carry a finite retryAt timestamp";
+    }
+  } else if (state.retryAt !== null) {
+    return `${state.phase} state must not carry retryAt`;
+  }
+
+  if (state.phase === "connected") {
+    if (!state.desired) return "connected state requires desired=true";
+    if (state.lastFailure !== null) return "connected state must clear lastFailure";
+  } else if (state.refusedRouteIds.length > 0) {
+    return `${state.phase} state must not carry refusedRouteIds`;
+  }
+
+  if (state.phase === "available") {
+    if (state.desired) return "available state requires desired=false";
+    if (state.lastFailure !== null) return "available state must clear lastFailure";
+  }
+
+  if (state.phase === "blocked" && state.lastFailure === null) {
+    return "blocked state must carry lastFailure";
+  }
+
+  return null;
+}
+
+export function isValidSupervisorConnectionState(state: SupervisorConnectionState): boolean {
+  return validateSupervisorConnectionState(state) === null;
+}
+
+export function assertValidSupervisorConnectionState(
+  state: SupervisorConnectionState,
+): SupervisorConnectionState {
+  const violation = validateSupervisorConnectionState(state);
+  if (violation !== null) {
+    throw new Error(`Invalid SupervisorConnectionState: ${violation}`);
+  }
+  return state;
+}

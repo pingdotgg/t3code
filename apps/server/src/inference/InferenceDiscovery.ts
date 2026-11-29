@@ -1,6 +1,9 @@
 import * as NodeDnsPromises from "node:dns/promises";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
+
+import type * as Undici from "undici";
 
 import type {
   InferenceApiProtocol,
@@ -82,12 +85,18 @@ const LSOF_LOCAL_LISTENER =
 const BARE_HOSTNAME_PATTERN =
   /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.?$/;
 
+// undici is external to the CLI bundle; Node single-executables load it from disk via createRequire.
+const requireUndici = NodeModule.createRequire(import.meta.url);
+
 const LINK_LOCAL_V4 = new NodeNet.BlockList();
 LINK_LOCAL_V4.addSubnet("169.254.0.0", 16, "ipv4");
+LINK_LOCAL_V4.addSubnet("0.0.0.0", 8, "ipv4");
 
 const LINK_LOCAL_V6 = new NodeNet.BlockList();
 LINK_LOCAL_V6.addSubnet("fe80::", 10, "ipv6");
 LINK_LOCAL_V6.addSubnet("::ffff:169.254.0.0", 112, "ipv6");
+LINK_LOCAL_V6.addSubnet("::ffff:0.0.0.0", 104, "ipv6");
+LINK_LOCAL_V6.addAddress("::", "ipv6");
 LINK_LOCAL_V6.addAddress("fd00:ec2::254", "ipv6");
 
 function isLinkLocalHost(hostname: string): boolean {
@@ -174,6 +183,66 @@ export const resolveAllowedProbeHost = (
     Effect.orElseSucceed(() => undefined),
   );
 };
+
+/** Returns a dns.lookup-compatible callback pinned to a single pre-validated IP literal. */
+export function makePinnedLookup(resolvedIp: string) {
+  const family = NodeNet.isIP(resolvedIp);
+  if (family !== 4 && family !== 6) {
+    throw new Error(`Invalid pinned IP address: ${resolvedIp}`);
+  }
+  return (
+    _hostname: string,
+    options:
+      | number
+      | { readonly all?: boolean }
+      | ((err: NodeJS.ErrnoException | null, address: string, family: number) => void),
+    callback?: (
+      err: NodeJS.ErrnoException | null,
+      address: string | ReadonlyArray<{ readonly address: string; readonly family: number }>,
+      family?: number,
+    ) => void,
+  ): void => {
+    if (typeof options === "function") {
+      options(null, resolvedIp, family);
+      return;
+    }
+    if (callback === undefined) return;
+    if (typeof options === "object" && options !== null && options.all === true) {
+      callback(null, [{ address: resolvedIp, family }]);
+      return;
+    }
+    callback(null, resolvedIp, family);
+  };
+}
+
+/** Creates an undici Agent pinned to `resolvedIp` so HTTPS probes keep SNI/cert verification without DNS rebinding. */
+export function makePinnedHttpsDispatcher(resolvedIp: string): Undici.Dispatcher | undefined {
+  if (NodeNet.isIP(resolvedIp) === 0) return undefined;
+  try {
+    const undici = requireUndici("undici") as typeof Undici;
+    const connect: Undici.buildConnector.BuildOptions = {
+      lookup: makePinnedLookup(resolvedIp) as NodeNet.LookupFunction,
+    };
+    return new undici.Agent({ allowH2: false, connect });
+  } catch {
+    return undefined;
+  }
+}
+
+function shouldPinHttpsUrl(rawUrl: string, resolvedIp: string | undefined): resolvedIp is string {
+  if (resolvedIp === undefined || NodeNet.isIP(resolvedIp) === 0) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const bare =
+      parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]")
+        ? parsed.hostname.slice(1, -1)
+        : parsed.hostname;
+    return NodeNet.isIP(bare) === 0 && !LOOPBACK_HOSTS.has(bare.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function pinHttpUrlToResolvedIp(
   rawUrl: string,
@@ -419,6 +488,27 @@ export const make = Effect.gen(function* () {
     return { searched: false, ports: [] as ReadonlyArray<number> };
   });
 
+  const executePinned = <A, E, R>(
+    url: string,
+    resolvedIp: string | undefined,
+    run: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> => {
+    if (!shouldPinHttpsUrl(url, resolvedIp)) return run;
+    const dispatcher = makePinnedHttpsDispatcher(resolvedIp);
+    if (dispatcher === undefined) return run;
+    return Effect.acquireUseRelease(
+      Effect.succeed(dispatcher),
+      (agent) => {
+        const init = {
+          redirect: "manual",
+          dispatcher: agent,
+        } as unknown as RequestInit;
+        return run.pipe(Effect.provideService(FetchHttpClient.RequestInit, init));
+      },
+      (agent) => Effect.promise(() => agent.close()).pipe(Effect.ignore),
+    );
+  };
+
   // Untraced: one per candidate port; the discover span covers them. Reading stops at the cap,
   // so an unrelated service answering with a large body cannot fill memory.
   const get = Effect.fnUntraced(function* (url: string, resolvedIp?: string) {
@@ -429,23 +519,28 @@ export const make = Effect.gen(function* () {
         : HttpClientRequest.get(target.url).pipe(
             HttpClientRequest.setHeader("host", target.hostHeader),
           );
-    return yield* client.execute(req).pipe(
-      Effect.flatMap((response) => {
-        let read = 0;
-        return response.stream.pipe(
-          Stream.takeWhile((chunk) => {
-            read += chunk.length;
-            return read <= MAX_BODY_BYTES;
-          }),
-          Stream.decodeText(),
-          Stream.mkString,
-          Effect.map((body) => ({
-            status: response.status,
-            body: read > MAX_BODY_BYTES ? undefined : body,
-            serverHeader: response.headers["server"],
-          })),
-        );
-      }),
+    return yield* executePinned(
+      url,
+      resolvedIp,
+      client.execute(req).pipe(
+        Effect.flatMap((response) => {
+          let read = 0;
+          return response.stream.pipe(
+            Stream.takeWhile((chunk) => {
+              read += chunk.length;
+              return read <= MAX_BODY_BYTES;
+            }),
+            Stream.decodeText(),
+            Stream.mkString,
+            Effect.map((body) => ({
+              status: response.status,
+              body: read > MAX_BODY_BYTES ? undefined : body,
+              serverHeader: response.headers["server"],
+            })),
+          );
+        }),
+      ),
+    ).pipe(
       Effect.timeoutOption(PROBE_TIMEOUT),
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
@@ -462,13 +557,20 @@ export const make = Effect.gen(function* () {
       target.hostHeader === undefined
         ? baseReq
         : HttpClientRequest.setHeader(baseReq, "host", target.hostHeader);
-    return yield* client.execute(req).pipe(
-      Effect.map(
-        (response) =>
-          response.status === 400 ||
-          response.status === 422 ||
-          (response.status >= 200 && response.status < 300),
-      ),
+    return yield* executePinned(
+      url,
+      resolvedIp,
+      client
+        .execute(req)
+        .pipe(
+          Effect.map(
+            (response) =>
+              response.status === 400 ||
+              response.status === 422 ||
+              (response.status >= 200 && response.status < 300),
+          ),
+        ),
+    ).pipe(
       Effect.timeoutOption(PROBE_TIMEOUT),
       Effect.map((result) => Option.getOrElse(result, () => false)),
       Effect.orElseSucceed(() => false),

@@ -1060,6 +1060,57 @@ export function createEnvironmentRpcQueryAtomFamily<
   });
 }
 
+export function createGuardedEnvironmentRpcQueryAtomFamily<
+  R,
+  ER,
+  TTag extends EnvironmentUnaryRpcTag,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+    readonly staleTimeMs?: number;
+    readonly idleTtlMs?: number;
+    readonly refreshIntervalMs?: number;
+    readonly refreshTrigger?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => Atom.Atom<unknown> | undefined;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  const execute = Effect.fn("EnvironmentRpcQuery.executeGuarded")(function* (
+    input: EnvironmentRpcInput<TTag>,
+  ) {
+    const registry = yield* AtomRegistry.AtomRegistry;
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const environmentId = supervisor.target.environmentId;
+    yield* permissions.authorize(registry, environmentId, input);
+    return yield* requestGuarded(options.tag, input).pipe(
+      Effect.provideService(RpcPermissionGuard, {
+        authorize: (id, method, payload) =>
+          createCommandPermissions(runtime, method).authorize(registry, id, payload),
+      }),
+    );
+  });
+
+  const family = createEnvironmentQueryAtomFamily(runtime, {
+    label: options.label,
+    ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
+    ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.refreshIntervalMs === undefined
+      ? {}
+      : { refreshIntervalMs: options.refreshIntervalMs }),
+    ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
+    execute,
+  });
+
+  return Object.assign(family, {
+    permissionAtom: permissions.permissionAtom,
+    requiredScopes: permissions.requiredScopes,
+  });
+}
+
 export function createEnvironmentRpcSubscriptionAtomFamily<
   R,
   ER,

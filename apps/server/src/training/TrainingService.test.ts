@@ -312,6 +312,22 @@ describe("TrainingService", () => {
             );
             expect(logs.truncated).toBe(true);
 
+            // F-01: getJobLogs must refuse symlinks pointing outside allowed training storage roots
+            const outsideSecretDir = NodeFS.mkdtempSync(
+              NodePath.join(NodeOS.tmpdir(), "t3-outside-secret-"),
+            );
+            const outsideSecretFile = NodePath.join(outsideSecretDir, "secret.txt");
+            NodeFS.writeFileSync(outsideSecretFile, "TOP_SECRET_DATA", "utf8");
+            try {
+              const logFile = NodePath.join(job.jobDir, "run.log");
+              NodeFS.rmSync(logFile, { force: true });
+              NodeFS.symlinkSync(outsideSecretFile, logFile);
+              const symlinkLogExit = yield* Effect.exit(service.getJobLogs({ jobId: job.id }));
+              expect(Exit.isFailure(symlinkLogExit)).toBe(true);
+            } finally {
+              NodeFS.rmSync(outsideSecretDir, { recursive: true, force: true });
+            }
+
             // Delete dataset cleans up files safely
             const delRes = yield* service.deleteDataset({ datasetId: dataset.id });
             expect(delRes.deleted).toBe(true);

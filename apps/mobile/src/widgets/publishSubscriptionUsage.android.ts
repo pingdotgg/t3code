@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import { tryOpenExternalUrl } from "../lib/openExternalUrl";
+import { tryOpenAppDeepLink } from "../lib/openExternalUrl";
 import type { SubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
 
 let tapUrl: string | undefined;
@@ -16,7 +16,7 @@ export async function publishSubscriptionUsage(snapshot: SubscriptionUsageSnapsh
     // expo-widgets lacks Android widgetURL. Button events need a live JS runtime to open the app.
     listening = true;
     addUserInteractionListener((event) => {
-      if (event.source === "SubscriptionUsage" && tapUrl) void tryOpenExternalUrl(tapUrl);
+      if (event.source === "SubscriptionUsage" && tapUrl) void tryOpenAppDeepLink(tapUrl);
     });
   }
   widget.updateSnapshot(snapshot);

@@ -58,6 +58,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -77,6 +78,7 @@ import { getFreeDiskBytes, scanCachedHfModels } from "./MlxLoraTrainer.ts";
 import * as TrainerAdapter from "./TrainerAdapter.ts";
 import * as TrainingAdapterServer from "./TrainingAdapterServer.ts";
 import * as TrainingEvalRunner from "./TrainingEvalRunner.ts";
+import { isTerminalTrainingJobStatus } from "./TrainingJobStateMachine.ts";
 import * as TrainingStore from "./TrainingStore.ts";
 
 const MAX_RECENT_METRICS = 500;
@@ -85,14 +87,29 @@ const METRIC_BROADCAST_MIN_INTERVAL_MS = 500;
 const EVENT_PUBSUB_CAPACITY = 256;
 const FORBIDDEN_ROOTS = new Set(["/", "/etc", "/usr", "/bin", "/sbin", "/System", "/Library"]);
 
-function resolvePathForContainment(target: string): string {
+function resolvePathForContainment(target: string, symlinkDepth = 0): string {
   const resolved = NodePath.resolve(target);
   try {
     return NodeFS.realpathSync(resolved);
   } catch {
+    // A dangling symlink fails realpathSync with ENOENT; follow its target so it cannot escape containment.
+    if (symlinkDepth < 40) {
+      try {
+        if (NodeFS.lstatSync(resolved).isSymbolicLink()) {
+          const linkTarget = NodeFS.readlinkSync(resolved);
+          const next = NodePath.resolve(NodePath.dirname(resolved), linkTarget);
+          return resolvePathForContainment(next, symlinkDepth + 1);
+        }
+      } catch {
+        // Path does not exist yet; fall through to resolving its parent directory.
+      }
+    }
     const parent = NodePath.dirname(resolved);
     if (parent === resolved) return resolved;
-    return NodePath.join(resolvePathForContainment(parent), NodePath.basename(resolved));
+    return NodePath.join(
+      resolvePathForContainment(parent, symlinkDepth),
+      NodePath.basename(resolved),
+    );
   }
 }
 
@@ -523,6 +540,7 @@ const make = Effect.gen(function* () {
     readonly jobDir: string;
     readonly cancelHandleRef: Ref.Ref<Effect.Effect<void> | null>;
     readonly cancelledFlagRef: Ref.Ref<boolean>;
+    readonly startGate: Deferred.Deferred<void>;
   }): Effect.fn.Return<void, never> {
     const logFilePath = NodePath.join(input.jobDir, "run.log");
     const metricsFilePath = NodePath.join(input.jobDir, "metrics.jsonl");
@@ -547,6 +565,7 @@ const make = Effect.gen(function* () {
 
     const execution = Effect.scoped(
       Effect.gen(function* () {
+        yield* Deferred.await(input.startGate);
         if (yield* Ref.get(input.cancelledFlagRef)) {
           yield* failJob("cancelled", "Training job was cancelled while queued.");
           return;
@@ -605,6 +624,12 @@ const make = Effect.gen(function* () {
 
         yield* Ref.set(input.cancelHandleRef, runHandle.cancel);
         yield* Effect.addFinalizer(() => Ref.set(input.cancelHandleRef, null));
+
+        if (yield* Ref.get(input.cancelledFlagRef)) {
+          yield* runHandle.cancel.pipe(Effect.ignore);
+          yield* failJob("cancelled", "Training job was cancelled during startup.");
+          return;
+        }
 
         yield* store
           .updateJob(input.jobId, {
@@ -709,6 +734,18 @@ const make = Effect.gen(function* () {
           servingPort: null,
           createdAt: completedAt,
         };
+
+        const currentBeforeArtifact = yield* store
+          .getJob(input.jobId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          (yield* Ref.get(input.cancelledFlagRef)) ||
+          (currentBeforeArtifact !== null &&
+            isTerminalTrainingJobStatus(currentBeforeArtifact.status))
+        ) {
+          yield* failJob("cancelled", "Training job was cancelled before completion.");
+          return;
+        }
 
         yield* store.upsertArtifact(artifact).pipe(Effect.ignore);
         yield* store
@@ -981,8 +1018,41 @@ const make = Effect.gen(function* () {
         });
       }
 
+      const envDir = hostEnv.T3_TRAINING_DIR?.trim();
+      const configuredDir = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.training.storageDir?.trim() || undefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const allowedRoots = yield* resolveAllowedStorageRoots(envDir, configuredDir);
       const logPath = NodePath.join(job.jobDir, "run.log");
-      if (!NodeFS.existsSync(logPath)) {
+      if (!allowedRoots.some((root) => isPathContainedWithin(root, logPath))) {
+        return yield* new TrainingOperationError({
+          code: "storage_failed",
+          operation: "getJobLogs",
+          resourceId: input.jobId,
+          reason: "Training job log file lies outside allowed training storage roots.",
+        });
+      }
+
+      const logStat = yield* Effect.tryPromise({
+        try: async () => {
+          try {
+            return await NodeFSP.lstat(logPath);
+          } catch (cause) {
+            if ((cause as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+            throw cause;
+          }
+        },
+        catch: (cause) =>
+          new TrainingOperationError({
+            code: "storage_failed",
+            operation: "getJobLogs",
+            resourceId: input.jobId,
+            reason: "Failed to inspect training job log file.",
+            cause,
+          }),
+      });
+      if (logStat === null) {
         return {
           jobId: input.jobId,
           content: "",
@@ -991,34 +1061,46 @@ const make = Effect.gen(function* () {
           truncated: false,
         };
       }
+      if (logStat.isSymbolicLink() || !logStat.isFile()) {
+        return yield* new TrainingOperationError({
+          code: "storage_failed",
+          operation: "getJobLogs",
+          resourceId: input.jobId,
+          reason: "Training job log path must be a regular file, not a symlink.",
+        });
+      }
 
       const readResult = yield* Effect.tryPromise({
         try: async () => {
-          const stat = await NodeFSP.stat(logPath);
-          const totalBytes = stat.size;
-          const maxBytes = Math.min(
-            input.tailBytes ?? TRAINING_LOG_MAX_BYTES,
-            TRAINING_LOG_MAX_BYTES,
-          );
-          let offsetBytes: number;
-          let lengthToRead: number;
-          if (input.offsetBytes !== undefined) {
-            offsetBytes = Math.min(input.offsetBytes, totalBytes);
-            lengthToRead = Math.min(maxBytes, Math.max(0, totalBytes - offsetBytes));
-          } else {
-            lengthToRead = Math.min(maxBytes, totalBytes);
-            offsetBytes = Math.max(0, totalBytes - lengthToRead);
-          }
-          if (lengthToRead === 0) {
-            return {
-              content: "",
-              totalBytes,
-              offsetBytes,
-              truncated: offsetBytes > 0,
-            };
-          }
-          const handle = await NodeFSP.open(logPath, "r");
+          const openFlags = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0);
+          const handle = await NodeFSP.open(logPath, openFlags);
           try {
+            const stat = await handle.stat();
+            if (!stat.isFile()) {
+              throw new Error("Training job log path is not a regular file.");
+            }
+            const totalBytes = stat.size;
+            const maxBytes = Math.min(
+              input.tailBytes ?? TRAINING_LOG_MAX_BYTES,
+              TRAINING_LOG_MAX_BYTES,
+            );
+            let offsetBytes: number;
+            let lengthToRead: number;
+            if (input.offsetBytes !== undefined) {
+              offsetBytes = Math.min(input.offsetBytes, totalBytes);
+              lengthToRead = Math.min(maxBytes, Math.max(0, totalBytes - offsetBytes));
+            } else {
+              lengthToRead = Math.min(maxBytes, totalBytes);
+              offsetBytes = Math.max(0, totalBytes - lengthToRead);
+            }
+            if (lengthToRead === 0) {
+              return {
+                content: "",
+                totalBytes,
+                offsetBytes,
+                truncated: offsetBytes > 0,
+              };
+            }
             const buffer = Buffer.alloc(lengthToRead);
             const { bytesRead } = await handle.read(buffer, 0, lengthToRead, offsetBytes);
             return {
@@ -1153,6 +1235,7 @@ const make = Effect.gen(function* () {
 
       const cancelHandleRef = yield* Ref.make<Effect.Effect<void> | null>(null);
       const cancelledFlagRef = yield* Ref.make(false);
+      const startGate = yield* Deferred.make<void>();
 
       const fiber = yield* runJobInBackground({
         jobId,
@@ -1162,6 +1245,7 @@ const make = Effect.gen(function* () {
         jobDir,
         cancelHandleRef,
         cancelledFlagRef,
+        startGate,
       }).pipe(Effect.forkIn(serviceScope));
 
       const cancel = Effect.fn("TrainingService.cancelActiveJob")(function* () {
@@ -1175,6 +1259,7 @@ const make = Effect.gen(function* () {
       });
 
       yield* Ref.update(activeJobsRef, (map) => new Map(map).set(jobId, { cancel, fiber }));
+      yield* Deferred.succeed(startGate, undefined);
       return snapshot;
     }),
 

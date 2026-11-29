@@ -5,6 +5,10 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  type BOT_MENTION_KIND,
+  type BotActivityStatus,
+  type BotAvatar as BotAvatarModel,
+  type BotId,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectEntry,
@@ -24,7 +28,7 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
@@ -33,6 +37,7 @@ import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { BotAvatar } from "../bots/BotAvatar";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
@@ -90,6 +95,18 @@ export type ComposerCommandItem =
       type: "environment";
       environmentId: EnvironmentId;
       machine: EnvironmentMachineKind;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "bot";
+      mentionKind: typeof BOT_MENTION_KIND;
+      botId: BotId;
+      handle: string;
+      name: string;
+      avatar: BotAvatarModel;
+      activity: BotActivityStatus;
       label: string;
       description: string;
     }
@@ -273,6 +290,15 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className="size-4 shrink-0 text-secondary-label"
         />
       ) : null}
+      {props.item.type === "bot" ? (
+        <BotAvatar
+          avatar={props.item.avatar}
+          name={props.item.name}
+          handle={props.item.handle}
+          activity={props.item.activity}
+          size="xs"
+        />
+      ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon
           driverKind={props.item.driverKind}
@@ -315,6 +341,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
+        {props.item.type === "bot" ? (
+          <Badge size="sm" variant="secondary">
+            <T>Bot</T>
+          </Badge>
+        ) : null}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}

@@ -34,7 +34,7 @@ export class Cache extends Context.Service<
       request: Request,
       context: Pick<Cloudflare.ExecutionContext, "waitUntil">,
     ) => Effect.Effect<Response>;
-    readonly cleanup: Effect.Effect<void, CacheError>;
+    readonly cleanup: Effect.Effect<number | void, CacheError>;
   }
 >()("@t3tools/task-cache/Cache") {}
 
@@ -141,10 +141,10 @@ const make = Effect.gen(function* () {
                 ),
               );
               if (!writing && operation !== "telemetry") yield* checkLimit(operation);
-              const scope = yield* protocol(() => getScope(bindings.INDEX, "t3code", stats));
               if (operation === "telemetry") {
                 let identity = developer ?? undefined;
                 if (identity === undefined) {
+                  const scope = yield* protocol(() => getScope(bindings.INDEX, "t3code", stats));
                   identity = yield* protocol(() => authorizeTelemetry(request, scope, keys));
                 }
                 yield* checkLimit(operation);
@@ -174,6 +174,7 @@ const make = Effect.gen(function* () {
                 return new Response(null, { status: 204 });
               }
               if (writing) {
+                const scope = yield* protocol(() => getScope(bindings.INDEX, "t3code", stats));
                 if (developer !== undefined && !scope.writes_enabled) {
                   return yield* new CacheError({ status: 403, reason: "developer_write_denied" });
                 }
@@ -235,7 +236,10 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return Cache.of({ handle, cleanup: protocol(() => cleanup(bindings)) });
+  return Cache.of({
+    handle,
+    cleanup: protocol(() => cleanup(bindings)).pipe(Effect.map((result) => result?.claimed)),
+  });
 });
 
 export const layer = Layer.effect(Cache, make);

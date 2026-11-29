@@ -61,6 +61,7 @@ import {
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
 import {
+  assertValidEnvironmentThreadState,
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
@@ -443,20 +444,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   const setDisconnected = Effect.gen(function* () {
     yield* Ref.set(awaitingCompletion, false);
-    yield* SubscriptionRef.update(state, (current) => ({
-      ...current,
-      status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
-    }));
+    yield* SubscriptionRef.update(state, (current) => {
+      const nextStatus =
+        current.status === "deleted" ? current.status : statusWithoutLiveData(current.data);
+      return assertValidEnvironmentThreadState({
+        ...current,
+        status: nextStatus,
+        sequence: nextStatus === "empty" ? 0 : current.sequence,
+      });
+    });
   });
   const setStreamError = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
-        SubscriptionRef.update(state, (current) => ({
-          ...current,
-          status:
-            current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
-          error: Option.some(message),
-        })),
+        SubscriptionRef.update(state, (current) => {
+          const nextStatus =
+            current.status === "deleted" ? current.status : statusWithoutLiveData(current.data);
+          return assertValidEnvironmentThreadState({
+            ...current,
+            status: nextStatus,
+            sequence: nextStatus === "empty" ? 0 : current.sequence,
+            error: Option.some(message),
+          });
+        }),
       ),
     );
 

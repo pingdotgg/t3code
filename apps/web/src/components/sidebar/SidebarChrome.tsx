@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BotIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -14,7 +20,9 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { useBotOverview, usePrimaryBotsEnvironmentId } from "../../state/bots";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { useUiStateStore } from "../../uiStateStore";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -172,7 +180,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("mn3code home")}
+      aria-label={gt("mncode home")}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -187,7 +195,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-0.5 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="mn3" className="h-[1cap] w-auto shrink-0" />
+      <T3Wordmark aria-label="mn" className="h-[1cap] w-auto shrink-0" />
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
@@ -233,10 +241,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const botsEnvironmentId = usePrimaryBotsEnvironmentId();
+  const botsEnabled = botsEnvironmentId !== null;
+  const botOverview = useBotOverview(botsEnvironmentId, false);
+  const sidebarMode = useUiStateStore((store) => store.sidebarMode);
+  const toggleSidebarMode = useUiStateStore((store) => store.toggleSidebarMode);
+  const botAttentionCount = botOverview.unreadCount;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
+  };
+  const handleToggleBotsMode = () => {
+    toggleSidebarMode();
   };
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
@@ -279,6 +296,27 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          {botsEnabled ? (
+            <SidebarUtilityItem
+              icon={
+                <span className="relative flex items-center justify-center">
+                  <BotIcon />
+                  {botAttentionCount > 0 && sidebarMode !== "bots" ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning"
+                    />
+                  ) : null}
+                </span>
+              }
+              label={
+                sidebarMode === "bots"
+                  ? gt("Switch to Projects Mode (Mod+Shift+B)")
+                  : gt("Switch to Bot Mode (Mod+Shift+B)")
+              }
+              onClick={handleToggleBotsMode}
+            />
+          ) : null}
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={gt("Settings")}

@@ -164,6 +164,12 @@ import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
 import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts";
 import * as InferenceStops from "./inference/InferenceStops.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
+import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
+import * as BotEventRouter from "./bots/BotEventRouter.ts";
+import * as BotHandoffService from "./bots/BotHandoffService.ts";
+import * as BotMemoryService from "./bots/BotMemoryService.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotStore from "./bots/BotStore.ts";
 import * as TrainingService from "./training/TrainingService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -932,6 +938,12 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(InferenceImageChecks.InferenceImageChecks)({}),
   Layer.mock(InferenceRequests.InferenceRequestLog)({}),
   Layer.mock(TrainingService.TrainingService)({}),
+  Layer.mock(BotService.BotService)({}),
+  Layer.mock(BotStore.BotStore)({}),
+  Layer.mock(BotMemoryService.BotMemoryService)({}),
+  Layer.mock(BotHandoffService.BotHandoffService)({}),
+  Layer.mock(BotConnectedAppsService.BotConnectedAppsService)({}),
+  Layer.mock(BotEventRouter.BotEventRouter)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
   Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),

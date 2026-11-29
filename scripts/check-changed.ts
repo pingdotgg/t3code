@@ -195,12 +195,23 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
   root: string,
   explicitRef: Option.Option<string>,
 ) {
-  const candidates = Option.isSome(explicitRef)
-    ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : (yield* gitLines(root, ["remote"])).map((name) => ({
-        ref: name + "/main",
-        rev: "refs/remotes/" + name + "/main",
-      }));
+  let candidates: Array<{ readonly ref: string; readonly rev: string }>;
+  if (Option.isSome(explicitRef)) {
+    candidates = [{ ref: explicitRef.value, rev: explicitRef.value }];
+  } else {
+    const remotes = yield* gitLines(root, ["remote"]);
+    candidates = remotes.flatMap((name) => [
+      { ref: name + "/main", rev: "refs/remotes/" + name + "/main" },
+      { ref: name + "/marcus/mncode", rev: "refs/remotes/" + name + "/marcus/mncode" },
+    ]);
+    const currentBranch = yield* git(root, ["symbolic-ref", "--short", "HEAD"]).pipe(
+      Effect.map((stdout) => stdout.toString().trim()),
+      Effect.orElseSucceed(() => ""),
+    );
+    if (currentBranch !== "marcus/mncode") {
+      candidates.push({ ref: "marcus/mncode", rev: "refs/heads/marcus/mncode" });
+    }
+  }
   let closest: { ref: string; base: string; ahead: number } | undefined;
   for (const { ref, rev } of candidates) {
     const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(

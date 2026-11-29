@@ -6,16 +6,37 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => {
+    const env: Record<string, string> = {};
+    for (const key of [
+      "APP_VARIANT",
+      "MNCODE_IOS_BUNDLE_ID",
+      "MNCODE_APPLE_TEAM_ID",
+      "MNCODE_MOBILE_UPDATES_URL",
+      "T3CODE_MOBILE_UPDATES_ENABLED",
+    ]) {
+      const value = process.env[key];
+      if (value !== undefined) {
+        env[key] = value;
+      }
+    }
+    return env;
+  },
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(
+  variant: string | undefined,
+  extraEnv: Readonly<Record<string, string | undefined>> = {},
+) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+  for (const [key, value] of Object.entries(extraEnv)) {
+    vi.stubEnv(key, value);
+  }
   return (await import("./app.config.ts")).default;
 }
 
@@ -44,4 +65,32 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it.each([
+  [undefined, "mncode", ["t3code", "mncode"]],
+  ["development", "mncode Dev", ["t3code-dev", "mncode-dev"]],
+  ["preview", "mncode Preview", ["t3code-preview", "mncode-preview"]],
+  ["production", "mncode", ["t3code", "mncode"]],
+])("brands APP_VARIANT=%j as %s and registers both schemes", async (value, name, schemes) => {
+  const config = await loadConfig(value);
+  expect(config.name).toBe(name);
+  expect(config.scheme).toEqual(schemes);
+  expect(config.updates?.enabled).toBe(false);
+  expect(config.updates?.url).toBeUndefined();
+});
+
+it("supports MNCODE_IOS_BUNDLE_ID, MNCODE_APPLE_TEAM_ID, and explicit OTA opt-in", async () => {
+  const config = await loadConfig("production", {
+    MNCODE_IOS_BUNDLE_ID: "com.mneves.mncode",
+    MNCODE_APPLE_TEAM_ID: "TEAM123456",
+    MNCODE_MOBILE_UPDATES_URL: "https://u.expo.dev/custom-mncode-project",
+  });
+  expect(config.ios?.bundleIdentifier).toBe("com.mneves.mncode");
+  expect(config.ios?.appleTeamId).toBe("TEAM123456");
+  expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual([
+    "$(AppIdentifierPrefix)com.mneves.mncode",
+  ]);
+  expect(config.updates?.enabled).toBe(true);
+  expect(config.updates?.url).toBe("https://u.expo.dev/custom-mncode-project");
 });

@@ -438,7 +438,13 @@ export function UseLocalModelDialog({
                       value={address}
                       onChange={(event) => setAddress(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Enter") checkAddress();
+                        if (
+                          event.key === "Enter" &&
+                          !event.nativeEvent.isComposing &&
+                          event.keyCode !== 229
+                        ) {
+                          checkAddress();
+                        }
                       }}
                       aria-invalid={addressError !== null}
                     />

@@ -53,6 +53,13 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
+import { BotConnectedAppsService } from "../bots/BotConnectedAppsService.ts";
+import { BotEventRouter } from "../bots/BotEventRouter.ts";
+import { BotHandoffService } from "../bots/BotHandoffService.ts";
+import { BotMemoryService } from "../bots/BotMemoryService.ts";
+import { BotService } from "../bots/BotService.ts";
+import { BotStore } from "../bots/BotStore.ts";
+import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { TrainingService } from "../training/TrainingService.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
@@ -101,6 +108,13 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(TrainingService)({}),
+  Layer.mock(BotService)({}),
+  Layer.mock(BotStore)({}),
+  Layer.mock(BotMemoryService)({}),
+  Layer.mock(BotHandoffService)({}),
+  Layer.mock(BotConnectedAppsService)({}),
+  Layer.mock(BotEventRouter)({}),
+  Layer.mock(ProjectStoreV2)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 

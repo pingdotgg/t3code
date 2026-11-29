@@ -1064,7 +1064,7 @@ export const layer = Layer.effect(
               Effect.gen(function* () {
                 yield* markRunning(active.id, startedAtIso, webhook.deliveryId);
                 // Recovery must distinguish this delivery from other windows waiting on the same task.
-                yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${webhook.deliveryId}`;
+                yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'running' WHERE delivery_id = ${webhook.deliveryId} AND state IN ('dispatching', 'running')`;
               }),
             )
             .pipe(
@@ -1416,6 +1416,23 @@ export const layer = Layer.effect(
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
+      ),
+    );
+
+    // Requeue crash-left `dispatching` rows so startup recovery never leaves an unstarted delivery stranded.
+    yield* sql`
+      UPDATE scheduled_task_webhook_pending
+      SET state = 'pending'
+      WHERE state = 'dispatching'
+        AND NOT EXISTS (
+          SELECT 1 FROM scheduled_task_webhook_pending AS existing
+          WHERE existing.task_id = scheduled_task_webhook_pending.task_id
+            AND existing.coalesce_key = scheduled_task_webhook_pending.coalesce_key
+            AND existing.state = 'pending'
+        )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not recover stranded dispatching webhook rows", { cause }),
       ),
     );
 

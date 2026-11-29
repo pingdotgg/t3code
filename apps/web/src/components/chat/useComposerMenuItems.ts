@@ -49,7 +49,9 @@ import {
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { matchComposerBotItems } from "./composerBotMentions";
 import { matchComposerModelItems } from "./composerModelMentions";
+import { useBotSummaries } from "~/state/bots";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -126,6 +128,7 @@ export function useComposerMenuItems({
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
+  const botSummaries = useBotSummaries(isPathTrigger ? environmentId : null, false);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -212,6 +215,10 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...matchComposerBotItems({
+          bots: botSummaries,
+          query: composerTrigger.query,
+        }),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
