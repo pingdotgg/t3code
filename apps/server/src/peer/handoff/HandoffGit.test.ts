@@ -364,6 +364,21 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         });
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
+        // A second apply aimed at the same path fails without touching the checkout there.
+        const occupied = yield* handoff
+          .apply({
+            repoRoot: box,
+            worktreePath: worktree,
+            handoffId: "h6b",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          })
+          .pipe(Effect.flip);
+        assert.equal(occupied._tag, "HandoffGitStepError");
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+
         // A caller whose own next step fails leaves neither the checkout nor the branch.
         yield* applied.undo;
         assert.isFalse(yield* fileSystem.exists(worktree));

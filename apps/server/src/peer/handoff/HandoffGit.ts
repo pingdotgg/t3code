@@ -327,6 +327,13 @@ const make = Effect.gen(function* () {
           undo.push(git(input.repoRoot, ["update-ref", "-d", ref, input.tip]).pipe(Effect.ignore));
         }
       }
+      // The removal below is forced, so it must never meet a checkout that was already there.
+      if (yield* fileSystem.exists(input.worktreePath).pipe(Effect.orElseSucceed(() => true))) {
+        return yield* new HandoffGitStepError({
+          step: "worktree",
+          detail: "A checkout already sits where this one would go.",
+        });
+      }
       // Registered first: a failing post-checkout hook leaves the worktree behind.
       undo.push(
         git(input.repoRoot, ["worktree", "remove", "--force", input.worktreePath]).pipe(

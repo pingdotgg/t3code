@@ -459,13 +459,17 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(
         listed,
         (link) =>
-          link.status !== "reachable"
+          link.status !== "reachable" || link.access === "read-only"
             ? Effect.succeed({
                 environmentId: link.environmentId,
                 label: link.label,
                 projectId: null,
                 reason:
-                  link.status === "expired" ? "The link expired." : "Not answering right now.",
+                  link.status === "expired"
+                    ? "The link expired."
+                    : link.status !== "reachable"
+                      ? "Not answering right now."
+                      : "This link is read-only, so nothing can be moved over it.",
               })
             : remoteProject(
                 scopeFor(records.thread),
@@ -685,7 +689,13 @@ const make = Effect.gen(function* () {
       const projectHint =
         input.projectId ??
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
-      yield* remoteProject(scopeFor(thread), input.environmentId, thread.projectId, projectHint);
+      // Resolved once and kept, so a restart mid-move lands in the same project.
+      const projectId = yield* remoteProject(
+        scopeFor(thread),
+        input.environmentId,
+        thread.projectId,
+        projectHint,
+      );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
@@ -699,7 +709,7 @@ const make = Effect.gen(function* () {
         handoffId,
         environmentId: input.environmentId,
         label: link.label,
-        ...(projectHint === undefined ? {} : { projectId: projectHint }),
+        projectId,
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
