@@ -10,6 +10,7 @@ import {
   provisionedBox,
   sameProvisionedBoxes,
 } from "../cloud/provisioning.ts";
+import { savedBoxQuestion } from "../connection/hostBoxSync.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request, type EnvironmentRpcInput } from "../rpc/client.ts";
@@ -34,7 +35,7 @@ export function createServerCloudAtoms<R, E>(
         providers: ProvisionProvider.literals,
       }).pipe(Effect.timeout("20 seconds")),
   });
-  // Asks about every saved environment, by id and by dial address, so a host also lists saved boxes it
+  // Asks about the saved environments not yet marked missing, by id and by dial address, so a host also lists saved boxes it
   // has since disposed, and names the chats this runtime holds so only newer ones come back. The key
   // stays `{}` so every reader shares one fetch per host; ids are read when it runs. Settings uses
   // `provisionedEnvironments`, which never lists gone boxes or chats.
@@ -51,12 +52,7 @@ export function createServerCloudAtoms<R, E>(
       const held = yield* SubscriptionRef.get(registry.hostChats);
       const rows = yield* request(WS_METHODS.environmentControlListProvisioned, {
         providers: ProvisionProvider.literals,
-        environmentIds: [...entries.keys()],
-        addresses: [...entries].flatMap(([environmentId, { profile }]) =>
-          Option.isSome(profile) && profile.value._tag === "BearerConnectionProfile"
-            ? [{ environmentId, httpBaseUrl: profile.value.httpBaseUrl }]
-            : [],
-        ),
+        ...savedBoxQuestion(entries),
         chats: [...held].flatMap(([environmentId, { managerId: hostId, chat }]) =>
           hostId === managerId ? [{ environmentId, sequence: chat.sequence }] : [],
         ),

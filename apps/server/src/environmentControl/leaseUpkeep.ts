@@ -31,6 +31,8 @@ export const runLeaseUpkeep = Effect.fn("runLeaseUpkeep")(function (input: {
    */
   readonly cleanUpBoxes?: () => Promise<void>;
   readonly reconcileProvisions: Effect.Effect<void, ProvisionStoreError>;
+  /** Deletes disposed leases past their retention; runs first every tick, on start too. */
+  readonly pruneLeases?: () => Promise<void>;
   /** Starts each awake box's pending first turn. Never fails. */
   readonly settleChats: Effect.Effect<void>;
   readonly boxUsage: Pick<BoxUsageStore["Service"], "prune">;
@@ -41,6 +43,10 @@ export const runLeaseUpkeep = Effect.fn("runLeaseUpkeep")(function (input: {
       Effect.repeat(Schedule.spaced(LEASE_UPKEEP_INTERVAL)),
     );
   const reap = Effect.gen(function* () {
+    // Ahead of the rest: a quick delete that a slow pause or reconcile must never hold back.
+    yield* tryCloudPromise("pruneLeases", async () => input.pruneLeases?.()).pipe(
+      Effect.ignore({ log: "Warn", message: "disposed cloud leases could not be pruned" }),
+    );
     // First, so a box whose chat's first turn is still pending gets it before any pause check.
     yield* input.settleChats;
     // A lease is only registered once its provision reached ready, so an

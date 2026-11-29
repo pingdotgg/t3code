@@ -33,6 +33,11 @@ export const firstTurnOverdue = (lease: ProvisionedLease, now: number) =>
  * after that.
  */
 const REMOVED_GRACE_MS = 30 * 86_400_000;
+/**
+ * How long a disposed lease stays listed to the clients that saved its box, so each can mark the
+ * box gone. A client offline longer finds the box unlisted and learns it is gone when it dials.
+ */
+const DISPOSED_RETENTION_MS = 14 * 86_400_000;
 /** When a removed lease's box is deleted for good; null for any lease that is not removed. */
 export const restorableUntil = (lease: ProvisionedLease): string | null =>
   lease.state === "removed" && lease.removedAt !== undefined
@@ -238,6 +243,12 @@ export interface ProvisionedLeaseRegistry {
     readonly now?: Date;
   }) => Promise<"missing" | "disposed" | "started" | "busy">;
   readonly markDisposed: (leaseId: string, now?: Date) => Promise<void>;
+  /**
+   * Deletes the leases disposed longer ago than their retention, with the chats kept for them, and
+   * answers how many. Safe to repeat and to interrupt: a pass finishes what an earlier one left.
+   * A lease imported from the legacy JSON file stays, since the next start would import it again.
+   */
+  readonly pruneDisposed: (now?: Date) => Promise<number>;
   readonly markMissing: (leaseId: string, now?: Date) => Promise<void>;
   readonly markPaused: (leaseId: string, now?: Date) => Promise<void>;
   /**
@@ -532,6 +543,22 @@ export function createProvisionedLeaseRegistry(
         }),
         value: undefined,
       })),
+    pruneDisposed: async (now) => {
+      await initialize();
+      const cutoff = new Date((now ?? new Date()).getTime() - DISPOSED_RETENTION_MS).toISOString();
+      const expired = sql`json_extract(lease_json, '$.state') = 'disposed'
+        AND json_extract(lease_json, '$.updatedAt') < ${cutoff}
+        AND ${legacy.length === 0 ? sql`1 = 1` : sql`lease_id NOT IN ${sql.in(legacy.map(({ leaseId }) => leaseId))}`}`;
+      const dropped = await Effect.runPromise(
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM provisioned_chats WHERE lease_id IN (SELECT lease_id FROM provisioned_leases WHERE ${expired})`;
+            return yield* sql`DELETE FROM provisioned_leases WHERE ${expired} RETURNING lease_id`;
+          }),
+        ),
+      );
+      return dropped.length;
+    },
     markMissing: (leaseId, now) =>
       mutate((leases) => ({
         leases: leases.map((lease) =>
