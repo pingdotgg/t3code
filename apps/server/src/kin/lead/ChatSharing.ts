@@ -43,8 +43,8 @@ const PERSON_ASK_TAGS = ["chat.message", "widget.action"] as const;
  */
 export const stoppedByJoinNotice = (partway: boolean) =>
   partway
-    ? "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer."
-    : "A message sent just before someone joined went unanswered. Send it again.";
+    ? "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer."
+    : "What was sent just before someone joined went unanswered. Send it again.";
 
 /** The fixed line a delegated task's card in a shared chat shows instead of its own. */
 const movedCardTitle = (lead: string) => `Moved to your private chat with ${lead}`;
@@ -152,7 +152,7 @@ export const finishPersonJoin = Effect.fn("KinChatSharing.finishPersonJoin")(fun
   );
 });
 
-/** One line per unanswered human message, even when it woke several leads. */
+/** One line for the join, without revealing how many unanswered human messages expired. */
 const stoppedLines = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   orgId: KinOrgId,
@@ -170,20 +170,23 @@ const stoppedLines = Effect.fnUntraced(function* (
           AND answered.tag IN ${sql.in(PERSON_ASK_TAGS)}
           AND json_extract(answered.json, '$.messageId') = m.message_id)
     ORDER BY m.seq, m.message_id, e.wakeup_id`;
-  const lines = new Map<string, boolean>();
-  for (const row of asked) {
-    const partway =
-      lines.get(row.messageId) === true ||
-      (row.wakeupId !== null &&
-        (yield* didVisibleWork({ orgId, wakeupId: KinWakeupId.make(row.wakeupId) })));
-    lines.set(row.messageId, partway);
+  if (asked.length === 0) return [];
+  const messageIds = [...new Set(asked.map(({ messageId }) => messageId))].sort();
+  let partway = false;
+  for (const wakeupId of new Set(asked.map((row) => row.wakeupId))) {
+    if (wakeupId === null) continue;
+    if (yield* didVisibleWork({ orgId, wakeupId: KinWakeupId.make(wakeupId) })) {
+      partway = true;
+      break;
+    }
   }
-  return [...lines].map(([messageId, partway]) => ({
-    messageId: KinMessageId.make(
-      `kin-join-stopped:${NodeCrypto.createHash("sha256").update(messageId).digest("hex")}`,
-    ),
-    body: stoppedByJoinNotice(partway),
-  }));
+  const hash = NodeCrypto.createHash("sha256").update(messageIds.join("\n")).digest("hex");
+  return [
+    {
+      messageId: KinMessageId.make(`kin-join-stopped:${hash}`),
+      body: stoppedByJoinNotice(partway),
+    },
+  ];
 });
 
 const tellStopped = Effect.fn("KinChatSharing.tellStopped")(function* (input: {

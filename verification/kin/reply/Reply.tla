@@ -385,7 +385,8 @@ Owed == {m \in Claimed : ~covered[m]}
 (* Every join, in its transaction (chat/KinGroups.ts shareWith → lead/ChatSharing.ts
    onPersonJoined): each ask waiting in the chat, or claimed unanswered by a turn aborted for its
    audience, expires if it is below the new reader's history floor. The same transaction stores
-   the plain failure line once for each unanswered message; tellStopped publishes after commit.
+   one plain failure line for the join, counted here for each unanswered message;
+   tellStopped publishes after commit.
    In this reply branch the join advances the floor; a return that preserves the floor can requeue
    an eligible event. *)
 Expire(exp) ==
