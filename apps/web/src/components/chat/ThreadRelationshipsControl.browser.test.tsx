@@ -439,7 +439,8 @@ it("shows the current Fast mode while a child runs and after its shell is omitte
   state.relatedShells = [childShell(true)];
   await using screen = await render(panel());
   await userEvent.hover(screen.getByText(title, { exact: true }));
-  const popup = page.getByText("Opus 5.5", { exact: true });
+  // Layer 6 names the model on the row too; the hover card renders after it.
+  const popup = page.getByText("Opus 5.5", { exact: true }).last();
   const fast = page.getByText("Fast mode on", { exact: true });
   await expect.element(fast).toBeInTheDocument();
 
