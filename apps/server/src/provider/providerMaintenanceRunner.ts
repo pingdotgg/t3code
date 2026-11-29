@@ -7,6 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
 } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -205,7 +206,12 @@ export function splitOutputLines(
   text: string,
 ): { readonly lines: ReadonlyArray<string>; readonly partialLine: string } {
   const parts = (partialLine + text).replace(/\x1b\[(?:0*1?G|999D)/g, "\r").split(/\r\n|\r|\n/);
-  return { partialLine: (parts.pop() ?? "").slice(-UPDATE_PARTIAL_LINE_MAX_LENGTH), lines: parts };
+  const tail = parts.pop() ?? "";
+  const start = Math.max(0, tail.length - UPDATE_PARTIAL_LINE_MAX_LENGTH);
+  return {
+    partialLine: tail.slice(splitsSurrogatePair(tail, start) ? start + 1 : start),
+    lines: parts,
+  };
 }
 
 export function toProgressLine(line: string): string | null {
@@ -216,9 +222,11 @@ export function toProgressLine(line: string): string | null {
   if (text.length === 0) {
     return null;
   }
-  return text.length <= UPDATE_PROGRESS_MAX_LENGTH
-    ? text
-    : `${text.slice(0, UPDATE_PROGRESS_MAX_LENGTH - 1)}…`;
+  if (text.length <= UPDATE_PROGRESS_MAX_LENGTH) {
+    return text;
+  }
+  const end = UPDATE_PROGRESS_MAX_LENGTH - 1;
+  return `${text.slice(0, splitsSurrogatePair(text, end) ? end - 1 : end)}…`;
 }
 
 function describeCommand(command: ProviderMaintenanceCommandAction): string {

@@ -704,6 +704,16 @@ describe("providerMaintenanceRunner", () => {
       4_096,
     );
     assert.strictEqual(ProviderMaintenanceRunner.toProgressLine("x".repeat(300))?.length, 200);
+    assert.strictEqual(
+      ProviderMaintenanceRunner.toProgressLine(`${"a".repeat(198)}\u{1F600}x`),
+      `${"a".repeat(198)}\u2026`,
+    );
+    assert.strictEqual(
+      ProviderMaintenanceRunner.toProgressLine(
+        ProviderMaintenanceRunner.splitOutputLines("", `\u{1F600}${"x".repeat(4_095)}`).partialLine,
+      )?.isWellFormed(),
+      true,
+    );
 
     for (const redraw of [
       "\r",
