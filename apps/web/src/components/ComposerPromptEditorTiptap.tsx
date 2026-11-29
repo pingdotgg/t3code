@@ -67,6 +67,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
+  detectComposerTrigger,
   expandCollapsedComposerCursor,
   pastedPathQueryLength,
 } from "~/composer-logic";
@@ -121,6 +122,7 @@ import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
+  isPasteTransaction,
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "~/composer-undo-grouping";
@@ -1187,9 +1189,16 @@ function ComposerPromptEditorTiptapInner(
       contextIds,
     };
     const inCodeBlock = updated.state.selection.$from.parent.type.spec.code === true;
+    // A `$`, `@` or `/` that arrives inside pasted text is text, so Enter still sends it. A paste
+    // after a trigger the user typed, such as a file name after `@`, keeps its menu.
+    const pastedTrigger =
+      isPasteTransaction(transaction) &&
+      (detectComposerTrigger(nextValue, nextExpandedCursor)?.rangeStart ?? -1) >=
+        previousSelectionRange.start;
     const suppressTrigger =
       literalText ||
       inCodeBlock ||
+      pastedTrigger ||
       [updated.state.selection.$from.nodeBefore, updated.state.selection.$from.nodeAfter].some(
         (node) => node?.isInline && node.isAtom && !node.isText && node.type.name !== "hardBreak",
       );

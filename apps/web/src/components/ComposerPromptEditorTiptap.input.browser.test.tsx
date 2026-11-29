@@ -624,6 +624,25 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(expected.replace("bar", "bar!"));
 });
 
+// regression: #44129 a pasted shell prompt ending in `$` opened the skill menu, so Enter ran a skill
+it.each([
+  { value: "", pasted: "user@host ~ $", opensMenu: false },
+  { value: "Read @", pasted: "src/math", opensMenu: true },
+])("pastes $pasted after $value", async ({ value, pasted, opensMenu }) => {
+  const onChange = vi.fn<ComposerPromptEditorProps["onChange"]>();
+  await using screen = await mountEditor(value, true, [], onChange);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(onChange.mock.lastCall?.[0]).toBe(`${value}${pasted}`);
+  // Set when the caret's trigger must not open a menu.
+  expect(onChange.mock.lastCall?.[3]).toBe(!opensMenu);
+});
+
 // regression: #31079 paste rules restyled dropped text, and dropped Markdown skipped the composer's parser
 it.each([
   // Shown bold like the same paste; the sent text stays verbatim.
