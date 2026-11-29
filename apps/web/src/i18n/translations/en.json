@@ -13262,5 +13262,7 @@
   "4acd198d86a05fe1": "Unmute",
   "7c9d104d5fc75704": "Mute",
   "5907f334f138e7af": "Stop the voice conversation",
-  "326dd639b2afc02f": "Start a voice conversation"
+  "326dd639b2afc02f": "Start a voice conversation",
+  "c03c9397e62a1ac7": "Voice: Start or End Conversation",
+  "ba7c3640b3741aba": "Voice: Toggle Microphone Mute"
 }
