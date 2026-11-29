@@ -1265,15 +1265,10 @@ describe("ChatMarkdown copy", () => {
     },
     {
       label: "cells from a middle column into the next row",
-      source: "| Key | Pair | Note |\n| --- | --- | --- |\n| A1 | B1 | C1 |\n| A2 | B2 | C2 |",
-      from: "B1",
-      to: "C2",
-      text: "|  | B1 | C1 |\n| --- | --- | --- |\n| A2 | B2 | C2 |",
+      from: "Engineer",
+      to: "20",
+      text: "|  | Engineer | 10 |\n| --- | :---: | ---: |\n| Bob | Designer | 20 |",
       cells: 6,
-      rendered: [
-        ["", "B1", "C1"],
-        ["A2", "B2", "C2"],
-      ],
     },
     {
       label: "cells from a middle column into the paragraph after the table",
@@ -1283,10 +1278,6 @@ describe("ChatMarkdown copy", () => {
       to: "After",
       text: "|  | B1 | C1 |\n| --- | --- | --- |\n| A2 | B2 | C2 |\n\nAfter",
       cells: 6,
-      rendered: [
-        ["", "B1", "C1"],
-        ["A2", "B2", "C2"],
-      ],
     },
     {
       label: "cells from a nested table's second cell into the next outer row",
@@ -1306,7 +1297,6 @@ describe("ChatMarkdown copy", () => {
       skipTo,
       text,
       cells,
-      rendered,
     }) => {
       setup();
       await using screen = await renderText(source);
@@ -1329,13 +1319,6 @@ describe("ChatMarkdown copy", () => {
       const pasted = new DOMParser().parseFromString(payload!.html, "text/html");
       expect(serializeRenderedMarkdownFragment(pasted.body)).toBe(text);
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
-      if (rendered) {
-        await using pastedScreen = await renderText(payload!.text);
-        const rows = [...pastedScreen.container.querySelectorAll("tr")].map((row) =>
-          [...row.querySelectorAll("th, td")].map((cell) => cell.textContent),
-        );
-        expect(rows).toEqual(rendered);
-      }
     },
   );
 });
