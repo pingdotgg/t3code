@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   archivedRefreshes: [] as string[],
   onArchivedRefresh: undefined as (() => void) | undefined,
   scopes: new Map<string, Set<string>>(),
+  unansweredScopes: new Set<string>(),
   shells: [] as EnvironmentThreadShell[],
   requests: [] as {
     action: string;
@@ -71,6 +72,7 @@ vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
+    !state.unansweredScopes.has(environmentId) &&
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
 vi.mock("../../state/presentation", () => ({
@@ -238,6 +240,7 @@ beforeEach(() => {
     [primaryEnvironmentId, new Set([AuthOrchestrationOperateScope])],
     [otherEnvironmentId, new Set<string>()],
   ]);
+  state.unansweredScopes = new Set();
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
@@ -305,6 +308,24 @@ describe("thread list operation permissions", () => {
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
+  });
+
+  it("asks before settling a watched thread while the scope is unanswered", async () => {
+    state.scopes.get(primaryEnvironmentId)!.clear();
+    state.unansweredScopes.add(primaryEnvironmentId);
+    const watched = makeThread({
+      pullRequests: [{ watch: {} }] as unknown as EnvironmentThreadShell["pullRequests"],
+    });
+
+    const settled = useThreadListActions().settleThread(watched);
+    expect(state.alerts).toEqual([]);
+    expect(state.dialogs).toHaveLength(1);
+    // The command mock answers like a host, so grant the scope before the request is sent.
+    state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
+    state.dialogs[0]!.onConfirm();
+
+    expect(await settled).toBe(true);
+    expect(state.requests.map(({ action }) => action)).toEqual(["settle"]);
   });
 });
 

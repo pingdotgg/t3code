@@ -6,7 +6,11 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  settlingStopsPullRequestWatch,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -287,8 +291,13 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
-function threadOperationFailure(target: ScopedThreadRef) {
-  return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
+// Module scope: React Compiler cannot reorder an inline arrow used as a parameter default.
+function hasOperateGrant(environmentId: ScopedThreadRef["environmentId"]): boolean {
+  return readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+}
+
+function threadOperationFailure(target: ScopedThreadRef, permitted = hasOperateGrant) {
+  return permitted(target.environmentId)
     ? null
     : AsyncResult.failure(
         Cause.fail(
@@ -846,7 +855,21 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  const confirmThreadSettlement = async () => {
+    const api = readLocalApi();
+    if (!api) return AsyncResult.failure(Cause.interrupt());
+    // Interruption takes the drag rollback path without showing an error toast.
+    const result = await settlePromise(() =>
+      api.dialogs.confirm(m(msg("Settling will stop active pull request watches. Continue?"))),
+    );
+    return result._tag === "Success" && !result.value
+      ? AsyncResult.failure(Cause.interrupt())
+      : result;
+  };
+
+  const settleThread = async (target: ScopedThreadRef, watchConfirmed = false) => {
+    const permissionFailure = threadOperationFailure(target, threadTriagePermitted);
+    if (permissionFailure) return permissionFailure;
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -856,6 +879,12 @@ export function useThreadActions() {
           }),
         ),
       );
+    }
+    if (!watchConfirmed && settlingStopsPullRequestWatch(readThreadShell(target))) {
+      const confirmation = await confirmThreadSettlement();
+      if (confirmation._tag === "Failure") return confirmation;
+      const revoked = threadOperationFailure(target, threadTriagePermitted);
+      if (revoked) return revoked;
     }
     const resolved = resolveThreadTarget(target);
     const nowIso = new Date().toISOString();
@@ -1069,6 +1098,7 @@ export function useThreadActions() {
     deleteThread,
     confirmAndDeleteThread,
     settleThread,
+    confirmThreadSettlement,
     unsettleThread,
     snoozeThread,
     unsnoozeThread,
