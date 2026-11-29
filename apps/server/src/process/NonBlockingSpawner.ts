@@ -25,6 +25,8 @@ const waiting: Array<() => void> = [];
 let running = 0;
 
 const access = async (path: string, mode: number, signal: AbortSignal) => {
+  // A launch can be canceled while the preceding check in its directory is still running.
+  if (signal.aborted) return;
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
