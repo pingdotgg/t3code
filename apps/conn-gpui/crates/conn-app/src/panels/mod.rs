@@ -11,6 +11,7 @@ mod browser_inline_logins;
 mod browser_passkeys;
 #[cfg(feature = "panel-database")]
 use conn_panel_database as database;
+mod declarative_browser;
 pub(crate) use conn_ui::chrome;
 use conn_ui::color;
 mod device;
@@ -110,6 +111,10 @@ mod tasks;
 pub(crate) use conn_panel_terminal as terminal;
 pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
+#[cfg(feature = "panel-api")]
+mod web_bridge;
+#[cfg(feature = "panel-api")]
+mod web_panel;
 #[cfg(feature = "zed-files")]
 pub(crate) use conn_panel_files::zed_preview;
 pub(crate) use conn_panel_terminal::target as terminal_target;
@@ -258,6 +263,10 @@ pub struct RightPanel {
     terminal: Entity<TerminalPanel>,
     /// One browser per open browser tab, each with its own Chromium view.
     browsers: Vec<(BrowserTabId, Entity<BrowserPanel>)>,
+    /// Opt-in out-of-process declarative browser panel (enabled via `CONN_DECLARATIVE_BROWSER`).
+    declarative_browser: Option<Entity<declarative_browser::DeclarativeBrowserPanel>>,
+    /// URL queued for the declarative browser before it mounts.
+    pending_declarative_url: Option<String>,
     /// The browser tab that shows while `tab` is Browser.
     active_browser: Option<BrowserTabId>,
     /// Addresses asked for before a tab's browser exists; it loads them when made, as the
@@ -281,6 +290,8 @@ pub struct RightPanel {
     annotations: Option<(Vec<AnnotationRecord>, bool, bool)>,
     #[cfg(feature = "panel-api")]
     api: Option<Entity<ApiPanel>>,
+    #[cfg(feature = "panel-api")]
+    web_api: Option<Entity<web_panel::WebPanelHost>>,
     #[cfg(feature = "panel-database")]
     database: Option<Entity<DatabasePanel>>,
     #[cfg(feature = "panel-mcp")]
@@ -406,6 +417,8 @@ impl RightPanel {
             diff: None,
             terminal,
             browsers: Vec::new(),
+            declarative_browser: None,
+            pending_declarative_url: None,
             active_browser: None,
             pending_browser_urls: Vec::new(),
             browsers_by_use: Vec::new(),
@@ -420,6 +433,8 @@ impl RightPanel {
             annotations: None,
             #[cfg(feature = "panel-api")]
             api: None,
+            #[cfg(feature = "panel-api")]
+            web_api: None,
             #[cfg(feature = "panel-database")]
             database: None,
             #[cfg(feature = "panel-mcp")]
@@ -460,6 +475,14 @@ impl RightPanel {
         source: Navigation,
         cx: &mut Context<'_, Self>,
     ) {
+        if declarative_browser::is_enabled() {
+            if let Some(panel) = &self.declarative_browser {
+                panel.update(cx, |p, cx| p.navigate(url, cx));
+            } else {
+                self.pending_declarative_url = Some(url);
+            }
+            return;
+        }
         match self.browser(id) {
             Some(browser) => browser.update(cx, |b, cx| match source {
                 Navigation::User => b.navigate(url, cx),
@@ -470,6 +493,44 @@ impl RightPanel {
                 self.pending_browser_urls.push((id, url, source));
             }
         }
+    }
+
+    fn declarative_owner_key(&self) -> String {
+        if let Some(thread_id) = &self.thread_id {
+            return format!("thread:{thread_id}");
+        }
+        if let Some(project_id) = &self.project_id {
+            return format!("project:{project_id}");
+        }
+        "default".to_owned()
+    }
+
+    fn ensure_declarative_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<declarative_browser::DeclarativeBrowserPanel> {
+        if let Some(panel) = &self.declarative_browser {
+            return panel.clone();
+        }
+        let tokens = self.tokens.clone();
+        let panel =
+            cx.new(|cx| declarative_browser::DeclarativeBrowserPanel::new(tokens, window, cx));
+        let owner_key = self.declarative_owner_key();
+        let thread_id = self.thread_id.clone();
+        let project_id = self.project_id.clone();
+        let workspace_root = self.workspace_root.clone();
+        let visible = self.surface_visible && self.tab == RightPanelTab::Browser;
+        let pending_url = self.pending_declarative_url.take();
+        panel.update(cx, |p, cx| {
+            p.set_context(owner_key, thread_id, project_id, workspace_root, cx);
+            p.set_visible(visible, cx);
+            if let Some(url) = pending_url {
+                p.navigate(url, cx);
+            }
+        });
+        self.declarative_browser = Some(panel.clone());
+        panel
     }
 
     fn browser(&self, id: BrowserTabId) -> Option<Entity<BrowserPanel>> {
@@ -850,6 +911,51 @@ impl RightPanel {
         api
     }
 
+    #[cfg(feature = "panel-api")]
+    fn web_api_context(&self) -> web_panel::WebPanelContext {
+        let owner_key = self
+            .owner
+            .as_ref()
+            .map(|owner| format!("{}:{}", owner.environment, owner.thread))
+            .or_else(|| self.thread_id.clone())
+            .or_else(|| self.project_id.as_ref().map(|id| format!("project:{id}")))
+            .unwrap_or_else(|| "standalone".to_owned());
+        web_panel::WebPanelContext {
+            owner_key,
+            thread_id: self.thread_id.clone(),
+            project_id: self.project_id.clone(),
+            workspace_root: self.workspace_root.clone(),
+        }
+    }
+
+    #[cfg(feature = "panel-api")]
+    fn sync_web_api_context(&self, cx: &mut Context<'_, Self>) {
+        if let Some(web_api) = &self.web_api {
+            let context = self.web_api_context();
+            web_api.update(cx, |host, cx| host.set_context(context, cx));
+        }
+    }
+
+    /// Mounts the web-hosted API panel on first use when `CONN_WEB_PANEL_API_URL` is configured.
+    #[cfg(feature = "panel-api")]
+    fn ensure_web_api(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<web_panel::WebPanelHost> {
+        if let Some(web_api) = &self.web_api {
+            return web_api.clone();
+        }
+        let tokens = self.tokens.clone();
+        let context = self.web_api_context();
+        let host = cx.new(|cx| web_panel::WebPanelHost::new(url, tokens, context, window, cx));
+        let visible = self.surface_visible && self.tab == RightPanelTab::Api;
+        host.update(cx, |panel, cx| panel.set_visible(visible, cx));
+        self.web_api = Some(host.clone());
+        host
+    }
+
     /// Mounts the Database panel on first use with the latest theme tokens, owner, linked
     /// environment, and project context.
     #[cfg(feature = "panel-database")]
@@ -1112,8 +1218,12 @@ impl RightPanel {
         if let Some(database) = &self.database {
             database.update(cx, |p, _| p.set_owner(owner));
         }
-        #[cfg(not(feature = "panel-database"))]
+        #[cfg(feature = "panel-api")]
+        self.sync_web_api_context(cx);
+        #[cfg(not(any(feature = "panel-database", feature = "panel-api")))]
         let _ = (owner, cx);
+        #[cfg(all(not(feature = "panel-database"), feature = "panel-api"))]
+        let _ = owner;
     }
 
     /// The shown thread's linked environment (`None`: the primary), before its project is set,
@@ -1272,6 +1382,10 @@ impl RightPanel {
         if let Some(api) = &self.api {
             api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
+        #[cfg(feature = "panel-api")]
+        if let Some(web_api) = &self.web_api {
+            web_api.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
@@ -1294,6 +1408,9 @@ impl RightPanel {
         }
         for (_, browser) in &self.browsers {
             browser.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
         cx.notify();
     }
@@ -1375,9 +1492,20 @@ impl RightPanel {
         }
         let root = self.workspace_root.clone();
         for_each_thread_panel(self, root, thread_id, thread_shell, cx);
+        #[cfg(feature = "panel-api")]
+        self.sync_web_api_context(cx);
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.deliver_pending(cx));
+        }
+        if let Some(panel) = &self.declarative_browser {
+            let owner_key = self.declarative_owner_key();
+            let thread = self.thread_id.clone();
+            let project = self.project_id.clone();
+            let workspace_root = self.workspace_root.clone();
+            panel.update(cx, |p, cx| {
+                p.set_context(owner_key, thread, project, workspace_root, cx);
+            });
         }
         cx.notify();
     }
@@ -1465,6 +1593,8 @@ impl RightPanel {
         let shows = |tab: RightPanelTab| self.surface_visible && self.tab == tab;
         let (show_browser, show_device) =
             (shows(RightPanelTab::Browser), shows(RightPanelTab::Device));
+        #[cfg(feature = "panel-api")]
+        let show_api = shows(RightPanelTab::Api);
         let (show_diff, show_pr, show_pr_inbox, show_linked) = (
             shows(RightPanelTab::Diff),
             shows(RightPanelTab::PullRequest),
@@ -1474,6 +1604,9 @@ impl RightPanel {
         for (id, browser) in &self.browsers {
             let show = show_browser && self.active_browser == Some(*id);
             browser.update(cx, |b, cx| b.set_visible(show, cx));
+        }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_visible(show_browser, cx));
         }
         if let Some(shown) = self.shown_browser()
             && self.browser(shown).is_some()
@@ -1485,6 +1618,10 @@ impl RightPanel {
         self.refresh_shown_browser(cx);
         if let Some(device) = &self.device {
             device.update(cx, |d, cx| d.set_visible(show_device, cx));
+        }
+        #[cfg(feature = "panel-api")]
+        if let Some(web_api) = &self.web_api {
+            web_api.update(cx, |p, cx| p.set_visible(show_api, cx));
         }
         // Diff, Pull request and Linked items load only while shown, as in Conn. Before, every
         // thread switch fired their git, GitHub and three full `getThreadProjection` calls
@@ -1793,12 +1930,25 @@ impl Render for RightPanel {
             RightPanelTab::Files | RightPanelTab::File => self.files.clone().into_any_element(),
             RightPanelTab::Diff => self.ensure_diff(cx).into_any_element(),
             RightPanelTab::Terminal => self.terminal.clone().into_any_element(),
-            RightPanelTab::Browser => match self.active_browser {
-                Some(id) => self.ensure_browser(id, window, cx).into_any_element(),
-                None => div().into_any_element(),
-            },
+            RightPanelTab::Browser => {
+                if declarative_browser::is_enabled() {
+                    self.ensure_declarative_browser(window, cx)
+                        .into_any_element()
+                } else {
+                    match self.active_browser {
+                        Some(id) => self.ensure_browser(id, window, cx).into_any_element(),
+                        None => div().into_any_element(),
+                    }
+                }
+            }
             #[cfg(feature = "panel-api")]
-            RightPanelTab::Api => self.ensure_api(window, cx).into_any_element(),
+            RightPanelTab::Api => {
+                if let Some(url) = web_panel::configured_api_panel_url() {
+                    self.ensure_web_api(&url, window, cx).into_any_element()
+                } else {
+                    self.ensure_api(window, cx).into_any_element()
+                }
+            }
             #[cfg(not(feature = "panel-api"))]
             RightPanelTab::Api => {
                 chrome::empty_state(&self.tokens, "The API panel is not enabled in this build.")
