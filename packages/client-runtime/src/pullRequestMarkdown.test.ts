@@ -257,6 +257,25 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("only lets a list starting at 1 open a fence inside prose", () => {
+    const splitSegments = (body: string) => splitPullRequestBody(body, () => []);
+    const body = "Intro\n2. ~~~\n   https://example.com/demo.mp4";
+    const segments = splitSegments(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(segments[1]).toMatchObject({ url: "https://example.com/demo.mp4", media: "video" });
+    for (const code of [
+      body.replace("2.", "1."),
+      body.replace("Intro\n", "Intro\n\n"),
+      body.replace("Intro", "# Intro"),
+      body.replace("Intro", "1. Item\ncontinuation"),
+      body.replace("Intro", "| Header |\n| --- |\n| Value |"),
+    ]) {
+      expect(splitSegments(code)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+      ]);
+    }
+  });
+
   it("does not let a different fence marker close an open fence", () => {
     const body = "```\n~~~\nhttps://example.com/demo.mp4\n```";
     expect(split(body)).toEqual([
