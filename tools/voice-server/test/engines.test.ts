@@ -7,11 +7,13 @@ import * as NodeTest from "node:test";
 
 import type { Config } from "../src/config.ts";
 import {
+  CLOUD_RETRIES,
   CloudEngine,
   CloudRefusedError,
   cloudTimeoutMillis,
   type Engine,
   engineOrder,
+  isTransientCloudFailure,
   recognizeInOrder,
   type RecognizeRequest,
 } from "../src/engines.ts";
@@ -73,11 +75,26 @@ NodeTest.test("the job fails only when every engine failed", async () => {
 });
 
 NodeTest.test("a hung cloud call does not hold back the local fallback for long", () => {
-  NodeAssert.equal(cloudTimeoutMillis(request({ audioSeconds: 10 })), 35_000);
+  NodeAssert.equal(cloudTimeoutMillis(request({ audioSeconds: 10 })), 17_500);
   NodeAssert.equal(
-    cloudTimeoutMillis(request({ audioSeconds: 600, timeoutMillis: 200_000 })),
-    200_000,
+    cloudTimeoutMillis(request({ audioSeconds: 600, timeoutMillis: 100_000 })),
+    100_000,
   );
+});
+
+NodeTest.test("only failures the next call may not repeat count as transient", () => {
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("ai-failed", 502)), true);
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("unknown", 500)), true);
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("ai-unavailable", 503)), false);
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("cap-reached", 429)), false);
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("unauthorized", 401)), false);
+  NodeAssert.equal(isTransientCloudFailure(new CloudRefusedError("audio", 400)), false);
+  NodeAssert.equal(
+    isTransientCloudFailure(new DOMException("The operation timed out.", "TimeoutError")),
+    true,
+  );
+  NodeAssert.equal(isTransientCloudFailure(new TypeError("fetch failed")), true);
+  NodeAssert.equal(isTransientCloudFailure(new TypeError("x is not a function")), false);
 });
 
 type Seen = { method: string; url: string; authorization: string; body: string };
@@ -140,6 +157,64 @@ NodeTest.test(
     await NodeAssert.rejects(NodeFSP.stat(`${wav}.ogg`));
   },
 );
+
+NodeTest.test(
+  "a transient Workers AI failure is tried again before the next engine takes over",
+  async (t) => {
+    const { seen, home, cloud } = await fakeWorker(t, () =>
+      seen.length === 1
+        ? { status: 502, body: { error: "ai-failed", detail: "InferenceUpstreamError" } }
+        : { status: 200, body: { segments: [{ start: 0, end: 1, text: " Hallo" }] } },
+    );
+    const logs: string[] = [];
+    const cloudEngine = new CloudEngine(
+      { ffmpeg: "ffmpeg", cloud } as unknown as Config,
+      fakeFfmpeg,
+      Date.now,
+      (line) => logs.push(line),
+    );
+    const result = await cloudEngine.recognize(request({ wav: NodePath.join(home, "a.wav") }));
+    NodeAssert.equal(result.text, " Hallo");
+    NodeAssert.equal(seen.length, 2);
+    NodeAssert.equal(seen[0]?.body, seen[1]?.body);
+    NodeAssert.match(
+      logs[0] ?? "",
+      /cloud attempt 1 failed.*502 ai-failed: InferenceUpstreamError/,
+    );
+  },
+);
+
+NodeTest.test(
+  "a cloud failure that persists goes to the next engine with its detail",
+  async (t) => {
+    const { seen, home, cloud } = await fakeWorker(t, () => ({
+      status: 502,
+      body: { error: "ai-failed", detail: "InferenceUpstreamError" },
+    }));
+    const cloudEngine = new CloudEngine(
+      { ffmpeg: "ffmpeg", cloud } as unknown as Config,
+      fakeFfmpeg,
+    );
+    await NodeAssert.rejects(
+      cloudEngine.recognize(request({ wav: NodePath.join(home, "a.wav") })),
+      /502 ai-failed: InferenceUpstreamError/,
+    );
+    NodeAssert.equal(seen.length, 1 + CLOUD_RETRIES);
+  },
+);
+
+NodeTest.test("an answer the Worker means is not tried again", async (t) => {
+  const { seen, home, cloud } = await fakeWorker(t, () => ({
+    status: 503,
+    body: { error: "ai-unavailable" },
+  }));
+  const cloudEngine = new CloudEngine({ ffmpeg: "ffmpeg", cloud } as unknown as Config, fakeFfmpeg);
+  await NodeAssert.rejects(
+    cloudEngine.recognize(request({ wav: NodePath.join(home, "a.wav") })),
+    CloudRefusedError,
+  );
+  NodeAssert.equal(seen.length, 1);
+});
 
 NodeTest.test(
   "after the cap is reached the cloud is skipped for the rest of the UTC day",

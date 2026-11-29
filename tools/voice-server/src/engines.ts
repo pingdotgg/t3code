@@ -31,19 +31,46 @@ export type Run = (
   options: { readonly timeoutMillis: number; readonly cwd?: string },
 ) => Promise<{ readonly stdout: string }>;
 
-/** The Worker said no on purpose (cap, auth, AI switched off); carries its error code. */
+/** The Worker answered with an error (cap, auth, AI switched off or failing); carries its code. */
 export class CloudRefusedError extends Error {
   readonly code: string;
-  constructor(code: string, status: number) {
-    super(`gils-voice refused with ${status} ${code}`);
+  readonly status: number;
+  constructor(code: string, status: number, detail?: string) {
+    super(`gils-voice refused with ${status} ${code}${detail ? `: ${detail}` : ""}`);
     this.name = "CloudRefusedError";
     this.code = code;
+    this.status = status;
   }
 }
 
-/** Workers AI answers in seconds; a hung call must not hold the local fallback back for long. */
+/**
+ * Workers AI answers in 1-8 s for a normal clip, so one attempt waits 15 s plus a quarter of the
+ * audio length. Two attempts together wait no longer than one did before the retry existed.
+ */
 export const cloudTimeoutMillis = (request: RecognizeRequest): number =>
-  Math.min(request.timeoutMillis, Math.ceil(30_000 + request.audioSeconds * 500));
+  Math.min(request.timeoutMillis, Math.ceil(15_000 + request.audioSeconds * 250));
+
+/** How often a transient cloud failure is tried again before the next engine takes over. */
+export const CLOUD_RETRIES = 1;
+
+/**
+ * Workers AI fails now and then (`ai-failed`, a 5xx, a hung call, a dropped connection) and answers
+ * the next call fine. Falling back at once costs a minute or more on a busy CPU-only host, so such
+ * a failure is tried again. Answers the Worker means (cap, auth, AI switched off, bad request) are not.
+ */
+export function isTransientCloudFailure(error: unknown): boolean {
+  if (error instanceof CloudRefusedError) {
+    return error.status >= 500 && error.code !== "ai-unavailable";
+  }
+  if (error instanceof Error) {
+    return (
+      error.name === "TimeoutError" ||
+      error.name === "AbortError" ||
+      (error.name === "TypeError" && error.message === "fetch failed")
+    );
+  }
+  return false;
+}
 
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 
@@ -57,13 +84,20 @@ export class CloudEngine implements Engine {
   private readonly config: Config;
   private readonly run: Run;
   private readonly now: () => number;
+  private readonly log: (message: string) => void;
   /** After a cap-reached answer, the rest of that UTC day goes straight to the next engine. */
   private capReachedOn: string | null = null;
 
-  constructor(config: Config, run: Run, now: () => number = Date.now) {
+  constructor(
+    config: Config,
+    run: Run,
+    now: () => number = Date.now,
+    log: (message: string) => void = () => {},
+  ) {
     this.config = config;
     this.run = run;
     this.now = now;
+    this.log = log;
   }
 
   private get cloud(): CloudConfig {
@@ -85,35 +119,51 @@ export class CloudEngine implements Engine {
         { timeoutMillis: 120_000 },
       );
       const audio = (await NodeFSP.readFile(encoded)).toString("base64");
-      const response = await fetch(`${this.cloud.url ?? DEFAULT_CLOUD_URL}/v1/transcribe`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          audio,
-          seconds: request.audioSeconds,
-          ...(request.language === "auto" ? {} : { language: request.language }),
-          ...(request.prompt ? { prompt: request.prompt } : {}),
-        }),
-        signal: AbortSignal.timeout(cloudTimeoutMillis(request)),
-      });
-      const body = (await response.json().catch(() => ({}))) as {
-        readonly error?: string;
-        readonly segments?: ReadonlyArray<SpeechSegment>;
-        readonly text?: string;
-      };
-      if (!response.ok) {
-        const code = body.error ?? "unknown";
-        if (code === "cap-reached") this.capReachedOn = utcDay(this.now());
-        throw new CloudRefusedError(code, response.status);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await this.transcribe(token, audio, request);
+        } catch (error) {
+          if (attempt >= CLOUD_RETRIES || !isTransientCloudFailure(error)) throw error;
+          this.log(`cloud attempt ${attempt + 1} failed, trying again: ${String(error)}`);
+        }
       }
-      const segments = body.segments ?? [];
-      return {
-        text: segments.map((segment) => segment.text).join("") || (body.text ?? ""),
-        segments,
-      };
     } finally {
       await NodeFSP.rm(encoded, { force: true });
     }
+  }
+
+  private async transcribe(
+    token: string,
+    audio: string,
+    request: RecognizeRequest,
+  ): Promise<Recognition> {
+    const response = await fetch(`${this.cloud.url ?? DEFAULT_CLOUD_URL}/v1/transcribe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        audio,
+        seconds: request.audioSeconds,
+        ...(request.language === "auto" ? {} : { language: request.language }),
+        ...(request.prompt ? { prompt: request.prompt } : {}),
+      }),
+      signal: AbortSignal.timeout(cloudTimeoutMillis(request)),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      readonly error?: string;
+      readonly detail?: string;
+      readonly segments?: ReadonlyArray<SpeechSegment>;
+      readonly text?: string;
+    };
+    if (!response.ok) {
+      const code = body.error ?? "unknown";
+      if (code === "cap-reached") this.capReachedOn = utcDay(this.now());
+      throw new CloudRefusedError(code, response.status, body.detail);
+    }
+    const segments = body.segments ?? [];
+    return {
+      text: segments.map((segment) => segment.text).join("") || (body.text ?? ""),
+      segments,
+    };
   }
 }
 
