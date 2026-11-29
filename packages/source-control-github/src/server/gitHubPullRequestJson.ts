@@ -649,10 +649,10 @@ function isNamelessCheck(raw: CheckFields): boolean {
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 
 /**
- * Unfinished runs outrank finished runs of the same check across push/PR workflows. A newer pull
- * request run of a workflow supersedes the older one's cancelled checks, whose names can differ
- * (an unexpanded matrix). Other events can run one commit in different scopes (a branch and a
- * tag, dispatch inputs), so their runs replace nothing.
+ * Unfinished runs, reviewer-held ones included, outrank finished runs of the same check across
+ * push/PR workflows. A newer pull request run of a workflow supersedes the older one's cancelled
+ * checks, whose names can differ (an unexpanded matrix). Other events can run one commit in
+ * different scopes (a branch and a tag, dispatch inputs), so their runs replace nothing.
  */
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
   readonly check: PullRequestCheck;
@@ -693,7 +693,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
         },
         workflowName: trimmed(check.workflowName),
         at:
-          status === "pending"
+          status === "pending" || check.status?.trim().toUpperCase() === "WAITING"
             ? STILL_RUNNING
             : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
       },
