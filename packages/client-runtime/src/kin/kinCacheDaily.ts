@@ -38,6 +38,11 @@ const FRESH_REASON_LABELS: Readonly<Record<string, string>> = {
   missed: "last turn missed the cache",
   snapshot: "nothing saved to carry",
   changes: "changes couldn't be listed",
+  summary: "started over from a summary",
+  cold_large: "cheaper to start over after a pause",
+  unseen: "earlier turn couldn't be checked",
+  rules_overflow: "too many rule changes to add",
+  no_file: "saved conversation missing",
 };
 /** Between parts: the dot stays with the part before it when a line wraps. */
 const KIN_CACHE_PART_JOIN = "\u00a0· ";
