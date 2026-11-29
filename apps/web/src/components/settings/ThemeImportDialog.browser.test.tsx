@@ -174,6 +174,24 @@ describe("ThemeImportDialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("clears a stale import error when Theme JSON is edited", async () => {
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const editor = page.getByRole("textbox", { name: "Theme JSON" });
+    await userEvent.fill(editor, "{");
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+
+    await userEvent.fill(editor, "{}");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
 });
 
 const theme = (name: string, accent = "#3b82f6", css?: string) => ({
@@ -295,8 +313,22 @@ it.each([
     `${"a".repeat(46)} 🌙.json`,
     `${"a".repeat(44)} (1)`,
   ],
+  [
+    "a flag emoji crossing the limit",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `${"b".repeat(46)}🇺🇸.json`,
+    "b".repeat(46),
+  ],
+  [
+    "an oversized first grapheme cluster",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `e${"\u0301".repeat(50)}.json`,
+    "Dusk (1)",
+  ],
 ])(
-  "does not split a surrogate pair when naming a kept copy after its file (%s)",
+  "does not split a grapheme cluster when naming a kept copy after its file (%s)",
   async (_caseName, installed, imported, fileName, expectedLabel) => {
     using _themes = isolateThemes();
     const original = installCustomTheme(parseThemeFile(installed));
