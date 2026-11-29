@@ -2064,8 +2064,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     sessions: new Map(),
     killFibers: new Map(),
   });
-  // Keep close markers in memory so unknown IDs recover after a server restart.
-  const closedSessionKeys = new Set<string>();
+  // Close markers also carry the sequence across recreation of the same terminal ID.
+  const closedSessionSequences = new Map<string, number>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const workerScope = yield* Scope.make("sequential");
@@ -2717,7 +2717,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         for (const session of inactiveSessions.slice(0, toEvict)) {
           const key = toSessionKey(session.threadId, session.terminalId);
           sessions.delete(key);
-          closedSessionKeys.add(key);
+          closedSessionSequences.set(key, session.eventSequence);
         }
 
         return [undefined, { ...state, sessions }] as const;
@@ -3175,7 +3175,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) {
     const key = toSessionKey(threadId, terminalId);
     const session = yield* getSession(threadId, terminalId);
-    const closedEventSequence = Option.isSome(session) ? session.value.eventSequence + 1 : 0;
 
     if (Option.isSome(session)) {
       yield* stopProcess(session.value);
@@ -3185,17 +3184,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     yield* flushPersist(threadId, terminalId);
 
-    const removed = yield* modifyManagerState((state) => {
-      closedSessionKeys.add(key);
-      if (!state.sessions.has(key)) {
-        return [false, state] as const;
+    const closedEventSequence = yield* modifyManagerState((state) => {
+      const current = state.sessions.get(key);
+      if (current === undefined) {
+        if (!closedSessionSequences.has(key)) closedSessionSequences.set(key, 0);
+        return [undefined, state] as const;
       }
+      const sequence = current.eventSequence + 1;
+      closedSessionSequences.set(key, sequence);
       const sessions = new Map(state.sessions);
       sessions.delete(key);
-      return [true, { ...state, sessions }] as const;
+      return [sequence, { ...state, sessions }] as const;
     });
 
-    if (removed) {
+    if (closedEventSequence !== undefined) {
       yield* publishEvent({
         type: "closed",
         threadId,
@@ -3474,7 +3476,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         exitCode: null,
         exitSignal: null,
         updatedAt: yield* nowIso,
-        eventSequence: 0,
+        eventSequence: closedSessionSequences.get(sessionKey) ?? 0,
         inputCount: 0,
         cols,
         rows,
@@ -3494,7 +3496,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* modifyManagerState((state) => {
         const sessions = new Map(state.sessions);
         sessions.set(sessionKey, createdSession);
-        closedSessionKeys.delete(sessionKey);
+        closedSessionSequences.delete(sessionKey);
         return [undefined, { ...state, sessions }] as const;
       }).pipe(
         Effect.andThen(() => evictInactiveSessionsIfNeeded()),
@@ -3600,7 +3602,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const existing = yield* getSession(input.threadId, terminalId);
 
     if (Option.isNone(existing)) {
-      if (input.resume && closedSessionKeys.has(toSessionKey(input.threadId, terminalId))) {
+      if (input.resume && closedSessionSequences.has(toSessionKey(input.threadId, terminalId))) {
         return null;
       }
       if (!input.cwd) {
