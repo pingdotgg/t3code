@@ -21,6 +21,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import type { UsageService } from "../usage/UsageService.ts";
 import { makeKinApprovalHandlers } from "./approvals/rpcHandlers.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import { makeKinChatHandlers } from "./chat/rpcHandlers.ts";
@@ -131,6 +132,7 @@ export const forPerson =
 
 export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
   session: AuthenticatedSession,
+  usage?: UsageService["Service"],
 ) {
   const kin = yield* Effect.serviceOption(KinServer);
   const bankReader = yield* Effect.serviceOption(BankAlertReader);
@@ -153,7 +155,7 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
     ...(yield* makeKinRecommendHandlers(session)),
     ...(yield* makeKinBankSenderHandlers(session)),
     ...(yield* makeKinBillSenderHandlers(session)),
-    ...(yield* makeKinHostHandlers(session)),
+    ...(yield* makeKinHostHandlers(session, usage)),
     ...(yield* makeKinWatchHandlers(session)),
   });
   const personSees = forPerson(session, services);

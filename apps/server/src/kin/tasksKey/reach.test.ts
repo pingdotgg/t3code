@@ -712,6 +712,7 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.billSenders.readSince": "stays in the app: 5 (host, company sections and settings)",
   "kin.recommendations.list": "not a person action (screens only: Settings → Recommendations)",
   "kin.recommendations.askAgain": "stays in the app: 5 (host, company sections and settings)",
+  "kin.host.cacheDaily": "not a person action (owner-only Usage read)",
   "kin.host.status": "not a person action (screens only: host screen)",
   "kin.host.freeSpace": "stays in the app: 5 (host, company sections and settings)",
   "kin.host.backUpNow": "stays in the app: 5 (host, company sections and settings)",

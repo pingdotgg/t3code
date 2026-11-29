@@ -1,7 +1,13 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
-import { AuthKinChatScope, EnvironmentAuthorizationError } from "./auth.ts";
+import {
+  AuthDiagnosticsReadScope,
+  AuthKinChatScope,
+  EnvironmentAuthorizationError,
+} from "./auth.ts";
 import { IsoDateTime, KinText, KinTrimmedText, NonNegativeInt } from "./baseSchemas.ts";
 import { KinAgentId, KinChatError, KinOrgId, KinWidgetId } from "./kinChat.ts";
 
@@ -357,11 +363,57 @@ export type KinHostBackUpResult = typeof KinHostBackUpResult.Type;
 export const KinHostRetryResult = Schema.Struct({ requeued: NonNegativeInt });
 export type KinHostRetryResult = typeof KinHostRetryResult.Type;
 
+const CacheLocalDate = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter((day: string) => {
+    const at = DateTime.make(`${day}T00:00:00Z`);
+    return Option.isSome(at) && DateTime.formatIsoDate(at.value) === day;
+  }),
+);
+
+export const KinCacheDailyInput = Schema.Struct({ localDate: Schema.optionalKey(CacheLocalDate) });
+export type KinCacheDailyInput = typeof KinCacheDailyInput.Type;
+
+const CacheTokens = Schema.Struct({
+  input: NonNegativeInt,
+  cacheRead: NonNegativeInt,
+  cacheWrite: NonNegativeInt,
+  output: NonNegativeInt,
+});
+const CacheAmount = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0));
+const CacheUpkeep = {
+  count: NonNegativeInt,
+  failedOrWithoutUsage: NonNegativeInt,
+  tokens: CacheTokens,
+  budgetUnits: CacheAmount,
+  costUsd: Schema.NullOr(CacheAmount),
+};
+export const KinCacheDailyResult = Schema.Struct({
+  localDate: CacheLocalDate,
+  turns: NonNegativeInt,
+  turnsWithoutUsage: NonNegativeInt,
+  tokens: CacheTokens,
+  readShare: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  carried: NonNegativeInt,
+  fresh: NonNegativeInt,
+  freshByReason: Schema.Record(Schema.String, NonNegativeInt),
+  turnBudgetUnits: CacheAmount,
+  // Ledger-based USD estimate; null means that some turn usage could not be priced.
+  turnCostUsd: Schema.NullOr(CacheAmount),
+  costPerTurnUsd: Schema.NullOr(CacheAmount),
+  upkeep: Schema.Struct({
+    ...CacheUpkeep,
+    byKind: Schema.Array(Schema.Struct({ kind: Schema.String, ...CacheUpkeep })),
+  }),
+});
+export type KinCacheDailyResult = typeof KinCacheDailyResult.Type;
+
 const KIN_HOST_WS_METHODS = {
   status: "kin.host.status",
   freeSpace: "kin.host.freeSpace",
   backUpNow: "kin.host.backUpNow",
   retry: "kin.host.retry",
+  cacheDaily: "kin.host.cacheDaily",
 } as const;
 
 const error = Schema.Union([KinChatError, EnvironmentAuthorizationError]);
@@ -383,6 +435,11 @@ export const KinHostRpcs = [
     success: KinHostRetryResult,
     error,
   }),
+  Rpc.make(KIN_HOST_WS_METHODS.cacheDaily, {
+    payload: KinCacheDailyInput,
+    success: KinCacheDailyResult,
+    error,
+  }),
 ] as const;
 
 export const KIN_HOST_RPC_SCOPES = {
@@ -390,6 +447,7 @@ export const KIN_HOST_RPC_SCOPES = {
   [KIN_HOST_WS_METHODS.freeSpace]: AuthKinChatScope,
   [KIN_HOST_WS_METHODS.backUpNow]: AuthKinChatScope,
   [KIN_HOST_WS_METHODS.retry]: AuthKinChatScope,
+  [KIN_HOST_WS_METHODS.cacheDaily]: AuthDiagnosticsReadScope,
 } as const;
 
 const GB = 1024 ** 3;

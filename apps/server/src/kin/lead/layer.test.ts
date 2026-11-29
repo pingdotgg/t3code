@@ -1,3 +1,4 @@
+import * as UsageService from "../../usage/UsageService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -53,6 +54,7 @@ import { kinInstructions } from "./turn/session.ts";
 import { event, harness, seed, orgId } from "./WakeupRunner.testkit.ts";
 
 const external = Layer.mergeAll(
+  Layer.mock(UsageService.UsageService)({}),
   // The lead runtime attaches its memory reader for deferral card taps.
   Layer.mock(ChatService.KinChatService)({ attachDeferralItems: () => Effect.void }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),

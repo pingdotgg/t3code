@@ -49,6 +49,8 @@ import {
   createOverrideRateTable,
   isUnlistedModel,
   parseRateTable,
+  priceUsage,
+  type PricedRecord,
   type RateTable,
 } from "./usagePricing.ts";
 import {
@@ -161,11 +163,19 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+type AggregatePriceInput = Pick<
+  PricedRecord,
+  "model" | "totals" | "cacheCreation1hTokens" | "reportedCostUsd"
+>;
+
 export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly priceAggregatedUsage: (
+      rows: ReadonlyArray<AggregatePriceInput>,
+    ) => Effect.Effect<ReadonlyArray<number | null>, UsageReadError>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -360,6 +370,29 @@ export const make = Effect.gen(function* () {
         }),
     ),
   );
+
+  const priceAggregatedUsage = Effect.fn("UsageService.priceAggregatedUsage")(function* (
+    rows: ReadonlyArray<AggregatePriceInput>,
+  ) {
+    if (rows.length === 0) return [];
+    const settings = yield* readSettings;
+    const overrides = createOverrideRateTable(settings.usagePriceOverrides);
+    const aliases = resolveModelAliases(settings.usageModelAliases);
+    const mapped = rows.map((row) => ({ ...row, model: aliases.get(row.model) ?? row.model }));
+    const needsRates = new Set(
+      mapped
+        .filter((row) => row.reportedCostUsd === null && !overrides.has(row.model.trim()))
+        .map((row) => row.model),
+    );
+    if (needsRates.size > 0) {
+      yield* ensureRates(false);
+      yield* refreshForUnlistedModels(needsRates);
+    }
+    return mapped.map((row) => {
+      const priced = priceUsage(rates, { ...row, speed: "standard" }, overrides, "aggregate");
+      return priced.costSource === "unpriced" ? null : priced.costUsd;
+    });
+  });
 
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
@@ -1269,7 +1302,7 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  return { readSummary, refreshRates, priceAggregatedUsage, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

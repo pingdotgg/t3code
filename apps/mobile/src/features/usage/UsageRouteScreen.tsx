@@ -40,9 +40,11 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { refreshKinCacheDays } from "../chats/state/kinClient";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageDailyChart } from "./UsageDailyChart";
+import { UsageKinCacheLines } from "./UsageKinCacheLine";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
@@ -261,12 +263,18 @@ function UsageScreen(props: {
             showingLimits || canReadDiagnostics ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
-                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                onRefresh={() => {
+                  for (const environment of selectedEnvironments)
+                    refreshKinCacheDays(environment.environmentId);
+                  if (showingLimits) void limits.refresh();
+                  else refreshWindow();
+                }}
               />
             ) : undefined
           }
         >
           <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+            <UsageKinCacheLines environments={selectedEnvironments} />
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (
