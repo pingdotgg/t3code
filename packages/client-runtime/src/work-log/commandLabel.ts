@@ -1023,14 +1023,16 @@ function windowsShellPayloadProgramName(
   segmentsRemaining: number,
 ): WindowsShellPayload {
   const parsePayload = (startIndex: number, powerShell = false): string | null => {
-    const firstToken = tokens[startIndex];
-    if (!firstToken) return null;
-    const joinedPayload =
-      startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
-        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
-        : firstToken;
     // PowerShell has no backslash escapes, so `C:\repo\ # note` ends in a comment.
-    const payload = powerShell ? joinedPayload.replaceAll("\\", "/") : joinedPayload;
+    const payloadTokens = powerShell
+      ? tokens.slice(startIndex).map((token) => token.replaceAll("\\", "/"))
+      : tokens.slice(startIndex);
+    const firstToken = payloadTokens[0];
+    if (!firstToken) return null;
+    const payload =
+      payloadTokens.length > 1 && !/\s/u.test(firstToken)
+        ? `${firstToken} ${serializeShellTokens(payloadTokens.slice(1))}`
+        : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
     return commandProgramNameInternal(command, depth + 1, "shell", segmentsRemaining);
