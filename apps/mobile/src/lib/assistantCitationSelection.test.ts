@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
+import { splitAssistantMarkdownSegments } from "./assistantMarkdownSegments";
 import {
   findAssistantCitationText,
   serializeAssistantCitation,
@@ -105,4 +106,20 @@ it("uses the web math representation around a selected passage", () => {
     "after",
   );
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
+});
+
+it("cites from a later piece of a long reply that renders in several views", () => {
+  const markdown = `${"Filler paragraph.\n\n---\n\n".repeat(1_500)}Final **quote** here.`;
+  const pieces = splitAssistantMarkdownSegments(markdown);
+  expect(pieces.length).toBeGreaterThan(1);
+  expect(pieces.map((piece) => (piece.kind === "markdown" ? piece.markdown : "")).join("\n")).toBe(
+    markdown,
+  );
+  const [selector] = collectMobileAssistantTextSelectors(
+    markdown,
+    `0:${pieces.length - 1}`,
+    "quote",
+  );
+  expect(selector?.selector.text).toBe("quote");
+  expect(selector?.count).toBe(1);
 });

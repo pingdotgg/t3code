@@ -115,10 +115,7 @@ import {
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
-import {
-  renderCodexInlineDirectivesAsMarkdown,
-  splitCodexArtifactTemplateMarkdown,
-} from "@t3tools/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -193,6 +190,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
+import { splitAssistantMarkdownSegments } from "../../lib/assistantMarkdownSegments";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
@@ -1481,7 +1479,7 @@ function AssistantMarkdownBlocks(props: {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
         ? block
-        : { ...block, segments: splitCodexArtifactTemplateMarkdown(block.markdown) },
+        : { ...block, segments: splitAssistantMarkdownSegments(block.markdown) },
     );
     const [first] = blocks;
     // A reply rendered as one document resolves its own references; skip the extra parse.

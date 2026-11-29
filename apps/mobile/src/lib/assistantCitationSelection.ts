@@ -1,9 +1,7 @@
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { createAssistantTextSelector } from "@t3tools/shared/assistantCitations";
-import {
-  splitCodexArtifactTemplateMarkdown,
-  renderCodexInlineDirectivesAsMarkdown,
-} from "@t3tools/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
+import { splitAssistantMarkdownSegments } from "./assistantMarkdownSegments";
 import { splitMarkdownDetails } from "./markdownDetails";
 import {
   markdownReferenceDefinitions,
@@ -69,7 +67,7 @@ function citationSegments(
   return splitMarkdownDetails(markdown).flatMap((block, index) => {
     if (block.kind === "details")
       return citationSegments(block.body, `${path}${index}/`, definitions);
-    return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
+    return splitAssistantMarkdownSegments(block.markdown).flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
             {
