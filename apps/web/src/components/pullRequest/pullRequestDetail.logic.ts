@@ -1139,7 +1139,9 @@ export function buildFixFindingsHandoff(input: {
             `The conversation was truncated; more review comments may exist on ${sourceControlClients.hostLabelForChangeRequestUrl(input.url)}.`,
           ]
         : []),
-      ...(omitted > 0 ? [`${omitted} further findings were omitted.`] : []),
+      ...(omitted > 0
+        ? [`${omitted} further ${omitted === 1 ? "finding was" : "findings were"} omitted.`]
+        : []),
       ...(includedThreads.length === 0 &&
       includedChecks.length === 0 &&
       includedRemarks.length === 0
@@ -1367,7 +1369,9 @@ function remarkText(remark: string, review: ReadonlyArray<string>): string {
   const last = remark.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   const omitted = remark.length - end;
-  return `${remark.slice(0, end)}\n… ${omitted} more characters of the review summary are omitted; read it at the review link.\n\n${after}`;
+  const noun =
+    omitted === 1 ? "character of the review summary is" : "characters of the review summary are";
+  return `${remark.slice(0, end)}\n… ${omitted} more ${noun} omitted; read it at the review link.\n\n${after}`;
 }
 
 /** A GitHub review summary's link and the line comments it posted, which live in other threads. */

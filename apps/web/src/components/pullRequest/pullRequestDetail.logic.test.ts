@@ -831,6 +831,19 @@ describe("fix findings handoff", () => {
     expect(handoff.prompt).toContain("6 further findings were omitted");
   });
 
+  it("says one finding was omitted when exactly one is cut", () => {
+    const handoff = buildFixFindingsHandoff({
+      ...base,
+      reviewThreads: [],
+      checks: Array.from({ length: 21 }, (_, index) => ({
+        ...failingCheck,
+        name: `check ${index}`,
+      })),
+    });
+    expect(handoff.prompt).toContain("1 further finding was omitted.");
+    expect(handoff.prompt).not.toContain("1 further findings were omitted");
+  });
+
   it("counts only threads with readable text toward the findings limit", () => {
     const reviewThreads = Array.from({ length: 21 }, (_, index) =>
       thread(index === 0 ? "Fix wrong total" : "<!-- marker -->", { id: `t${index}` }),
@@ -1339,6 +1352,12 @@ describe("adding a remark to the chat", () => {
     expect(sent).toContain(`Review: ${url}#pullrequestreview-9`);
     expect(sent).toContain("This doc comment belongs below.");
     expect(sent).toContain("more characters of the review summary are omitted");
+
+    const oneOver = buildPullRequestCommentContext(
+      { ...pullRequest, reviewThreadsTruncated: false },
+      { kind: "comment", comment: { ...review, body: "x".repeat(15_683) } },
+    )?.text;
+    expect(oneOver).toContain("… 1 more character of the review summary is omitted;");
   });
 
   it("keeps every added remark when a later hand-off lands", () => {
