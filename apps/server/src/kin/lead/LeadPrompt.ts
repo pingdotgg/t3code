@@ -3865,7 +3865,7 @@ export const changeNoteLine = (note: ChangeNote, now: number, zone: string | und
 /** The whole message of a keep-warm request, after the seat's first block (`sessionUpkeep.ts`). */
 // Words under eval: change them only with the keep-warm case.
 export const KEEP_WARM_PROMPT =
-  "Kin is keeping this conversation ready. Nobody is waiting and nothing is asked, so the whole reply is one word.";
+  "Kin is keeping this conversation ready: nobody is waiting and nothing is asked. This turn calls no tool, kin_skip included, and its whole reply is one plain word.";
 
 /**
  * Opens a session restarted from a compaction's summary, after the standing parts, so "above" is

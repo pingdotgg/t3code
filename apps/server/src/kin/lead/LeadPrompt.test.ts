@@ -963,7 +963,7 @@ it("a session restarted from its summary, and a keep-warm request, read Kin's ow
     ].join("\n\n"),
   );
   expect(sessionPrompt.KEEP_WARM_PROMPT).toBe(
-    "Kin is keeping this conversation ready. Nobody is waiting and nothing is asked, so the whole reply is one word.",
+    "Kin is keeping this conversation ready: nobody is waiting and nothing is asked. This turn calls no tool, kin_skip included, and its whole reply is one plain word.",
   );
 });
 
