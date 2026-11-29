@@ -75,12 +75,17 @@ const SLOW_SERVER = [
   "",
 ].join("\n");
 
-// Stops the launcher between starting the server and recording its PID, until the test sends CONT.
-const pauseAfterLaunch = (shim: string) => {
+// Blocks the launcher at `targetLine` until the test writes to the FIFO, ignoring TERM/HUP.
+const insertGate = (shim: string, gateFifo: string, matchLine: (line: string) => boolean) => {
+  NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
   const script = NodeFS.readFileSync(shim, "utf8").split("\n");
-  const launch = script.flatMap((line, index) => (line.endsWith(" <&9 9<&- &") ? [index] : []));
-  expect(launch).toHaveLength(1);
-  script.splice(launch[0]! + 1, 0, `sh -c 'trap "" TERM HUP; echo "gate $$" >&3; kill -STOP $$'`);
+  const index = script.flatMap((line, i) => (matchLine(line) ? [i] : []));
+  expect(index).toHaveLength(1);
+  script.splice(
+    index[0]! + 1,
+    0,
+    `sh -c 'trap "" TERM HUP; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`,
+  );
   NodeFS.writeFileSync(shim, script.join("\n"));
 };
 
@@ -125,7 +130,10 @@ describe("renderCliShim", () => {
     "keeps the AppImage mounted until the server exits after %s to %s while it is %s",
     async (signal, target, phase) => {
       const { root, shim } = fakeAppImage(true, SLOW_SERVER);
-      if (phase === "starting") pauseAfterLaunch(shim);
+      const gateFifo = phase === "starting" ? NodePath.join(root, "gate") : undefined;
+      if (gateFifo !== undefined) {
+        insertGate(shim, gateFifo, (line) => line.endsWith(" <&9 9<&- &"));
+      }
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -137,15 +145,12 @@ describe("renderCliShim", () => {
         const events = lines(child.stdio[3] as NodeJS.ReadableStream);
         const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
         await stdout.until((line) => line === "ready");
-        const gate =
-          phase === "starting"
-            ? Number((await events.until((line) => line.startsWith("gate "))).slice(5))
-            : undefined;
+        if (gateFifo !== undefined) await events.until((line) => line === "gate");
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
         process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
         if (target === "every process") process.kill(mounter, signal);
-        if (gate !== undefined) process.kill(gate, "SIGCONT");
+        if (gateFifo !== undefined) NodeFS.writeFileSync(gateFifo, "go\n");
         const first = await events.until((line) => line === "stopping" || line === "unmounted");
         expect(first).toBe("stopping");
         // The shell runs pending traps in ascending signal number, and WINCH outnumbers TERM and
@@ -157,6 +162,41 @@ describe("renderCliShim", () => {
         child.stdin!.end("go\n");
         expect(await exited).toBe(7);
         expect(events.seen.slice(-2)).toEqual(["stopped go", "unmounted"]);
+      } finally {
+        for (const pid of [-child.pid!, mounter]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it.skipIf(!hasSetsid).each(["SIGTERM", "SIGHUP"] as const)(
+    "exits 130 and unmounts without launching the server if %s lands before launch",
+    async (signal) => {
+      const { root, shim } = fakeAppImage(true, SLOW_SERVER);
+      const gateFifo = NodePath.join(root, "gate");
+      insertGate(shim, gateFifo, (line) => line === "trap : INT");
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        await events.until((line) => line === "gate");
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+
+        process.kill(child.pid!, signal);
+        NodeFS.writeFileSync(gateFifo, "go\n");
+        expect(await exited).toBe(130);
+        expect(stdout.seen).toEqual([]);
+        expect(events.seen).toEqual(["gate", "unmounted"]);
       } finally {
         for (const pid of [-child.pid!, mounter]) {
           if (pid === undefined) continue;
