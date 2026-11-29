@@ -377,7 +377,7 @@ describe("ForgejoIssueTracker", () => {
           : 'HTTP/1.1 200\nlink: <https://forgejo.test/api/v1/repos/acme/web/issues?page=2>; rel="next"\nx-total-count: 51\n',
       }));
       const pagedBase = { ...mine, involvement: "all", viewer: "alice", sort: "updated" } as const;
-      expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2");
+      expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2:1");
       expect((yield* pagedApi.listIssues({ ...pagedBase, cursor: "2" })).nextCursor).toBeNull();
       const shortLastPage = yield* tracker(() => ({
         stdout: encode([ISSUE, { ...ISSUE, id: 2, number: 43 }]),
@@ -386,6 +386,46 @@ describe("ForgejoIssueTracker", () => {
       expect(
         (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
       ).toBeNull();
+    }),
+  );
+
+  it.effect("keeps paging issues when the server caps a page below the requested limit", () =>
+    Effect.gen(function* () {
+      const pages: Array<number> = [];
+      const api = yield* tracker((input) => {
+        const page = Number(/page=(\d+)/.exec(input.path)?.[1]);
+        pages.push(page);
+        const rows = Array.from({ length: 20 }, (_, index) => {
+          const number = (page - 1) * 20 + index + 1;
+          return {
+            ...ISSUE,
+            id: number,
+            number,
+            html_url: `https://forgejo.test:3000/acme/web/issues/${number}`,
+          };
+        });
+        return { stdout: encode(rows), stderr: "HTTP/1.1 200\nx-total-count: 60\n" };
+      });
+      const base = {
+        cwd: "/w",
+        host: "forgejo.test:3000",
+        scope: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        sort: "updated",
+        limit: 50,
+      } as const;
+      const urls: Array<string> = [];
+      let cursor: string | null | undefined;
+      do {
+        const page = yield* api.listIssues({ ...base, ...(cursor ? { cursor } : {}) });
+        urls.push(...page.items.map((item) => item.url));
+        cursor = page.nextCursor;
+      } while (cursor !== null && pages.length < 4);
+      expect(pages).toEqual([1, 2, 3]);
+      expect(cursor).toBeNull();
+      expect(new Set(urls).size).toBe(60);
     }),
   );
 
