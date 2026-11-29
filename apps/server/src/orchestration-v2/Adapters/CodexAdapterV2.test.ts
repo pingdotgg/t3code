@@ -2967,6 +2967,549 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect.each(["request", "realtime"] as const)(
+    "only displays intentional voice errors from a %s failure",
+    (failure) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = "voice-error-thread";
+          const detail =
+            failure === "request" ? "private protocol payload" : "Voice service is unavailable";
+          const harness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: `voice-error-${failure}`,
+              entries: [
+                ...codexReplayPreamble({
+                  nativeThreadId,
+                  nativeTurnId: "unused",
+                  prompt: "",
+                }).slice(0, -3),
+                {
+                  type: "expect_outbound",
+                  label: "thread/realtime/start",
+                  frame: {
+                    id: 3,
+                    method: "thread/realtime/start",
+                    params: {
+                      threadId: nativeThreadId,
+                      outputModality: "audio",
+                      transport: { type: "webrtc", sdp: "v=offer\r\n" },
+                      version: "v3",
+                      clientManagedHandoffs: true,
+                      includeStartupContext: false,
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "thread/realtime/start",
+                  frame:
+                    failure === "request"
+                      ? { id: 3, error: { code: -32603, message: detail } }
+                      : { id: 3, result: {} },
+                },
+                ...(failure === "realtime"
+                  ? [
+                      {
+                        type: "emit_inbound" as const,
+                        label: "thread/realtime/error",
+                        frame: {
+                          method: "thread/realtime/error",
+                          params: { threadId: nativeThreadId, message: detail },
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            }),
+          );
+          const error = yield* harness.runtime.startVoiceSession!({
+            providerThread: harness.providerThread,
+            offerSdp: "v=offer\r\n",
+          }).pipe(Stream.runDrain, Effect.flip);
+          assert.equal(error._tag, "ProviderAdapterProtocolError");
+          if (error._tag === "ProviderAdapterProtocolError") {
+            assert.equal(
+              error.detail,
+              failure === "request" ? "Voice conversation failed." : detail,
+            );
+          }
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "adopts completed voice handoffs without rerunning them and resubmits interrupted work",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = "voice-thread";
+          const delegation = (input: string) =>
+            `<realtime_delegation>\n  <input>${input}</input>\n</realtime_delegation>`;
+          const voiceTurn = (
+            turnId: string,
+            request: string,
+            id: number,
+            status: "completed" | "interrupted" | "failed",
+          ) => [
+            {
+              type: "emit_inbound" as const,
+              label: `turn/started/${turnId}`,
+              frame: {
+                method: "turn/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }),
+                },
+              },
+            },
+            {
+              type: "emit_inbound" as const,
+              label: `item/started/${turnId}`,
+              frame: {
+                method: "item/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId,
+                  startedAtMs: 1782622440500,
+                  item: {
+                    type: "userMessage",
+                    id: `user-${turnId}`,
+                    content: [{ type: "text", text: delegation(request), text_elements: [] }],
+                  },
+                },
+              },
+            },
+            {
+              type: "expect_outbound" as const,
+              label: `turn/interrupt/${turnId}`,
+              frame: { id, method: "turn/interrupt", params: { threadId: nativeThreadId, turnId } },
+            },
+            {
+              type: "emit_inbound" as const,
+              label: `turn/interrupt/${turnId}`,
+              frame: { id, result: {} },
+            },
+            ...(turnId === "voice-raced"
+              ? [
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice child spawned",
+                    frame: {
+                      method: "item/completed",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId,
+                        completedAtMs: 1782622441000,
+                        item: {
+                          type: "collabAgentToolCall",
+                          id: "voice-child-spawn",
+                          tool: "spawnAgent",
+                          status: "completed",
+                          senderThreadId: nativeThreadId,
+                          receiverThreadIds: ["voice-raced-child-thread"],
+                          prompt: "Report the child result.",
+                          model: "gpt-5.4",
+                          reasoningEffort: "low",
+                          agentsStates: {
+                            ["voice-raced-child-thread"]: { status: "running", message: null },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice child turn started",
+                    frame: {
+                      method: "turn/started",
+                      params: {
+                        threadId: "voice-raced-child-thread",
+                        turn: {
+                          ...makeCodexReplayTurn({
+                            id: "voice-raced-child-turn",
+                            status: "inProgress",
+                          }),
+                          startedAt: 1782622441,
+                        },
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice child answer completed",
+                    frame: {
+                      method: "item/completed",
+                      params: {
+                        threadId: "voice-raced-child-thread",
+                        turnId: "voice-raced-child-turn",
+                        completedAtMs: 1782622441500,
+                        item: {
+                          type: "agentMessage",
+                          id: "voice-child-answer",
+                          text: "VOICE_CHILD_DONE",
+                          phase: "final_answer",
+                          memoryCitation: null,
+                        },
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice child turn completed",
+                    frame: {
+                      method: "turn/completed",
+                      params: {
+                        threadId: "voice-raced-child-thread",
+                        turn: {
+                          ...makeCodexReplayTurn({
+                            id: "voice-raced-child-turn",
+                            status: "completed",
+                          }),
+                          startedAt: 1782622441,
+                          completedAt: 1782622442,
+                        },
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice command completed",
+                    frame: {
+                      method: "item/completed",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId,
+                        completedAtMs: 1782622441000,
+                        item: {
+                          type: "commandExecution",
+                          id: "voice-command",
+                          command: "pwd",
+                          cwd: "/workspace",
+                          processId: "42",
+                          source: "unifiedExecStartup",
+                          status: "completed",
+                          commandActions: [{ type: "unknown", command: "pwd" }],
+                          aggregatedOutput: "/workspace\n",
+                          exitCode: 0,
+                          durationMs: 10,
+                        },
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound" as const,
+                    label: "voice answer completed",
+                    frame: {
+                      method: "item/completed",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId,
+                        completedAtMs: 1782622442000,
+                        item: {
+                          type: "agentMessage",
+                          id: "voice-answer",
+                          text: "All green.",
+                          phase: "final_answer",
+                        },
+                      },
+                    },
+                  },
+                ]
+              : []),
+            {
+              type: "emit_inbound" as const,
+              label: `turn/completed/${turnId}`,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: turnId, status }),
+                },
+              },
+            },
+          ];
+          const handoffTranscript = makeCodexReplayTranscript({
+            scenario: "voice-handoff-resubmit",
+            entries: [
+              // Initialization and thread/start only; Codex, not T3, starts these turns.
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "unused",
+                prompt: "",
+              }).slice(0, -3),
+              {
+                type: "expect_outbound",
+                label: "thread/realtime/start",
+                frame: {
+                  id: 3,
+                  method: "thread/realtime/start",
+                  params: {
+                    threadId: nativeThreadId,
+                    outputModality: "audio",
+                    transport: { type: "webrtc", sdp: "v=offer\r\n" },
+                    version: "v3",
+                    clientManagedHandoffs: true,
+                    includeStartupContext: false,
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "thread/realtime/start",
+                frame: { id: 3, result: {} },
+              },
+              // The interrupt lost the race: Codex finished, so it must not run twice.
+              ...voiceTurn("voice-raced", "already done", 4, "completed"),
+              {
+                type: "expect_outbound",
+                label: "speak completed native answer",
+                frame: {
+                  id: 5,
+                  method: "thread/realtime/appendSpeech",
+                  params: { threadId: nativeThreadId, text: "All green." },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "speech acknowledged",
+                frame: { id: 5, result: {} },
+              },
+              ...voiceTurn("voice-stopped", "run the tests", 6, "interrupted"),
+              // A failed turn never did the work either, so its request is kept.
+              ...voiceTurn("voice-failed", "open a pull request", 7, "failed"),
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(handoffTranscript);
+          yield* harness.runtime.startVoiceSession!({
+            providerThread: harness.providerThread,
+            offerSdp: "v=offer\r\n",
+          }).pipe(Stream.runDrain, Effect.forkScoped);
+
+          yield* harness.until(() =>
+            harness.continuationRequests.some((entry) => entry.detail === "open a pull request"),
+          );
+          assert.deepEqual(
+            harness.continuationRequests.map((entry) => entry.detail),
+            ["already done", "run the tests", "open a pull request"],
+          );
+          const completed = harness.continuationRequests[0];
+          assert.equal(completed?.delivery, "adapter_buffered");
+          const completedInput = makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("voice-adopted"),
+            text: completed!.detail!,
+          });
+          yield* harness.runtime.startTurn({
+            ...completedInput,
+            message: { ...completedInput.message, messageId: completed!.messageId! },
+          });
+          yield* harness.firstTerminal;
+          const answer = harness.events.find(
+            (event) => event.type === "message.updated" && event.message.text === "All green.",
+          );
+          assert.equal(answer?.type, "message.updated");
+          if (answer?.type === "message.updated")
+            assert.equal(answer.message.runId, completedInput.runId);
+          assert.isTrue(
+            harness.events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "command_execution" &&
+                event.turnItem.status === "completed",
+            ),
+          );
+          assert.equal(harness.terminalEvents()[0]?.status, "completed");
+          assert.isTrue(
+            harness.events.some(
+              (event) =>
+                event.type === "message.updated" && event.message.text === "VOICE_CHILD_DONE",
+            ),
+          );
+          const child = harness.subagentUpdates().at(-1)?.subagent;
+          assert.equal(child?.status, "completed");
+          assert.equal(child?.result, "VOICE_CHILD_DONE");
+          assert.isFalse(yield* harness.hasPendingBackgroundWork);
+          const duplicate = yield* Effect.flip(
+            harness.runtime.startTurn({
+              ...completedInput,
+              message: { ...completedInput.message, messageId: completed!.messageId! },
+            }),
+          );
+          assert.include(String(duplicate.cause), "already been claimed");
+          const request = harness.continuationRequests[1];
+          assert.equal(request?.origin, "voice");
+          assert.equal(request?.delivery, "message_text");
+          assert.equal(request?.detail, "run the tests");
+          assert.equal(request?.providerThreadId, harness.providerThread.id);
+          const callClosed = yield* Deferred.make<void>();
+          const closedEntries = voiceTurn("voice-raced", "already done", 4, "completed");
+          const terminalEntry = closedEntries.pop()!;
+          const closedHarness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: "voice-completes-after-call-closed",
+              entries: [
+                ...handoffTranscript.entries.slice(
+                  0,
+                  handoffTranscript.entries.findIndex(
+                    (entry) => "label" in entry && entry.label === "turn/started/voice-raced",
+                  ),
+                ),
+                ...closedEntries,
+                {
+                  type: "emit_inbound",
+                  label: "voice closed before native turn completes",
+                  frame: {
+                    method: "thread/realtime/closed",
+                    params: { threadId: nativeThreadId },
+                  },
+                },
+                terminalEntry,
+              ],
+            }),
+            undefined,
+            undefined,
+            undefined,
+            (entry) =>
+              entry.label === "turn/completed/voice-raced"
+                ? Deferred.await(callClosed)
+                : Effect.void,
+          );
+          yield* closedHarness.runtime.startVoiceSession!({
+            providerThread: closedHarness.providerThread,
+            offerSdp: "v=offer\r\n",
+          }).pipe(
+            Stream.runDrain,
+            Effect.ensuring(Deferred.succeed(callClosed, undefined)),
+            Effect.forkScoped,
+          );
+          yield* closedHarness.until(() => closedHarness.continuationRequests.length === 1);
+          const closedRequest = closedHarness.continuationRequests[0]!;
+          const closedInput = makeCodexTestTurnInput({
+            threadId: closedHarness.threadId,
+            providerThread: closedHarness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("voice-adopted-after-close"),
+            text: closedRequest.detail!,
+          });
+          yield* closedHarness.runtime.startTurn({
+            ...closedInput,
+            message: { ...closedInput.message, messageId: closedRequest.messageId! },
+          });
+          yield* closedHarness.firstTerminal;
+          assert.isTrue(
+            closedHarness.events.some(
+              (event) => event.type === "message.updated" && event.message.text === "All green.",
+            ),
+          );
+          assert.equal(closedHarness.terminalEvents()[0]?.status, "completed");
+          const preamble = codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "active",
+            prompt: "work",
+          });
+          const voiceStarted = yield* Deferred.make<void>();
+          const activeHarness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: "voice-active-steer",
+              entries: [
+                ...preamble.slice(0, 5),
+                {
+                  type: "expect_outbound",
+                  label: "thread/realtime/start",
+                  frame: {
+                    id: 3,
+                    method: "thread/realtime/start",
+                    params: {
+                      threadId: nativeThreadId,
+                      outputModality: "audio",
+                      transport: { type: "webrtc", sdp: "v=offer\r\n" },
+                      version: "v3",
+                      clientManagedHandoffs: true,
+                      includeStartupContext: false,
+                    },
+                  },
+                },
+                {
+                  type: "emit_inbound",
+                  label: "thread/realtime/start",
+                  frame: { id: 3, result: {} },
+                },
+                ...preamble.slice(5).map((entry) => withReplayRequestId(entry, 4)),
+                ...voiceTurn("active", "also check types", 5, "completed").filter(
+                  (entry) =>
+                    entry.label === "item/started/active" ||
+                    entry.label === "turn/completed/active",
+                ),
+              ],
+            }),
+            undefined,
+            undefined,
+            undefined,
+            (entry) =>
+              entry.label === "thread/realtime/start"
+                ? Deferred.succeed(voiceStarted, undefined)
+                : Effect.void,
+          );
+          yield* activeHarness.runtime.startVoiceSession!({
+            providerThread: activeHarness.providerThread,
+            offerSdp: "v=offer\r\n",
+          }).pipe(Stream.runDrain, Effect.forkScoped);
+          yield* Deferred.await(voiceStarted);
+          const activeInput = makeCodexTestTurnInput({
+            threadId: activeHarness.threadId,
+            providerThread: activeHarness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("voice-active"),
+            text: "work",
+          });
+          yield* activeHarness.runtime.startTurn(activeInput);
+          yield* activeHarness.firstTerminal;
+          const spoken = activeHarness.events.find(
+            (event) =>
+              event.type === "message.updated" && event.message.text === "also check types",
+          );
+          assert.equal(spoken?.type, "message.updated");
+          if (spoken?.type === "message.updated") {
+            assert.equal(spoken.message.runId, activeInput.runId);
+            assert.equal(spoken.message.createdBy, "user");
+          }
+          assert.equal(activeHarness.continuationRequests.length, 0);
+          const missingHistory = yield* Effect.flip(
+            activeHarness.runtime.startTurn({
+              ...activeInput,
+              message: {
+                ...activeInput.message,
+                messageId: completed!.messageId!,
+                creationSource: "provider",
+              },
+            }),
+          );
+          assert.include(String(missingHistory.cause), "work was not run again");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
   it.effect.each(["supported", "unsupported", "invalid"] as const)(
     "delivers native history with %s app-server protocol",
     (response) =>
@@ -5207,13 +5750,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               )
             : Effect.void,
         undefined,
-        undefined,
-        undefined,
-        undefined,
-        (method) =>
+        (entry) =>
           Effect.sync(() => {
+            const frame = entry.frame;
+            const method =
+              typeof frame === "object" && frame !== null && "method" in frame
+                ? frame.method
+                : undefined;
             if (method === "item/completed" || method === "turn/completed") wireOrder.push(method);
           }),
+        undefined,
+        undefined,
+        undefined,
         Effect.succeed<ReadonlyArray<ServerProviderModel>>([
           {
             slug: modelSelection.model,
