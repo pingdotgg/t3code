@@ -1,4 +1,5 @@
 import {
+  type ThreadEnvMode,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ThreadId,
@@ -80,7 +81,7 @@ export function PullRequestThreadDialog({
   const referenceInputRef = useRef<HTMLInputElement>(null);
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
-  const [preparingMode, setPreparingMode] = useState<"local" | "worktree" | null>(null);
+  const [preparingMode, setPreparingMode] = useState<ThreadEnvMode | null>(null);
   const [checkoutError, setCheckoutError] = useState<{ target: string; message: string } | null>(
     null,
   );
@@ -134,7 +135,7 @@ export function PullRequestThreadDialog({
       pullRequestResolution.isFetching);
   const statusTone = pullRequestStatusTone(resolvedPullRequest?.state);
 
-  const handleConfirm = async (mode: "local" | "worktree") => {
+  const handleConfirm = async (mode: ThreadEnvMode) => {
     if (!preparePullRequestThreadAction.isAllowed) return;
     if (
       mode === "worktree" &&

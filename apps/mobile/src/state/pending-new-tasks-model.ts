@@ -1,5 +1,5 @@
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
+import type { ThreadEnvMode, EnvironmentId, MessageId, ProjectId } from "@t3tools/contracts";
 
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -61,7 +61,7 @@ function draftTitle(draft: ComposerDraft, resolve: MessageResolver): string {
 /** A project's new-task defaults, as useNewTaskProjectDefaults resolves them. */
 export interface PendingDraftProjectDefaults {
   readonly canChooseWorkspace: boolean;
-  readonly defaultMode: "local" | "worktree";
+  readonly defaultMode: ThreadEnvMode;
   readonly defaultModeSettled: boolean;
 }
 

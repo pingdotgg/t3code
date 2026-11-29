@@ -1,4 +1,5 @@
 import {
+  isUnfinishedRunStatus,
   CommandId,
   type RunId,
   isProviderAvailable,
@@ -980,14 +981,6 @@ function threadStatus(
   if (settledStatus === "failed") return settledStatus;
   return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
 }
-
-const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> = new Set([
-  "queued",
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
 
 function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
@@ -3451,7 +3444,7 @@ const make = Effect.gen(function* () {
       // skips building shells for every thread that cannot match.
       const mayBeLiveIds =
         statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
+        [...statuses].every(isUnfinishedRunStatus)
           ? new Set(
               (yield* threadManagement
                 .listActiveShellIndex()

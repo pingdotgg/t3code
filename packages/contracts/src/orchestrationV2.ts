@@ -2400,7 +2400,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
-    Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
+    Schema.NullOr(Schema.Literals(ACTIVE_RUN_STATUSES)),
   ),
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   status: OrchestrationV2ShellThreadStatus,

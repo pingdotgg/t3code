@@ -1,6 +1,7 @@
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  type ThreadEnvMode,
   EnvironmentId,
   GitCommandError,
   ProjectId,
@@ -52,7 +53,7 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
-  readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly defaultThreadEnvMode?: ThreadEnvMode;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */

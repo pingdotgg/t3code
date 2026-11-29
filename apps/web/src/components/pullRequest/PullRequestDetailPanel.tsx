@@ -14,6 +14,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type ThreadEnvMode,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
@@ -1048,7 +1049,7 @@ export function PullRequestDetailPanel({
   const startHandoff = async (
     kind: string,
     task: { prompt: string; reviewComments?: ReadonlyArray<ReviewCommentContext> } | null,
-    mode: "worktree" | "local" = "worktree",
+    mode: ThreadEnvMode = "worktree",
   ) => {
     if (!handoffSummary || handoff !== null) return;
     if (attachTarget !== null && task !== null) {
@@ -1312,7 +1313,7 @@ export function PullRequestDetailPanel({
     toastManager.add({ type: "success", title: m(msg("Added to the composer")) });
   };
 
-  const startCheckout = (mode: "worktree" | "local") => {
+  const startCheckout = (mode: ThreadEnvMode) => {
     if (!handoffSummary) return;
     void startHandoff(`checkout:${mode}`, null, mode);
   };

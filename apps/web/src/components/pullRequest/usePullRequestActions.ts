@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
+  ThreadEnvMode,
   EnvironmentId,
   ProjectId,
   PullRequestAction,
@@ -407,7 +408,7 @@ export function usePullRequestHandoffs({
   const startHandoff = async (
     kind: string,
     task: PullRequestThreadTask | null,
-    mode: "worktree" | "local" = "worktree",
+    mode: ThreadEnvMode = "worktree",
   ) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);

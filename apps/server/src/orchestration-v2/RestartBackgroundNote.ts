@@ -1,4 +1,5 @@
 import {
+  isActiveRunStatus,
   isDeliveredProviderTurn,
   type NodeId,
   type OrchestrationV2ConversationMessage,
@@ -300,7 +301,7 @@ export function delegatedTaskResultRun(
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
-    ["preparing", "starting", "running", "waiting"].includes(run.status),
+    isActiveRunStatus(run.status),
   );
   return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }

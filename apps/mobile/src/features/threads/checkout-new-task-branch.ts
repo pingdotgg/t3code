@@ -5,6 +5,7 @@ import {
   mapAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
+  ThreadEnvMode,
   VcsListRefsInput,
   VcsListRefsResult,
   VcsSwitchRefInput,
@@ -22,7 +23,7 @@ const VCS_REF_QUERY_MAX_LENGTH = 256;
 export async function checkoutNewTaskBranch<E>(input: {
   readonly branch: VcsRef;
   readonly project: Pick<EnvironmentProject, "environmentId" | "workspaceRoot"> | null;
-  readonly workspaceMode: "local" | "worktree";
+  readonly workspaceMode: ThreadEnvMode;
   readonly readRefs: (request: {
     readonly environmentId: EnvironmentProject["environmentId"];
     readonly input: VcsListRefsInput;
