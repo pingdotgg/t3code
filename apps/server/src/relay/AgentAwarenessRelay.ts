@@ -516,7 +516,6 @@ export const make = Effect.gen(function* () {
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
-      pendingRunStates.delete(threadId);
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
@@ -526,7 +525,6 @@ export const make = Effect.gen(function* () {
     }
     const relayConfig = yield* readRelayConfig;
     if (!relayConfig) {
-      pendingRunStates.delete(threadId);
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
@@ -1021,10 +1019,11 @@ export const make = Effect.gen(function* () {
       yield* forkParked(
         Stream.runForEach(pluginCards.subscribeLive, (live) =>
           Effect.gen(function* () {
-            const nextRuns = live.runs ?? [];
+            if (live.runs === undefined || live.dispatch?.dp.status !== "ok") return;
+            const nextRuns = live.runs;
             const previousSlugs = new Set(previousRuns.map((run) => run.slug));
             const attentionEvents = runAttentionTransitions(previousRuns, nextRuns, live.asOf);
-            const clearedSlugs = runAttentionClearedSlugs(previousRuns, nextRuns);
+            const clearedSlugs = runAttentionClearedSlugs(alertedThreadBySlug.keys(), nextRuns);
             previousRuns = nextRuns;
 
             for (const attention of attentionEvents) {

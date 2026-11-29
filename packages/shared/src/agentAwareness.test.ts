@@ -16,6 +16,7 @@ import {
   projectRunAttentionAwareness,
   projectThreadAwarenessV2,
   runAttentionClearedSlugs,
+  runNeedsAttention,
 } from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
@@ -26,7 +27,6 @@ const project = {
 
 const SUPERVISOR = "supervisor" as ThreadId;
 const DRIVER = "driver" as ThreadId;
-const OLD_SUPERVISOR = "old-supervisor" as ThreadId;
 const role = (role: PluginRunRoleState["role"], threadId: ThreadId | null) =>
   ({
     role,
@@ -167,40 +167,50 @@ describe("runAttentionClearedSlugs", () => {
   const SLUG = run.slug;
 
   it.each([
-    ["person count reaches zero", [needy], [run], [SLUG]],
-    ["person count falls below zero", [needy], [{ ...run, needsPersonCount: -1 }], [SLUG]],
-    ["person count decreases but stays positive", [{ ...run, needsPersonCount: 2 }], [needy], []],
-    ["person count reaches zero while degraded", [needy], [degraded], []],
-    ["degradation clears while a person is still needed", [degraded], [needy], []],
-    ["degradation clears", [degraded], [run], [SLUG]],
-    ["both conditions clear", [{ ...degraded, needsPersonCount: 1 }], [run], [SLUG]],
-    ["already clear", [run], [run], []],
-    ["negative previous count", [{ ...run, needsPersonCount: -1 }], [run], []],
-    ["no snapshots contain runs", [], [], []],
-    ["run first appears", [], [run], []],
-    ["run closes while a person is still counted", [needy], [closed], [SLUG]],
-    ["run closes while degraded", [degraded], [{ ...degraded, state: "closed" }], [SLUG]],
-    ["run was already closed", [closed], [run], []],
-    ["run disappears", [needy], [], [SLUG]],
-    ["run that was fine disappears", [run], [], []],
-    ["run is replaced by a different slug", [needy], [{ ...run, slug: "other-run" }], [SLUG]],
+    ["person count reaches zero", [run], [SLUG]],
+    ["person count falls below zero", [{ ...run, needsPersonCount: -1 }], [SLUG]],
+    ["person count decreases but stays positive", [needy], []],
+    ["person count reaches zero while degraded", [degraded], []],
+    ["degradation clears while a person is still needed", [needy], []],
+    ["degradation clears", [run], [SLUG]],
+    ["run closes while a person is still counted", [closed], [SLUG]],
+    ["run closes while degraded", [{ ...degraded, state: "closed" }], [SLUG]],
+    ["run disappears", [], [SLUG]],
     [
-      "current role threads change or go missing",
-      [{ ...needy, roles: { ...run.roles, supervisor: role("supervisor", OLD_SUPERVISOR) } }],
-      [{ ...run, roles: { supervisor: role("supervisor", null), driver: role("driver", null) } }],
+      "run is replaced by a different slug",
+      [{ ...run, slug: "other-run", needsPersonCount: 1 }],
       [SLUG],
     ],
     [
-      "snapshot reordered",
-      [needy, { ...run, slug: "other-run" }],
-      [{ ...run, slug: "other-run", needsPersonCount: 1 }, run],
-      [SLUG],
+      "current role threads go missing while a person is needed",
+      [{ ...needy, roles: { supervisor: role("supervisor", null), driver: role("driver", null) } }],
+      [],
     ],
-  ] satisfies ReadonlyArray<
-    readonly [string, ReadonlyArray<PluginRun>, ReadonlyArray<PluginRun>, ReadonlyArray<string>]
-  >)("resolves clears by slug when %s", (_name, previous, next, expected) => {
-    expect(runAttentionClearedSlugs(previous, next)).toEqual(expected);
+    ["snapshot reordered", [{ ...run, slug: "other-run", needsPersonCount: 1 }, needy], []],
+  ] satisfies ReadonlyArray<readonly [string, ReadonlyArray<PluginRun>, ReadonlyArray<string>]>)(
+    "clears an alerted run when %s",
+    (_name, next, expected) => {
+      expect(runAttentionClearedSlugs([SLUG], next)).toEqual(expected);
+    },
+  );
+
+  it("clears only the alerted slugs", () => {
+    expect(runAttentionClearedSlugs([], [run])).toEqual([]);
   });
+});
+
+describe("runNeedsAttention", () => {
+  it.each([
+    ["running with no one needed", run, false],
+    ["a person is needed", { ...run, needsPersonCount: 1 }, true],
+    ["degraded", { ...run, state: "degraded" }, true],
+    ["closed with a person still counted", { ...run, state: "closed", needsPersonCount: 1 }, false],
+  ] satisfies ReadonlyArray<readonly [string, PluginRun, boolean]>)(
+    "is decided when %s",
+    (_name, candidate, expected) => {
+      expect(runNeedsAttention(candidate)).toBe(expected);
+    },
+  );
 });
 
 describe("projectThreadAwarenessV2", () => {

@@ -118,19 +118,17 @@ function currentRunRoleThreadId(run: PluginRun): ThreadId | null {
   return run.roles.supervisor.threadId ?? run.roles.driver.threadId;
 }
 
-function runNeedsAttention(run: PluginRun): boolean {
+export function runNeedsAttention(run: PluginRun): boolean {
   return run.state !== "closed" && (run.needsPersonCount > 0 || run.state === "degraded");
 }
 
-/** Slugs of runs that needed attention in `previous` and no longer do in `next`, including runs that left the snapshot. */
+/** The alerted slugs whose run no longer needs attention in `next`, or is absent from it. */
 export function runAttentionClearedSlugs(
-  previous: ReadonlyArray<PluginRun>,
+  alertedSlugs: Iterable<string>,
   next: ReadonlyArray<PluginRun>,
 ): ReadonlyArray<string> {
   const stillNeedAttention = new Set(next.filter(runNeedsAttention).map((run) => run.slug));
-  return previous
-    .filter((run) => runNeedsAttention(run) && !stillNeedAttention.has(run.slug))
-    .map((run) => run.slug);
+  return [...alertedSlugs].filter((slug) => !stillNeedAttention.has(slug));
 }
 
 export interface ProjectThreadAwarenessV2Input {

@@ -303,6 +303,12 @@ describe("runAttentionTransitions", () => {
     ["the run becomes done", run("a"), run("a", { done: true }), ["done"]],
     ["the run stays done", run("a", { done: true }), run("a", { done: true }), []],
     ["nothing changes", run("a"), run("a"), []],
+    [
+      "the run closes while a person is still counted",
+      run("a"),
+      run("a", { state: "closed", needsPersonCount: 1 }),
+      [],
+    ],
   ] as const)("when %s", (_, before, after, kinds) => {
     expect(runAttentionTransitions([before], [after], AT)).toEqual(
       kinds.map((kind) => event("a", kind)),

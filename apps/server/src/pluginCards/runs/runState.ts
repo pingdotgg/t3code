@@ -9,6 +9,7 @@ import type {
   PluginSpendState,
   ThreadId,
 } from "@t3tools/contracts";
+import { runNeedsAttention } from "@t3tools/shared/agentAwareness";
 
 import type { PairRecord } from "./pairStatus.ts";
 
@@ -131,11 +132,14 @@ export function runAttentionTransitions(
       threadId: run.roles.supervisor.threadId,
       at,
     });
+    const needsAttention = runNeedsAttention(run);
     return [
-      ...(run.needsPersonCount > 0 && (prior?.needsPersonCount ?? 0) === 0
+      ...(needsAttention && run.needsPersonCount > 0 && (prior?.needsPersonCount ?? 0) === 0
         ? [attention("needs-you")]
         : []),
-      ...(run.state === "degraded" && prior?.state !== "degraded" ? [attention("degraded")] : []),
+      ...(needsAttention && run.state === "degraded" && prior?.state !== "degraded"
+        ? [attention("degraded")]
+        : []),
       ...(run.done && prior?.done !== true ? [attention("done")] : []),
     ];
   });
