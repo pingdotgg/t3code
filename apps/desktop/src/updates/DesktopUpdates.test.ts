@@ -34,6 +34,11 @@ const nextPublishedState = (emit: () => void) =>
     return yield* updates.getState;
   });
 
+const setRoccFeedUrl = (url: string | undefined) => {
+  if (url === undefined) delete process.env.ROCC_UPDATE_FEED_URL;
+  else process.env.ROCC_UPDATE_FEED_URL = url;
+};
+
 describe("DesktopUpdates", () => {
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
@@ -757,6 +762,38 @@ describe("DesktopUpdates under a managed policy", () => {
         ]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("rocc: makes no update checks unless ROCC_UPDATE_FEED_URL is set", () => {
+    const harness = makeHarness({ env: { T3CODE_DESKTOP_MOCK_UPDATES: undefined } });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "disabled");
+        assert.deepEqual(harness.feedUrls(), []);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("rocc: updates from ROCC_UPDATE_FEED_URL when set", () => {
+    const harness = makeHarness({ env: { T3CODE_DESKTOP_MOCK_UPDATES: undefined } });
+    setRoccFeedUrl("https://updates.example.com/rocc");
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "idle");
+        assert.deepEqual(harness.feedUrls(), [
+          { provider: "generic", url: "https://updates.example.com/rocc" },
+        ]);
+      }),
+    ).pipe(
+      Effect.provide(Layer.merge(TestClock.layer(), harness.layer)),
+      Effect.ensuring(Effect.sync(() => setRoccFeedUrl(undefined))),
+    );
   });
 
   it.effect("refuses the nightly channel without nightly", () => {

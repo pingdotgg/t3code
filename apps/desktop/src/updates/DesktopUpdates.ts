@@ -348,6 +348,12 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
+// rocc: the baked-in app-update.yml points at T3's GitHub releases, so it never counts as a feed.
+// Updates run only against an explicit ROCC_UPDATE_FEED_URL (generic provider) or a managed
+// policy mirror; with neither set there are no checks.
+const roccUpdateFeedUrl = (): string | undefined =>
+  process.env.ROCC_UPDATE_FEED_URL?.trim() || undefined;
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
@@ -482,11 +488,8 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map(
-      (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
-    ),
+  const hasUpdateFeedConfig = Effect.sync(
+    () => mockUpdates || policy.feedUrl !== undefined || roccUpdateFeedUrl() !== undefined,
   );
 
   const resolveDisabledReason = Effect.gen(function* () {
@@ -1402,6 +1405,14 @@ export const make = Effect.gen(function* () {
           provider: "generic",
           url: policy.feedUrl,
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      } else {
+        const roccFeedUrl = roccUpdateFeedUrl();
+        if (roccFeedUrl !== undefined) {
+          yield* electronUpdater.setFeedURL({
+            provider: "generic",
+            url: roccFeedUrl,
+          } as ElectronUpdater.ElectronUpdaterFeedUrl);
+        }
       }
 
       const settings = yield* desktopSettings.get;
