@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { BlocksIcon, PackagePlusIcon, PuzzleIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
-import type {
-  EnvironmentId,
-  PluginManifest,
-  PluginRegistryEntry,
-  PluginStatus,
+import {
+  REQUIRED_BUILTIN_PLUGIN_IDS,
+  type EnvironmentId,
+  type PluginManifest,
+  type PluginRegistryEntry,
+  type PluginStatus,
 } from "@t3tools/contracts";
+import { builtinPluginCopy } from "@t3tools/client-runtime/builtin-plugin-copy";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
@@ -26,6 +28,7 @@ import {
   usePluginTrust,
 } from "../../plugins/trust";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
 import { Button } from "../ui/button";
@@ -84,10 +87,12 @@ const PluginDetails = definePluginComponent(
   "component:components/settings/PluginsSettings/PluginDetails",
   function PluginDetails({
     manifest,
+    description = manifest.description,
     children,
     needsApproval = false,
   }: {
     manifest: PluginManifest;
+    description?: string | undefined;
     children?: ReactNode;
     needsApproval?: boolean;
   }) {
@@ -114,9 +119,7 @@ const PluginDetails = definePluginComponent(
             <DialogTitle>{manifest.name}</DialogTitle>
           </DialogHeader>
           <DialogPanel>
-            {manifest.description ? (
-              <p className="text-sm text-muted-foreground">{manifest.description}</p>
-            ) : null}
+            {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
             <p className="break-all text-xs text-muted-foreground">
               <T>
                 <Var>{manifest.id}</Var> · Version <Var>{manifest.version}</Var>
@@ -238,6 +241,7 @@ function PluginOriginalPluginRow({
   plugin: PluginStatus;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const setEnabled = useAtomCommand(pluginEnvironment.setEnabled);
   const reload = useAtomCommand(pluginEnvironment.reload);
   const [pending, setPending] = useState(false);
@@ -248,6 +252,25 @@ function PluginOriginalPluginRow({
   const trust = usePluginTrust(environmentId, httpBaseUrl, plugin);
   const hasWebCode =
     plugin.source !== "builtin" && Boolean(plugin.manifest.entries?.web || plugin.clientModuleUrl);
+  const builtin =
+    plugin.source === "builtin"
+      ? builtinPluginCopy(plugin.manifest.id, plugin.manifest.name, messages)
+      : undefined;
+  const required =
+    plugin.source === "builtin" && REQUIRED_BUILTIN_PLUGIN_IDS.has(plugin.manifest.id);
+  const toggle = async (enabled: boolean) => {
+    if (!enabled && builtin) {
+      const message = gt("Disable {name}? {effect}", {
+        name: plugin.manifest.name,
+        effect: builtin.whenDisabled,
+      });
+      const confirmed =
+        (await requestConfirmDialog(message, { variant: "destructive" })) ??
+        window.confirm(message);
+      if (!confirmed) return;
+    }
+    await perform(() => setEnabled({ environmentId, input: { id: plugin.manifest.id, enabled } }));
+  };
   const updateTrust = (action: () => void) => {
     setError(null);
     try {
@@ -287,7 +310,7 @@ function PluginOriginalPluginRow({
   return (
     <ExtensionCard
       name={plugin.manifest.name}
-      description={plugin.manifest.description}
+      description={builtin?.description ?? plugin.manifest.description}
       byline={`${sourceLabel} · ${status}`}
       icon={
         <ExtensionIcon
@@ -310,7 +333,19 @@ function PluginOriginalPluginRow({
       <div className="mt-auto flex items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <PluginSourceLink manifest={plugin.manifest} />
-          <PluginDetails manifest={plugin.manifest} needsApproval={hasWebCode && !trust.trusted}>
+          <PluginDetails
+            manifest={plugin.manifest}
+            description={builtin?.description ?? plugin.manifest.description}
+            needsApproval={hasWebCode && !trust.trusted}
+          >
+            {builtin ? (
+              <div className="space-y-1">
+                <h3 className="text-sm font-medium">
+                  <T>When disabled</T>
+                </h3>
+                <p className="text-sm text-muted-foreground">{builtin.whenDisabled}</p>
+              </div>
+            ) : null}
             {failure ? <p className="break-words text-sm text-destructive">{failure}</p> : null}
             {hasWebCode ? (
               <div className="space-y-3">
@@ -441,13 +476,10 @@ function PluginOriginalPluginRow({
           </Button>
           <Switch
             checked={plugin.enabled}
-            disabled={pending}
+            disabled={pending || (required && plugin.enabled)}
+            title={required ? builtin?.whenDisabled : undefined}
             aria-label={gt("Enable {name}", { name: plugin.manifest.name })}
-            onCheckedChange={(enabled) =>
-              void perform(() =>
-                setEnabled({ environmentId, input: { id: plugin.manifest.id, enabled } }),
-              )
-            }
+            onCheckedChange={(enabled) => void toggle(enabled)}
           />
         </div>
       </div>

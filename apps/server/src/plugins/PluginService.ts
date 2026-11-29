@@ -25,6 +25,7 @@ import {
   type PluginRegistryEntry,
   OrchestrationV2DomainEvent,
   ThreadId,
+  REQUIRED_BUILTIN_PLUGIN_IDS,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -197,16 +198,6 @@ const MAX_PLUGIN_ENTRIES = 2000;
 const MAX_PLUGIN_BYTES = 16 * 1024 * 1024;
 const MAX_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 /** These implementations remain replaceable, but the host needs them to manage and recover plugins. */
-const REQUIRED_HOST_PLUGINS = new Set([
-  "t3.persistence",
-  "t3.auth",
-  "t3.http",
-  "t3.server",
-  "t3.client",
-  "t3.desktop",
-  "t3.mobile",
-]);
-
 /** Bound discovery and reject symlinks before reading a copied generation. */
 async function filesIn(root: string): Promise<ReadonlyArray<string>> {
   const files: string[] = [];
@@ -1145,7 +1136,7 @@ const make = Effect.gen(function* () {
     lock.withPermits(1)(
       Effect.gen(function* () {
         yield* authorize;
-        if (!input.enabled && REQUIRED_HOST_PLUGINS.has(input.id))
+        if (!input.enabled && REQUIRED_BUILTIN_PLUGIN_IDS.has(input.id))
           return yield* new PluginError({
             id: input.id,
             message:

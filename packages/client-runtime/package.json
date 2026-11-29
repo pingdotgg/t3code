@@ -631,6 +631,10 @@
       "types": "./src/pullRequestReply.ts",
       "default": "./src/pullRequestReply.ts"
     },
+    "./builtin-plugin-copy": {
+      "types": "./src/builtinPluginCopy.ts",
+      "default": "./src/builtinPluginCopy.ts"
+    },
     "./issue-presentation": {
       "types": "./src/issuePresentation.ts",
       "default": "./src/issuePresentation.ts"
