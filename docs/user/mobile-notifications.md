@@ -23,10 +23,10 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 If your custom mobile build uses a separate background relay, configure its publishing servers to
 use the same destination. The relay must already accept your mobile sign-in and have push credentials
-for that build; see the [custom build setup](../operations/connect-setup.md#separate-background-delivery-relay).
+for that build; see the [custom build setup](../operations/02_connect-setup.md#separate-background-delivery-relay).
 
 Use the credential issued by your background relay when linking this environment to your account.
-Custom relay operators can follow the [link provisioning procedure](../operations/connect-setup.md#provision-a-background-relay-link)
+Custom relay operators can follow the [link provisioning procedure](../operations/02_connect-setup.md#provision-a-background-relay-link)
 to obtain it.
 
 On each publishing server, supply these runtime environment variables through its service's secret
