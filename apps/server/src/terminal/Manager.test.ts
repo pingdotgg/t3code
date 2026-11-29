@@ -3623,6 +3623,30 @@ it.layer(
     }),
   );
 
+  it.effect("keeps line breaks from a CSI that a bounded attach clips", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const published = yield* Deferred.make<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      process.emitData("\u001b[3\r\n1mREADY");
+      yield* Deferred.await(published);
+      unsubscribe();
+
+      const bounded = yield* Stream.toPull(
+        manager.attachOutputStream({ ...openInput(), maxHistoryBytes: 9 }, "bounded"),
+      );
+      const snapshot = (yield* bounded).at(-1);
+      if (snapshot?.type !== "snapshot") throw new Error("Expected a bounded snapshot");
+      expect(snapshot.snapshot.history).toBe("\r\nREADY");
+    }),
+  );
+
   it.effect(
     "keeps a title update hidden when the history limit cuts through the previous title",
     () =>
