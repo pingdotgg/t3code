@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
@@ -16,6 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -33,9 +35,12 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import "~/index.css";
 
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentProjects } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -484,6 +489,225 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("resolves a remote subagent tooltip against its child environment and drops the remote driver label when disconnected", async () => {
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const parentThreadId = ThreadId.make("thread-1");
+    const remoteEnvId = EnvironmentId.make("environment-remote");
+    const offlineEnvId = EnvironmentId.make("environment-offline");
+    const remoteThreadId = ThreadId.make("remote-child");
+    const parentProjectId = ProjectId.make("project-parent");
+    const remoteProjectId = ProjectId.make("project-remote");
+    const instanceId = ProviderInstanceId.make("codex-work");
+    const provider = (
+      id: ProviderInstanceId,
+      driver: ProviderDriverKind,
+      displayName: string,
+      modelName: string,
+    ): ServerProvider => ({
+      instanceId: id,
+      driver,
+      displayName,
+      status: "ready",
+      enabled: true,
+      installed: true,
+      version: null,
+      auth: { status: "authenticated" },
+      checkedAt: CREATED_AT,
+      models: [{ slug: "gpt-5.4", name: modelName, isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+    });
+
+    const providersByEnv = new Map<EnvironmentId, Atom.Atom<ReadonlyArray<ServerProvider>>>([
+      [
+        ENVIRONMENT_ID,
+        Atom.make([
+          provider(
+            instanceId,
+            ProviderDriverKind.make("claudeAgent"),
+            "Parent Stub",
+            "Wrong Model",
+          ),
+        ]),
+      ],
+      [
+        remoteEnvId,
+        Atom.make([
+          provider(
+            ProviderInstanceId.make("codex"),
+            ProviderDriverKind.make("codex"),
+            "Codex",
+            "GPT-5.4",
+          ),
+          provider(instanceId, ProviderDriverKind.make("codex"), "Work Codex", "GPT-5.4"),
+        ]),
+      ],
+    ]);
+    const missing = Atom.make(null);
+    using _providers = vi
+      .spyOn(serverEnvironment, "providersValueAtom")
+      .mockImplementation((envId) => (providersByEnv.get(envId) ?? missing) as never);
+
+    const shells = new Map([
+      [
+        `${ENVIRONMENT_ID}:${parentThreadId}`,
+        Atom.make({
+          source: {
+            id: parentThreadId,
+            projectId: parentProjectId,
+            title: "Parent thread",
+            branch: "main",
+            worktreePath: "/workspace/parent",
+          },
+        }),
+      ],
+      [
+        `${remoteEnvId}:${remoteThreadId}`,
+        Atom.make({
+          source: {
+            id: remoteThreadId,
+            projectId: remoteProjectId,
+            title: "Verified remote checkout",
+            branch: "feat/remote-branch",
+            worktreePath: "/workspace/remote-wt",
+          },
+        }),
+      ],
+    ]);
+    using _threadShell = vi
+      .spyOn(environmentThreadShells, "threadShellAtom")
+      .mockImplementation(
+        (ref) => (shells.get(`${ref.environmentId}:${ref.threadId}`) ?? missing) as never,
+      );
+
+    const remoteProject = Atom.make({
+      id: remoteProjectId,
+      title: "Remote Repo",
+      workspaceRoot: "/workspace/remote",
+    });
+    using _project = vi
+      .spyOn(environmentProjects, "projectAtom")
+      .mockImplementation(
+        (ref) =>
+          (ref.environmentId === remoteEnvId && ref.projectId === remoteProjectId
+            ? remoteProject
+            : missing) as never,
+      );
+
+    const makeSubagent = (
+      id: string,
+      remoteChild: { environmentId: EnvironmentId; threadId: ThreadId; label: string },
+    ): OrchestrationV2Subagent => ({
+      id: NodeId.make(id),
+      threadId: parentThreadId,
+      runId: null,
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("remote"),
+      providerInstanceId: instanceId,
+      providerThreadId: null,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: "Audit remote checkout",
+      title: "Initial prompt title",
+      model: "gpt-5.4",
+      status: "completed",
+      result: "Checked remote files",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      remoteChild,
+    });
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      Atom.make({
+        projection: {
+          subagents: [
+            makeSubagent("remote-connected", {
+              environmentId: remoteEnvId,
+              threadId: remoteThreadId,
+              label: "Remote host",
+            }),
+            makeSubagent("remote-offline", {
+              environmentId: offlineEnvId,
+              threadId: ThreadId.make("offline-child"),
+              label: "Offline host",
+            }),
+          ],
+        },
+      }) as never,
+    );
+    const makeItem = (subagentId: string, title: string) =>
+      ({
+        id: TurnItemId.make(subagentId),
+        threadId: parentThreadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "subagent",
+        subagentId: NodeId.make(subagentId),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("remote"),
+        providerInstanceId: instanceId,
+        childThreadId: null,
+        prompt: "Audit remote checkout",
+        result: "Checked remote files",
+      }) as const;
+
+    await using screen = await render(
+      <div>
+        <V2LifecycleRow
+          environmentId={ENVIRONMENT_ID}
+          item={makeItem("remote-connected", "Initial prompt title")}
+          runs={[]}
+          onOpenThread={() => {}}
+        />
+        <V2LifecycleRow
+          environmentId={ENVIRONMENT_ID}
+          item={makeItem("remote-offline", "Offline prompt title")}
+          runs={[]}
+          onOpenThread={() => {}}
+        />
+      </div>,
+    );
+
+    const openPopup = () =>
+      document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]:not([data-ending-style])');
+    const rows = [
+      ...screen.container.querySelectorAll<HTMLElement>('[data-v2-item-type="subagent"]'),
+    ];
+    expect(rows).toHaveLength(2);
+    await userEvent.hover(rows[0]!);
+    await vi.waitFor(() => {
+      const text = openPopup()?.textContent ?? "";
+      expect(text).toContain("Verified remote checkout");
+      expect(text).toContain("GPT-5.4 · Work Codex");
+      expect(text).toContain("Remote Repo");
+      expect(text).toContain("feat/remote-branch");
+      expect(text).not.toContain("Wrong Model");
+    });
+
+    await userEvent.hover(rows[1]!);
+    await vi.waitFor(() => {
+      const popup = openPopup();
+      const text = popup?.textContent ?? "";
+      expect(text).toContain("Offline prompt title");
+      expect(text).not.toContain("Wrong Model");
+      const iconSlot = popup?.querySelector(".grid > div")?.firstElementChild;
+      expect(iconSlot?.matches("svg.lucide-bot")).toBe(true);
+      expect(iconSlot?.textContent).toBe("");
+    });
+  });
+
   it("keeps expanded tool output outside the row's toggle button", async () => {
     setup();
     await using screen = await renderTimeline([
@@ -539,6 +763,55 @@ describe("MessagesTimeline work rows", () => {
       );
     });
     expect(followedNatively).toBe(false);
+  });
+
+  it("offers no empty details for a file search whose label already shows its pattern", async () => {
+    setup();
+    const searchRow = (fields: Record<string, unknown>) => {
+      const projectedItem = v2Item("file_search", {
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        ...fields,
+      });
+      const [derived] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [projectedItem],
+        optimisticMessages: [],
+      });
+      if (derived?.kind !== "work") throw new Error("Expected a work-log entry");
+      const { label, detail, tone, itemType, toolTitle, toolLifecycleStatus } = derived.entry;
+      return [
+        work("search", {
+          label,
+          detail,
+          tone,
+          itemType,
+          toolTitle,
+          toolLifecycleStatus,
+          projectedItem,
+        }),
+      ];
+    };
+    // ACP searches put the pattern in the title, so with no results there is nothing to expand.
+    for (const [label, fields] of [
+      ["Searched FIXME", { title: "Searched FIXME", pattern: "FIXME" }],
+      ["Searched TODO", { status: "interrupted", title: "Searched TODO", pattern: "TODO" }],
+    ] as const) {
+      await using screen = await renderTimeline(searchRow(fields));
+      await vi.waitFor(() => expect(screen.text()).toContain(label));
+      const toggles = screen
+        .buttons(new RegExp(label))
+        .filter((button) => button.hasAttribute("aria-expanded"));
+      expect(toggles, label).toHaveLength(0);
+    }
+
+    await using screen = await renderTimeline(
+      searchRow({
+        title: "Searched needle",
+        pattern: "needle",
+        results: [{ fileName: "src/a.ts", line: 3, preview: "const needle = 1;" }],
+      }),
+    );
+    await click(screen.button(/Searched needle/));
+    await vi.waitFor(() => expect(screen.text()).toContain("const needle = 1;"));
   });
 });
 
@@ -794,6 +1067,23 @@ describe("MessagesTimeline messages", () => {
       );
       expect(screen.button("Next turn")).not.toBeDisabled();
     });
+  });
+
+  it("keeps minimap marks apart in a thread with many user messages", async () => {
+    setup();
+    const entries = Array.from({ length: 400 }, (_, index) =>
+      message(`Question ${index}`, {}, `user-${index}`),
+    );
+    await using screen = await renderTimeline(entries);
+    const tops = () =>
+      [...screen.container.querySelectorAll<HTMLElement>("[data-minimap-strip]")]
+        .map((strip) => strip.getBoundingClientRect().top)
+        .sort((a, b) => a - b);
+    await vi.waitFor(() => expect(tops().length).toBeGreaterThan(1));
+    const markTops = tops();
+    const gaps = markTops.slice(1).map((top, index) => top - markTops[index]!);
+    // A mark is 2px tall; closer than 4px apart and neighbours read as one bar.
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
   });
 
   it("keeps the minimap off the copy button when the chat lane is shifted left", async () => {
@@ -2964,4 +3254,34 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
+});
+
+it("opens adjacent subagent previews without repeating the hover delay", async () => {
+  const entries = ["Review implementation", "Check edge cases"].map((title, index) => ({
+    kind: "event" as const,
+    id: `hover-agent-${index}`,
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: `hover-item-${index}`,
+      subagentId: `hover-agent-${index}`,
+      title,
+      providerInstanceId: "codex",
+      driver: "codex",
+      origin: "app_owned",
+      childThreadId: `child-${index}`,
+      result: `Result for ${title}`,
+    }),
+  }));
+  await using screen = await renderTimeline(entries);
+  await screen.getByRole("button", { name: /Worked for/ }).click();
+  await screen.getByRole("button", { name: "2 subagents", exact: true }).click();
+  using _timers = fakeTimers();
+  const first = screen.getByRole("button", { name: "Open Review implementation" });
+  const second = screen.getByRole("button", { name: "Open Check edge cases" });
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
 });
