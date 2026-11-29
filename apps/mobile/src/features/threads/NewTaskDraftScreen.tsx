@@ -866,7 +866,8 @@ export function NewTaskDraftScreen(props: {
     setSendAfterMove(null);
     const key = voiceStartKey;
     void startTask(voice).then((messageId) => {
-      if (voice !== undefined && key !== null) setStalledVoiceStart(messageId === null ? key : null);
+      if (voice !== undefined && key !== null)
+        setStalledVoiceStart(messageId === null ? key : null);
     });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send that moved the draft to a less busy machine goes out once the render shows that machine

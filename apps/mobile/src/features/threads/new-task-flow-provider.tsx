@@ -223,7 +223,8 @@ type NewTaskFlowContextValue = {
    * the draft shows its new machine, "stale" drops the send (the user picked another project).
    */
   readonly rebalanceBeforeSend: () => Promise<
-    { readonly kind: "stay" | "stale" } | { readonly kind: "moved"; readonly environmentId: EnvironmentId }
+    | { readonly kind: "stay" | "stale" }
+    | { readonly kind: "moved"; readonly environmentId: EnvironmentId }
   >;
   readonly setSelectedModelKey: (
     key: string | null,
