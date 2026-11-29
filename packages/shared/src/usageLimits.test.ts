@@ -1051,15 +1051,17 @@ describe("pools", () => {
     expect(weighted?.windows[0]?.usedPercent).toBe(77);
     expect(weighted?.windows[0]?.remainingPercent).toBe(23);
 
-    // An unknown Cursor plan makes the pool incomparable, so every account counts once.
-    const [fallback] = collectLimitPools(
-      cursorAccounts([
-        ["super", "Super", 0],
-        ["legacy", "Pro", 100],
-      ]),
-      now,
-    );
-    expect(fallback?.windows[0]?.remainingPercent).toBe(50);
+    // Unknown plan names, including inherited object keys, use equal weighting.
+    for (const name of ["Pro", ...Object.getOwnPropertyNames(Object.prototype)]) {
+      const [fallback] = collectLimitPools(
+        cursorAccounts([
+          ["super", "Super", 0],
+          ["legacy", name, 100],
+        ]),
+        now,
+      );
+      expect(fallback?.windows[0]?.remainingPercent).toBe(50);
+    }
   });
 
   it("uses a Cursor account's reported plan, not the auth method label, when weighting", () => {
@@ -1095,6 +1097,40 @@ describe("pools", () => {
       ]),
     );
     expect(accounts.map((account) => account.plan)).toEqual(["Ultra"]);
+  });
+
+  it("keeps a reported Cursor subscription when a newer snapshot only has the auth label", () => {
+    const cursorSnapshot = (checkedAt: string, usedPercent: number, plan?: string) =>
+      provider({
+        driver: ProviderDriverKind.make("cursor"),
+        auth: { status: "authenticated", label: "Cursor API key", email: "same@example.com" },
+        usageLimits: {
+          checkedAt,
+          ...(plan === undefined ? {} : { plan }),
+          windows: [{ id: "totalPercentUsed", kind: "monthly", label: "Overall", usedPercent }],
+        },
+      });
+    const old = cursorSnapshot("2026-09-03T11:00:00.000Z", 10, "Ultra");
+    const latest = cursorSnapshot("2026-09-03T11:30:00.000Z", 100);
+    const reported = cursorSnapshot("2026-09-03T11:15:00.000Z", 30, "Super");
+    for (const reports of [
+      [old, latest],
+      [old, latest, reported],
+    ] as const) {
+      for (const order of [reports, reports.toReversed()]) {
+        const accounts = collectLimitAccounts(
+          new Map(
+            order.map((entry, index) => [
+              EnvironmentId.make(`env-${index}`),
+              { ...laptop, serverConfig: { providers: [entry] } },
+            ]),
+          ),
+        );
+        expect(accounts).toHaveLength(1);
+        expect(accounts[0]?.plan).toBe(reports.length === 2 ? "Ultra" : "Super");
+        expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(100);
+      }
+    }
   });
 
   it("pools windows by id across accounts and orders resets by when they land", () => {

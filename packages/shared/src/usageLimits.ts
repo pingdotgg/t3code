@@ -331,7 +331,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
-  const planSources = new Map<string, LimitAccount>();
+  const planSources = new Map<string, { plan: string; checkedAt: string; reported: boolean }>();
   const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
@@ -351,12 +351,18 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       creditSources.set(key, next);
     }
     const previousPlan = planSources.get(key);
+    // Cursor's authentication method labels are only a fallback for subscription data.
+    const reported =
+      next.driver === "cursor" &&
+      Boolean((next.environments.length === 0 ? next.plan : next.limits.plan)?.trim());
     if (
       next.plan &&
       (!previousPlan ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousPlan.limits.checkedAt))
+        (reported && !previousPlan.reported) ||
+        (reported === previousPlan.reported &&
+          Date.parse(next.limits.checkedAt) > Date.parse(previousPlan.checkedAt)))
     ) {
-      planSources.set(key, next);
+      planSources.set(key, { plan: next.plan, checkedAt: next.limits.checkedAt, reported });
     }
     const previous = accounts.get(key);
     if (!previous) {
@@ -629,7 +635,8 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
     return CLAUDE_SESSION_CAPACITY[account.plan];
   }
   if (account.driver === "cursor" && kind === "monthly") {
-    return CURSOR_PLAN_CAPACITY[cursorPlanKey(account.plan)];
+    const key = cursorPlanKey(account.plan);
+    return Object.hasOwn(CURSOR_PLAN_CAPACITY, key) ? CURSOR_PLAN_CAPACITY[key] : undefined;
   }
   return undefined;
 }
