@@ -711,7 +711,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (!hidden()) encoded[encodedLength++] = value;
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
-  const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/iy;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
