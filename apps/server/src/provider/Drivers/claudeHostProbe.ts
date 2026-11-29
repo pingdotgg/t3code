@@ -38,7 +38,7 @@ export const makeClaudeHostProbe = Effect.fn("makeClaudeHostProbe")(function* (
   const accountEmail = settings.accountEmail || undefined;
 
   return {
-    /** Runs after a fresh SDK probe; the result is what the capabilities cache keeps. */
+    /** Runs after every fresh SDK probe, the full check's and the limits refresh's. */
     withSetupTokenUsage: Effect.fn("makeClaudeHostProbe.withSetupTokenUsage")(
       function* (probe: ClaudeCapabilities) {
         const claudeEnvironment = yield* makeClaudeEnvironment(settings, environment);

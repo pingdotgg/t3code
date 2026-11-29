@@ -844,6 +844,76 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a setup-token login's windows through a limits-only refresh", () =>
+    Effect.gen(function* () {
+      const fixtures = yield* makeTildeProviderFixtures();
+      let turns = 0;
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ prompt }) => {
+        if (typeof prompt === "string") {
+          turns += 1;
+          const utilization = turns === 1 ? 0.1 : 0.2;
+          return (async function* () {
+            yield {
+              type: "rate_limit_event",
+              rate_limit_info: {
+                status: "allowed",
+                rateLimitType: "five_hour",
+                unifiedWindows: { five_hour: { utilization, resetsAt: 1_790_207_400 } },
+              },
+            };
+          })() as unknown as ReturnType<typeof ClaudeSdk.query>;
+        }
+        return {
+          initializationResult: async () => ({
+            account: { tokenSource: "CLAUDE_CODE_OAUTH_TOKEN", apiProvider: "firstParty" },
+            commands: [],
+          }),
+          // A setup token carries inference scope only, so get_usage reads no windows.
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+            rate_limits_available: false,
+            rate_limits: null,
+          }),
+        } as unknown as ReturnType<typeof ClaudeSdk.query>;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const instanceId = ProviderInstanceId.make("claude_setup_token");
+      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            environment: [
+              { name: "CLAUDE_CODE_OAUTH_TOKEN", value: "setup-token", sensitive: true },
+            ],
+            config: makeClaudeConfig({
+              enabled: true,
+              binaryPath: fixtures.claudeBinaryPath,
+              homePath: fixtures.claudeHomePath,
+            }),
+          },
+        },
+      });
+      const claude = yield* registry.getInstance(instanceId);
+      const sessionUsed = Effect.map(
+        claude!.snapshot.getSnapshot,
+        (snapshot) => snapshot.usageLimits?.windows.find((w) => w.id === "five_hour")?.usedPercent,
+      );
+
+      yield* claude!.snapshot.refresh;
+      expect(yield* sessionUsed).toBe(10);
+
+      // Within the usage turn's TTL the refresh reads nothing new, so the windows stay.
+      yield* claude!.snapshot.refreshUsage!;
+      expect((yield* claude!.snapshot.getSnapshot).usageLimits?.unavailable).toBeUndefined();
+      expect(yield* sessionUsed).toBe(10);
+
+      yield* TestClock.adjust("30 minutes");
+      yield* claude!.snapshot.refreshUsage!;
+      expect(yield* sessionUsed).toBe(20);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   const makeClaudeResetRegistry = (
     claim: { result: string; usageFailsAfterClaim: boolean },
     usageAccess: "allowed" | undefined,

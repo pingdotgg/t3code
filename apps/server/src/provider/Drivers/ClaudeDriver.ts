@@ -348,7 +348,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         processEnv,
         stateDir,
         "usageOnly",
-      ).pipe(Effect.result);
+      ).pipe(
+        // A setup-token login's get_usage reads no windows; publishing that would hide the turn's.
+        Effect.flatMap(hostProbe.withSetupTokenUsage),
+        Effect.result,
+      );
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
