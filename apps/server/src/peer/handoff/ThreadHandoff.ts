@@ -2,6 +2,7 @@ import {
   CommandId,
   type EnvironmentId,
   isMovedThreadId,
+  linkOriginIsFenced,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2ThreadHandoff,
@@ -108,6 +109,9 @@ export class ThreadHandoff extends Context.Service<
 >()("t3/peer/handoff/ThreadHandoff") {}
 
 /** A failure the other environment reported, carried as the move's own. */
+const STILL_FENCED =
+  "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
+
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them.";
 
@@ -594,6 +598,10 @@ const make = Effect.gen(function* () {
           message: "Unarchive the thread to move it.",
         });
       }
+      // Moving on over a broader link would shed the limit this thread arrived with.
+      if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+      }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
         return yield* new ThreadHandoffError({
@@ -669,6 +677,10 @@ const make = Effect.gen(function* () {
           reason: "refused",
           message: "Unarchive the thread to move it.",
         });
+      }
+      // Moving on over a broader link would shed the limit this thread arrived with.
+      if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
