@@ -2859,6 +2859,7 @@ describe("EnvironmentSupervisor routes", () => {
     "withdrawn-upgrade",
     "omitted",
     "retry",
+    "retry-disconnect",
   ] as const;
   it.effect.each(directEndpointReports)(
     "learns the %s direct endpoint over T3 Connect",
@@ -2893,7 +2894,10 @@ describe("EnvironmentSupervisor routes", () => {
         const discoveryProcessed = yield* Deferred.make<void>();
         const discoveryStarted = yield* Deferred.make<void>();
         const finishDiscovery = yield* Deferred.make<void>();
-        const failedSave = yield* Deferred.make<void>();
+        const retrying = discovery === "retry" || discovery === "retry-disconnect";
+        const saveAttempts = yield* Ref.make(0);
+        const retryWaiting = yield* Deferred.make<void>();
+        const releaseSaveLock = yield* Deferred.make<void>();
         const lateAddress = "https://fixture.tail1234.ts.net/";
         const learned = yield* Ref.make<ReadonlyArray<string>>([]);
         const harness = yield* makeHarness({
@@ -2919,7 +2923,7 @@ describe("EnvironmentSupervisor routes", () => {
                     ),
                   ),
                 ).pipe(
-                  Stream.concat(discovery === "retry" ? Stream.never : Stream.empty),
+                  Stream.concat(retrying ? Stream.never : Stream.empty),
                   Stream.ensuring(Deferred.succeed(discoveryProcessed, undefined)),
                 )
               : undefined,
@@ -2950,8 +2954,15 @@ describe("EnvironmentSupervisor routes", () => {
                 allowInsecure: true,
               });
               if (routes === null) return Option.none();
-              if (discovery === "retry" && (yield* Deferred.succeed(failedSave, undefined))) {
-                return yield* transient("Temporary storage failure.");
+              if (retrying) {
+                const attempt = yield* Ref.updateAndGet(saveAttempts, (count) => count + 1);
+                if (attempt === 1 || (attempt === 2 && discovery === "retry")) {
+                  return yield* transient("Temporary storage failure.");
+                }
+                if (discovery === "retry-disconnect") {
+                  yield* Deferred.succeed(retryWaiting, undefined);
+                  yield* Deferred.await(releaseSaveLock);
+                }
               }
               const next = entryWithRoutes(entry, routes);
               yield* Ref.set(current, next);
@@ -2972,11 +2983,20 @@ describe("EnvironmentSupervisor routes", () => {
         }
         yield* Deferred.succeed(finishDiscovery, undefined);
         if (discovery === "retry") {
-          yield* Deferred.await(failedSave);
           yield* TestClock.adjust("5 seconds");
           expect(yield* Ref.get(learned)).toContain(
             `learned:${TARGET.environmentId}:https://fixture.tail1234.ts.net`,
           );
+          return;
+        }
+        if (discovery === "retry-disconnect") {
+          yield* TestClock.adjust("2 seconds");
+          yield* Deferred.await(retryWaiting);
+          yield* supervisor.disconnect;
+          yield* TestClock.adjust(0);
+          const released = yield* Ref.get(harness.releaseCount);
+          yield* Deferred.succeed(releaseSaveLock, undefined);
+          expect(released).toBe(1);
           return;
         }
         if (discovery === "withdrawn-upgrade") {
