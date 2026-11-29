@@ -25,7 +25,6 @@ const waiting: Array<() => void> = [];
 let running = 0;
 
 const access = async (path: string, mode: number, signal: AbortSignal) => {
-  if (signal.aborted) return;
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
