@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
@@ -100,8 +101,11 @@ function PendingHandoffRequest(props: {
   );
   const options = targets.data?.options ?? [];
   // Machines this client is connected to that the thread's environment has no link to yet.
+  // Linking is changed on this thread's machine too, which this session may not be allowed to.
+  const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
-    (machine) => !options.some((option) => option.environmentId === machine.environmentId),
+    (machine) =>
+      mayLinkHere && !options.some((option) => option.environmentId === machine.environmentId),
   );
   const pickedLinkable = linkable.find((machine) => machine.environmentId === picked);
   // This device creates the link's code there, which its session must be allowed to.

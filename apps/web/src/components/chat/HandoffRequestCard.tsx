@@ -92,8 +92,11 @@ function PendingHandoffRequest(props: {
   // Machines this client is connected to and may link the thread's environment to itself.
   const candidates = handoffLinkCandidates(useLinkableMachines(props.environmentId, true));
   const mayLink = useEnvironmentsWithScope(candidates, AuthAccessWriteScope);
+  // Linking is changed on this thread's machine too, which this session may not be allowed to.
+  const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = candidates.filter(
     (machine) =>
+      mayLinkHere &&
       mayLink.has(machine.environmentId) &&
       !options.some((option) => option.environmentId === machine.environmentId),
   );
