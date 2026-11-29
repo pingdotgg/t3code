@@ -1228,6 +1228,29 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a confined carry does not keep a teammate's stale live status", () =>
+  Effect.gen(function* () {
+    const { sharedInput } = yield* richPromptFixture;
+    const sql = yield* SqlClient.SqlClient;
+    const prompt = yield* KinLeadPrompt;
+    const first = yield* sharedInput("confined-first");
+    const saved = {
+      ...(yield* prompt.buildSession(first)),
+      ...(yield* readCursor(orgId, chatId, null)),
+      heldChatChanges: [],
+    };
+    yield* sql`UPDATE kin_people SET away_until = '2099-01-01' WHERE person_id = ${teammateId}`;
+    const next = yield* sharedInput("confined-second");
+    expect(yield* prompt.build(next)).toContain("away until 2099-01-01");
+    const current = yield* prompt.buildSession(next);
+    // Either the session starts fresh or the carried addition says what changed.
+    if (current.confinedStandingKey === saved.confinedStandingKey)
+      expect([current.confinedDelta(saved), current.message].join("\n")).toContain(
+        "away until 2099-01-01",
+      );
+  }).pipe(Effect.provide(layer)),
+);
+
 const originalIndexAt = "2026-11-20T14:05:00.000Z";
 const rebuiltIndexAt = "2026-11-22T14:05:00.000Z";
 const datedIndexMemory = Layer.effect(
