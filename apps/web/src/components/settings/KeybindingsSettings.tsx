@@ -593,6 +593,7 @@ function WhenExpressionBuilder({
   const [expressionDraft, setExpressionDraft] = useState(expression);
   const parseResult = parseWhenExpressionDraft(expressionDraft, m);
   const parseError = parseResult.ok ? null : parseResult.message;
+  const hasParseError = parseError !== null;
   const unknownIdentifiers = parseResult.ok ? unknownWhenVariables(parseResult.value) : [];
 
   const updateExpressionDraft = (nextExpression: string) => {
@@ -636,11 +637,23 @@ function WhenExpressionBuilder({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="button" variant="outline" size="compact" onClick={addRootCondition}>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={hasParseError}
+            onClick={addRootCondition}
+          >
             <PlusIcon className="size-3.5" />
             {gt("Condition", { $context: "button, adds a when-clause condition" })}
           </Button>
-          <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={hasParseError}
+            onClick={addRootGroup}
+          >
             <PlusIcon className="size-3.5" />
             {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
           </Button>
@@ -653,7 +666,7 @@ function WhenExpressionBuilder({
             value={expressionDraft}
             onChange={(event) => updateExpressionDraft(event.currentTarget.value)}
             placeholder={gt("Always")}
-            aria-invalid={Boolean(parseError)}
+            aria-invalid={hasParseError}
             aria-label={gt("When expression")}
             size="compact"
             font="mono"
@@ -673,27 +686,29 @@ function WhenExpressionBuilder({
       </div>
 
       <div className="relative">
-        {value ? (
-          <WhenExpressionNodeEditor
-            node={value}
-            variables={variables}
-            onChange={updateExpressionValue}
-            onRemove={() => updateExpressionValue(undefined)}
-          />
-        ) : (
-          <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-3">
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="compact" onClick={addRootCondition}>
-                <PlusIcon className="size-3.5" />
-                {gt("Condition", { $context: "button, adds a when-clause condition" })}
-              </Button>
-              <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
-                <PlusIcon className="size-3.5" />
-                {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
-              </Button>
+        <div inert={hasParseError}>
+          {value ? (
+            <WhenExpressionNodeEditor
+              node={value}
+              variables={variables}
+              onChange={updateExpressionValue}
+              onRemove={() => updateExpressionValue(undefined)}
+            />
+          ) : (
+            <div className="rounded-md border border-dashed border-border/80 bg-muted/15 p-3">
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="compact" onClick={addRootCondition}>
+                  <PlusIcon className="size-3.5" />
+                  {gt("Condition", { $context: "button, adds a when-clause condition" })}
+                </Button>
+                <Button type="button" variant="outline" size="compact" onClick={addRootGroup}>
+                  <PlusIcon className="size-3.5" />
+                  {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
         {parseError ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-background/75 p-4 text-center text-xs text-destructive backdrop-blur-xs">
             <T>Fix the expression above to continue editing visually.</T>
