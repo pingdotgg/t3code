@@ -22,6 +22,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { NEUTRAL_LOAD_WEIGHT } from "@t3tools/shared/loadBalancing";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -137,7 +138,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
+            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ??
+              NEUTRAL_LOAD_WEIGHT) > 0 &&
             referencedThreadContexts.every(
               (record) => record.environmentId === candidate.environmentId,
             ) &&

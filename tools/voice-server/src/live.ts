@@ -21,10 +21,16 @@ export type LiveOptions = {
   readonly directory: string;
   readonly decode: (audio: string, wav: string, startSeconds: number) => Promise<void>;
   readonly isSilent: (wav: string) => Promise<boolean>;
-  readonly recognize: (
-    wav: string,
-    language: string,
-  ) => Promise<{ readonly segments: ReadonlyArray<SpeechSegment> }>;
+  /**
+   * Null on a host that runs no whisper (no `local` engine): the audio still streams in, so the
+   * final upload stays short, but no preview text is made.
+   */
+  readonly recognize:
+    | ((
+        wav: string,
+        language: string,
+      ) => Promise<{ readonly segments: ReadonlyArray<SpeechSegment> }>)
+    | null;
   /** Finished recordings come first: the preview never delays a real transcript. */
   readonly isBusy: () => boolean;
   /** Gets the whole text, because a window can end in the middle of a name. */
@@ -85,7 +91,7 @@ export class LiveTranscriber {
     session.received += bytes.length;
     session.lastSeenAt = this.now();
     session.hasNewAudio = bytes.length > 0 || session.hasNewAudio;
-    void this.pump();
+    if (this.options.recognize) void this.pump();
     return this.result(session, true);
   }
 
@@ -145,6 +151,8 @@ export class LiveTranscriber {
   }
 
   private async update(session: Session): Promise<void> {
+    const recognize = this.options.recognize;
+    if (!recognize) return;
     const wav = this.wavPath(session.id);
     try {
       await this.options.decode(this.audioPath(session.id), wav, session.windowStartSeconds);
@@ -154,7 +162,7 @@ export class LiveTranscriber {
         if (seconds > COMMIT_AFTER_SECONDS) this.advance(session, session.windowText, "", seconds);
         return;
       }
-      const { segments } = await this.options.recognize(wav, session.language);
+      const { segments } = await recognize(wav, session.language);
       // A segment can begin inside a word, and a window must not start there.
       const keepFrom = segments.findLastIndex((segment) => segment.text.startsWith(" "));
       const keptStart = segments[keepFrom]?.start;

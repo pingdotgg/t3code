@@ -29,6 +29,26 @@ export type LoadScore =
 
 const LOAD_SAMPLE_FRESH_MS = 15_000;
 
+/** The weight of a machine nobody set a preference for; it scores at factor 1. */
+export const NEUTRAL_LOAD_WEIGHT = 50;
+
+/** Factor of the highest weight (Prefer, 100) over the neutral one. */
+const PREFERRED_FACTOR = 8;
+
+/**
+ * Below this much free RAM a machine is skipped whatever its weight: a strong preference must not
+ * put a session on a host that is about to run out of memory, which crashes all its sessions.
+ */
+const MIN_FREE_MEMORY_BYTES = 2 * 1024 ** 3;
+
+/**
+ * Exponential around the neutral 50: Prefer (100) counts 8x, Less often (25) about 1/3. A linear
+ * weight made Prefer only 2x, which a few more cores on another machine cancelled out.
+ */
+export function loadWeightFactor(weight: number): number {
+  return PREFERRED_FACTOR ** ((weight - NEUTRAL_LOAD_WEIGHT) / NEUTRAL_LOAD_WEIGHT);
+}
+
 /** RAM fleet holds on `node`, as any of the samples reports it. */
 export function fleetReservationFor(
   node: string | undefined,
@@ -44,7 +64,7 @@ export function fleetReservationFor(
 }
 
 /**
- * `weight × cores × (1 − CPU) × free RAM share`. RAM a fleet share or lease holds counts as taken
+ * `weight factor × cores × (1 − CPU) × free RAM share`. RAM a fleet share or lease holds counts as taken
  * even while its job has not started, so a session does not land where a build is about to run.
  */
 export function scoreLoad(candidate: LoadCandidate, now: number): LoadScore {
@@ -65,10 +85,18 @@ export function scoreLoad(candidate: LoadCandidate, now: number): LoadScore {
   if (resources.cpuUtilization >= 0.95) return { skip: "cpu-full" };
   const reserved =
     candidate.fleetReservedMemoryBytes ?? fleetReservationFor(resources.fleetNode, [resources]);
-  const memoryAvailable =
-    Math.max(0, resources.availableMemoryBytes - reserved) / resources.totalMemoryBytes;
-  if (memoryAvailable <= 0.05) return { skip: "memory-full" };
-  return { score: weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable };
+  const freeMemoryBytes = Math.max(0, resources.availableMemoryBytes - reserved);
+  const memoryAvailable = freeMemoryBytes / resources.totalMemoryBytes;
+  if (memoryAvailable <= 0.05 || freeMemoryBytes < MIN_FREE_MEMORY_BYTES) {
+    return { skip: "memory-full" };
+  }
+  return {
+    score:
+      loadWeightFactor(weight) *
+      resources.cpuCount *
+      (1 - resources.cpuUtilization) *
+      memoryAvailable,
+  };
 }
 
 /** The candidate with the highest score, or null when every one is skipped. */

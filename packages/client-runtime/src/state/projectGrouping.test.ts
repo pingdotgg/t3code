@@ -22,15 +22,15 @@ describe("load balancing shared project machines", () => {
     sampledAt: now,
     cpuUtilization: 0.2,
     cpuCount: 8,
-    availableMemoryBytes: 8_000,
-    totalMemoryBytes: 16_000,
+    availableMemoryBytes: 8 * 1024 ** 3,
+    totalMemoryBytes: 16 * 1024 ** 3,
   };
 
   it("compares three machines using free capacity and preference", () => {
     const candidates = [
-      { environmentId: "busy", resources: { ...resources, cpuUtilization: 0.9 }, weight: 1 },
-      { environmentId: "idle", resources, weight: 1 },
-      { environmentId: "preferred", resources: { ...resources, cpuCount: 4 }, weight: 3 },
+      { environmentId: "busy", resources: { ...resources, cpuUtilization: 0.9 }, weight: 50 },
+      { environmentId: "idle", resources, weight: 50 },
+      { environmentId: "preferred", resources: { ...resources, cpuCount: 4 }, weight: 100 },
     ];
     expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
