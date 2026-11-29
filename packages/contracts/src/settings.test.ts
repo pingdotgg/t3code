@@ -55,6 +55,15 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("auto-settle settings", () => {
+  it("does not settle on merge unless a host turns it on", () => {
+    expect(decodeServerSettings({}).sidebarAutoSettleOnMerge).toBe(false);
+    expect(
+      decodeServerSettings({ sidebarAutoSettleOnMerge: true }).sidebarAutoSettleOnMerge,
+    ).toBe(true);
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
