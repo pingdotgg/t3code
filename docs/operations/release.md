@@ -2,23 +2,24 @@
 
 ## Cutting a release
 
-1. Bump the workspace version. For example, run `node scripts/update-release-package-versions.ts 1.2.3`, then commit and push the version bump.
-2. Tag the release commit with `v<version>` and push that tag to the fork. For example, use `git tag v1.2.3` and `git push origin v1.2.3` if `origin` points to the fork.
-3. Wait for [`rucode-release.yml`](../../.github/workflows/rucode-release.yml) to finish in GitHub Actions. It builds the tagged commit and creates a draft release with the macOS arm64 zip, the Linux x64 server archive, and `SHA256SUMS`.
-4. Open the draft on the fork's Releases page. Review the tag, release notes, and assets, then publish it. Only published releases are available to SSH installs.
+Every push to `main` publishes the next patch release. [`rucode-release.yml`](../../.github/workflows/rucode-release.yml) takes the newest `vX.Y.Z` tag, adds one to the patch, builds that commit, and publishes the release with the macOS arm64 zip, its `latest-mac.yml` update manifest, the Linux x64 server archive, and `SHA256SUMS`. To release without a new commit, run the workflow by hand from the Actions tab. For a minor or major bump, push the new `vX.Y.0` tag yourself first; the next run counts on from it.
 
-## First release
+## Signing
 
-A maintainer must push the first tag and publish the draft by hand. The public fork uses GitHub-hosted runners. No runner setup is required.
+Release builds are signed with a self-signed certificate rather than an Apple Developer ID. macOS installs an update only when the new build is signed by the same certificate as the running one, so every release must use it. The workflow pins the certificate's SHA-1 in `MACOS_SIGNING_IDENTITY` and reads the certificate from the `MACOS_SIGNING_P12_BASE64` and `MACOS_SIGNING_P12_PASSWORD` repository secrets. It fails rather than publish a build signed any other way.
+
+Replacing the certificate strands every installed app on its current version: install the first release signed with the new one by hand. Keep a copy of the `.p12` file and its password outside GitHub, which cannot show a secret again.
 
 ## Installing and updating the app
 
-The app has no self-update in this release. A built-in updater is planned as a follow-up.
+The app checks the fork's releases at startup and every few hours, downloads a newer release in the background, and offers to restart into it from the sidebar.
 
-1. Download the macOS arm64 release zip by hand from the fork's Releases page. Save `SHA256SUMS` from the same release.
-2. Run `shasum -a 256 T3-Code-1.2.3-arm64.zip` with the downloaded zip's filename. Compare the result with that file's entry in `SHA256SUMS` and proceed only if the hashes match.
-3. Unzip the archive. Quit the app if it's running, then use the new app to replace the existing copy in Applications. For a first install, move the app into Applications.
-4. Before the first launch of an unsigned build, run `xattr -dr com.apple.quarantine` followed by the path to the installed app bundle. You can also attempt to open the app and approve it with **Open Anyway** in **System Settings** → **Privacy & Security**.
+Install by hand once, and again after a certificate change:
+
+1. Download the macOS arm64 zip and `SHA256SUMS` from the same release on the fork's Releases page.
+2. Run `shasum -a 256` on the zip and continue only if the hash matches its entry in `SHA256SUMS`.
+3. Quit the app if it's running, unzip, and move the app into Applications, replacing any existing copy.
+4. macOS quarantines downloaded apps it can't verify. Run `xattr -dr com.apple.quarantine` on the installed app bundle, or try to open it and approve it with **Open Anyway** in **System Settings** → **Privacy & Security**.
 
 ## Building the Dev app
 
@@ -38,4 +39,4 @@ For a Dev version, the SSH remote fetches and builds the exact commit in the app
 
 ## Upstream steps the fork skips
 
-The fork skips Developer ID signing and notarization so it can ship the Apple Silicon zip without Apple credentials. It also skips npm publishing because SSH installs use the server archive attached to the GitHub release.
+The fork skips Developer ID signing and notarization so it can ship the Apple Silicon zip without Apple credentials; see [Signing](#signing). It also skips npm publishing because SSH installs use the server archive attached to the GitHub release.
