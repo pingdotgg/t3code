@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -20,7 +20,7 @@ function makeNativeProcess(pid = 42) {
   return {
     pid,
     _socket: new NodeNet.Socket(),
-    _agent: { kill: vi.fn() },
+    _agent: { kill: vi.fn(), inSocket: new NodeNet.Socket() },
     write: vi.fn(),
     resize: vi.fn(),
     kill: vi.fn(),
@@ -124,11 +124,43 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
       assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
-      assert.equal(nativeProcess._socket.listenerCount("error"), 0);
       assert.equal(nativeProcess._socket.listenerCount("close"), 0);
       assert.equal(nativeProcess.events.listenerCount("exit"), 0);
       assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("returns a spawn failure if the Windows PTY never reports readiness", () =>
+  Effect.gen(function* () {
+    const { nativeProcess, subscribed } = preparePendingProcess();
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    let outcome = "pending";
+    const starting = yield* adapter.spawn(spawnInput).pipe(
+      Effect.result,
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          outcome = result._tag;
+        }),
+      ),
+      Effect.uninterruptible,
+      Effect.forkChild,
+    );
+    yield* subscribed;
+    yield* TestClock.adjust("5 seconds");
+    const outcomeWithoutReadiness = outcome;
+
+    // Unblock the uninterruptible opener on an implementation with no deadline.
+    if (outcomeWithoutReadiness === "pending") nativeProcess._socket.emit("close");
+    const result = yield* Fiber.join(starting);
+
+    expect(outcomeWithoutReadiness).toBe("Failure");
+    if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
+    assert.isTrue(nativeProcess._socket.destroyed);
+    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
+    assert.equal(nativeProcess.events.listenerCount("exit"), 0);
+    expect(() => nativeProcess._socket.emit("error", new Error("pipe closed"))).not.toThrow();
+    assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("cancels the Windows connection without waiting for output", () =>
