@@ -94,6 +94,24 @@ describe("SidebarHostPressureWarning", () => {
     expect(screen.container.textContent).toBe("2 machines need attention");
   });
 
+  it("names overload once when a machine is short on both CPU and I/O", async () => {
+    setup({ A: { cpu: "severe", io: "severe" }, B: { memory: "severe" } });
+    await using screen = await render(<SidebarHostPressureWarning />);
+    await act(() =>
+      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+    );
+    const popup = await vi.waitFor(() => {
+      const element = document.querySelector('[data-slot="popover-popup"]');
+      expect(element?.textContent).toContain("Work waits on disk reads and writes");
+      return element!;
+    });
+    const machineA = [...popup.querySelectorAll("section")].find(
+      (section) => section.querySelector("p")?.textContent === "A",
+    );
+    expect(machineA?.querySelectorAll("p")[1]?.textContent).toBe("Machine overloaded");
+    expect(popup.textContent?.match(/Machine overloaded/g)).toHaveLength(2);
+  });
+
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
     setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
@@ -114,7 +132,7 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("Machine overloaded");
+    expect(screen.container.textContent).toBe("cups is overloaded");
   });
 
   it("leaves out a disconnected machine's last reading", async () => {

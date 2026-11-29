@@ -2917,7 +2917,7 @@
   "357744d0008a479d": "Отключить автослияние",
   "86522c53dd8e09d1": "Выполняется…",
   "f33696668b3a710f": "Переподключитесь для слияния",
-  "856d33dd50059360": "{count, plural, one {{label}, {count} слой стека до '#'{number}} few {{label}, {count} слоя стека до '#'{number}} many {{label}, {count} слоёв стека до '#'{number}} other {{label}, {count} слоя стека до '#'{number}}}",
+  "d686b4f94fa6c0cd": "{count, plural, one {{label}, {count} слой стека до '#'{number}} few {{label}, {count} слоя стека до '#'{number}} many {{label}, {count} слоёв стека до '#'{number}} other {{label}, {count} слоя стека до '#'{number}}}",
   "824af344a2f36c1b": "Параметры слияния",
   "e1c256405d49078b": "Повторить поиск стека",
   "8a764f8701428728": "Загрузка сведений о пул-реквесте",

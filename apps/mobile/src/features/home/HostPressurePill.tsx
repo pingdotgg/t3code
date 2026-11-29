@@ -88,9 +88,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
   const title =
-    only === null
-      ? machinesTitle(gt, strained)
-      : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
+    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
     setExpanded(false);
@@ -119,7 +117,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
     >
       <Details
         strained={strained}
-        machineName={only !== null && configs.size > 1 ? only.label : null}
+        machineName={only?.label ?? null}
         canHideUntilClear={canHideUntilClear}
         onHide={hide}
         onOpenThread={(target) => {
@@ -187,6 +185,8 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
 
 /** Overload covers both CPU and storage stalls, which share one title. */
 const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
+  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
@@ -248,9 +248,9 @@ function SingleMachineDetails(props: {
   const { pressure } = props.entry;
   return (
     <>
-      {props.entry.kinds.map((kind) => (
+      {props.entry.kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {props.entry.kinds.length > 1 ? (
+          {props.entry.kinds.length > 1 && startsTitleGroup(props.entry.kinds, index) ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {kindTitle(gt, kind, props.machineName)}
             </AppText>
@@ -276,9 +276,9 @@ function MachinesDetails(props: {
   );
   return (
     <>
-      {kinds.map((kind) => (
+      {kinds.map((kind, index) => (
         <View key={kind} className="gap-1">
-          {kinds.length > 1 ? (
+          {kinds.length > 1 && startsTitleGroup(kinds, index) ? (
             <AppText textRole="footnote" className="text-foreground">
               {kindTitle(gt, kind, null)}
             </AppText>
@@ -296,7 +296,7 @@ function MachinesDetails(props: {
             </AppText>
             {kinds.length > 1 ? (
               <AppText textRole="caption" className="text-foreground-muted">
-                {entry.kinds.map((kind) => kindTitle(gt, kind, null)).join(" · ")}
+                {[...new Set(entry.kinds.map((kind) => kindTitle(gt, kind, null)))].join(" · ")}
               </AppText>
             ) : null}
           </View>
