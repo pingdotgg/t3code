@@ -60,7 +60,7 @@ final class T3SocksListener {
     }
     listener.newConnectionHandler = { [weak self] connection in
       T3TunnelDiagnostics.shared.note { $0.accepted += 1 }
-      guard let self else { return connection.cancel() }
+      guard let self, connections.count < maxConnections else { return connection.cancel() }
       let socks = T3SocksConnection(
         connection: connection,
         queue: queue,
@@ -101,6 +101,10 @@ extension T3TunnelFailure {
     return (200..<300).contains(status) || status == 404 ? .outdated : .environment
   }
 }
+
+// Browsers open about six connections per host; this leaves room for several hosts and sockets.
+private let maxConnections = 64
+private let handshakeTimeout = DispatchTimeInterval.seconds(10)
 
 private let replySucceeded: UInt8 = 0
 private let replyFailure: UInt8 = 1
@@ -194,6 +198,8 @@ private final class T3SocksConnection {
   private var stage = Stage.greeting
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
+  // A peer that stalls mid-handshake is dropped; the tunnel itself has no deadline.
+  private lazy var handshakeDeadline = DispatchWorkItem { [weak self] in self?.close() }
   // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
   private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
   private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
@@ -222,12 +228,14 @@ private final class T3SocksConnection {
       }
     }
     connection.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + handshakeTimeout, execute: handshakeDeadline)
     readHandshake()
   }
 
   func close() {
     guard !closed else { return }
     closed = true
+    handshakeDeadline.cancel()
     tunnel?.cancel(with: .normalClosure, reason: nil)
     connection.cancel()
     onClose(self)
@@ -283,6 +291,7 @@ private final class T3SocksConnection {
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))
       case .connect(let port, let consumed):
+        handshakeDeadline.cancel()
         received.removeFirst(consumed)
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
