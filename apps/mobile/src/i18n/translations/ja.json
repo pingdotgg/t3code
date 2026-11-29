@@ -5688,5 +5688,7 @@
   "46d614fa7b4bf1e5": "ワークフローの実行",
   "3fe1ce4db810d638": "ローカルネットワーク、tailnet、または Y3 Connect ゲートウェイ経由で接続します。プロバイダーの認証情報はホストに保存されます。",
   "3ab002fe08aee2bf": "ステップ {current}/{total}",
-  "d3d88b57e60bcc26": "全 {total} ステップのうち {current} 番目：{step}"
+  "d3d88b57e60bcc26": "全 {total} ステップのうち {current} 番目：{step}",
+  "7342bfc328008926": "進行中",
+  "353b08f4363dbb2c": "保留中"
 }

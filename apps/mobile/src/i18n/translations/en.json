@@ -5719,5 +5719,7 @@
   "46d614fa7b4bf1e5": "Workflow runs",
   "3fe1ce4db810d638": "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
   "3ab002fe08aee2bf": "Step {current}/{total}",
-  "d3d88b57e60bcc26": "Step {current} of {total}: {step}"
+  "d3d88b57e60bcc26": "Step {current} of {total}: {step}",
+  "7342bfc328008926": "Running",
+  "353b08f4363dbb2c": "Pending"
 }

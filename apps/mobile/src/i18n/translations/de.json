@@ -5717,5 +5717,7 @@
   "46d614fa7b4bf1e5": "Workflow-Ausführungen",
   "3fe1ce4db810d638": "Verbinde dich über dein lokales Netzwerk, dein Tailnet oder ein Y3 Connect-Gateway. Die Zugangsdaten der Anbieter bleiben auf dem Host.",
   "3ab002fe08aee2bf": "Schritt {current}/{total}",
-  "d3d88b57e60bcc26": "Schritt {current} von {total}: {step}"
+  "d3d88b57e60bcc26": "Schritt {current} von {total}: {step}",
+  "7342bfc328008926": "In Arbeit",
+  "353b08f4363dbb2c": "Ausstehend"
 }
