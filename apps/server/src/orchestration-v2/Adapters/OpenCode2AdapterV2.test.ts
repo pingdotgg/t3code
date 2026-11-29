@@ -43,6 +43,7 @@ import { TestClock } from "effect/testing";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { PROMPT_SUGGESTION_PROMPT } from "@t3tools/provider-core/server/promptSuggestion";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -344,6 +345,7 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly promptSuggestions?: Effect.Effect<boolean>;
   },
 ) =>
   Effect.gen(function* () {
@@ -382,6 +384,9 @@ const resumed = (
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
         ...(options?.external === undefined ? {} : { external: options.external }),
+        ...(options?.promptSuggestions === undefined
+          ? {}
+          : { promptSuggestions: options.promptSuggestions }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
           ? {}
@@ -440,6 +445,117 @@ const terminalOf = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
   );
+
+it.effect.each([
+  "disabled",
+  "unsupported",
+  "stale",
+  "failed",
+  "interrupted",
+  "delegated",
+  "automatic",
+] as const)("publishes only the current prompt suggestion when the earlier turn is %s", (earlier) =>
+  Effect.gen(function* () {
+    const firstEnded = yield* Deferred.make<"cancelled" | "completed" | "failed" | "interrupted">();
+    const generating = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let enabled = earlier !== "disabled";
+    let generations = 0;
+    const earlierGenerates = earlier === "unsupported" || earlier === "stale";
+    const earlierStatus = earlier === "failed" || earlier === "interrupted" ? earlier : "completed";
+    const answered = (text: string, status = "completed") => [
+      out("session.prompt", { sessionID: SESSION, text: "hi" }),
+      promptAccepted,
+      event("session.text.ended", {
+        sessionID: SESSION,
+        assistantMessageID: `msg_${text}`,
+        ordinal: 0,
+        text,
+      }),
+      event(`session.execution.${status === "completed" ? "succeeded" : status}`, {
+        sessionID: SESSION,
+        ...(status === "failed"
+          ? { error: { type: "provider", message: "Provider rejected the request" } }
+          : {}),
+      }),
+    ];
+    const generate = out("session.generate", {
+      sessionID: SESSION,
+      prompt: PROMPT_SUGGESTION_PROMPT,
+    });
+    const { runtime, thread } = yield* resumed(
+      [
+        ...answered("first", earlierStatus),
+        ...(earlierGenerates
+          ? [
+              generate,
+              earlier === "unsupported"
+                ? reply("session.generate", { status: 404, body: {} })
+                : replyData("session.generate", { text: "Stale suggestion" }),
+            ]
+          : []),
+        ...answered("second"),
+        generate,
+        replyData("session.generate", { text: "  Run the focused tests.  " }),
+      ],
+      {
+        promptSuggestions: Effect.sync(() => enabled),
+        beforeResponse: (path) =>
+          Effect.gen(function* () {
+            if (path !== `/api/session/${SESSION}/generate`) return;
+            generations += 1;
+            if (generations === 1) {
+              yield* Deferred.succeed(generating, undefined);
+              if (earlier === "stale") yield* Deferred.await(release);
+            } else if (earlier === "stale") {
+              yield* Deferred.succeed(release, undefined);
+            }
+          }),
+      },
+    );
+    const suggestion = yield* runtime.events.pipe(
+      Stream.tap((event) =>
+        event.type === "turn.terminal" ? Deferred.succeed(firstEnded, event.status) : Effect.void,
+      ),
+      Stream.filter((event) => event.type === "prompt_suggestion.updated"),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    const first = turnInput(thread);
+    const second = {
+      ...first,
+      runId: RunId.make("run:opencode2-adapter:2"),
+      runOrdinal: 2,
+      providerTurnOrdinal: 2,
+      attemptId: RunAttemptId.make("attempt:opencode2-adapter:2"),
+    };
+    yield* runtime.startTurn({
+      ...first,
+      ...(earlier === "delegated"
+        ? {
+            appThread: {
+              ...first.appThread,
+              lineage: { ...first.appThread.lineage, relationshipToParent: "subagent" },
+            },
+          }
+        : {}),
+      ...(earlier === "automatic" ? { restartContinuationOfRunId: first.runId } : {}),
+    });
+    assert.equal(yield* Deferred.await(firstEnded), earlierStatus);
+    if (earlierGenerates) yield* Deferred.await(generating);
+    yield* TestClock.adjust("0 millis");
+    enabled = true;
+    yield* runtime.startTurn(second);
+    assert.deepEqual(Option.getOrUndefined(yield* Fiber.join(suggestion)), {
+      type: "prompt_suggestion.updated",
+      driver: OPENCODE_PROVIDER,
+      threadId,
+      runId: second.runId,
+      text: "Run the focused tests.",
+    });
+    assert.equal(generations, earlierGenerates ? 2 : 1);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
 
 const history = {
   data: [

@@ -19,6 +19,8 @@ import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  isCompactionCommandMessage,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   parseGoalCommand,
   type ChatAttachment,
@@ -92,6 +94,7 @@ import {
   type BackgroundWorkReport,
 } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { PROMPT_SUGGESTION_PROMPT } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
@@ -241,6 +244,7 @@ interface TurnOwner {
 
 interface ActiveTurn {
   readonly input: TurnOwner;
+  readonly suggestionRunId: RunId | undefined;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
   /** The last assistant text this turn completed. */
@@ -365,6 +369,7 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  suggestionRevision: number;
   directory: string;
   agent: string;
   title: string | undefined;
@@ -890,6 +895,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
+    const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
     const clearing = new Map<string, Deferred.Deferred<void>>();
@@ -927,6 +933,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       starts: 0,
+      suggestionRevision: 0,
       directory,
       agent: "build",
       title: undefined,
@@ -1703,9 +1710,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const makeTurn = (
       owner: TurnOwner,
       providerTurn: OrchestrationV2ProviderTurn,
-      options: { readonly scope: string; readonly awaitingStart: boolean },
+      options: {
+        readonly scope: string;
+        readonly awaitingStart: boolean;
+        readonly suggestionRunId?: RunId | undefined;
+      },
     ): ActiveTurn => ({
       input: owner,
+      suggestionRunId: options.suggestionRunId,
       providerTurn,
       texts: new Map(),
       answer: undefined,
@@ -2383,6 +2395,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    const suggestPrompt = Effect.fn("OpenCode2Adapter.suggestPrompt")(
+      function* (
+        state: ThreadState,
+        threadId: TurnOwner["threadId"],
+        runId: RunId,
+        revision: number,
+      ) {
+        const current = () =>
+          streamFailure === undefined &&
+          threads.get(state.sessionId) === state &&
+          state.suggestionRevision === revision &&
+          state.active === undefined &&
+          !busy.has(state.sessionId);
+        if (!(yield* promptSuggestionsEnabled) || !current()) return;
+        const result = yield* client.session.generate({
+          sessionID: Session.ID.make(state.sessionId),
+          prompt: PROMPT_SUGGESTION_PROMPT,
+        });
+        const text = result.text.trim();
+        if (text.length === 0 || text.startsWith("Delegated task")) return;
+        if (!(yield* promptSuggestionsEnabled) || !current()) return;
+        yield* emit({ type: "prompt_suggestion.updated", driver, threadId, runId, text });
+      },
+      Effect.timeout("10 seconds"),
+      Effect.ignore(),
+    );
+
     const finishTurn = Effect.fnUntraced(function* (
       state: ThreadState,
       terminal: TurnTerminal,
@@ -2390,6 +2429,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const turn = state.active;
       if (turn === undefined) return;
+      const { suggestionRevision } = state;
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
       for (const inboxID of turn.steers) state.strandedSteers.add(inboxID);
@@ -2527,6 +2567,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           : { ...base, status: terminal.status, failure: null },
       );
+      if (
+        terminal.status === "completed" &&
+        !turn.interrupted &&
+        turn.suggestionRunId !== undefined
+      ) {
+        yield* Effect.forkIn(
+          suggestPrompt(state, turn.input.threadId, turn.suggestionRunId, suggestionRevision),
+          sessionScope,
+        );
+      }
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined) {
         yield* Effect.forkIn(readModels(directoryOf(turn.input.runtimePolicy.cwd)), sessionScope);
@@ -3435,7 +3485,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           // Executions are serial: a second start proves the unsettled run lost its end.
           const state = threads.get(sessionId);
-          if (state !== undefined) state.starts += 1;
+          if (state !== undefined) {
+            state.starts += 1;
+            state.suggestionRevision += 1;
+          }
           if (state?.unsettled === true) {
             if (state.unsettledStarted) state.unsettled = false;
             else state.unsettledStarted = true;
@@ -3947,6 +4000,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
+        state.suggestionRevision += 1;
         for (const prompt of state.externalPrompts.values()) prompt.leads = false;
       }
       if (supportsNativeGoals()) {
@@ -4572,7 +4626,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt,
         completedAt: null,
       };
-      const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      const { message } = turnInput;
+      const suggestionRunId =
+        message.createdBy === "user" &&
+        message.scheduledTaskId === undefined &&
+        turnInput.resume !== true &&
+        turnInput.restartContinuationOfRunId === undefined &&
+        !isDelegatedAppThread(turnInput.appThread) &&
+        !isCompactionCommandMessage({ role: "user", ...message })
+          ? turnInput.runId
+          : undefined;
+      const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart, suggestionRunId });
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,
@@ -5100,6 +5164,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
+              state.suggestionRevision += 1;
               if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
@@ -5578,6 +5643,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const { providerThread, target } = rollbackInput;
           const sessionId = yield* sessionIdOf(providerThread);
           yield* ensureQuiet(sessionId, "roll back");
+          const state = threads.get(sessionId);
+          if (state !== undefined) state.suggestionRevision += 1;
           if (!threads.has(sessionId)) {
             yield* runtime.resumeThread({ providerThread });
             yield* ensureQuiet(sessionId, "roll back");
