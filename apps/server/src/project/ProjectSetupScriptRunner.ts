@@ -280,9 +280,14 @@ export const make = Effect.gen(function* () {
       const startedAtMs = yield* Clock.currentTimeMillis;
       const done = yield* Deferred.make<ProjectSetupScriptCompletion>();
       // Wait for the prompt redraw; closing earlier mistakes it for activity and preserves an idle shell.
+      // A line editor's redraw also needs bracketed paste back on: zsh enables it after drawing the
+      // prompt, bash before it, often in a separate write.
       const promptReturned = yield* Deferred.make<void>();
       let lineBuffer = "";
       let settled = false;
+      let lineEditor = false;
+      let reading = false;
+      let carry = "";
 
       const settle = (exitCode: number | null) =>
         Effect.suspend(() => {
@@ -327,6 +332,9 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         if (event.type === "output") {
+          const text = carry + event.data;
+          carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
+          reading = lineEditorReading(text, reading);
           lineBuffer += event.data;
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
@@ -341,7 +349,7 @@ export const make = Effect.gen(function* () {
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
               Effect.suspend(() =>
-                settled && lineBuffer.length > 0
+                settled && (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
                   ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
                   : Effect.void,
               ),
@@ -368,7 +376,11 @@ export const make = Effect.gen(function* () {
       const abandon = settle(null).pipe(
         Effect.andThen(Deferred.succeed(promptReturned, undefined)),
       );
-      return { completion, unsubscribe, flushPartialLine, abandon };
+      // Programs the script runs can toggle bracketed paste too, so only the startup prompt decides.
+      const expectLineEditor = Effect.sync(() => {
+        lineEditor = true;
+      });
+      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
 
@@ -609,7 +621,11 @@ export const make = Effect.gen(function* () {
     const commandWriter = yield* (
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
-        : readiness.wait
+        : readiness.wait.pipe(
+            Effect.tap((shell) =>
+              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+            ),
+          )
     ).pipe(
       Effect.flatMap((shell) =>
         shell === "exited" || commandLine === null
