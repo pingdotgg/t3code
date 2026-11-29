@@ -221,9 +221,10 @@ jobs:
           apps=("$unpacked"/*.app)
           codesign --verify --deep --strict "${apps[0]}"
           requirement=$(codesign -d -r- "${apps[0]}" 2>&1 | sed -n 's/^#* *designated => //p')
-          expected="identifier \"io.github.mayberuk.rucode\" and certificate leaf = H\"$(tr 'A-F' 'a-f' <<< "$MACOS_SIGNING_IDENTITY")\""
-          if [[ "$requirement" != "$expected" ]]; then
-            echo "::error::Designated requirement is '$requirement', expected '$expected'."
+          certificate=$(tr 'A-F' 'a-f' <<< "$MACOS_SIGNING_IDENTITY")
+          # A self-signed certificate is its own root; codesign names it leaf or root depending on its extensions.
+          if [[ ! "$requirement" =~ ^identifier\ \"io\.github\.mayberuk\.rucode\"\ and\ certificate\ (leaf|root)\ =\ H\"$certificate\"$ ]]; then
+            echo "::error::Designated requirement is '$requirement', expected the identifier io.github.mayberuk.rucode signed by certificate $certificate."
             exit 1
           fi
           feed="${apps[0]}/Contents/Resources/app-update.yml"
