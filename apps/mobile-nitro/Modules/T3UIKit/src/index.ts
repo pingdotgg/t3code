@@ -4,6 +4,7 @@ export {
   type AttachmentPickResult,
   type PickedAttachment,
 } from "./T3UIKit.nitro";
+export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
 export { KeyboardInsetView } from "./KeyboardInsetView.nitro";
 export {
   NavigationBarItems,

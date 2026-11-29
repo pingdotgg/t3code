@@ -578,6 +578,7 @@ export function HomeScreen() {
         <HomeEmptyState
           title={emptyState.title}
           detail={emptyState.detail}
+          loading={emptyState.loading}
           {...(emptyState.showsAddEnvironment
             ? { action: { label: "Add environment", onPress: openEnvironments } }
             : {})}

@@ -1,6 +1,7 @@
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { Text, View } from "react-nitro-renderer";
 
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -99,6 +100,8 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
 export function HomeEmptyState(props: {
   readonly title: string;
   readonly detail: string;
+  /** Shows a spinner below, while environments or the first snapshot load. */
+  readonly loading?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
 }) {
   const theme = useTheme();
@@ -134,6 +137,9 @@ export function HomeEmptyState(props: {
         >
           {props.detail}
         </Text>
+        {props.loading === true ? (
+          <ActivityIndicator layout={{ marginTop: 16, width: 24, height: 24 }} />
+        ) : null}
         {props.action === undefined ? null : (
           <Pressable
             onPress={props.action.onPress}
