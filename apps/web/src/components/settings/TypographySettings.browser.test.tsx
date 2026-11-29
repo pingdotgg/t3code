@@ -10,6 +10,19 @@ import { getLocalStorageItem, removeLocalStorageItem } from "../../hooks/useLoca
 import { TypographySection } from "./TypographySettings";
 
 const state = vi.hoisted(() => ({ searchTargetId: null as string | null }));
+// Installed before FontFamilyPicker reads it at import. Not granted, Chromium's query rejects or
+// returns no fonts.
+const localFonts = vi.hoisted(() => {
+  const access = { granted: false };
+  Object.defineProperty(window, "queryLocalFonts", {
+    configurable: true,
+    value: async () => {
+      if (!access.granted) throw new DOMException("Permission denied", "NotAllowedError");
+      return [{ family: "Scenario Sans" }];
+    },
+  });
+  return access;
+});
 
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
@@ -96,5 +109,21 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
 
     expect(await dispatchEscape()).toEqual({ defaultPrevented: false, propagated: true });
+  });
+
+  it("offers installed fonts once access is granted after a dismissed prompt", async () => {
+    using _storage = setup(null);
+    localFonts.granted = false;
+    await using screen = await render(<TypographySection />);
+    const field = screen.getByRole("textbox", { name: "Interface font family" });
+    await field.click();
+    await userEvent.keyboard("{Tab}");
+
+    localFonts.granted = true;
+    await field.click();
+
+    await expect
+      .element(screen.getByLabelText("Interface font family", { exact: true }))
+      .toHaveAttribute("data-slot", "combobox-trigger");
   });
 });
