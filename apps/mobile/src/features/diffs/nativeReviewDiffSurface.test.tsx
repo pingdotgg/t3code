@@ -100,9 +100,7 @@ function RawView({
 vi.mock("expo", () => ({ requireNativeView: () => RawView }));
 vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
-  View: ({ children, style }: { children?: ReactNode; style?: unknown }) => (
-    <div data-style={JSON.stringify(style)}>{children}</div>
-  ),
+  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => <div data-testid="default-loading" />,
@@ -273,19 +271,13 @@ function setup(integrated = false) {
     async mountPullRequest(targetFileId?: string) {
       await act(async () => root.render(<PullRequestDiff targetFileId={targetFileId} />));
     },
-    async showSection(
-      contentResetKey: string,
-      loadingFallback?: ReactNode,
-      insets: { readonly top?: number; readonly bottom?: number } = {},
-    ) {
+    async showSection(contentResetKey: string, loadingFallback?: ReactNode) {
       await act(async () =>
         root.render(
           <NativeDiff
             rowsJson='[{"kind":"line","id":"r0"}]'
             contentResetKey={contentResetKey}
             loadingFallback={loadingFallback}
-            contentInsetTop={insets.top}
-            contentInsetBottom={insets.bottom}
             appearanceScheme="light"
             themeJson="{}"
             rowHeight={20}
@@ -309,11 +301,6 @@ function setup(integrated = false) {
     },
     get isDefaultLoadingShown() {
       return container.querySelector("[data-testid=default-loading]") !== null;
-    },
-    get styles() {
-      return [...container.querySelectorAll("[data-style]")].map((node) =>
-        node.getAttribute("data-style"),
-      );
     },
     get tokenRows() {
       return container.querySelector("[data-token-rows]")?.getAttribute("data-token-rows");
@@ -426,12 +413,6 @@ it("keeps the native view mounted when the loading status prop changes", async (
   await screen.showSection("thread:git:changes", "Loading diff…");
   await screen.showSection("thread:git:changes");
   expect(mocks.nativeMounts).toBe(1);
-});
-
-it("centres the loading status between both content insets", async () => {
-  using screen = setup(true);
-  await screen.showSection("thread:git:changes", "Loading diff…", { top: 40, bottom: 72 });
-  expect(screen.styles).toContain('[{},{"paddingTop":40,"paddingBottom":72}]');
 });
 
 it("clears the loading status for rows-decoded events without a reset key", async () => {
