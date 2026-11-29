@@ -194,6 +194,13 @@ pub(crate) fn find_on_path(name: &str, path: Option<&str>) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
+/// Resolves `node` on `PATH` without canonicalizing symlinks: multi-call shims such as Vite+
+/// (`node -> ../current/bin/vp`) dispatch by `argv[0]` and break if resolved to their target.
+pub(crate) fn resolve_node(path: Option<&str>) -> Option<PathBuf> {
+    let found = find_on_path("node", path)?;
+    std::path::absolute(&found).ok().or(Some(found))
+}
+
 pub(crate) fn is_executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -276,5 +283,43 @@ mod tests {
             .output()
             .await;
         assert!(out.timed_out, "timed out");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn resolve_node_preserves_symlink_name_for_multicall_shims() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = std::env::temp_dir().join(format!(
+            "conn-devices-node-shim-{}",
+            conn_support::uuid_v4()
+        ));
+        let real_bin = dir.join("current/bin");
+        let shim_bin = dir.join("bin");
+        std::fs::create_dir_all(&real_bin).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&shim_bin).unwrap_or_else(|e| panic!("{e}"));
+        let target = real_bin.join("vp");
+        std::fs::write(&target, "#!/bin/sh\nbasename \"$0\"\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let link = shim_bin.join("node");
+        symlink("../current/bin/vp", &link).unwrap_or_else(|e| panic!("{e}"));
+
+        let path = shim_bin.display().to_string();
+        let resolved = resolve_node(Some(&path)).unwrap_or_else(|| panic!("expected node"));
+        assert_eq!(
+            resolved.file_name().and_then(|n| n.to_str()),
+            Some("node"),
+            "symlink name must be preserved: {}",
+            resolved.display()
+        );
+        let out = Run::new(resolved.display().to_string(), Vec::<String>::new())
+            .output()
+            .await;
+        assert_eq!(
+            out.stdout.trim(),
+            "node",
+            "argv[0] basename should remain node so multi-call shims dispatch correctly"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

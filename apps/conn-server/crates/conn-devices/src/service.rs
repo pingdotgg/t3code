@@ -1025,12 +1025,9 @@ impl Devices {
     ) -> Result<Option<String>, DeviceError> {
         let local = |reason: &str| DeviceError::host(LOCAL_HOST_ID, Some(LOCAL_HOST_LABEL), reason);
         let session = agent::session_name(thread_id, host_id, device_id);
-        let node = blocking(|| {
-            crate::process::find_on_path("node", None)
-                .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
-        })
-        .await
-        .ok_or_else(|| local(&crate::host::node_missing("Device automation")))?;
+        let node = blocking(|| crate::process::resolve_node(None))
+            .await
+            .ok_or_else(|| local(&crate::host::node_missing("Device automation")))?;
         let tool = tools::ensure(&self.0.config.base_dir, Tool::Agent)
             .await
             .map_err(|e| {
@@ -1068,7 +1065,7 @@ impl Devices {
         if launchers.is_empty() {
             return;
         }
-        let Some(node) = blocking(|| crate::process::find_on_path("node", None)).await else {
+        let Some(node) = blocking(|| crate::process::resolve_node(None)).await else {
             return;
         };
         let node = node.display().to_string();

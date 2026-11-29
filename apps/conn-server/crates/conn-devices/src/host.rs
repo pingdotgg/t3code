@@ -91,6 +91,7 @@ pub(crate) enum HostErrorKind {
     NodeMissing,
     Timeout(u64),
     AgentStart(String),
+    HubStart(String),
     Other(String),
 }
 
@@ -127,7 +128,9 @@ impl HostError {
                 "Device host {} did not start agent tools within {ms} ms.",
                 self.host_id
             ),
-            HostErrorKind::AgentStart(message) => message.clone(),
+            HostErrorKind::AgentStart(message) | HostErrorKind::HubStart(message) => {
+                message.clone()
+            }
             _ => format!("Device host {} failed while {}.", self.host_id, self.step),
         }
     }
@@ -148,6 +151,7 @@ impl HostError {
                 format!("Agent tools did not start within {ms} ms.")
             }
             HostErrorKind::AgentStart(message) if agent => message.clone(),
+            HostErrorKind::HubStart(message) => message.clone(),
             _ => self
                 .actionable()
                 .unwrap_or_else(|| format!("Device support failed during {}.", self.step)),

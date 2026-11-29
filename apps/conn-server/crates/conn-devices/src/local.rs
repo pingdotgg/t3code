@@ -3,6 +3,7 @@
 //! the server, from the npm installs in `<base>/tools`.
 
 use std::{
+    io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -19,13 +20,16 @@ use crate::{
     },
     http,
     model::{Availability, HostSummary, LOCAL_HOST_ID, LOCAL_HOST_LABEL},
-    process::{Run, find_on_path, is_executable},
+    process::{Run, find_on_path, is_executable, resolve_node},
     tools::{self, InstallError, Tool, blocking, install_message},
 };
 
 const HUB_READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the hub gets after SIGTERM before it is killed.
 const HUB_STOP_GRACE: Duration = Duration::from_secs(5);
+const HUB_STDERR_READ_LIMIT: u64 = 16 * 1024;
+const HUB_STDERR_TAIL_LINES: usize = 10;
+const HUB_STDERR_TAIL_BYTES: usize = 1500;
 const DAEMON_READY_TIMEOUT_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -168,8 +172,7 @@ impl LocalEnv {
             .into_iter()
             .find(|(name, _)| name == "PATH")
             .and_then(|(_, value)| value);
-        let found = find_on_path("node", path.as_deref())?;
-        std::fs::canonicalize(&found).ok().or(Some(found))
+        resolve_node(path.as_deref())
     }
 }
 
@@ -228,10 +231,39 @@ struct DaemonFile {
     version: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HubExit {
+    code: Option<i32>,
+    signal: Option<i32>,
+}
+
+impl HubExit {
+    fn from_status(status: Option<std::process::ExitStatus>) -> Self {
+        #[cfg(unix)]
+        let signal = {
+            use std::os::unix::process::ExitStatusExt as _;
+            status.and_then(|s| s.signal())
+        };
+        #[cfg(not(unix))]
+        let signal = None;
+        Self {
+            code: status.and_then(|s| s.code()),
+            signal,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadyOutcome {
+    Ready,
+    Exited(HubExit),
+    TimedOut,
+}
+
 struct HubProcess {
     origin: String,
     node: String,
-    exited: tokio::sync::watch::Receiver<bool>,
+    exited: tokio::sync::watch::Receiver<Option<HubExit>>,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
@@ -300,7 +332,7 @@ impl LocalHost {
         crate::lock(&self.running)
             .as_ref()
             .map(|r| r.hub.clone())
-            .filter(|hub| !*hub.exited.borrow())
+            .filter(|hub| hub.exited.borrow().is_none())
     }
 
     pub(crate) async fn summary(&self) -> HostSummary {
@@ -496,10 +528,33 @@ impl LocalHost {
         hub_tool: &tools::ToolPaths,
         node: &Path,
     ) -> Result<HubProcess, HostError> {
+        self.spawn_hub_with_timeout(hub_tool, node, HUB_READY_TIMEOUT)
+            .await
+    }
+
+    async fn spawn_hub_with_timeout(
+        &self,
+        hub_tool: &tools::ToolPaths,
+        node: &Path,
+        ready_timeout: Duration,
+    ) -> Result<HubProcess, HostError> {
         let state = self.env.agent_state_dir();
         let hub_file = state.join("hub.json");
+        let log_path = state.join("hub.log");
         let reap = hub_file.clone();
-        blocking(move || reap_stale_hub(&reap)).await;
+        let log_dir = state.clone();
+        let log_file_path = log_path.clone();
+        let stderr_file = blocking(move || {
+            reap_stale_hub(&reap);
+            let _ = std::fs::create_dir_all(&log_dir);
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&log_file_path)
+                .ok()
+        })
+        .await;
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
@@ -529,7 +584,7 @@ impl LocalHost {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(stderr_file.map_or_else(Stdio::null, Stdio::from))
             .kill_on_drop(true);
         let mut child = command.spawn().map_err(|e| {
             Self::error(
@@ -539,25 +594,39 @@ impl LocalHost {
         })?;
         let pid = child.id();
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-        let (exited_tx, exited_rx) = tokio::sync::watch::channel(false);
+        let (exited_tx, exited_rx) = tokio::sync::watch::channel(None);
         tokio::spawn(async move {
-            tokio::select! {
-                _ = stop_rx => crate::process::terminate(&mut child, HUB_STOP_GRACE).await,
-                _ = child.wait() => {}
-            }
-            let _ = exited_tx.send(true);
+            let status = tokio::select! {
+                _ = stop_rx => {
+                    crate::process::terminate(&mut child, HUB_STOP_GRACE).await;
+                    None
+                }
+                result = child.wait() => result.ok(),
+            };
+            let _ = exited_tx.send(Some(HubExit::from_status(status)));
         });
+        let mut wait_exited = exited_rx.clone();
         let hub = HubProcess {
             origin: origin.clone(),
             node: node.display().to_string(),
             exited: exited_rx,
             _stop: stop_tx,
         };
-        if !http::wait_ready(&format!("{origin}/readyz"), HUB_READY_TIMEOUT).await {
-            return Err(Self::error(
-                "waiting for the device hub to answer",
-                HostErrorKind::Other("The device hub did not answer.".into()),
-            ));
+        match wait_for_hub_ready(&format!("{origin}/readyz"), ready_timeout, &mut wait_exited).await
+        {
+            ReadyOutcome::Ready => {}
+            outcome => {
+                let read_log = log_path.clone();
+                let tail = blocking(move || {
+                    read_stderr_tail(&read_log, HUB_STDERR_TAIL_LINES, HUB_STDERR_TAIL_BYTES)
+                })
+                .await;
+                let message = format_hub_start_error(outcome, tail.as_deref(), &log_path);
+                return Err(Self::error(
+                    "waiting for the device hub to answer",
+                    HostErrorKind::HubStart(message),
+                ));
+            }
         }
         if let Some(pid) = pid {
             let record = HubFile {
@@ -721,7 +790,7 @@ impl LocalHost {
             drop(running);
             let _ = tokio::time::timeout(
                 HUB_STOP_GRACE + Duration::from_secs(1),
-                exited.wait_for(|e| *e),
+                exited.wait_for(Option::is_some),
             )
             .await;
         }
@@ -845,9 +914,153 @@ fn agent_start_message(stdout: &str, code: Option<i32>, state_dir: &str) -> Stri
     format!("Agent tools failed to start{exit}. {detail} {recovery}")
 }
 
+async fn wait_for_hub_ready(
+    url: &str,
+    timeout: Duration,
+    exited: &mut tokio::sync::watch::Receiver<Option<HubExit>>,
+) -> ReadyOutcome {
+    let wait_exit = async {
+        let _ = exited.wait_for(Option::is_some).await;
+        exited.borrow().unwrap_or(HubExit {
+            code: None,
+            signal: None,
+        })
+    };
+    tokio::select! {
+        biased;
+        exit = wait_exit => ReadyOutcome::Exited(exit),
+        ready = http::wait_ready(url, timeout) => {
+            if ready {
+                ReadyOutcome::Ready
+            } else {
+                ReadyOutcome::TimedOut
+            }
+        }
+    }
+}
+
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('[') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                while let Some(next) = chars.next() {
+                    if next == '\x07' || (next == '\x1b' && chars.peek() == Some(&'\\')) {
+                        if next == '\x1b' {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn read_stderr_tail(path: &Path, max_lines: usize, max_bytes: usize) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok().map_or(0, |m| m.len());
+    let truncated_read = len > HUB_STDERR_READ_LIMIT;
+    if truncated_read {
+        file.seek(SeekFrom::Start(len - HUB_STDERR_READ_LIMIT))
+            .ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let decoded = String::from_utf8_lossy(&bytes);
+    let cleaned = strip_ansi(&decoded);
+    let mut lines: Vec<&str> = cleaned
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if truncated_read && lines.len() > 1 {
+        lines.remove(0);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.len().saturating_sub(max_lines);
+    let mut tail = lines.get(start..).unwrap_or_default().join("\n");
+    if tail.len() > max_bytes {
+        let excess = tail.len() - max_bytes;
+        let cut = (excess..tail.len())
+            .find(|i| tail.is_char_boundary(*i))
+            .unwrap_or(tail.len());
+        tail.drain(..cut);
+    }
+    (!tail.is_empty()).then_some(tail)
+}
+
+fn format_hub_start_error(
+    outcome: ReadyOutcome,
+    stderr_tail: Option<&str>,
+    log_path: &Path,
+) -> String {
+    let summary = match outcome {
+        ReadyOutcome::Ready => return String::new(),
+        ReadyOutcome::Exited(HubExit {
+            code: Some(code), ..
+        }) => format!("The device hub exited before becoming ready (exit code {code})."),
+        ReadyOutcome::Exited(HubExit {
+            signal: Some(signal),
+            ..
+        }) => format!("The device hub exited before becoming ready (signal {signal})."),
+        ReadyOutcome::Exited(_) => "The device hub exited before becoming ready.".into(),
+        ReadyOutcome::TimedOut => "The device hub did not answer in time.".into(),
+    };
+    let log = log_path.display();
+    match stderr_tail {
+        Some(tail) if !tail.is_empty() => format!("{summary}\n{tail}\nSee {log}."),
+        _ => format!("{summary} See {log}."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
     use super::*;
+
+    fn test_host(name: &str) -> (Arc<LocalHost>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-devices-local-{name}-{}",
+            conn_support::uuid_v4()
+        ));
+        let state_dir = dir.join("state");
+        std::fs::create_dir_all(&state_dir).unwrap_or_default();
+        let host = LocalHost::new(LocalEnv {
+            cwd: dir.clone(),
+            base_dir: dir.clone(),
+            state_dir,
+        });
+        (host, dir)
+    }
+
+    fn write_executable(path: &Path, body: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_default();
+        }
+        std::fs::write(path, body).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 
     #[test]
     fn agent_start_messages_follow_t3() {
@@ -861,5 +1074,97 @@ mod tests {
             agent_start_message(stdout, Some(1), "/s").contains("daemon.lock is not a directory"),
             "lock"
         );
+    }
+
+    #[test]
+    fn read_stderr_tail_strips_ansi_and_caps_lines() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-devices-tail-{}", conn_support::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_default();
+        let log = dir.join("hub.log");
+        let content =
+            "\x1b[31mline 1\x1b[0m\n\nline 2\nline 3\n\x1b[1m\x1b[31merror:\x1b[39m\x1b[0m boom\n";
+        std::fs::write(&log, content).unwrap_or_else(|e| panic!("{e}"));
+        let tail = read_stderr_tail(&log, 2, 1000).unwrap_or_default();
+        assert_eq!(
+            tail, "line 3\nerror: boom",
+            "keeps last two non-empty lines without ANSI"
+        );
+        let capped = read_stderr_tail(&log, 10, 11).unwrap_or_default();
+        assert_eq!(capped, "error: boom", "caps tail to max bytes from the end");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_hub_reports_early_exit_and_stderr_without_waiting() {
+        let (host, dir) = test_host("early-exit");
+        let fake_node = dir.join("bin/node");
+        write_executable(
+            &fake_node,
+            "#!/bin/sh\nprintf '\\033[31merror:\\033[0m Command not found\\nsecond line\\n' >&2\nexit 2\n",
+        );
+        let tool = tools::paths(&dir, Tool::Hub, Tool::Hub.version());
+        let started = std::time::Instant::now();
+        let error = host
+            .spawn_hub_with_timeout(&tool, &fake_node, Duration::from_secs(10))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected early-exit error"));
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "early exit should fail immediately, took {:?}",
+            started.elapsed()
+        );
+        let detail = error.detail();
+        assert!(
+            detail.contains("exit code 2"),
+            "detail should include exit code: {detail}"
+        );
+        assert!(
+            detail.contains("error: Command not found\nsecond line"),
+            "detail should include stripped stderr: {detail}"
+        );
+        let log_path = host.env.agent_state_dir().join("hub.log");
+        assert!(
+            detail.contains(&log_path.display().to_string()),
+            "detail should point to hub.log: {detail}"
+        );
+        assert_eq!(
+            error.reason(false),
+            detail,
+            "DeviceHostUnavailableError reason should expose hub startup diagnostics"
+        );
+        let logged = std::fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(
+            logged.contains("Command not found"),
+            "stderr should be captured in hub.log: {logged}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_hub_timeout_includes_stderr_tail() {
+        let (host, dir) = test_host("timeout");
+        let fake_node = dir.join("bin/node");
+        write_executable(
+            &fake_node,
+            "#!/bin/sh\necho 'still binding port...' >&2\nexec sleep 30\n",
+        );
+        let tool = tools::paths(&dir, Tool::Hub, Tool::Hub.version());
+        let error = host
+            .spawn_hub_with_timeout(&tool, &fake_node, Duration::from_millis(250))
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected timeout error"));
+        let detail = error.detail();
+        assert!(
+            detail.contains("did not answer in time"),
+            "detail should explain timeout: {detail}"
+        );
+        assert!(
+            detail.contains("still binding port..."),
+            "detail should include stderr tail: {detail}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
