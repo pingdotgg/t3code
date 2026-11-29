@@ -318,6 +318,20 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("wakes the checkpoint worker once per window, not once per write", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      using notifications = vi.spyOn(checkpointWorkers.at(-1)!, "postMessage");
+      for (let write = 0; write < 20; write++) {
+        yield* sql`UPDATE counters SET value = ${write} WHERE id = 1`;
+      }
+      assert.isBelow(notifications.mock.calls.length, 15);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("commits on the worker writer after a returning write timed out on a lock", () =>
   Effect.gen(function* () {
     const { filename, other } = yield* makeTempDatabase;
