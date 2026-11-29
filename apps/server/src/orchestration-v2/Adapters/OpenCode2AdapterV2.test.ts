@@ -6024,6 +6024,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   ];
   const removeUserMcp = (server: string) =>
     out("mcp.remove", { server: userMcpName(server), "location[directory]": WORK });
+  const listUserMcp = (status: "connected" | "failed") => [
+    out("mcp.list", { "location[directory]": WORK }),
+    reply("mcp.list", {
+      location: { directory: WORK },
+      data: [
+        {
+          name: userMcpName("docs"),
+          status: status === "failed" ? { status, error: "ECONNREFUSED" } : { status },
+        },
+      ],
+    }),
+  ];
 
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
@@ -6060,6 +6072,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           removeUserMcp("docs_wiki"),
           reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           ...addUserMcp("docs"),
+          // Re-adding a server that could not connect earlier leaves it failed.
+          ...listUserMcp("failed"),
+          out("mcp.connect", { server: userMcpName("docs"), "location[directory]": WORK }),
+          reply("mcp.connect", null),
           ...prompt,
           // An external server keeps its MCP servers while T3's event stream reconnects.
           ...reconnected({}, "succeeded"),
@@ -6067,6 +6083,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           reply("mcp.remove", null),
           // Idle Location eviction may have dropped an unchanged server.
           ...addUserMcp("docs"),
+          ...listUserMcp("connected"),
           ...prompt,
           succeeded,
           // A removal that fails on unload is retried when the session closes.
@@ -6087,9 +6104,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         yield* setUserTools(servers, ["grill-me"]);
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-        // Before 2.2.6 a turn that adds a server waits for OpenCode to load its tools.
+        // Before 2.2.6 a turn that adds or reconnects a server waits for OpenCode to load its tools.
         yield* TestClock.adjust("249 millis");
-        assert.equal(prompts, ordinal, "prompted before OpenCode loaded the MCP tools");
+        assert.equal(
+          prompts,
+          ordinal === 2 ? 3 : ordinal,
+          "prompted before OpenCode loaded the MCP tools",
+        );
         yield* TestClock.adjust("1 millis");
         yield* Fiber.join(started);
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");

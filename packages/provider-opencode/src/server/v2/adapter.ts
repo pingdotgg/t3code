@@ -4585,7 +4585,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Unlike T3's own endpoint, the user's servers do not depend on reaching
       // T3, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
-      if (servers.length === 0 && state.userMcp.length === 0) return false;
+      if (servers.length === 0 && state.userMcp.length === 0) return { fresh: false, readded: [] };
       const prefix = yield* userMcpPrefixFor(threadId);
       const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
       // One whose removal fails stays tracked, so the next turn or Stop retries it.
@@ -4597,12 +4597,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
         { concurrency: 8 },
       );
-      let addedAny = false;
+      let fresh = false;
+      const readded: Array<string> = [];
       for (const server of servers) {
         const name = `${prefix}-${server.name}`;
+        const known = state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory);
         // Tracked before the add, so Stop also removes one an interruption cut short.
-        if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
+        if (!known) {
           state.userMcp.push({ name, directory });
+          fresh = true;
         }
         // Re-adding an unchanged config keeps its existing connection.
         const added = yield* client.mcp
@@ -4633,9 +4636,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }).pipe(Effect.as(false)),
             ),
           );
-        addedAny ||= added;
+        if (added && known) readded.push(name);
       }
-      return addedAny;
+      return { fresh, readded };
+    });
+
+    // Re-adding an unchanged config keeps a failed connection, so a server that was
+    // unreachable when first added stays failed until it is connected again.
+    const reconnectFailedMcp = Effect.fnUntraced(function* (
+      directory: string,
+      names: ReadonlyArray<string>,
+    ) {
+      if (names.length === 0) return false;
+      const failed = yield* client.mcp.list({ location: { directory } }).pipe(
+        Effect.timeout(INVENTORY_TIMEOUT),
+        Effect.map((listed) =>
+          listed.data.filter(
+            (server) => server.status.status === "failed" && names.includes(server.name),
+          ),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not list OpenCode's MCP servers.", {
+            errorTag: causeErrorTag(cause),
+          }).pipe(Effect.as([])),
+        ),
+      );
+      const connected = yield* Effect.forEach(
+        failed,
+        (server) =>
+          client.mcp.connect({ server: server.name, location: { directory } }).pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not reconnect an MCP server in OpenCode.", {
+                errorTag: causeErrorTag(cause),
+              }).pipe(Effect.as(false)),
+            ),
+          ),
+        { concurrency: 8 },
+      );
+      return connected.includes(true);
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
@@ -4663,7 +4703,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
       // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
+      let fresh = false;
       if (wanted !== undefined) {
+        fresh = state.mcp === undefined;
         mcpAvailable = yield* client.mcp
           .add({
             server: name,
@@ -4686,11 +4728,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         if (mcpAvailable) state.mcp = wanted;
       }
-      const userMcpAdded = yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
-      // Before 2.2.6, tools load asynchronously after a new connection, and add does not say
-      // whether OpenCode reused the connection or recreated it after idle Location eviction.
+      const userMcp = yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      const reconnected = yield* reconnectFailedMcp(directory, [
+        ...(mcpAvailable && !fresh ? [name] : []),
+        ...userMcp.readded,
+      ]);
+      // Before 2.2.6, OpenCode loads a server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
       if (
-        (mcpAvailable || userMcpAdded) &&
+        ((mcpAvailable && fresh) || userMcp.fresh || reconnected) &&
         compareSemverVersions(connection.version, "2.2.6") < 0
       ) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
