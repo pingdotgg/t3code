@@ -161,9 +161,9 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
   const [measured] = yield* sql<{ tokens: string }>`SELECT tokens_json AS tokens
     FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
       AND status = 'completed' AND started_at >= ${cutoff}
-      AND json_extract(tokens_json, '$.read') > ${gaps.coldRead}
     ORDER BY cache_request_started_at DESC LIMIT 1`;
   // A warm ordinary opening bounds the ping's shorter input until the ping has its own measurement.
+  // A ping that missed and rewrote the block prices the next one, so a prefix that never matches stops.
   const sample = Option.getOrUndefined(decodeUsage(measured?.tokens));
   const ping = sample === undefined ? gaps.warmCost + 5 : costUnits(sample);
   const share = gaps.ended / gaps.atRisk;

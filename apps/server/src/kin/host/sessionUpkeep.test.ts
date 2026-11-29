@@ -167,6 +167,20 @@ it.effect("accepts a measured cost exactly equal to the chance-weighted rewrite"
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a ping that rewrote the block prices the next one", () =>
+  Effect.gen(function* () {
+    yield* seed([10, ...Array<number>(19).fill(65)]);
+    const sql = yield* SqlClient.SqlClient;
+    const missed = JSON.stringify({ read: 16_000, written: 19_000, input: 4, output: 1, cost: 0.16 });
+    yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+        status, event_ids, kind, tokens_json, last_request_at, cache_part, cache_request_started_at)
+      VALUES ('kin-upkeep:missed', ${orgId}, ${agentId}, ${model}, ${now - 2 * 60 * minute},
+        ${now - 2 * 60 * minute}, 'completed', '[]', 'upkeep', ${missed}, ${now - 2 * 60 * minute},
+        ${part.fingerprint}, ${now - 2 * 60 * minute})`;
+    assert.deepEqual(yield* run(), []);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a quiet company sends no pings for a week", () =>
   Effect.gen(function* () {
     yield* seed([]);
