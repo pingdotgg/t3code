@@ -63,6 +63,17 @@ export class Ledger extends DurableObject<Env> {
     return { day, usedSeconds: this.used(day), capSeconds: cap };
   }
 
+  /** The booked days before `day` that are still kept (a month), oldest first: for watching the cap. */
+  earlierDays(day: string): ReadonlyArray<{ day: string; usedSeconds: number }> {
+    return this.ctx.storage.sql
+      .exec<{ day: string; seconds: number }>(
+        `SELECT day, seconds FROM usage WHERE day < ? ORDER BY day`,
+        day,
+      )
+      .toArray()
+      .map((row) => ({ day: row.day, usedSeconds: row.seconds }));
+  }
+
   /** Books the seconds when they fit; the answer is the budget after the attempt. */
   reserve(day: string, seconds: number, cap: number): Budget & { readonly ok: boolean } {
     const ok = fits(this.used(day), seconds, cap);
@@ -220,7 +231,13 @@ async function route(request: Request, env: Env, path: string): Promise<Response
   const method = request.method;
   if (method === "POST" && path === "/v1/transcribe") return transcribe(request, env, ledger);
   if (method === "GET" && path === "/v1/budget") {
-    return json(await ledger.budget(utcDay(Date.now()), parseCap(env.DAILY_CAP_SECONDS)));
+    const day = utcDay(Date.now());
+    // `days` came later (claude-watchdog#75, the Zentrale charts them); older readers ignore it.
+    const [budget, days] = await Promise.all([
+      ledger.budget(day, parseCap(env.DAILY_CAP_SECONDS)),
+      ledger.earlierDays(day),
+    ]);
+    return json({ ...budget, days });
   }
   if (method === "GET" && path === "/v1/vocabulary") return json(await ledger.vocabulary());
   if (method === "GET" && path === "/v1/vocabulary/history")
