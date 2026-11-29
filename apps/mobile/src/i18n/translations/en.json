@@ -3862,6 +3862,7 @@
   "01f6fcf72d5b4b28": "Enter a name for this account.",
   "9861c744710c035c": "Enter the {provider} config folder this account is signed in with.",
   "5e89419530474d51": "Could not check releases ({status}). Try again.",
+  "eace25843f560a53": "Updates are not published for this machine's platform.",
   "e0459a3e79d80f93": "No {channel} release was found.",
   "32c88cd9421abf33": "Could not check for updates.",
   "68a9939219dd1622": "Checking for updates timed out. Try again.",

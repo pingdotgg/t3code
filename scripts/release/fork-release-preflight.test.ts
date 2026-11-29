@@ -63,8 +63,56 @@ describe("fork release preflight", () => {
       publish: true,
       require_signing: true,
       distribution: "all",
+      desktop_matrix: expect.stringContaining('"label":"macOS arm64"'),
+      cli_matrix: JSON.stringify({ include: [] }),
       deploy_web: true,
     });
+  });
+
+  it.each([
+    ["the dispatch input", { DISTRIBUTION: "windows", DEFAULT_DISTRIBUTION: "cli" }],
+    ["the repository default", { DISTRIBUTION: "", DEFAULT_DISTRIBUTION: "windows" }],
+  ])("plans a Windows-only desktop release from %s", async (_, env) => {
+    const core = captureCore();
+    await plan({ ...nightly, ...env, CLI_PUBLISH_ENABLED: "" }, core);
+    const targets = (name: string) =>
+      (
+        JSON.parse(String(core.outputs[name])) as {
+          include: Array<{ platform: string; arch: string }>;
+        }
+      ).include.map(({ platform, arch }) => `${platform}-${arch}`);
+    expect(core.outputs).toMatchObject({
+      distribution: "windows",
+      publish: true,
+      has_update_feed: true,
+      require_signing: true,
+    });
+    expect(targets("desktop_matrix")).toEqual(["win-x64", "win-arm64"]);
+    expect(targets("cli_matrix")).toEqual(["linux-x64", "linux-arm64"]);
+  });
+
+  it("rejects hosted Web deployment from a Windows-only release", async () => {
+    const windows = { ...nightly, DISTRIBUTION: "windows", ...web, ...connect };
+    const core = captureCore();
+    expect(
+      await specificationRejection(plan({ ...windows, WEB_PUBLISH_ENABLED: "true" }, core)),
+    ).toBe(
+      "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
+    );
+    expect(core.outputs).toEqual({});
+    for (const WEB_PUBLISH_ENABLED of ["", "false"]) {
+      const allowed = captureCore();
+      await plan({ ...windows, WEB_PUBLISH_ENABLED }, allowed);
+      expect(allowed.outputs).toMatchObject({ distribution: "windows", deploy_web: false });
+    }
+  });
+
+  it("rejects an unknown repository default distribution", async () => {
+    const core = captureCore();
+    expect(
+      await specificationRejection(plan({ ...nightly, DEFAULT_DISTRIBUTION: "macos" }, core)),
+    ).toBe("Invalid release distribution.");
+    expect(core.outputs).toEqual({});
   });
 
   it.each([
@@ -77,6 +125,17 @@ describe("fork release preflight", () => {
     expect(core.outputs).toMatchObject({ should_build: true, deploy_web: false });
   });
 
+  it("publishes an unsigned Nightly with its update feed only when explicitly opted in", async () => {
+    const core = captureCore();
+    await plan({ ...nightly, T3CODEJP_RELEASE_SIGNING_MODE: "unsigned" }, core);
+    expect(core.outputs).toMatchObject({
+      publish: true,
+      draft: false,
+      has_update_feed: true,
+      require_signing: false,
+    });
+  });
+
   it("requires hosted Web only for a release that deploys it", async () => {
     const core = captureCore();
     expect(
@@ -84,7 +143,7 @@ describe("fork release preflight", () => {
         plan({ ...nightly, WEB_PUBLISH_ENABLED: "true", ...connect }, core),
       ),
     ).toBe("Set the three fork hosted Web repository variables before publishing hosted Web.");
-    expect(core.outputs).not.toHaveProperty("tag");
+    expect(core.outputs).toEqual({});
   });
 
   it.each([
@@ -110,12 +169,16 @@ describe("fork release preflight", () => {
       { T3CODE_MOBILE_UPDATES_ENABLED: "invalid" },
       "T3CODE_MOBILE_UPDATES_ENABLED must be unset, 0, or 1.",
     ],
+    [
+      { T3CODEJP_RELEASE_SIGNING_MODE: "off" },
+      "T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.",
+    ],
   ])("rejects %j before planning outputs", async (overrides, message) => {
     const core = captureCore();
     expect(
       await specificationRejection(plan({ ...nightly, ...connect, ...overrides }, core)),
     ).toContain(message);
-    expect(core.outputs).not.toHaveProperty("tag");
+    expect(core.outputs).toEqual({});
   });
 
   it("reports a skipped release without validating build settings", async () => {

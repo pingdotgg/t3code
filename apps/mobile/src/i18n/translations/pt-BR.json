@@ -3855,6 +3855,7 @@
   "01f6fcf72d5b4b28": "Informe um nome para esta conta.",
   "9861c744710c035c": "Informe a pasta de configuração do {provider} com a qual esta conta está conectada.",
   "5e89419530474d51": "Não foi possível verificar as versões ({status}). Tente novamente.",
+  "eace25843f560a53": "Não há atualizações publicadas para a plataforma desta máquina.",
   "e0459a3e79d80f93": "Nenhuma versão {channel} foi encontrada.",
   "32c88cd9421abf33": "Não foi possível verificar atualizações.",
   "68a9939219dd1622": "A verificação de atualizações demorou demais. Tente novamente.",

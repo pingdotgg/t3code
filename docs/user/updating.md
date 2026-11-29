@@ -252,7 +252,8 @@ status and refresh it again.
 
 On a compatible mobile build, you can update an environment from
 **Settings → Environments**. Select it and use **Check for updates** to find the
-latest release on its current channel. Keep the app open while the environment
+latest release on its current channel that is published for the environment's
+platform. Keep the app open while the environment
 updates and reconnects. Hosts that cannot update remotely show instructions for
 updating on the machine instead.
 

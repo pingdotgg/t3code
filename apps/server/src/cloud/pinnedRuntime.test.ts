@@ -571,6 +571,39 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
+  it.effect("fails an exact version whose release has no archive for this host", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-runtime-host-" });
+      // A Windows-only release lists Windows and the Linux archives it embeds, but no macOS one.
+      const requests: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "darwin",
+        arch: "arm64",
+        httpClient: releaseHttpClient(
+          ["win32-x64.zip", "linux-x64.tar.gz"]
+            .map((suffix) => `${"0".repeat(64)}  t3-${version}-${suffix}`)
+            .join("\n"),
+          requests,
+        ),
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      }).pipe(Effect.flip);
+      assert.include(
+        error.message,
+        `finding t3-${version}-darwin-arm64.tar.gz in the t3 release checksums`,
+      );
+      assert.deepEqual(requests, [
+        `https://github.com/YmSaki/t3codeJP/releases/download/v${version}/SHA256SUMS`,
+      ]);
+    }),
+  );
+
   it.effect("reuses a cached runtime under a mirror only while the mirror lists it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

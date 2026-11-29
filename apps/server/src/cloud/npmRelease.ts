@@ -6,9 +6,11 @@ import {
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_METADATA_FILE,
+  cliArchivePlatformKey,
   cliReleaseAssetUrl,
   cliReleaseIndexPageUrl,
 } from "@t3tools/shared/cliRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -57,6 +59,11 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const releaseBaseUrl = Option.getOrUndefined(
     yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
   );
+  // The track version this host would update to, so it must have this host's archive.
+  const target = cliArchivePlatformKey(
+    yield* HostProcess.Platform,
+    yield* HostProcess.Architecture,
+  );
   const permits = yield* Semaphore.make(2);
   const latestDesktopVersion = Effect.fn("NpmRelease.latestDesktopVersion")(function* () {
     const unavailable = new ServerNpmReleaseError({
@@ -83,7 +90,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         ? yield* latestDesktopVersion()
         : channel === undefined
           ? spec
-          : yield* findNewestCliReleaseVersion(channel).pipe(
+          : yield* findNewestCliReleaseVersion(channel, target).pipe(
               Effect.mapError(({ reason }) => new ServerNpmReleaseError({ reason })),
             );
     if (version === undefined) {

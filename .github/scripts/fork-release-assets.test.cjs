@@ -75,7 +75,11 @@ function fixture(t, channel = "stable", distribution) {
     writeFileSync(join(dir, name), contents);
   };
   const prefix = channel === "stable" ? "latest" : "nightly";
-  for (const [target, extensions, manifest] of distribution === "cli" ? [] : desktop) {
+  const desktopTargets =
+    distribution === "cli"
+      ? []
+      : desktop.filter(([target]) => distribution !== "windows" || target.startsWith("win-"));
+  for (const [target, extensions, manifest] of desktopTargets) {
     const artifact = "desktop-" + target;
     const arch = target.split("-")[1];
     const installers = [];
@@ -101,7 +105,10 @@ function fixture(t, channel = "stable", distribution) {
     }
     put(artifact, "builder-debug.yml");
   }
-  const archives = cli.map(([target, suffix]) => {
+  const cliTargets = cli.filter(
+    ([target]) => distribution !== "windows" || !target.startsWith("mac-"),
+  );
+  const archives = cliTargets.map(([target, suffix]) => {
     const name = "t3-" + options.version + "-" + suffix;
     put("cli-" + target, name);
     return name;
@@ -115,12 +122,40 @@ for (const [channel, distribution] of [
   ["stable", "cli"],
   ["nightly", "cli"],
   ["preview", "cli"],
+  ["stable", "windows"],
+  ["nightly", "windows"],
+  ["preview", "windows"],
 ]) {
   test(`stages the ${distribution ?? "default"} ${channel} matrix with version-matched metadata and source installer scripts`, async (t) => {
     const { options, archives, scripts } = fixture(t, channel, distribution);
     await stageForkReleaseAssets(options);
     const files = readdirSync(options.outputDir);
-    if (distribution !== "cli") {
+    const metadataName = "t3code-release.json";
+    if (distribution === "windows") {
+      const installers = ["arm64", "x64"].map(
+        (arch) => "T3CodeJP-" + options.version + "-" + arch + ".exe",
+      );
+      const updater =
+        channel === "preview"
+          ? []
+          : [
+              ...installers.map((name) => name + ".blockmap"),
+              ...["arm64", "x64"].map(
+                (arch) => (channel === "stable" ? "latest" : "nightly") + "-win-" + arch + ".yml",
+              ),
+            ];
+      assert.deepEqual(
+        files.sort(),
+        [
+          ...archives,
+          ...installers,
+          ...updater,
+          metadataName,
+          ...Object.keys(scripts),
+          "SHA256SUMS",
+        ].sort(),
+      );
+    } else if (distribution !== "cli" && channel === "nightly") {
       assert.ok(files.includes("nightly-win-x64.yml"));
       assert.ok(files.includes("nightly-win-arm64.yml"));
       assert.ok(files.includes("nightly-linux-arm64.yml"));
@@ -132,7 +167,6 @@ for (const [channel, distribution] of [
     }
 
     const read = (name) => readFileSync(join(options.outputDir, name));
-    const metadataName = "t3code-release.json";
     assert.deepEqual(JSON.parse(read(metadataName)), {
       version: options.version,
       t3code: { databaseMigration: options.databaseMigration },
@@ -208,6 +242,27 @@ test("rejects unexpected desktop and unsupported CLI artifacts in a CLI-only rel
   assert.equal(existsSync(options.outputDir), false);
 });
 
+test("refuses a Windows-only release without the Linux WSL archives or with other platforms", async (t) => {
+  for (const missing of ["cli-linux-x64", "cli-linux-arm64", "cli-win-x64", "desktop-win-arm64"]) {
+    const { options } = fixture(t, "stable", "windows");
+    rmSync(join(options.inputDir, missing), { recursive: true });
+    await assert.rejects(
+      stageForkReleaseAssets(options),
+      new RegExp("Missing artifact " + missing),
+    );
+    assert.equal(existsSync(options.outputDir), false);
+  }
+  const { options, put } = fixture(t, "stable", "windows");
+  for (const artifact of ["desktop-mac-arm64", "desktop-linux-x64", "cli-mac-arm64"]) {
+    put(artifact, "unexpected.zip");
+    await assert.rejects(stageForkReleaseAssets(options), /Unexpected artifact.*windows/);
+    assert.equal(existsSync(options.outputDir), false);
+    rmSync(join(options.inputDir, artifact), { recursive: true });
+  }
+  rmSync(join(options.inputDir, "desktop-win-x64", "latest-win-x64.yml"));
+  await assert.rejects(stageForkReleaseAssets(options), /Missing manifest latest-win-x64\.yml/);
+});
+
 test("rejects an unknown distribution before staging assets", async (t) => {
   const { options } = fixture(t);
   await assert.rejects(
@@ -232,7 +287,7 @@ for (const distribution of [undefined, "cli"]) {
   }
 }
 
-for (const distribution of [undefined, "all", "cli"]) {
+for (const distribution of [undefined, "all", "windows", "cli"]) {
   test(`command accepts ${distribution ?? "omitted"} distribution after database migration`, (t) => {
     const { options, archives } = fixture(t, "stable", distribution);
     const result = spawnSync(

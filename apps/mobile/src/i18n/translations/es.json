@@ -3855,6 +3855,7 @@
   "01f6fcf72d5b4b28": "Introduce un nombre para esta cuenta.",
   "9861c744710c035c": "Introduce la carpeta de configuración de {provider} con la que esta cuenta tiene la sesión iniciada.",
   "5e89419530474d51": "No se pudieron comprobar las versiones ({status}). Inténtalo de nuevo.",
+  "eace25843f560a53": "No se publican actualizaciones para la plataforma de esta máquina.",
   "e0459a3e79d80f93": "No se encontró ninguna versión {channel}.",
   "32c88cd9421abf33": "No se pudo buscar actualizaciones.",
   "68a9939219dd1622": "Se agotó el tiempo de búsqueda de actualizaciones. Inténtalo de nuevo.",

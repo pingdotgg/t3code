@@ -3855,6 +3855,7 @@
   "01f6fcf72d5b4b28": "Saisissez un nom pour ce compte.",
   "9861c744710c035c": "Saisissez le dossier de configuration {provider} avec lequel ce compte est connecté.",
   "5e89419530474d51": "Impossible de vérifier les versions ({status}). Réessayez.",
+  "eace25843f560a53": "Aucune mise à jour n’est publiée pour la plateforme de cette machine.",
   "e0459a3e79d80f93": "Aucune version {channel} trouvée.",
   "32c88cd9421abf33": "Impossible de rechercher des mises à jour.",
   "68a9939219dd1622": "La recherche de mises à jour a expiré. Réessayez.",

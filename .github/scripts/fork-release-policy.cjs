@@ -1,25 +1,31 @@
 const { assertCommitOnDefaultBranch, assertReleaseSource } = require("./check-nightly-release.cjs");
+const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 
 const FORK_REPOSITORY = "YmSaki/t3codeJP";
 const INITIAL_STABLE_VERSION = "1.0.0";
 const MINIMUM_NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
 const CORE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/;
 const NIGHTLY_TAG = /^v([^-]+)-nightly\.\d{8}\.[1-9]\d*$/;
-const REQUIRED_SIGNING_CONFIGURATION = [
-  "CSC_LINK",
-  "CSC_KEY_PASSWORD",
-  "APPLE_API_KEY",
-  "APPLE_API_KEY_ID",
-  "APPLE_API_ISSUER",
-  "APPLE_TEAM_ID",
-  "AZURE_TENANT_ID",
-  "AZURE_CLIENT_ID",
-  "AZURE_CLIENT_SECRET",
-  "AZURE_TRUSTED_SIGNING_ENDPOINT",
-  "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
-  "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
-  "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
-];
+// Keyed by desktop target platform; a distribution needs only the credentials of what it signs.
+const REQUIRED_SIGNING_CONFIGURATION = {
+  mac: [
+    "CSC_LINK",
+    "CSC_KEY_PASSWORD",
+    "APPLE_API_KEY",
+    "APPLE_API_KEY_ID",
+    "APPLE_API_ISSUER",
+    "APPLE_TEAM_ID",
+  ],
+  win: [
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_TRUSTED_SIGNING_ENDPOINT",
+    "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
+    "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
+    "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
+  ],
+};
 const RELEASES_QUERY = `
   query ($owner: String!, $repo: String!, $cursor: String) {
     repository(owner: $owner, name: $repo) {
@@ -43,9 +49,16 @@ function releaseChannel(eventName, dispatchChannel) {
   throw new Error("Unsupported fork release event or channel.");
 }
 
-function assertForkReleaseSigningConfiguration(env) {
-  const missing = REQUIRED_SIGNING_CONFIGURATION.filter((name) => !env[name]?.trim());
+function assertForkReleaseSigningConfiguration(env, { distribution = "all" } = {}) {
+  const platforms = new Set(
+    forkReleaseTargets(distribution).desktop.map(({ platform }) => platform),
+  );
+  const missing = Object.entries(REQUIRED_SIGNING_CONFIGURATION)
+    .filter(([platform]) => platforms.has(platform))
+    .flatMap(([, names]) => names)
+    .filter((name) => !env[name]?.trim());
   if (
+    platforms.has("mac") &&
     (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || env.CLERK_PASSKEY_RP_DOMAINS?.trim()) &&
     !env.MACOS_PROVISIONING_PROFILE?.trim()
   ) {
@@ -157,6 +170,7 @@ async function planForkRelease({
   pauseNightly = false,
   publishEnabled = false,
   validateSigning = false,
+  signingMode,
   distribution = "all",
   now = Date.now(),
 }) {
@@ -165,7 +179,16 @@ async function planForkRelease({
     throw new Error(`Fork release preflight only runs in ${FORK_REPOSITORY}.`);
   }
 
-  if (!["all", "cli"].includes(distribution)) throw new Error("Invalid release distribution.");
+  const normalizedSigningMode = (signingMode ?? "").trim() || "required";
+  if (!["required", "unsigned"].includes(normalizedSigningMode)) {
+    throw new Error("T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.");
+  }
+  if (validateSigning && normalizedSigningMode === "unsigned") {
+    throw new Error(
+      "Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required (or unset).",
+    );
+  }
+  const targets = forkReleaseTargets(distribution);
   const cliOnly = distribution === "cli";
   if (cliOnly && (context.eventName !== "workflow_dispatch" || validateSigning)) {
     throw new Error(
@@ -258,10 +281,32 @@ async function planForkRelease({
         : `T3CodeJP ${cliOnly ? "CLI " : ""}${track} ${version} (${ref.slice(0, 12)})`,
     draft,
     publish,
-    requireSigning: validateSigning || (publish && !draft && !cliOnly),
+    requireSigning:
+      validateSigning || (normalizedSigningMode !== "unsigned" && publish && !draft && !cliOnly),
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
     hasUpdateFeed: channel !== "preview" && !cliOnly,
+    // A desktop job also builds its CLI archive; CLI jobs build the archives no desktop job covers.
+    desktopTargets: targets.desktop.map((target) => ({
+      label: target.desktop.label,
+      runner: target.desktop.runner,
+      ...(target.desktop.verify_runner ? { verify_runner: target.desktop.verify_runner } : {}),
+      platform: target.platform,
+      target: target.desktop.target,
+      arch: target.arch,
+      rust_target: target.rust_target,
+      resource_key: target.resource_key,
+      cli_archive: targets.cli.includes(target),
+      launch_check: target.desktop.launch_check,
+    })),
+    cliTargets: targets.cli
+      .filter((target) => !targets.desktop.includes(target))
+      .map(({ cli, platform, arch, rust_target }) => ({
+        runner: cli.runner,
+        platform,
+        arch,
+        rust_target,
+      })),
   };
 }
 

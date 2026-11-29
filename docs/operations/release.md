@@ -12,8 +12,9 @@ publish the upstream npm package, AUR packages, marketing site, or Discord annou
 
 Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH` is
 `true`. With it unset, scheduled runs skip and manual runs retain validated Actions
-artifacts without creating a GitHub Release. Stable and Nightly desktop releases require
-macOS Developer ID signing and notarization and Windows Azure Trusted Signing. Set the
+artifacts without creating a GitHub Release. By default, Stable and Nightly desktop releases
+require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
+[Unsigned desktop releases](#unsigned-desktop-releases) for the explicit exception). Set the
 Apple and Azure Actions secrets in the signing sections below, using fork-owned
 credentials. Set the Actions variable `APPLE_TEAM_ID` to the fork's Apple team ID.
 A signed build that uses Clerk or in-app browser passkeys needs a macOS provisioning
@@ -32,6 +33,50 @@ disabled and `validate_signing` off, manual runs build unsigned artifacts. Enabl
 publication after checking the fork's branding, installation and update paths, and
 signatures. Release assets are written using the workflow token. Disabling publication
 again stops subsequent publication and scheduled builds.
+
+### Unsigned desktop releases
+
+To publish Stable and Nightly desktop releases without signing credentials, set the
+repository variable `T3CODEJP_RELEASE_SIGNING_MODE` to `unsigned`. Unset, empty, or
+`required` keeps the signing requirement; any other value fails preflight. The run still
+publishes the release, its updater manifests, and the Nightly pointer, but skips the
+signing configuration gate and the signature checks. `validate_signing` is rejected while
+the variable is `unsigned`.
+
+- Windows: installs show a SmartScreen warning. Auto-update works and is checked against
+  the SHA-512 in the updater manifest. An installation from a signed release only accepts
+  updates signed by the same publisher, so do not switch a signed fork back to unsigned.
+- Linux: AppImage auto-update works and is checked against the SHA-512 in the manifest.
+- macOS: Gatekeeper blocks the first launch until the user allows it in System Settings.
+  Auto-update does not work, because Squirrel.Mac requires a Developer ID signature; users
+  must download new versions by hand. In-app passkeys are unavailable, because their
+  entitlements are applied only when signing.
+
+### Windows-only desktop releases
+
+To release only the Windows desktop app, dispatch `fork-release.yml` with
+`distribution=windows`, or set the repository variable `T3CODEJP_RELEASE_DISTRIBUTION`
+to `windows` so tag pushes, scheduled Nightlies, and dispatches with an empty
+`distribution` use it. The input wins over the variable; with both empty the run builds
+`all`. Any other value fails preflight, so `T3CODEJP_RELEASE_DISTRIBUTION=cli` makes
+tag pushes and scheduled runs fail.
+
+A Windows-only run is a desktop release with the same channels, publication switch
+(`T3CODEJP_RELEASE_PUBLISH`), Stable promotion, and signing mode as `all`. Because it
+signs no macOS app, signing mode `required` checks only the Azure Trusted Signing
+secrets, so a fork without Apple credentials can still publish it signed. It builds Windows
+x64/ARM64 and the Linux x64/ARM64 CLI archives that Windows embeds as its WSL runtime.
+The release contains the two installers, their blockmaps and merged `latest.yml` or
+`nightly.yml` (Stable and Nightly only), the Windows and Linux CLI archives, installer
+scripts, `t3code-release.json`, and `SHA256SUMS`.
+
+Windows clients update from it as usual. A Windows-only Stable becomes GitHub's Latest
+release and a Windows-only Nightly moves the Nightly pointer, but neither carries macOS
+or Linux update metadata, so those clients find no update until the next `all` release.
+The CLI installers and `t3 update` pick the newest release that has an archive for the
+host, so macOS CLI installs skip it and keep the previous `all` release. It also lacks the macOS CLI archive that hosted Web deployment checks for, so preflight
+rejects a published Windows-only release while `T3CODEJP_WEB_PUBLISH=true`; keep it off
+while publishing Windows-only releases.
 
 ### Versions and channels
 
@@ -52,7 +97,8 @@ keep the upstream new-commit and six-hour publication-gap checks.
 ### Standalone CLI releases
 
 To release the server and its bundled Web client independently, manually run
-`fork-release.yml` with `distribution=cli`. It builds and smoke-tests macOS ARM64,
+`fork-release.yml` with `distribution=cli` (see
+[Windows-only desktop releases](#windows-only-desktop-releases) for the repository default). It builds and smoke-tests macOS ARM64,
 Linux x64/ARM64, and Windows x64/ARM64 archives without packaging desktop apps.
 These CLI archives are unsigned (macOS uses an ad hoc signature); this operation
 does not perform Developer ID signing, notarization, or Windows Trusted Signing.
@@ -73,7 +119,7 @@ published. CLI-only releases never replace GitHub's desktop Latest selection or
 the desktop Nightly pointer and contain no desktop update manifests. Download
 installers from the exact version's assets, rather than `releases/latest/download`.
 CLI installers and `t3 update` discover versions through the paginated release
-list. Desktop publication keeps its existing Apple/Azure signing requirements.
+list. Desktop publication keeps its own signing requirements.
 
 `fork-cli-validation.yml` builds test-only 1.0.0/1.0.1 archives on each target and
 verifies fresh installation, unqualified updates, and retained synthetic data.

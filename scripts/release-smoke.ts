@@ -358,6 +358,22 @@ function assertPreInstallPreflights(root: string): void {
       error: "Set the three fork hosted Web repository variables before publishing hosted Web.",
     },
     {
+      workflow: "fork-release.yml",
+      entry: "fork-release-preflight.ts",
+      env: {
+        DISPATCH_CHANNEL: "nightly",
+        PUBLISH_ENABLED: "true",
+        DEFAULT_DISTRIBUTION: "windows",
+        ...forkWeb,
+        ...forkConnect,
+      },
+      valid: {},
+      output: ["distribution", "windows"],
+      invalid: { WEB_PUBLISH_ENABLED: "true" },
+      error:
+        "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
+    },
+    {
       workflow: "fork-hosted-web.yml",
       entry: "fork-hosted-web-preflight.ts",
       env: { RELEASE_TAG: "v1.2.3", EXPECTED_RELEASE_SHA: releaseCommit, ...forkConnect },
@@ -588,6 +604,24 @@ try {
   assertExists(
     winDebugX64Path,
     "Windows release smoke unexpectedly removed the x64 builder debug fixture.",
+  );
+
+  const windowsOnlyRoot = NodePath.resolve(tempRoot, "windows-only");
+  writeWindowsManifestFixtures(windowsOnlyRoot, "latest");
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [
+      NodePath.resolve(repoRoot, "scripts/merge-release-update-manifests.ts"),
+      "--platform",
+      "win",
+      NodePath.resolve(windowsOnlyRoot, "release-assets"),
+    ],
+    { cwd: repoRoot, stdio: "inherit" },
+  );
+  assertContains(
+    NodeFS.readFileSync(NodePath.resolve(windowsOnlyRoot, "release-assets/latest.yml"), "utf8"),
+    "T3-Code-9.9.9-smoke.0-arm64.exe",
+    "Windows-only merge did not write the merged Windows manifest.",
   );
 
   Effect.runSync(Console.log("Release smoke checks passed."));

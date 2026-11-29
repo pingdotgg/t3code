@@ -196,20 +196,33 @@ if [ -z "$version" ]; then
   while [ -z "$version" ] && [ "$page" -le 10 ]; do
     fetch "https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}" "$tmp_index"
     # GitHub pretty-prints JSON; track release objects so nested fields cannot override them.
-    version="$(awk -v pattern="$tag_pattern" '
+    # A release counts only if it lists this platform's archive: a Windows-only one has no macOS archive.
+    version="$(awk -v pattern="$tag_pattern" -v suffix="-${platform}-${arch}.tar.gz" '
+      function value(text) {
+        sub(/^[^:]*:[[:space:]]*"/, "", text)
+        sub(/".*$/, "", text)
+        return text
+      }
       {
-        if (depth == 1 && $0 ~ /^[[:space:]]*"tag_name"[[:space:]]*:/) {
-          tag = $0
-          sub(/^[^:]*:[[:space:]]*"/, "", tag)
-          sub(/".*$/, "", tag)
+        keyed = depth == 1 && match($0, /^[[:space:]]*"[^"]*"[[:space:]]*:/)
+        if (keyed) {
+          key = substr($0, RSTART, RLENGTH)
+          sub(/^[[:space:]]*"/, "", key)
+          sub(/"[[:space:]]*:$/, "", key)
         }
-        if (depth == 1 && $0 ~ /^[[:space:]]*"draft"[[:space:]]*:/) draft = ($0 ~ /:[[:space:]]*true/)
+        if (keyed && key == "tag_name") tag = value($0)
+        if (keyed && key == "draft") draft = ($0 ~ /:[[:space:]]*true/)
+        if (depth == 2 && key == "assets" && $0 ~ /^[[:space:]]*"name"[[:space:]]*:/) {
+          assets = assets "/" value($0) "/"
+        }
         line = $0
         gsub(/"([^"\\]|\\.)*"/, "", line)
         depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
-        if (depth == 0 && tag != "") {
-          if (!draft && tag ~ pattern) { sub(/^v/, "", tag); print tag; exit }
-          tag = ""; draft = 0
+        if (depth == 0) {
+          version = tag
+          sub(/^v/, "", version)
+          if (tag != "" && !draft && tag ~ pattern && index(assets, "/t3-" version suffix "/")) { print version; exit }
+          tag = ""; draft = 0; assets = ""; key = ""
         }
       }
     ' "$tmp_index")"

@@ -5,9 +5,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { Argument, Command } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 
 import { mergeUpdateManifestFiles, type UpdateManifestPlatform } from "./merge-update-manifests.ts";
+
+export type ReleaseManifestPlatforms = "all" | UpdateManifestPlatform;
 
 interface ReleaseUpdateManifestMerge {
   readonly platform: UpdateManifestPlatform;
@@ -42,6 +44,7 @@ function pairArchitectures(
 
 function planReleaseUpdateManifestMerges(
   fileNames: ReadonlyArray<string>,
+  platforms: ReleaseManifestPlatforms,
 ): ReadonlyArray<ReleaseUpdateManifestMerge> {
   const macArm64 = new Map<string, string>();
   const macX64 = new Map<string, string>();
@@ -69,8 +72,10 @@ function planReleaseUpdateManifestMerges(
 
   // electron-builder names the macOS arm64 manifest without an arch suffix,
   // so the merged macOS feed keeps that name; Windows gets `<channel>.yml`.
+  const mac = platforms === "all" || platforms === "mac";
+  const win = platforms === "all" || platforms === "win";
   return [
-    ...pairArchitectures("macOS", macArm64, macX64).map(
+    ...(mac ? pairArchitectures("macOS", macArm64, macX64) : []).map(
       ({ arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "mac",
         primary: arm64,
@@ -78,7 +83,7 @@ function planReleaseUpdateManifestMerges(
         output: arm64,
       }),
     ),
-    ...pairArchitectures("Windows", winArm64, winX64).map(
+    ...(win ? pairArchitectures("Windows", winArm64, winX64) : []).map(
       ({ channel, arm64, x64 }): ReleaseUpdateManifestMerge => ({
         platform: "win",
         primary: x64,
@@ -90,11 +95,14 @@ function planReleaseUpdateManifestMerges(
 }
 
 export const mergeReleaseUpdateManifestFiles = Effect.fn("mergeReleaseUpdateManifestFiles")(
-  function* (releaseAssetsDirArg: string) {
+  function* (releaseAssetsDirArg: string, platforms: ReleaseManifestPlatforms = "all") {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const releaseAssetsDir = path.resolve(releaseAssetsDirArg);
-    const plans = planReleaseUpdateManifestMerges(yield* fs.readDirectory(releaseAssetsDir));
+    const plans = planReleaseUpdateManifestMerges(
+      yield* fs.readDirectory(releaseAssetsDir),
+      platforms,
+    );
 
     yield* Effect.forEach(
       plans,
@@ -120,11 +128,15 @@ export const mergeReleaseUpdateManifestFiles = Effect.fn("mergeReleaseUpdateMani
 export const mergeReleaseUpdateManifestsCommand = Command.make(
   "merge-release-update-manifests",
   {
+    platform: Flag.Literals("platform", ["all", "mac", "win"]).pipe(
+      Flag.withDefault("all"),
+      Flag.withDescription("Desktop platforms whose updater manifests the release ships."),
+    ),
     releaseAssetsDir: Argument.String("release-assets-dir").pipe(
       Argument.withDescription("Directory containing every desktop release artifact."),
     ),
   },
-  ({ releaseAssetsDir }) => mergeReleaseUpdateManifestFiles(releaseAssetsDir),
+  ({ platform, releaseAssetsDir }) => mergeReleaseUpdateManifestFiles(releaseAssetsDir, platform),
 ).pipe(
   Command.withDescription("Require and merge complete arm64/x64 desktop updater manifest pairs."),
 );

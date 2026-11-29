@@ -167,6 +167,75 @@ test("CLI-only publication keeps desktop feeds and signing validation separate",
   );
 });
 
+test("each distribution selects its desktop and CLI build targets", async () => {
+  const targets = (plan) => ({
+    desktop: plan.desktopTargets.map(({ platform, arch }) => platform + "-" + arch),
+    cli: plan.cliTargets.map(({ platform, arch }) => platform + "-" + arch),
+  });
+  for (const [distribution, expected] of [
+    [
+      "all",
+      {
+        desktop: ["mac-arm64", "mac-x64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"],
+        cli: [],
+      },
+    ],
+    ["windows", { desktop: ["win-x64", "win-arm64"], cli: ["linux-x64", "linux-arm64"] }],
+    [
+      "cli",
+      { desktop: [], cli: ["mac-arm64", "linux-x64", "linux-arm64", "win-x64", "win-arm64"] },
+    ],
+  ]) {
+    const plan = await fixture({ distribution }).run();
+    assert.deepEqual(targets(plan), expected, distribution);
+  }
+});
+
+test("a Windows-only release is a desktop release on every trigger", async () => {
+  const pages = [[release("v1.2.11-nightly.20261125.15", { hoursAgo: 8 })]];
+  for (const [options, channel] of [
+    [{ context: { eventName: "schedule" } }, "nightly"],
+    [{ context: { eventName: "push", ref: "refs/tags/v1.3.0" } }, "stable"],
+    [{ dispatchChannel: "stable" }, "stable"],
+    [{ dispatchChannel: "nightly" }, "nightly"],
+    [{ dispatchChannel: "preview" }, "preview"],
+  ]) {
+    for (const [signingMode, requireSigning] of [
+      [undefined, channel !== "preview"],
+      ["unsigned", false],
+    ]) {
+      const plan = await fixture({
+        ...options,
+        distribution: "windows",
+        publishEnabled: true,
+        signingMode,
+        pages,
+      }).run();
+      const label = `${channel} ${signingMode}`;
+      assert.equal(plan.distribution, "windows", label);
+      assert.equal(plan.channel, channel, label);
+      assert.equal(plan.makeLatest, channel === "stable", label);
+      assert.equal(plan.hasUpdateFeed, channel !== "preview", label);
+      assert.equal(plan.requireSigning, requireSigning, label);
+      assert.doesNotMatch(plan.name, /CLI/, label);
+    }
+  }
+  const promotion = await fixture({ distribution: "windows", dispatchChannel: "stable", pages });
+  assert.equal((await promotion.run()).ref, promoted);
+  const validation = await fixture({
+    distribution: "windows",
+    dispatchChannel: "nightly",
+    validateSigning: true,
+  }).run();
+  assert.equal(validation.requireSigning, true);
+  assert.equal(validation.publish, false);
+  for (const distribution of ["Windows", "win", "desktop", ""]) {
+    const { run, reads } = fixture({ distribution });
+    await assert.rejects(run, /^Error: Invalid release distribution\.$/);
+    assert.deepEqual(reads, []);
+  }
+});
+
 test("manual signing validation requires signing and creates only Actions artifacts", async () => {
   for (const publishEnabled of [false, true]) {
     const { run } = fixture({
@@ -193,6 +262,49 @@ test("signing validation rejects Preview and branch Nightly before reading relea
       run,
       /signing validation requires a manual Nightly|must be dispatched from main/i,
     );
+    assert.deepEqual(reads, []);
+  }
+});
+
+test("only an explicit unsigned signing mode publishes Stable and Nightly without signing", async () => {
+  const pages = [[release("v1.2.11-nightly.20261125.15", { hoursAgo: 2 })]];
+  for (const dispatchChannel of ["nightly", "stable"]) {
+    for (const [signingMode, requireSigning] of [
+      [undefined, true],
+      ["", true],
+      [" required ", true],
+      ["unsigned", false],
+    ]) {
+      const plan = await fixture({
+        dispatchChannel,
+        publishEnabled: true,
+        signingMode,
+        pages,
+      }).run();
+      assert.equal(plan.publish, true);
+      assert.equal(plan.draft, false);
+      assert.equal(plan.hasUpdateFeed, true);
+      assert.equal(plan.requireSigning, requireSigning, `${dispatchChannel} ${signingMode}`);
+    }
+  }
+  for (const options of [
+    { publishEnabled: true },
+    { dispatchChannel: "nightly" },
+    { distribution: "cli", dispatchChannel: "stable", publishEnabled: true },
+  ]) {
+    const plan = await fixture({ ...options, signingMode: "unsigned" }).run();
+    assert.equal(plan.requireSigning, false);
+  }
+  for (const [options, message] of [
+    [{ signingMode: "Unsigned" }, /must be required or unsigned/],
+    [{ signingMode: "none", dispatchChannel: "nightly" }, /must be required or unsigned/],
+    [
+      { signingMode: "unsigned", dispatchChannel: "nightly", validateSigning: true },
+      /Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required/,
+    ],
+  ]) {
+    const { run, reads } = fixture({ publishEnabled: true, ...options });
+    await assert.rejects(run, message);
     assert.deepEqual(reads, []);
   }
 });
@@ -240,6 +352,29 @@ test("the production signing gate rejects incomplete Apple and Azure configurati
       message: new RegExp(`^.+: ${key}\\.$`),
     });
   }
+
+  // A Windows-only release signs no macOS app, so it needs only the Azure credentials.
+  const azure = Object.fromEntries(
+    Object.entries(config).filter(([key]) => key.startsWith("AZURE_")),
+  );
+  const windows = { distribution: "windows" };
+  assert.doesNotThrow(() =>
+    assertForkReleaseSigningConfiguration(
+      { ...azure, T3CODE_CLERK_PUBLISHABLE_KEY: "fork-publishable-key" },
+      windows,
+    ),
+  );
+  assert.throws(() => assertForkReleaseSigningConfiguration({}, windows), {
+    message: `Missing fork release signing configuration: ${Object.keys(azure).join(", ")}.`,
+  });
+  assert.throws(() => assertForkReleaseSigningConfiguration(azure, { distribution: "all" }), {
+    message:
+      /: CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_TEAM_ID\.$/,
+  });
+  assert.doesNotThrow(() => assertForkReleaseSigningConfiguration(config, { distribution: "all" }));
+  assert.throws(() => assertForkReleaseSigningConfiguration(config, { distribution: "" }), {
+    message: "Invalid release distribution.",
+  });
 });
 
 test("rejects foreign repositories before inspecting release history", async () => {

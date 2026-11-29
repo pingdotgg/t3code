@@ -3860,6 +3860,7 @@
   "01f6fcf72d5b4b28": "Gib einen Namen für dieses Konto ein.",
   "9861c744710c035c": "Gib den {provider}-Konfigurationsordner ein, mit dem dieses Konto angemeldet ist.",
   "5e89419530474d51": "Versionen konnten nicht geprüft werden ({status}). Versuch es erneut.",
+  "eace25843f560a53": "Für die Plattform dieses Rechners werden keine Updates veröffentlicht.",
   "e0459a3e79d80f93": "Kein {channel}-Release gefunden.",
   "32c88cd9421abf33": "Es konnte nicht nach Updates gesucht werden.",
   "68a9939219dd1622": "Zeitüberschreitung bei der Suche nach Updates. Versuch es erneut.",

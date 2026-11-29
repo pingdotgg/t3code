@@ -15,6 +15,7 @@ import * as NpmRelease from "./npmRelease.ts";
 const version = "1.2.3";
 const newerCli = "1.2.4";
 const nightly = "1.2.4-nightly.20261030.1";
+const newerNightly = "1.2.4-nightly.20261031.2";
 const desktopLatestUrl = "https://api.github.com/repos/YmSaki/t3codeJP/releases/latest";
 const desktopLatest = {
   tag_name: `v${version}`,
@@ -29,6 +30,8 @@ const makeService = (client: HttpClient.HttpClient, env: Record<string, string> 
   NpmRelease.make().pipe(
     Effect.provideService(HttpClient.HttpClient, client),
     Effect.provideService(HostProcess.Environment, env),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Architecture, "x64"),
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
   );
 
@@ -50,7 +53,15 @@ it.effect.each([
               ? Response.json(desktopLatest)
               : url.pathname === "/repos/YmSaki/t3codeJP/releases"
                 ? Response.json([
-                    { tag_name: `v${nightly}` },
+                    // Newer, but without this host's archive, as a Windows-only Nightly.
+                    {
+                      tag_name: `v${newerNightly}`,
+                      assets: [{ name: `t3-${newerNightly}-win32-x64.zip` }],
+                    },
+                    {
+                      tag_name: `v${nightly}`,
+                      assets: [{ name: `t3-${nightly}-linux-x64.tar.gz` }],
+                    },
                     { tag_name: `v${newerCli}` },
                     { tag_name: `v${version}` },
                   ])

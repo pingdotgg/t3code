@@ -83,6 +83,12 @@ on:
         required: false
         default: ""
         type: string
+      # The job that uploads `cli-linux-<arch>` for a Windows build's WSL runtime,
+      # when it is not this workflow's `Build Linux <arch>`.
+      linux_cli_job:
+        required: false
+        default: ""
+        type: string
       # Whether this job saves the workspace pnpm store. Release's two Macs
       # install the same store on the same runner type, so only one saves it.
       save_pnpm_store:
@@ -551,7 +557,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ARTIFACT: cli-linux-${{ inputs.arch }}
-          LINUX_JOB: Build Linux ${{ inputs.arch }}
+          LINUX_JOB: ${{ inputs.linux_cli_job || format('Build Linux {0}', inputs.arch) }}
         run: |
           $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
           $run = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"

@@ -1,4 +1,5 @@
 type Environment = Readonly<Record<string, string | undefined>>;
+type MatrixTarget = Readonly<Record<string, string | boolean>>;
 
 export type ForkReleasePlan =
   | { readonly shouldBuild: false; readonly channel: string; readonly reason: string }
@@ -16,6 +17,8 @@ export type ForkReleasePlan =
       readonly isPrerelease: boolean;
       readonly makeLatest: boolean;
       readonly hasUpdateFeed: boolean;
+      readonly desktopTargets: ReadonlyArray<MatrixTarget>;
+      readonly cliTargets: ReadonlyArray<MatrixTarget>;
     };
 
 export function planForkRelease(options: {
@@ -26,8 +29,12 @@ export function planForkRelease(options: {
   readonly pauseNightly?: boolean;
   readonly publishEnabled?: boolean;
   readonly validateSigning?: boolean;
+  readonly signingMode?: string | undefined;
   readonly distribution?: string;
   readonly now?: number;
 }): Promise<ForkReleasePlan>;
 
-export function assertForkReleaseSigningConfiguration(env: Environment): void;
+export function assertForkReleaseSigningConfiguration(
+  env: Environment,
+  options?: { readonly distribution?: string },
+): void;

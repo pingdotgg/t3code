@@ -156,7 +156,11 @@ if (-not $version) {
   $tag = $null
   for ($page = 1; -not $tag -and $page -le 10; $page++) {
     $releases = Invoke-Retrying { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "t3-install" } }
-    $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
+    # A release counts only if it lists this machine's archive.
+    $tag = ($releases | Where-Object {
+      -not $_.draft -and $_.tag_name -match $tagPattern -and
+        (@($_.assets | ForEach-Object { $_.name }) -contains "t3-$($_.tag_name.Substring(1))-win32-$arch.zip")
+    } | Select-Object -First 1).tag_name
     if (-not $releases) { break }
   }
   if (-not $tag) { Fail "could not find a $channel release; set T3CODE_VERSION" }

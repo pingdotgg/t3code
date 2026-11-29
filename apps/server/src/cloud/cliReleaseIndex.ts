@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
+  type CliArchivePlatformKey,
   type CliReleaseChannel,
 } from "@t3tools/shared/cliRelease";
 import * as Duration from "effect/Duration";
@@ -18,6 +19,7 @@ const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.optional(Schema.Boolean),
+    assets: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
   }),
 );
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
@@ -26,7 +28,7 @@ const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
 const RELEASE_INDEX_MAX_PAGES = 10;
 
 export const findNewestCliReleaseVersion = Effect.fn("cloud.cli_release_index.find_newest")(
-  function* (channel: CliReleaseChannel) {
+  function* (channel: CliReleaseChannel, target?: CliArchivePlatformKey) {
     const httpClient = yield* HttpClient.HttpClient;
     const environment = yield* HostProcess.Environment;
     const githubToken =
@@ -55,7 +57,7 @@ export const findNewestCliReleaseVersion = Effect.fn("cloud.cli_release_index.fi
             new CliReleaseIndexError({ reason: "The t3 release index had an unexpected shape." }),
         ),
       );
-      const version = newestCliReleaseVersion(releases, channel);
+      const version = newestCliReleaseVersion(releases, channel, target);
       if (version !== undefined) return version;
       if (releases.length === 0) break;
     }

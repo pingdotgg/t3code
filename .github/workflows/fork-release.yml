@@ -22,12 +22,9 @@ on:
         description: Stable version override (for example 1.2.3)
         type: string
       distribution:
-        description: Build all desktop and CLI targets, or standalone CLI archives only
-        type: choice
-        default: all
-        options:
-          - all
-          - cli
+        description: all, windows, or cli (empty uses T3CODEJP_RELEASE_DISTRIBUTION, then all)
+        type: string
+        default: ""
       validate_signing:
         description: Validate signing on a Nightly run from main and keep Actions artifacts only
         type: boolean
@@ -66,6 +63,8 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       require_signing: ${{ steps.plan.outputs.require_signing }}
       distribution: ${{ steps.plan.outputs.distribution }}
+      desktop_matrix: ${{ steps.plan.outputs.desktop_matrix }}
+      cli_matrix: ${{ steps.plan.outputs.cli_matrix }}
       deploy_web: ${{ steps.plan.outputs.deploy_web }}
     steps:
       # actions/checkout's credential cleanup enumerates orphaned submodules in .repos.
@@ -92,8 +91,10 @@ jobs:
           PUBLISH_ENABLED: ${{ vars.T3CODEJP_RELEASE_PUBLISH }}
           CLI_PUBLISH_ENABLED: ${{ vars.T3CODEJP_CLI_RELEASE_PUBLISH }}
           WEB_PUBLISH_ENABLED: ${{ vars.T3CODEJP_WEB_PUBLISH }}
-          DISTRIBUTION: ${{ inputs.distribution || 'all' }}
+          DISTRIBUTION: ${{ inputs.distribution }}
+          DEFAULT_DISTRIBUTION: ${{ vars.T3CODEJP_RELEASE_DISTRIBUTION }}
           VALIDATE_SIGNING: ${{ inputs.validate_signing }}
+          T3CODEJP_RELEASE_SIGNING_MODE: ${{ vars.T3CODEJP_RELEASE_SIGNING_MODE }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
           T3CODE_CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
           T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
@@ -128,7 +129,9 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
-        run: node -e 'require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env)'
+          DISTRIBUTION: ${{ steps.plan.outputs.distribution }}
+        run: |
+          node -e 'require("./.github/scripts/fork-release-policy.cjs").assertForkReleaseSigningConfiguration(process.env, { distribution: process.env.DISTRIBUTION })'
 
   build_bundle:
     name: Build fork JavaScript bundle
@@ -290,67 +293,12 @@ jobs:
   desktop:
     name: Desktop ${{ matrix.label }}
     needs: [preflight, build_bundle]
-    if: needs.preflight.outputs.should_build == 'true' && needs.preflight.outputs.distribution == 'all'
+    if: >-
+      needs.preflight.outputs.should_build == 'true' &&
+      (needs.preflight.outputs.distribution == 'all' || needs.preflight.outputs.distribution == 'windows')
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - label: macOS arm64
-            runner: macos-26
-            platform: mac
-            target: dmg
-            arch: arm64
-            rust_target: aarch64-apple-darwin
-            resource_key: darwin-arm64
-            cli_archive: true
-            launch_check: true
-          - label: macOS x64
-            runner: macos-26-intel
-            platform: mac
-            target: dmg
-            arch: x64
-            rust_target: x86_64-apple-darwin
-            resource_key: darwin-x64
-            cli_archive: false
-            launch_check: true
-          - label: Linux x64
-            runner: ubuntu-24.04
-            platform: linux
-            target: AppImage
-            arch: x64
-            rust_target: x86_64-unknown-linux-gnu
-            resource_key: linux-x64
-            cli_archive: true
-            launch_check: true
-          - label: Linux arm64
-            runner: ubuntu-24.04-arm
-            platform: linux
-            target: AppImage
-            arch: arm64
-            rust_target: aarch64-unknown-linux-gnu
-            resource_key: linux-arm64
-            cli_archive: true
-            launch_check: true
-          - label: Windows x64
-            runner: ubuntu-24.04
-            verify_runner: windows-2025
-            platform: win
-            target: nsis
-            arch: x64
-            rust_target: x86_64-pc-windows-msvc
-            resource_key: win32-x64
-            cli_archive: true
-            launch_check: false
-          - label: Windows arm64
-            runner: ubuntu-24.04
-            verify_runner: windows-11-arm
-            platform: win
-            target: nsis
-            arch: arm64
-            rust_target: aarch64-pc-windows-msvc
-            resource_key: win32-arm64
-            cli_archive: true
-            launch_check: false
+      matrix: ${{ fromJSON(needs.preflight.outputs.desktop_matrix) }}
     uses: ./.github/workflows/release-desktop.yml
     secrets:
       CSC_LINK: ${{ needs.preflight.outputs.require_signing == 'true' && matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
@@ -377,6 +325,7 @@ jobs:
       resource_key: ${{ matrix.resource_key }}
       cli_archive: ${{ matrix.cli_archive }}
       launch_check: ${{ matrix.launch_check }}
+      linux_cli_job: ${{ needs.preflight.outputs.distribution == 'windows' && format('Native CLI linux {0}', matrix.arch) || '' }}
       version: ${{ needs.preflight.outputs.version }}
       ref: ${{ needs.preflight.outputs.ref }}
       release_channel: ${{ needs.preflight.outputs.release_channel }}
@@ -393,31 +342,12 @@ jobs:
   cli:
     name: CLI ${{ matrix.platform }} ${{ matrix.arch }}
     needs: [preflight, build_bundle]
-    if: needs.preflight.outputs.should_build == 'true' && needs.preflight.outputs.distribution == 'cli'
+    if: >-
+      needs.preflight.outputs.should_build == 'true' &&
+      (needs.preflight.outputs.distribution == 'cli' || needs.preflight.outputs.distribution == 'windows')
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            platform: mac
-            arch: arm64
-            rust_target: aarch64-apple-darwin
-          - runner: ubuntu-24.04
-            platform: linux
-            arch: x64
-            rust_target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
-            rust_target: aarch64-unknown-linux-gnu
-          - runner: windows-2025
-            platform: win
-            arch: x64
-            rust_target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            platform: win
-            arch: arm64
-            rust_target: aarch64-pc-windows-msvc
+      matrix: ${{ fromJSON(needs.preflight.outputs.cli_matrix) }}
     uses: ./.github/workflows/release-cli.yml
     with:
       runner: ${{ matrix.runner }}
@@ -436,6 +366,7 @@ jobs:
       needs.build_bundle.result == 'success' &&
       needs.quality.result == 'success' &&
       ((needs.preflight.outputs.distribution == 'all' && needs.desktop.result == 'success') ||
+       (needs.preflight.outputs.distribution == 'windows' && needs.desktop.result == 'success' && needs.cli.result == 'success') ||
        (needs.preflight.outputs.distribution == 'cli' && needs.cli.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -458,7 +389,7 @@ jobs:
           install-args: --filter=@t3tools/scripts...
 
       - name: Download desktop artifacts separately
-        if: needs.preflight.outputs.distribution == 'all'
+        if: needs.preflight.outputs.distribution != 'cli'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-*
@@ -480,7 +411,9 @@ jobs:
 
       - name: Merge desktop updater manifests
         if: needs.preflight.outputs.has_update_feed == 'true'
-        run: node scripts/merge-release-update-manifests.ts release-assets
+        env:
+          PLATFORM: ${{ needs.preflight.outputs.distribution == 'windows' && 'win' || 'all' }}
+        run: node scripts/merge-release-update-manifests.ts --platform "$PLATFORM" release-assets
 
       - name: Upload validated release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

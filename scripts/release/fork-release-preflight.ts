@@ -14,7 +14,7 @@ export async function run({
   readonly core: ActionsCore;
   readonly env: Environment;
 }): Promise<void> {
-  const distribution = env.DISTRIBUTION || "all";
+  const distribution = env.DISTRIBUTION || env.DEFAULT_DISTRIBUTION || "all";
   const plan = await planForkRelease({
     github,
     context,
@@ -24,18 +24,24 @@ export async function run({
     publishEnabled:
       (distribution === "cli" ? env.CLI_PUBLISH_ENABLED : env.PUBLISH_ENABLED) === "true",
     validateSigning: env.VALIDATE_SIGNING === "true",
+    signingMode: env.T3CODEJP_RELEASE_SIGNING_MODE,
     distribution,
   });
 
-  core.setOutput("should_build", plan.shouldBuild);
-  core.setOutput("release_channel", plan.channel);
   if (!plan.shouldBuild) {
+    core.setOutput("should_build", false);
+    core.setOutput("release_channel", plan.channel);
     core.notice(plan.reason);
     return;
   }
 
   const { hostedWeb } = resolveProductConfig(env);
   const deployWeb = plan.publish && !plan.draft && env.WEB_PUBLISH_ENABLED === "true";
+  if (deployWeb && plan.distribution === "windows") {
+    throw new Error(
+      "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
+    );
+  }
   if (deployWeb && hostedWeb.kind !== "enabled") {
     throw new Error(
       "Set the three fork hosted Web repository variables before publishing hosted Web.",
@@ -43,6 +49,8 @@ export async function run({
   }
 
   for (const [name, value] of Object.entries({
+    should_build: true,
+    release_channel: plan.channel,
     ref: plan.ref,
     version: plan.version,
     tag: plan.tag,
@@ -54,6 +62,8 @@ export async function run({
     publish: plan.publish,
     require_signing: plan.requireSigning,
     distribution: plan.distribution,
+    desktop_matrix: JSON.stringify({ include: plan.desktopTargets }),
+    cli_matrix: JSON.stringify({ include: plan.cliTargets }),
     deploy_web: deployWeb,
   })) {
     core.setOutput(name, value);
