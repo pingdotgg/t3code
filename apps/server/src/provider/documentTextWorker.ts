@@ -2207,8 +2207,13 @@ export async function extractDocumentText(path: string, extension: string): Prom
         if (end > 0) {
           // Description quotes are independent of the surrounding prose.
           const closers = isImageDescription ? [] : quoteClosers;
+          const precedingRun = isImageDescription ? "" : previousCharacter;
           let endsWithOpeningQuote = false;
-          for (const match of value.matchAll(/[\p{Pi}\p{Pf}"„‚\n]/gu)) {
+          // A mark in a measurement phrase such as a 6" gauge is part of the phrase.
+          for (const match of value.matchAll(
+            /(?<inchMark>"(?<=[^\S\n]\p{Nd}+")(?=[^\S\n]+\p{L}))|[\p{Pi}\p{Pf}"„‚\n]/gu,
+          )) {
+            if (match.groups?.inchMark) continue;
             const mark = match[0];
             if (mark === "\n") closers.length = 0;
             else if (mark === closers.at(-1)) closers.pop();
@@ -2216,8 +2221,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
               const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
               if (closer === undefined) continue;
               // A straight quote after a word or number can close a quotation or mark inches.
-              const preceding =
-                value[match.index - 1] ?? (isImageDescription ? "" : previousCharacter);
+              const preceding = value[match.index - 1] ?? precedingRun;
               if (mark === '"' && /[\p{L}\p{M}\p{N}_]/u.test(preceding)) continue;
               closers.push(closer);
               endsWithOpeningQuote = match.index === end - 1;
@@ -2225,7 +2229,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
           }
           endsAtDescriptionBoundary =
             !endsWithOpeningQuote &&
-            descriptionBoundaryEnd.test(value.slice(Math.max(0, end - 3), end));
+            descriptionBoundaryEnd.test(precedingRun + value.slice(Math.max(0, end - 3), end));
           afterImageDescription = isImageDescription;
           previousCharacter = value.charAt(end - 1);
         }
