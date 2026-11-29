@@ -4328,7 +4328,6 @@
   "23fefe40b683dceb": "Tillgänglighetsdata",
   "6bf2a0fd092728b2": "Strukturerade tillgänglighetselement inkluderades, men de har inga läsbara namn eller värden.",
   "2b3277dfb1df94a4": "Appen eller inspelningsbackenden tillhandahöll ingen verifierad tillgänglighetsdata.",
-  "b871dfe79ff4b940": "Sponsored",
   "bddd5bc556080b3d": "inaktiv",
   "70008e4082e95e84": "väntande",
   "af5b5767f15e256e": "körs",
@@ -10906,38 +10905,6 @@
   "fed2d32de2b0c566": "Rensa sökningen i inställningar",
   "833639e235c97484": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
-  "499b52f2c18b825e": "Not connected. No sponsored line shows until you connect a Sidequest account.",
-  "75d4520b1067c4a5": "This Sidequest device is suspended.",
-  "5a472cbd51519158": "Sidequest is unreachable or not available in your region right now.",
-  "9ea41ef1aacffdb3": "Clipboard API is unavailable while copying Sidequest code.",
-  "c7631f8c36fe5fee": "Failed to copy Sidequest code to the clipboard.",
-  "34bd89e48ee83b5a": "Show one dim sponsored line under the latest reply you typed a prompt for. It appears only while this machine is connected to a Sidequest account.",
-  "91fddad34fc5f9d2": "Sponsored line under replies",
-  "e081d6b68deacaea": "Restart connect",
-  "17abd22db5a6d7c8": "Connect",
-  "f88a9c42d188a292": [
-    "Connected as ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "487c9a10030801cb": [
-    "Open the link, sign in to Sidequest, and enter the code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    ". This page updates when it connects."
-  ],
   "4e811ba442250819": "Lägg till Simlock-värd",
   "0c9fe2452393d9d1": "Redigera Simlock-värd",
   "184e65faa37982d1": "Varje vald miljös server hyr enheter från din Simlock-gateway med sin egen agenttoken och släpper dem när de stängs.",
@@ -12347,7 +12314,6 @@
   "6826fa9579c22035": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
   "f10c06cba0cdf7fe": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "bc0b409d89ce086e": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
-  "21cbd546cf6ffb3a": "sidequest ad sponsored advertisement connect account device",
   "4b2669dcdb7d3776": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "4a21cf825a2045b0": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
   "fea2dc36585c4a20": "Simlock-enhetsvärdar (alfa)",

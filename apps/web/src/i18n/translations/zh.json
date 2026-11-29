@@ -4332,7 +4332,6 @@
   "23fefe40b683dceb": "无障碍数据",
   "6bf2a0fd092728b2": "包含了结构化的无障碍元素，但它们没有可读的名称或值。",
   "2b3277dfb1df94a4": "应用或截图后端没有提供经过验证的无障碍数据。",
-  "b871dfe79ff4b940": "Sponsored",
   "bddd5bc556080b3d": "空闲",
   "70008e4082e95e84": "等待中",
   "af5b5767f15e256e": "运行中",
@@ -10913,38 +10912,6 @@
   "fed2d32de2b0c566": "清除设置搜索",
   "833639e235c97484": "设置搜索结果",
   "be82bbfef472ab44": "未找到设置",
-  "499b52f2c18b825e": "Not connected. No sponsored line shows until you connect a Sidequest account.",
-  "75d4520b1067c4a5": "This Sidequest device is suspended.",
-  "5a472cbd51519158": "Sidequest is unreachable or not available in your region right now.",
-  "9ea41ef1aacffdb3": "Clipboard API is unavailable while copying Sidequest code.",
-  "c7631f8c36fe5fee": "Failed to copy Sidequest code to the clipboard.",
-  "34bd89e48ee83b5a": "Show one dim sponsored line under the latest reply you typed a prompt for. It appears only while this machine is connected to a Sidequest account.",
-  "91fddad34fc5f9d2": "Sponsored line under replies",
-  "e081d6b68deacaea": "Restart connect",
-  "17abd22db5a6d7c8": "Connect",
-  "f88a9c42d188a292": [
-    "Connected as ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "487c9a10030801cb": [
-    "Open the link, sign in to Sidequest, and enter the code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    ". This page updates when it connects."
-  ],
   "4e811ba442250819": "添加 Simlock 主机",
   "0c9fe2452393d9d1": "编辑 Simlock 主机",
   "184e65faa37982d1": "每个选中环境的服务器使用自己的智能体 token，从你的 Simlock 网关租用设备，并在关闭设备时释放。",
@@ -12363,7 +12330,6 @@
   "6826fa9579c22035": "测试版 共享 访客 邀请 链接 队友 观看 t3 connect 隧道",
   "f10c06cba0cdf7fe": "测试版 关联 另一台机器 vps 对等 智能体 在那里工作 委派",
   "bc0b409d89ce086e": "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
-  "21cbd546cf6ffb3a": "sidequest ad sponsored advertisement connect account device",
   "4b2669dcdb7d3776": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
   "4a21cf825a2045b0": "测试版 tab 自动补全 预测 下一条消息 claude codex 幽灵文本",
   "fea2dc36585c4a20": "Simlock 设备主机（早期测试）",

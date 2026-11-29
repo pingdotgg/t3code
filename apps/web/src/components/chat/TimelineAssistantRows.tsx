@@ -14,7 +14,6 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
-import { SponsoredLine } from "./SponsoredLine";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -215,47 +214,38 @@ function AssistantMessageMeta({
   const m = useMessages();
 
   return (
-    <>
-      <div
-        className={cn(
-          "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-          alwaysVisible
-            ? "opacity-100"
-            : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
-          className,
-        )}
-      >
-        {projectedItem && projectedItem.item.status !== "completed" ? (
-          <AssistantStatusBadge status={projectedItem.item.status} />
-        ) : null}
-        <AssistantCopyButton
-          message={message}
-          showCopyButton={showCopyButton}
-          streaming={copyStreaming}
-        />
-        {projectedItem?.item.type === "assistant_message" ? (
-          <AssistantForkButton projectedItem={projectedItem} />
-        ) : null}
-        {!message.streaming && projectedItem ? (
-          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
-        ) : null}
-        {!message.streaming && (
-          <SharedTooltipTrigger
-            render={<p className="text-muted-foreground text-xs tabular-nums" />}
-            label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
-          >
-            {formatDayAwareTimestamp(
-              message.updatedAt,
-              ctx.timestampFormat,
-              undefined,
-              undefined,
-              m,
-            )}
-          </SharedTooltipTrigger>
-        )}
-      </div>
-      {message.streaming ? null : <SponsoredLine runId={message.runId ?? null} />}
-    </>
+    <div
+      className={cn(
+        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        alwaysVisible
+          ? "opacity-100"
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+        className,
+      )}
+    >
+      {projectedItem && projectedItem.item.status !== "completed" ? (
+        <AssistantStatusBadge status={projectedItem.item.status} />
+      ) : null}
+      <AssistantCopyButton
+        message={message}
+        showCopyButton={showCopyButton}
+        streaming={copyStreaming}
+      />
+      {projectedItem?.item.type === "assistant_message" ? (
+        <AssistantForkButton projectedItem={projectedItem} />
+      ) : null}
+      {!message.streaming && projectedItem ? (
+        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+      ) : null}
+      {!message.streaming && (
+        <SharedTooltipTrigger
+          render={<p className="text-muted-foreground text-xs tabular-nums" />}
+          label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
+        >
+          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
+        </SharedTooltipTrigger>
+      )}
+    </div>
   );
 }
 

@@ -4328,7 +4328,6 @@
   "23fefe40b683dceb": "Dados de acessibilidade",
   "6bf2a0fd092728b2": "Elementos de acessibilidade estruturados foram incluídos, mas não têm nomes nem valores legíveis.",
   "2b3277dfb1df94a4": "O app ou o backend de captura não forneceu dados de acessibilidade verificados.",
-  "b871dfe79ff4b940": "Sponsored",
   "bddd5bc556080b3d": "ocioso",
   "70008e4082e95e84": "pendente",
   "af5b5767f15e256e": "em execução",
@@ -10898,38 +10897,6 @@
   "fed2d32de2b0c566": "Limpar pesquisa de configurações",
   "833639e235c97484": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
-  "499b52f2c18b825e": "Not connected. No sponsored line shows until you connect a Sidequest account.",
-  "75d4520b1067c4a5": "This Sidequest device is suspended.",
-  "5a472cbd51519158": "Sidequest is unreachable or not available in your region right now.",
-  "9ea41ef1aacffdb3": "Clipboard API is unavailable while copying Sidequest code.",
-  "c7631f8c36fe5fee": "Failed to copy Sidequest code to the clipboard.",
-  "34bd89e48ee83b5a": "Show one dim sponsored line under the latest reply you typed a prompt for. It appears only while this machine is connected to a Sidequest account.",
-  "91fddad34fc5f9d2": "Sponsored line under replies",
-  "e081d6b68deacaea": "Restart connect",
-  "17abd22db5a6d7c8": "Connect",
-  "f88a9c42d188a292": [
-    "Connected as ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "."
-  ],
-  "487c9a10030801cb": [
-    "Open the link, sign in to Sidequest, and enter the code",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    ". This page updates when it connects."
-  ],
   "4e811ba442250819": "Adicionar host Simlock",
   "0c9fe2452393d9d1": "Editar host Simlock",
   "184e65faa37982d1": "O servidor de cada ambiente selecionado reserva dispositivos do seu gateway Simlock com o próprio token de agente e os libera quando são fechados.",
@@ -12339,7 +12306,6 @@
   "6826fa9579c22035": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
   "f10c06cba0cdf7fe": "beta vincular outra máquina vps par agentes trabalham lá delegar",
   "bc0b409d89ce086e": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
-  "21cbd546cf6ffb3a": "sidequest ad sponsored advertisement connect account device",
   "4b2669dcdb7d3776": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "4a21cf825a2045b0": "beta tab autocompletar prever próxima mensagem claude codex texto fantasma",
   "fea2dc36585c4a20": "Hosts de dispositivos Simlock (alfa)",
