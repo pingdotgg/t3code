@@ -70,7 +70,7 @@ export const selectCliProxy = Effect.fn("CliProxyRuntime.select")(function* (
         address,
         key,
         identity: yield* Effect.promise(async () => {
-          const bytes = new TextEncoder().encode(JSON.stringify(connection.addresses));
+          const bytes = new TextEncoder().encode(connection.addresses.join("\0"));
           return Hex.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
         }),
       };
