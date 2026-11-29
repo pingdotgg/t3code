@@ -42,6 +42,11 @@ const makeRepo = (
     ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
   );
 
+const makeTempDir = Effect.acquireRelease(
+  Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devhome-"))),
+  (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+);
+
 const runGit = (args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, {
     encoding: "utf8",
@@ -76,15 +81,10 @@ describe("resolveGitWorktreePath", () => {
       assert.equal(yield* resolveGitWorktreePath(nested), NodePath.resolve(root));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-});
 
-describe("resolveWorktreeT3Home", () => {
   it.effect("finds a real linked worktree whose Git directory exists", () =>
     Effect.gen(function* () {
-      const root = yield* Effect.acquireRelease(
-        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devhome-"))),
-        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
+      const root = yield* makeTempDir;
       const main = NodePath.join(root, "main");
       const linked = NodePath.join(root, "linked");
       runGit(["init", "-q", main]);
@@ -102,16 +102,13 @@ describe("resolveWorktreeT3Home", () => {
         "init",
       ]);
       runGit(["-C", main, "worktree", "add", "-q", "--detach", linked]);
-      assert.equal(yield* resolveWorktreeT3Home(linked), NodePath.join(linked, ".t3"));
+      assert.equal(yield* resolveGitWorktreePath(linked), linked);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("ignores a main checkout whose separate Git directory is under worktrees", () =>
     Effect.gen(function* () {
-      const root = yield* Effect.acquireRelease(
-        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devhome-"))),
-        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-      );
+      const root = yield* makeTempDir;
       const checkout = NodePath.join(root, "main");
       NodeFS.mkdirSync(NodePath.join(root, "worktrees"));
       runGit([
@@ -121,21 +118,12 @@ describe("resolveWorktreeT3Home", () => {
         NodePath.join(root, "worktrees", "main"),
         checkout,
       ]);
-      const [gitDir, commonDir] = runGit([
-        "-C",
-        checkout,
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-        "--git-common-dir",
-      ])
-        .trim()
-        .split("\n");
-      assert.equal(gitDir, commonDir);
-      assert.equal(yield* resolveWorktreeT3Home(checkout), undefined);
+      assert.equal(yield* resolveGitWorktreePath(checkout), undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+});
 
+describe("resolveWorktreeT3Home", () => {
   it.effect("answers with .t3 before the dev runner creates it", () =>
     Effect.gen(function* () {
       const { root, nested } = yield* makeRepo("worktree");

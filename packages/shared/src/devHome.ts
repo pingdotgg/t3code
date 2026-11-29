@@ -45,13 +45,18 @@ export const resolveGitWorktreePath = Effect.fn("devHome.resolveGitWorktreePath"
         return undefined;
       }
       // `git init --separate-git-dir` can also land under worktrees/; only linked worktrees have commondir.
+      // When unsure, keep the worktree answer: it isolates state instead of using the shared home.
       const resolvedGitdir = path.resolve(directory, gitdir);
-      const isMainGitdir =
-        (yield* fileSystem.exists(resolvedGitdir).pipe(Effect.orElseSucceed(() => false))) &&
-        !(yield* fileSystem
-          .exists(path.join(resolvedGitdir, "commondir"))
-          .pipe(Effect.orElseSucceed(() => true)));
-      return isMainGitdir ? undefined : directory;
+      const gitdirExists = yield* fileSystem
+        .exists(resolvedGitdir)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!gitdirExists) {
+        return directory;
+      }
+      const hasCommondir = yield* fileSystem
+        .exists(path.join(resolvedGitdir, "commondir"))
+        .pipe(Effect.orElseSucceed(() => true));
+      return hasCommondir ? directory : undefined;
     }
     const parent = path.dirname(directory);
     if (parent === directory) {
