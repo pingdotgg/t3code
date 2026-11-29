@@ -15,6 +15,11 @@ function stubHangingFetch() {
   return { called, [Symbol.dispose]: () => vi.unstubAllGlobals() };
 }
 
+const readEnvironment = async () => ({
+  serverVersion: "0.0.40",
+  platform: { os: "linux", arch: "x64" } as const,
+});
+
 function makeRegistry() {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
@@ -36,7 +41,7 @@ describe("environmentReleaseCheckAtom", () => {
     const atom = environmentReleaseCheckAtom(EnvironmentId.make("env-unmount"));
     const unmount = registry.mount(atom);
 
-    registry.set(atom, async () => "0.0.40");
+    registry.set(atom, readEnvironment);
     const signal = await fetchStub.called;
     expect(signal.aborted).toBe(false);
 
@@ -53,7 +58,7 @@ describe("environmentReleaseCheckAtom", () => {
     const atom = environmentReleaseCheckAtom(EnvironmentId.make("env-timeout"));
     const unmount = registry.mount(atom);
 
-    registry.set(atom, async () => "0.0.40");
+    registry.set(atom, readEnvironment);
     const signal = await fetchStub.called;
 
     await vi.advanceTimersByTimeAsync(20_000);

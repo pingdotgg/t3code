@@ -246,6 +246,8 @@ describe.skipIf(!["linux", "win32"].includes(HostProcess.Platform.defaultValue()
               ? [
                   // A newest release without any CLI archive is skipped on every platform.
                   githubRelease("1.0.2", []),
+                  // A tagless object's assets must not carry over to the release after it.
+                  { assets: [{ name: cliArchiveFileName("1.0.1", "darwin-arm64") }] },
                   githubRelease("1.0.1", windowsOnly),
                   githubRelease("1.0.0", allArchiveKeys),
                 ]

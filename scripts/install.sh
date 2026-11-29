@@ -218,10 +218,10 @@ if [ -z "$version" ]; then
         line = $0
         gsub(/"([^"\\]|\\.)*"/, "", line)
         depth += gsub(/[{]/, "", line) - gsub(/[}]/, "", line)
-        if (depth == 0 && tag != "") {
+        if (depth == 0) {
           version = tag
           sub(/^v/, "", version)
-          if (!draft && tag ~ pattern && index(assets, "/t3-" version suffix "/")) { print version; exit }
+          if (tag != "" && !draft && tag ~ pattern && index(assets, "/t3-" version suffix "/")) { print version; exit }
           tag = ""; draft = 0; assets = ""; key = ""
         }
       }
