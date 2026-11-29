@@ -4576,11 +4576,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
         { concurrency: 8 },
       );
+      let fresh = false;
       for (const server of servers) {
         const name = `${prefix}-${server.name}`;
         // Tracked before the add, so Stop also removes one an interruption cut short.
         if (!state.userMcp.some((mcp) => mcp.name === name && mcp.directory === directory)) {
           state.userMcp.push({ name, directory });
+          fresh = true;
         }
         // Re-adding an unchanged config keeps its existing connection.
         yield* client.mcp
@@ -4610,6 +4612,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }),
             ),
           );
+      }
+      // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
+      if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
+        yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
     });
 
