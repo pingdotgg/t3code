@@ -3,6 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src", "scripts"],
-  "exclude": ["upstream"]
+  "include": ["src"],
+  "exclude": ["content"]
 }

@@ -7,7 +7,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { PSTACK_PANEL_ROLES, type PstackRoleDefault } from "@t3tools/pstack";
+import type { PstackDefaultSeat, PstackRoleDefinition } from "@t3tools/pstack";
 import {
   providerConstraints,
   invalidOptionSelections,
@@ -28,6 +28,58 @@ type ParsedSeat =
   | { readonly kind: "inherit" }
   | { readonly kind: "entry"; readonly entry: Entry }
   | { readonly kind: "unresolved"; readonly model: string; readonly reason: string };
+
+function parseSeat(value: string): ParsedSeat {
+  const trimmed = value.trim();
+  if (trimmed === "inherit-parent" || trimmed === "auto") return { kind: "inherit" };
+  const [target = "", ...tokens] = trimmed.split(/\s+/);
+  const slash = target.indexOf("/");
+  const options: ProviderOptionSelection[] = [];
+  let error = slash <= 0 || slash === target.length - 1 ? "expected instance/model" : undefined;
+  for (const token of tokens) {
+    const equal = token.indexOf("=");
+    if (equal <= 0 || equal === token.length - 1) {
+      error = "expected option=value";
+      continue;
+    }
+    options.push({ id: token.slice(0, equal), value: token.slice(equal + 1) });
+  }
+  return {
+    kind: "entry",
+    entry: {
+      providerInstanceId: slash < 0 ? target : target.slice(0, slash),
+      model: slash < 0 ? "" : target.slice(slash + 1),
+      options,
+      ...(error === undefined ? {} : { error }),
+    },
+  };
+}
+
+export function migrateModelProviderInstances(
+  text: string,
+  successor: (instanceId: string) => string | undefined,
+): string {
+  return text
+    .split(/(\r?\n)/)
+    .map((line) => {
+      const comment = line.indexOf("#");
+      const content = comment < 0 ? line : line.slice(0, comment);
+      const colon = content.indexOf(":");
+      if (colon <= 0) return line;
+      const values = content.slice(colon + 1).split(",");
+      const migrated = values.map((value) => {
+        const seat = parseSeat(value);
+        if (seat.kind !== "entry" || seat.entry.error !== undefined) return value;
+        const replacement = successor(seat.entry.providerInstanceId);
+        if (replacement === undefined || replacement === seat.entry.providerInstanceId)
+          return value;
+        const start = value.search(/\S/);
+        return `${value.slice(0, start)}${replacement}${value.slice(start + seat.entry.providerInstanceId.length)}`;
+      });
+      return `${content.slice(0, colon + 1)}${migrated.join(",")}${comment < 0 ? "" : line.slice(comment)}`;
+    })
+    .join("");
+}
 
 export function parseModelsFile(text: string) {
   const lines = new Map<string, ReadonlyArray<ParsedSeat>>();
@@ -52,39 +104,7 @@ export function parseModelsFile(text: string) {
       lines.delete(role);
       continue;
     }
-    lines.set(
-      role,
-      values.map((value): ParsedSeat => {
-        const trimmed = value.trim();
-        if (trimmed === "inherit-parent" || trimmed === "auto") return { kind: "inherit" };
-        const [target = "", ...tokens] = trimmed.split(/\s+/);
-        const slash = target.indexOf("/");
-        const options: ProviderOptionSelection[] = [];
-        let error =
-          slash <= 0 || slash === target.length - 1 ? "expected instance/model" : undefined;
-        for (const token of tokens) {
-          const equal = token.indexOf("=");
-          if (equal <= 0 || equal === token.length - 1) {
-            error = "expected option=value";
-            continue;
-          }
-          const value = token.slice(equal + 1);
-          options.push({
-            id: token.slice(0, equal),
-            value,
-          });
-        }
-        return {
-          kind: "entry",
-          entry: {
-            providerInstanceId: slash < 0 ? target : target.slice(0, slash),
-            model: slash < 0 ? "" : target.slice(slash + 1),
-            options,
-            ...(error === undefined ? {} : { error }),
-          },
-        };
-      }),
-    );
+    lines.set(role, values.map(parseSeat));
   }
   return { lines, diagnostics };
 }
@@ -124,83 +144,72 @@ function resolveOptions(
 }
 
 function defaultSeat(
-  slug: string,
+  seat: PstackDefaultSeat,
   providers: ReadonlyArray<ServerProvider>,
   constraintsFor: (provider: ServerProvider) => ReadonlyArray<string>,
   parentModelSelection: ModelSelection | undefined,
   modelPreferences: ServerSettings["providerModelPreferences"] | undefined,
 ): ParsedSeat {
-  if (slug === "inherit-parent" || slug === "auto") return { kind: "inherit" };
-  const withoutFast = slug.replace(/-fast$/, "");
-  const effortMatch = /-(low|medium|high|xhigh|max)$/.exec(withoutFast);
-  const variants = [
-    { model: slug, effort: undefined },
-    ...(withoutFast === slug ? [] : [{ model: withoutFast, effort: undefined }]),
-    ...(effortMatch === null
-      ? []
-      : [{ model: withoutFast.slice(0, effortMatch.index), effort: effortMatch[1] }]),
-  ];
+  if (seat.kind === "inherit") return { kind: "inherit" };
   const advertised = providers.flatMap((provider) =>
     provider.models.map((model) => ({ provider, model })),
   );
-  for (const variant of variants) {
-    const matching = advertised.filter(
-      ({ model }) =>
-        model.slug === variant.model ||
-        (!variant.model.includes("/") && model.slug.endsWith(`/${variant.model}`)),
-    );
-    if (matching.length === 0) continue;
-    const eligible = matching.filter(
-      ({ provider, model }) =>
-        constraintsFor(provider).length === 0 &&
-        isCapabilityModelVisible(model, modelPreferences?.[provider.instanceId]),
-    );
-    const exact = eligible.filter(({ model }) => model.slug === variant.model);
-    const candidates = exact.length > 0 ? exact : eligible;
-    if (new Set(candidates.map(({ model }) => model.slug)).size > 1)
-      return {
-        kind: "unresolved",
-        model: slug,
-        reason: "model alias is ambiguous; run setup-pstack to choose an advertised model",
-      };
-    const priority = (provider: ServerProvider) =>
-      Number(provider.instanceId !== parentModelSelection?.instanceId);
-    const available = candidates.toSorted(
-      (left, right) => priority(left.provider) - priority(right.provider),
-    );
-    for (const { provider, model } of available) {
-      const descriptors = model.capabilities?.optionDescriptors ?? [];
-      const options: ProviderOptionSelection[] = [];
-      const descriptor = descriptors.find(
-        (candidate) =>
-          candidate.type === "select" &&
-          candidate.options.filter((option) => effortLadder.includes(option.id)).length >= 2,
-      );
-      if (variant.effort !== undefined && descriptor?.type === "select") {
-        const clamped = effortLadder
-          .slice(0, effortLadder.indexOf(variant.effort) + 1)
-          .findLast((value) => descriptor.options.some((option) => option.id === value));
-        if (clamped === undefined) continue;
-        options.push({ id: descriptor.id, value: clamped });
-      }
-      if (resolveOptions(options, descriptors).problems.length > 0) continue;
-      return {
-        kind: "entry",
-        entry: { providerInstanceId: provider.instanceId, model: model.slug, options },
-      };
-    }
+  const matching = advertised.filter(
+    ({ model }) =>
+      model.slug === seat.model ||
+      (!seat.model.includes("/") && model.slug.endsWith(`/${seat.model}`)),
+  );
+  if (matching.length === 0)
+    return { kind: "unresolved", model: seat.model, reason: "model is not advertised" };
+  const eligible = matching.filter(
+    ({ provider, model }) =>
+      constraintsFor(provider).length === 0 &&
+      isCapabilityModelVisible(model, modelPreferences?.[provider.instanceId]),
+  );
+  const exact = eligible.filter(({ model }) => model.slug === seat.model);
+  const candidates = exact.length > 0 ? exact : eligible;
+  if (new Set(candidates.map(({ model }) => model.slug)).size > 1)
     return {
       kind: "unresolved",
-      model: slug,
-      reason: "no available provider can run this model with the requested reasoning budget",
+      model: seat.model,
+      reason: "model alias is ambiguous; run setup-pstack to choose an advertised model",
+    };
+  const priority = (provider: ServerProvider) =>
+    Number(provider.instanceId !== parentModelSelection?.instanceId);
+  const available = candidates.toSorted(
+    (left, right) => priority(left.provider) - priority(right.provider),
+  );
+  for (const { provider, model } of available) {
+    const descriptors = model.capabilities?.optionDescriptors ?? [];
+    const options: ProviderOptionSelection[] = [];
+    const descriptor = descriptors.find(
+      (candidate) =>
+        candidate.type === "select" &&
+        candidate.options.filter((option) => effortLadder.includes(option.id)).length >= 2,
+    );
+    if (seat.effort !== undefined && descriptor?.type === "select") {
+      const clamped = effortLadder
+        .slice(0, effortLadder.indexOf(seat.effort) + 1)
+        .findLast((value) => descriptor.options.some((option) => option.id === value));
+      if (clamped === undefined) continue;
+      options.push({ id: descriptor.id, value: clamped });
+    }
+    if (resolveOptions(options, descriptors).problems.length > 0) continue;
+    return {
+      kind: "entry",
+      entry: { providerInstanceId: provider.instanceId, model: model.slug, options },
     };
   }
-  return { kind: "unresolved", model: slug, reason: "model is not advertised" };
+  return {
+    kind: "unresolved",
+    model: seat.model,
+    reason: "no available provider can run this model with the requested reasoning budget",
+  };
 }
 
 export function resolveRoles(input: {
   readonly file: ReturnType<typeof parseModelsFile> | undefined;
-  readonly defaults: ReadonlyArray<PstackRoleDefault>;
+  readonly defaults: ReadonlyArray<PstackRoleDefinition>;
   readonly capableInstanceIds: ReadonlySet<ProviderInstanceId>;
   readonly parentModelSelection?: ModelSelection;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -235,18 +244,16 @@ export function resolveRoles(input: {
   const roles = input.defaults.map((role) => {
     const entries =
       input.file?.lines.get(role.label) ??
-      role.defaultValue
-        .split(",")
-        .map((slug) =>
-          defaultSeat(
-            slug.trim(),
-            input.providers,
-            constraintsFor,
-            input.parentModelSelection,
-            input.settings.providerModelPreferences,
-          ),
-        );
-    const panel = PSTACK_PANEL_ROLES.has(role.label);
+      role.defaults.map((seat) =>
+        defaultSeat(
+          seat,
+          input.providers,
+          constraintsFor,
+          input.parentModelSelection,
+          input.settings.providerModelPreferences,
+        ),
+      );
+    const panel = role.kind === "panel";
     const fallback = (index: number, target: string, reason: string): Seat | undefined => {
       const action =
         inherited.kind === "unavailable"
@@ -287,6 +294,7 @@ export function resolveRoles(input: {
     const available = seats.filter((seat) => seat !== undefined);
     return {
       role: role.label,
+      kind: role.kind,
       seats: available.length > 0 ? available : [inherited],
     };
   });
@@ -318,10 +326,10 @@ export function formatPstackBlock(input: {
     "Resolved roles (exact delegate_task targets; they override any model a skill or <models> names):",
     "These targets are a snapshot. If a target is rejected or marked unavailable, refresh orchestrator_capabilities before retrying; keep the user's model choices and reasoning budget, and report any fallback.",
     "After setup-pstack changes <models>, re-read it and resolve against fresh orchestrator_capabilities; the earlier targets below no longer apply.",
-    ...input.resolved.roles.map(({ role, seats }) => {
+    ...input.resolved.roles.map(({ role, kind, seats }) => {
       const rule =
         seats.length > 1
-          ? PSTACK_PANEL_ROLES.has(role)
+          ? kind === "panel"
             ? " (panel, one child per seat)"
             : " (pool, pick one per spawn)"
           : "";

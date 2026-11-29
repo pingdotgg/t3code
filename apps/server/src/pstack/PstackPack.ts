@@ -7,9 +7,10 @@ import {
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import {
-  parsePstackRoleDefaults,
+  parsePstackRoleDefinitions,
   pstackContentHash,
   pstackPackEntries,
+  PSTACK_LAYOUT_VERSION,
   PSTACK_SKILL_PREFIX,
 } from "@t3tools/pstack";
 import { parseSkillFrontmatter } from "@t3tools/shared/skillFrontmatter";
@@ -31,6 +32,7 @@ import { planPstackComposer, referencesPstack } from "./composer.ts";
 import {
   formatPstackBlock,
   formatPstackLocator,
+  migrateModelProviderInstances,
   parseModelsFile,
   resolveRoles,
 } from "./pstackModels.ts";
@@ -78,15 +80,13 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string) {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const directory = path.join(config.stateDir, "pstack");
-  const packDir = path.join(directory, "pack");
+  // Older servers cannot read this layout's roles; keep their working pack intact.
+  const packDir = path.join(directory, `pack-v${PSTACK_LAYOUT_VERSION}`);
   const modelsPath = path.join(directory, "models.md");
   // Seats saved before proxy mode can name instances that no longer exist.
   yield* fs.readFileString(modelsPath).pipe(
     Effect.flatMap((saved) => {
-      const file = saved.replace(
-        /\w+(?=\/)/g,
-        (instanceId) => ServerSettings.retiredInstanceSuccessor(instanceId) ?? instanceId,
-      );
+      const file = migrateModelProviderInstances(saved, ServerSettings.retiredInstanceSuccessor);
       return file === saved ? Effect.void : fs.writeFileString(modelsPath, file);
     }),
     Effect.catch((cause) =>
@@ -138,15 +138,8 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string) {
             : {}),
         });
       }
-      const defaults = parsePstackRoleDefaults(
-        yield* fs.readFileString(path.join(skillsDir, "setup-pstack/SKILL.md")),
-      );
-      if (defaults.length === 0)
-        return yield* new PstackPackError({
-          path: from,
-          operation: "catalog",
-          cause: "No role defaults in setup-pstack",
-        });
+      const roles = yield* fs.readFileString(path.join(from, "roles.json"));
+      const defaults = yield* Effect.try(() => parsePstackRoleDefinitions(roles));
       return { skills, defaults };
     },
     Effect.mapError((cause) => new PstackPackError({ path: packDir, operation: "catalog", cause })),

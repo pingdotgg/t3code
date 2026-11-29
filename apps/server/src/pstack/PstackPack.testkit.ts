@@ -44,32 +44,37 @@ export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
   const sourceRoot = path.join(root, "source");
   const stateDir = path.join(root, "userdata");
   for (const [name, content] of Object.entries({
-    "UPSTREAM.json": yield* encodeManifest({
-      repository: "fixture",
-      commit: "a".repeat(40),
-      subtreeHash: "b".repeat(40),
+    "pack.json": yield* encodeManifest({
+      schemaVersion: 1,
       version: "test",
-      files: Object.fromEntries([
-        [".gitignore", { sha256: "c".repeat(64), executable: false }],
-        ["skills/poteto-mode/scripts/bun.lock", { sha256: "c".repeat(64), executable: false }],
-        ["skills/architect/SKILL.md", { sha256: "c".repeat(64), executable: false }],
-        ["skills/setup-pstack/SKILL.md", { sha256: "c".repeat(64), executable: false }],
-        ["scripts/helper.sh", { sha256: "c".repeat(64), executable: true }],
-      ]),
+      executables: ["scripts/helper.sh"],
     }),
-    "upstream/.gitignore": "node_modules/\n",
-    "upstream/skills/poteto-mode/scripts/bun.lock": "lockfile\n",
-    "upstream/skills/architect/SKILL.md":
+    "content/roles.json": yield* encodeManifest({
+      schemaVersion: 1,
+      roles: [
+        {
+          label: "architect runners",
+          kind: "panel",
+          defaults: [
+            { kind: "model", model: "claude-opus-5-5", effort: "xhigh" },
+            { kind: "model", model: "gpt-6-astra", effort: "high" },
+          ],
+        },
+      ],
+    }),
+    "content/.gitignore": "node_modules/\n",
+    "content/skills/poteto-mode/scripts/bun.lock": "lockfile\n",
+    "content/skills/architect/SKILL.md":
       "---\nname: architect\ndescription: Design: a system.\ndisable-model-invocation: true\n---\nArchitect",
-    "upstream/skills/setup-pstack/SKILL.md":
-      "---\nname: setup-pstack\ndescription: Configure roles.\n---\n### 5. Write models\n```text\narchitect runners: claude-opus-5-5-xhigh, gpt-6-astra-high-fast\n```\n",
-    "upstream/scripts/helper.sh": "#!/bin/sh\nexit 0\n",
+    "content/skills/setup-pstack/SKILL.md":
+      "---\nname: setup-pstack\ndescription: Configure roles.\n---\nRead roles.json for defaults.\n",
+    "content/scripts/helper.sh": "#!/bin/sh\nexit 0\n",
   })) {
     const file = path.join(sourceRoot, name);
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     yield* fs.writeFileString(file, content);
   }
-  yield* fs.chmod(path.join(sourceRoot, "upstream/scripts/helper.sh"), 0o755);
+  yield* fs.chmod(path.join(sourceRoot, "content/scripts/helper.sh"), 0o755);
   const layer = PstackPack.layerFromSource(sourceRoot).pipe(
     Layer.provide(
       Layer.mergeAll(

@@ -7,7 +7,7 @@ import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 const TEST_EXCLUDE = [
   ".github/scripts/*.test.cjs",
   "native/project-memory/kernel.test.mjs",
-  "**/pstack/upstream/**",
+  "**/pstack/content/**",
   "**/.repos/**",
   "**/.t3/**",
   "**/node_modules/**",
@@ -182,7 +182,7 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
-      "packages/pstack/upstream/**",
+      "packages/pstack/content/**",
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
@@ -218,7 +218,7 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: [
-      "packages/pstack/upstream/**",
+      "packages/pstack/content/**",
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",

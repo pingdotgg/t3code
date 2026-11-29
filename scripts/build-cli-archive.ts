@@ -638,10 +638,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     `Run \`node apps/server/scripts/cli.ts build-exe --target ${targetKey}\` first.`,
   );
   yield* requireInput(path.join(webClient, "index.html"), "Run `vp run --filter t3 build` first.");
-  yield* requireInput(
-    path.join(pstackPack, "UPSTREAM.json"),
-    "Run `vp run --filter t3 build` first.",
-  );
+  for (const entry of ["pack.json", "content"]) {
+    yield* requireInput(path.join(pstackPack, entry), "Run `vp run --filter t3 build` first.");
+  }
   yield* requireInput(
     resourceMonitorDir,
     "Build the resource monitor or pass --resource-monitor-dir.",

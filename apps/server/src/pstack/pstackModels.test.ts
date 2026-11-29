@@ -8,8 +8,14 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type { PstackRoleDefinition } from "@t3tools/pstack";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts";
-import { formatPstackBlock, parseModelsFile, resolveRoles } from "./pstackModels.ts";
+import {
+  formatPstackBlock,
+  migrateModelProviderInstances,
+  parseModelsFile,
+  resolveRoles,
+} from "./pstackModels.ts";
 
 const effort = (id: string): ProviderOptionDescriptor => ({
   id,
@@ -60,9 +66,13 @@ const providers = [
 const defaults = [
   {
     label: "architect runners",
-    defaultValue: "claude-opus-5-5-xhigh, gpt-6-astra-high-fast",
+    kind: "panel",
+    defaults: [
+      { kind: "model", model: "claude-opus-5-5", effort: "xhigh" },
+      { kind: "model", model: "gpt-6-astra", effort: "high" },
+    ],
   },
-];
+] satisfies ReadonlyArray<PstackRoleDefinition>;
 const capableInstanceIds = new Set(providers.map((provider) => provider.instanceId));
 const availability = {
   settings: DEFAULT_SERVER_SETTINGS,
@@ -70,6 +80,39 @@ const availability = {
 };
 const file =
   "# budget: balanced\narchitect runners: claudeAgent/claude-opus-5-5 effort=xhigh, codex/gpt-6-astra reasoningEffort=high";
+
+it.effect("migrates only complete provider identifiers while preserving the saved document", () =>
+  Effect.sync(() => {
+    const before = [
+      "# budget: large; old/pool_codex/namespace",
+      "architect runners: pool_codex/vendor/pool_codex/model option=pool_codex/value, auto # pool_codex/comment",
+      "bug-fix:\tpool_codex/model  effort=high\t, inherit-parent",
+      "how explorer: custom-pool_codex/model, pool_codex/",
+      "",
+    ].join("\r\n");
+    const after = [
+      "# budget: large; old/pool_codex/namespace",
+      "architect runners: codex/vendor/pool_codex/model option=pool_codex/value, auto # pool_codex/comment",
+      "bug-fix:\tcodex/model  effort=high\t, inherit-parent",
+      "how explorer: custom-pool_codex/model, pool_codex/",
+      "",
+    ].join("\r\n");
+    const successor = (instanceId: string) => (instanceId === "pool_codex" ? "codex" : undefined);
+    assert.equal(migrateModelProviderInstances(before, successor), after);
+    assert.equal(migrateModelProviderInstances(after, successor), after);
+    assert.deepEqual(parseModelsFile(after).lines.get("architect runners"), [
+      {
+        kind: "entry",
+        entry: {
+          providerInstanceId: "codex",
+          model: "vendor/pool_codex/model",
+          options: [{ id: "option", value: "pool_codex/value" }],
+        },
+      },
+      { kind: "inherit" },
+    ]);
+  }),
+);
 
 it.effect("leaves speed to the provider unless the models file sets it", () =>
   Effect.sync(() => {
@@ -126,13 +169,16 @@ it.effect.each([
   { label: "arena runners", panel: true },
   { label: "architect runners", panel: true },
   { label: "interrogate reviewers", panel: true },
+  { label: "independent reviewers", panel: true },
   { label: "feature, refactoring", panel: false },
   { label: "arena cross-judge pool", panel: false },
   { label: "swarm workers", panel: false },
 ])("unavailable seats preserve panels but do not pollute pools: $label", ({ label, panel }) =>
   Effect.sync(() => {
     const roleFile = parseModelsFile(file.replace("architect runners:", `${label}:`));
-    const roleDefaults = [{ ...defaults[0]!, label }];
+    const roleDefaults: ReadonlyArray<PstackRoleDefinition> = [
+      { ...defaults[0]!, label, kind: panel ? "panel" : "pool" },
+    ];
     const result = resolveRoles({
       ...availability,
       file: roleFile,
@@ -175,7 +221,7 @@ it.effect.each([
     assert.include(aliases.diagnostics[0]!, `Fallback: ${label} seat 3 missing/model`);
   }),
 );
-it.effect("missing models file maps upstream family and effort, ignoring -fast", () =>
+it.effect("missing models file resolves native model and effort defaults", () =>
   Effect.sync(() => {
     const result = resolveRoles({
       ...availability,
@@ -240,7 +286,13 @@ it.effect.each([
       const result = resolveRoles({
         ...availability,
         file: undefined,
-        defaults: [{ label: "runner", defaultValue: "gpt-6-astra-xhigh-fast" }],
+        defaults: [
+          {
+            label: "runner",
+            kind: "pool",
+            defaults: [{ kind: "model", model: "gpt-6-astra", effort: "xhigh" }],
+          },
+        ],
         providers: [{ ...providers[1]!, enabled: false }, piStyle],
         capableInstanceIds: new Set([piStyle.instanceId]),
       });
@@ -266,7 +318,16 @@ it.effect(
       const result = resolveRoles({
         ...availability,
         file: undefined,
-        defaults: [{ label: "architect runners", defaultValue: "grok-4.7-xhigh, custom-fast" }],
+        defaults: [
+          {
+            label: "architect runners",
+            kind: "panel",
+            defaults: [
+              { kind: "model", model: "grok-4.7", effort: "xhigh" },
+              { kind: "model", model: "custom-fast" },
+            ],
+          },
+        ],
         providers: [catalog, exact],
         capableInstanceIds: new Set([catalog.instanceId, exact.instanceId]),
       });
@@ -289,7 +350,13 @@ it.effect(
       const result = resolveRoles({
         ...availability,
         file: undefined,
-        defaults: [{ label: "architect runners", defaultValue: "shared-model" }],
+        defaults: [
+          {
+            label: "architect runners",
+            kind: "panel",
+            defaults: [{ kind: "model", model: "shared-model" }],
+          },
+        ],
         providers: [catalog, other],
         capableInstanceIds: new Set([catalog.instanceId, other.instanceId]),
       });
@@ -302,7 +369,13 @@ it.effect("prefers the parent's available harness and reports unavailable inheri
     const other = provider("pi", "pi", "gpt-6-astra", [effort("thinking")]);
     const input = {
       ...availability,
-      defaults: [{ label: "architect runners", defaultValue: "gpt-6-astra-high, inherit-parent" }],
+      defaults: [
+        {
+          label: "architect runners",
+          kind: "panel",
+          defaults: [{ kind: "model", model: "gpt-6-astra", effort: "high" }, { kind: "inherit" }],
+        },
+      ] satisfies ReadonlyArray<PstackRoleDefinition>,
       providers: [...providers, other],
       capableInstanceIds: new Set([...capableInstanceIds, other.instanceId]),
       parentModelSelection: { instanceId: other.instanceId, model: "gpt-6-astra" },
@@ -408,9 +481,17 @@ it.effect("formats the adapter block exactly and omits empty notes", () =>
         modelsPath: "/models.md",
         resolved: {
           roles: [
-            { role: "architect runners", seats: [{ kind: "inherit" }] },
-            { role: "interrogate reviewers", seats: [{ kind: "inherit" }, { kind: "inherit" }] },
-            { role: "feature, refactoring", seats: [{ kind: "inherit" }, { kind: "inherit" }] },
+            { role: "architect runners", kind: "panel", seats: [{ kind: "inherit" }] },
+            {
+              role: "interrogate reviewers",
+              kind: "panel",
+              seats: [{ kind: "inherit" }, { kind: "inherit" }],
+            },
+            {
+              role: "feature, refactoring",
+              kind: "pool",
+              seats: [{ kind: "inherit" }, { kind: "inherit" }],
+            },
           ],
           diagnostics: [],
         },
@@ -536,7 +617,13 @@ it.effect.each([false, true])(
             [codex.instanceId]: { hiddenModels: ["gpt-6-astra"], modelOrder: [] },
           },
         },
-        defaults: [{ label: "architect runners", defaultValue: "gpt-6-astra-high" }],
+        defaults: [
+          {
+            label: "architect runners",
+            kind: "panel",
+            defaults: [{ kind: "model", model: "gpt-6-astra", effort: "high" }],
+          },
+        ] satisfies ReadonlyArray<PstackRoleDefinition>,
         providers: [{ ...codex, models: codex.models.map((model) => ({ ...model, isCustom })) }],
         capableInstanceIds,
       };
@@ -576,7 +663,13 @@ it.effect("clamps default effort below its budget", () =>
     const result = resolveRoles({
       ...availability,
       file: undefined,
-      defaults: [{ label: "architect runners", defaultValue: "gpt-6-astra-xhigh-fast" }],
+      defaults: [
+        {
+          label: "architect runners",
+          kind: "panel",
+          defaults: [{ kind: "model", model: "gpt-6-astra", effort: "xhigh" }],
+        },
+      ],
       providers: [codex],
       capableInstanceIds,
     });

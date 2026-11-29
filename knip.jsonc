@@ -170,8 +170,7 @@
     },
     "packages/pstack": {
       "includeEntryExports": true,
-      "entry": ["scripts/sync.ts"],
-      "ignore": ["upstream/**"],
+      "ignore": ["content/**"],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

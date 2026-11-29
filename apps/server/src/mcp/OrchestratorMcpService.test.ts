@@ -5608,7 +5608,14 @@ describe("OrchestratorMcpService provider resolution", () => {
                 )
               : undefined,
           defaults: [
-            { label: "architect runners", defaultValue: "claude-opus-5-5-xhigh, gpt-6-astra-high" },
+            {
+              label: "architect runners",
+              kind: "panel",
+              defaults: [
+                { kind: "model", model: "claude-opus-5-5", effort: "xhigh" },
+                { kind: "model", model: "gpt-6-astra", effort: "high" },
+              ],
+            },
           ],
           providers,
           capableInstanceIds: new Set(providers.map((provider) => provider.instanceId)),

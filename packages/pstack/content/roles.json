@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "roles": [
+    {
+      "label": "feature, refactoring",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "bug-fix",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "perf-issue",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "hillclimb",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "judgment and prose",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "hardest tasks",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "how explorer",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "grok-4.7",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "how explainer",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "why investigators",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "grok-4.7",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "why synthesizer",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "reflect tooling",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "grok-4.7",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "reflect judgment, divergent, synthesizer",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "arena runners",
+      "kind": "panel",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-fable-5-2",
+          "effort": "high"
+        },
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        {
+          "kind": "model",
+          "model": "gemini-4-neon",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "arena cross-judge pool",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        {
+          "kind": "model",
+          "model": "gemini-4-neon",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "swarm workers",
+      "kind": "pool",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      ]
+    },
+    {
+      "label": "architect runners",
+      "kind": "panel",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "xhigh"
+        },
+        {
+          "kind": "model",
+          "model": "grok-4.7",
+          "effort": "xhigh"
+        }
+      ]
+    },
+    {
+      "label": "interrogate reviewers",
+      "kind": "panel",
+      "defaults": [
+        {
+          "kind": "model",
+          "model": "claude-fable-5-2",
+          "effort": "high"
+        },
+        {
+          "kind": "model",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        {
+          "kind": "model",
+          "model": "gemini-4-neon",
+          "effort": "xhigh"
+        }
+      ]
+    }
+  ]
+}
