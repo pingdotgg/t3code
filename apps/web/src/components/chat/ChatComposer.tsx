@@ -1074,7 +1074,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProvider,
     selectedProviderModels,
     composerModelOptions,
-    hostedModelCatalog,
     selectedModel,
     composerProviderState,
   } = useComposerProviderModel({
@@ -2914,7 +2913,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
-        hostedModelCatalog={hostedModelCatalog}
         planModeEnabled={settings.planModeEnabled}
         planModeUiEnabled={planModeUiEnabled}
         interactionMode={interactionMode}

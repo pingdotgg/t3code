@@ -17,20 +17,13 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
-  DEFAULT_SERVER_SETTINGS,
   ThreadId,
   EnvironmentId,
-  InferenceProxyError,
-  isInferenceProviderConfig,
   ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ScheduledTaskId,
   WS_METHODS,
   type AuthSessionState,
   type PeerLinkSummary,
-  type InferenceRouteInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -41,20 +34,7 @@ import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
-import { SshConnectionProfile, type ConnectionCatalogEntry } from "../connection/catalog.ts";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  BearerConnectionTarget,
-  SshConnectionTarget,
-  type NetworkStatus,
-} from "../connection/model.ts";
-import {
-  createInferenceProxyAtoms,
-  inferenceFallbackKey,
-  inferenceFallbackRetryDelay,
-  planInferenceFallbacks,
-  type InferenceFleetEnvironment,
-} from "./inferenceProxy.ts";
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
 
 vi.mock("./session.ts", () => ({
@@ -90,403 +70,6 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
-  it.effect("checks consumer permission before requesting an inference grant from the host", () =>
-    Effect.gen(function* () {
-      const registry = yield* setup;
-      registry.mount(sessions(other));
-      registry.set(sessions(other), AsyncResult.success(grant(false)));
-      const contacted: EnvironmentId[] = [];
-      const routeRuntime = Atom.runtime(
-        Layer.mock(EnvironmentRegistry)({
-          entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-            new Map(),
-          ),
-          networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
-          run: (id) => {
-            contacted.push(id);
-            return Effect.die("unexpected connection");
-          },
-        }),
-      );
-      const { routeInference } = createInferenceProxyAtoms(routeRuntime);
-      const result = yield* Effect.exit(
-        routeInference.run(registry, {
-          host: { environmentId: env, label: "Host" },
-          consumer: { environmentId: other, label: "Consumer" },
-          driver: "codex",
-        }),
-      );
-      expect(contacted).toEqual([]);
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure")
-        expect(Cause.squash(result.cause)).toMatchObject({
-          _tag: "EnvironmentAuthorizationError",
-        });
-    }),
-  );
-  it.effect.each([
-    { via: "the connected SSH host", ssh: true, mode: "explicit" },
-    {
-      via: "the grant when this client reaches the host over loopback",
-      ssh: false,
-      mode: "explicit",
-    },
-    { via: "a connected SSH fallback", ssh: true, mode: "fallback" },
-    { via: "a paired host discovered at first enable", ssh: true, mode: "discovery" },
-    { via: "a saved route without enabling the provider globally", ssh: true, mode: "preserve" },
-    {
-      via: "an older consumer that cannot preserve provider enablement",
-      ssh: true,
-      mode: "legacy",
-    },
-    { via: "only the environment chosen for local setup", ssh: true, mode: "local-only" },
-    { via: "a revoked host discovered at first enable", ssh: true, mode: "revoked" },
-  ])("handles $via without forwarding the client's bearer credential", ({ ssh, mode }) =>
-    Effect.gen(function* () {
-      const registry = yield* setup;
-      registry.mount(sessions(other));
-      for (const id of [env, other])
-        registry.set(
-          sessions(id),
-          AsyncResult.success({
-            ...grant(true),
-            scopes: [AuthProvidersManageScope],
-            permissions: [AuthProvidersManageScope],
-          }),
-        );
-      const target = new SshConnectionTarget({
-        environmentId: env,
-        label: "Host",
-        connectionId: "ssh",
-      });
-      const profile = new SshConnectionProfile({
-        environmentId: env,
-        label: "Host",
-        connectionId: "ssh",
-        target: { alias: "host", hostname: "host.local", username: "user", port: 22 },
-      });
-      const issued = {
-        hostId: env,
-        consumerId: other,
-        baseUrl: "t3-environment:target",
-        key: "scoped-inference-key",
-      };
-      let selected: InferenceRouteInput | undefined;
-      let automaticGrant: boolean | undefined;
-      let selectedMethod: string | undefined;
-      const discovery = mode !== "explicit" && mode !== "fallback";
-      const localOnly = mode === "local-only";
-      const legacyConsumer = mode === "legacy";
-      const preserveProviderEnabled = mode === "preserve" || legacyConsumer;
-      const fallback = mode === "fallback";
-      const checkedHosts: EnvironmentId[] = [];
-      const hostStatus = {
-        running: true,
-        enabled: true,
-        sharing: true,
-        version: "8.0.76",
-        problem: null,
-        accounts: [],
-        availableDrivers: ["codex"],
-        consumers: [],
-        routes: [],
-      } as const;
-      const host = {
-        target,
-        prepared: yield* SubscriptionRef.make(
-          Option.some({
-            environmentId: env,
-            label: "Host",
-            target,
-            httpBaseUrl: "http://127.0.0.1:43210",
-            socketUrl: "ws://127.0.0.1:43210",
-            httpAuthorization: { _tag: "Bearer", token: "must-stay-on-the-client" },
-          }),
-        ),
-        session: yield* SubscriptionRef.make(
-          Option.some({
-            client: {
-              [WS_METHODS.inferenceStatus]: () => {
-                checkedHosts.push(env);
-                return Effect.succeed(hostStatus);
-              },
-              [WS_METHODS.inferenceGrant]: (input: { automatic?: boolean }) => {
-                automaticGrant = input.automatic;
-                return mode === "revoked" && input.automatic
-                  ? Effect.fail(new InferenceProxyError({ message: "Sharing was revoked." }))
-                  : Effect.succeed(issued);
-              },
-            },
-          } as unknown as RpcSession),
-        ),
-      } as EnvironmentSupervisor["Service"];
-      const consumer = {
-        target: new BearerConnectionTarget({
-          environmentId: other,
-          label: "Consumer",
-          connectionId: "consumer",
-        }),
-        session: yield* SubscriptionRef.make(
-          Option.some({
-            client: {
-              [WS_METHODS.inferenceStatus]: () => {
-                checkedHosts.push(other);
-                return Effect.succeed({
-                  ...hostStatus,
-                  sharing: false,
-                  availableDrivers: ["claudeAgent"],
-                });
-              },
-              [WS_METHODS.inferenceConnect]: (input: InferenceRouteInput) =>
-                Effect.sync(() => {
-                  selected = input;
-                  selectedMethod = WS_METHODS.inferenceConnect;
-                }),
-              [WS_METHODS.inferenceRegisterFallback]: (input: InferenceRouteInput) =>
-                Effect.sync(() => {
-                  selected = input;
-                  selectedMethod = WS_METHODS.inferenceRegisterFallback;
-                }),
-            },
-          } as unknown as RpcSession),
-        ),
-      } as EnvironmentSupervisor["Service"];
-      const routeRuntime = Atom.runtime(
-        Layer.mock(EnvironmentRegistry)({
-          entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-            new Map([
-              [
-                env,
-                {
-                  target,
-                  profile: ssh ? Option.some(profile) : Option.none(),
-                  enabled: true,
-                },
-              ],
-            ]),
-          ),
-          networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
-          run: (id, effect) =>
-            Effect.provideService(effect, EnvironmentSupervisor, id === env ? host : consumer),
-        }),
-      );
-      const { routeInference, enableInferenceRouting } = createInferenceProxyAtoms(routeRuntime);
-      const hostIdentity = { environmentId: env, label: "Host" };
-      const consumerIdentity = { environmentId: other, label: "Consumer" };
-      const serverConfig = {
-        environment: {
-          capabilities: {
-            inferenceProxy: true,
-            inferenceRoutePreservesEnablement: !legacyConsumer,
-          },
-        },
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              enabled: false,
-            },
-          },
-        },
-      } as InferenceFleetEnvironment["serverConfig"];
-      const result = discovery
-        ? yield* Effect.exit(
-            enableInferenceRouting.run(registry, {
-              consumer: consumerIdentity,
-              driver: "codex",
-              ...(localOnly ? { onlyHostId: other } : {}),
-              ...(preserveProviderEnabled ? { preserveProviderEnabled } : {}),
-              environments: [
-                { ...hostIdentity, connection: { phase: "offline" }, serverConfig },
-                { ...hostIdentity, connection: { phase: "connected" }, serverConfig },
-                { ...consumerIdentity, connection: { phase: "connected" }, serverConfig },
-              ],
-            }),
-          )
-        : yield* Effect.exit(
-            routeInference.run(registry, {
-              host: hostIdentity,
-              consumer: consumerIdentity,
-              driver: "codex",
-              fallback,
-            }),
-          );
-      if (legacyConsumer) {
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure")
-          expect(Cause.squash(result.cause)).toMatchObject({
-            message: expect.stringContaining("without enabling the provider globally"),
-          });
-        expect(checkedHosts).toEqual([]);
-        expect(selected).toBeUndefined();
-        return;
-      }
-      expect(automaticGrant).toBe(!localOnly && (fallback || discovery) ? true : undefined);
-      expect(checkedHosts).toEqual(localOnly ? [other] : discovery ? [other, env] : []);
-      if (localOnly) {
-        expect(result._tag).toBe("Failure");
-        expect(selected).toBeUndefined();
-        return;
-      }
-      if (mode === "revoked") {
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure")
-          expect(Cause.squash(result.cause)).toMatchObject({
-            message: expect.stringContaining("Sharing was revoked."),
-          });
-        expect(selected).toBeUndefined();
-        return;
-      }
-      expect(result._tag).toBe("Success");
-      if (discovery && result._tag === "Success") expect(result.value).toEqual(hostIdentity);
-      expect(selectedMethod).toBe(
-        fallback ? WS_METHODS.inferenceRegisterFallback : WS_METHODS.inferenceConnect,
-      );
-      expect(selected).toEqual({
-        grant: issued,
-        driver: "codex",
-        hostLabel: "Host",
-        ...(preserveProviderEnabled ? { preserveProviderEnabled } : {}),
-        ...(ssh ? { connection: { url: "http://127.0.0.1:43210", ssh: profile.target } } : {}),
-      });
-    }),
-  );
-  it("discovers only connected sharing hosts for a routed provider on another host", () => {
-    const host: InferenceFleetEnvironment = {
-      environmentId: env,
-      label: "Studio",
-      connection: { phase: "connected" },
-      serverConfig: null,
-    };
-    const consumer: InferenceFleetEnvironment = {
-      environmentId: other,
-      label: "Spark",
-      connection: { phase: "connected" },
-      serverConfig: {
-        settings: {
-          providerInstances: {
-            claudeAgent: {
-              driver: "claudeAgent",
-              config: {
-                inferenceEnabled: true,
-                inferenceHostId: EnvironmentId.make("m5"),
-                inferenceHostLabel: "M5",
-                inferenceBaseUrl: "http://192.168.0.55:3773/api/inference",
-                inferenceKey: "saved-key",
-                inferenceModels: ["claude-fable-5-2"],
-                inferenceHomePath: "/state/claude",
-              },
-            },
-          },
-        },
-      } as unknown as InferenceFleetEnvironment["serverConfig"],
-    };
-    const status = {
-      enabled: true,
-      sharing: true,
-      running: true,
-      version: "8.0.76",
-      problem: null,
-      accounts: [],
-      availableDrivers: ["claudeAgent"],
-      consumers: [],
-      routes: [],
-    } as const;
-    expect(planInferenceFallbacks(host, status, [consumer])).toEqual([
-      {
-        host: { environmentId: env, label: "Studio" },
-        consumer: { environmentId: other, label: "Spark" },
-        driver: "claudeAgent",
-        fallback: true,
-      },
-    ]);
-    expect(planInferenceFallbacks(host, { ...status, sharing: false }, [consumer])).toEqual([]);
-    const config = consumer.serverConfig!;
-    const traex = { ...status, traexAvailable: true, availableDrivers: [], running: false };
-    const bridgeConsumer = {
-      ...consumer,
-      serverConfig: {
-        ...config,
-        environment: {
-          ...config.environment,
-          capabilities: { ...config.environment?.capabilities, traexPeerRouting: true },
-        },
-      },
-    };
-    expect(
-      planInferenceFallbacks(host, traex, [bridgeConsumer]).map(({ driver }) => driver),
-    ).toEqual(["traex"]);
-    expect(planInferenceFallbacks(host, traex, [consumer])).toEqual([]);
-    expect(planInferenceFallbacks(host, { ...traex, sharing: false }, [bridgeConsumer])).toEqual(
-      [],
-    );
-    const instanceId = ProviderInstanceId.make("claudeAgent");
-    const instance = config.settings.providerInstances[instanceId]!;
-    if (!isInferenceProviderConfig(instance.config)) throw new Error("Expected a configured route");
-    const disabledSettings = {
-      ...config.settings,
-      projectSettingsOverrides: {},
-      providerInstances: {
-        [instanceId]: { ...instance, config: { ...instance.config, enabled: false } },
-      },
-    };
-    const disabled = { ...consumer, serverConfig: { ...config, settings: disabledSettings } };
-    expect(planInferenceFallbacks(host, status, [disabled])).toEqual([]);
-    const enabledInProject = {
-      ...disabled,
-      serverConfig: {
-        ...config,
-        settings: {
-          ...disabledSettings,
-          projectSettingsOverrides: {
-            [ProjectId.make("inference-project")]: {
-              providerInstances: { [instanceId]: { enabled: true } },
-            },
-          },
-        },
-      },
-    };
-    expect(planInferenceFallbacks(host, status, [enabledInProject])).toHaveLength(1);
-    expect(
-      planInferenceFallbacks({ ...host, connection: { phase: "offline" } }, status, [consumer]),
-    ).toEqual([]);
-    const original = inferenceFallbackKey(host, consumer, "claudeAgent", status);
-    const reroutedConsumer: InferenceFleetEnvironment = {
-      ...consumer,
-      serverConfig: {
-        settings: {
-          providerInstances: {
-            claudeAgent: {
-              driver: "claudeAgent",
-              config: {
-                inferenceEnabled: true,
-                inferenceHostId: EnvironmentId.make("another-host"),
-                inferenceHostLabel: "Another host",
-                inferenceBaseUrl: "http://192.168.0.56:3773/api/inference",
-                inferenceKey: "saved-key",
-                inferenceModels: ["claude-fable-5-2"],
-                inferenceHomePath: "/state/claude",
-              },
-            },
-          },
-        },
-      } as unknown as InferenceFleetEnvironment["serverConfig"],
-    };
-    const rerouted = inferenceFallbackKey(host, reroutedConsumer, "claudeAgent", status);
-    expect(rerouted).not.toBe(original);
-    expect(
-      inferenceFallbackKey(host, consumer, "claudeAgent", {
-        ...status,
-        accounts: [
-          { name: "Claude", provider: "claudeAgent", status: "ready", availability: "available" },
-        ],
-      }),
-    ).not.toBe(original);
-    expect([1, 2, 3, 4, 5].map(inferenceFallbackRetryDelay)).toEqual([
-      60_000, 120_000, 240_000, 300_000, 300_000,
-    ]);
-  });
   it.effect("requires the destination orchestration grant to mutate project knowledge", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -561,35 +144,27 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect("requires the destination provider grant to manage an account or inference route", () =>
+  it.effect("requires the destination provider grant to remove an incomplete connection", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
-      for (const tag of [
-        WS_METHODS.providerAuthRemoveMethod,
-        WS_METHODS.inferenceStatus,
-        WS_METHODS.inferenceManage,
-        WS_METHODS.inferenceGrant,
-        WS_METHODS.inferenceConnect,
-      ] as const) {
-        const remove = createCommandPermissions(runtime, tag);
-        registry.set(sessions(env), AsyncResult.success(grant(true)));
-        expect(registry.get(remove.permissionAtom(env))).toBe(false);
-        expect((yield* remove.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
-          "EnvironmentAuthorizationError",
-        );
-        registry.set(
-          sessions(env),
-          AsyncResult.success({
-            ...grant(false),
-            scopes: [AuthProvidersManageScope],
-            permissions: [AuthProvidersManageScope],
-          }),
-        );
-        expect(registry.get(remove.permissionAtom(env))).toBe(true);
-        yield* remove.authorize(registry, env);
-        registry.set(sessions(other), AsyncResult.success(grant(false)));
-        expect(registry.get(remove.permissionAtom(other))).toBe(false);
-      }
+      const remove = createCommandPermissions(runtime, WS_METHODS.providerAuthRemoveMethod);
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      expect(registry.get(remove.permissionAtom(env))).toBe(false);
+      expect((yield* remove.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthProvidersManageScope],
+          permissions: [AuthProvidersManageScope],
+        }),
+      );
+      expect(registry.get(remove.permissionAtom(env))).toBe(true);
+      yield* remove.authorize(registry, env);
+      registry.set(sessions(other), AsyncResult.success(grant(false)));
+      expect(registry.get(remove.permissionAtom(other))).toBe(false);
     }),
   );
 

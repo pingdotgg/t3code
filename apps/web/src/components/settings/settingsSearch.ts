@@ -28,7 +28,6 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
-  | "/settings/inference"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -77,7 +76,6 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
-  readonly requiresInferenceProxy?: boolean;
 }
 
 export interface SettingsSearchAvailability {
@@ -88,7 +86,6 @@ export interface SettingsSearchAvailability {
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
-  readonly hasInferenceProxy: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
@@ -109,7 +106,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
-  "/settings/inference": msg("Inference accounts"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -1205,25 +1201,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("ChatGPT account"),
       msg(
-        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume inference routing CLI proxy",
+        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
-  },
-  {
-    id: "inference",
-    title: msg("Inference accounts"),
-    to: "/settings/inference",
-    searchTerms: [
-      "cliproxyapi tailscale inference route provider host account pools zack labs load balance load balancing failover multiple accounts pool usage limit quota rotate switch claude codex",
-    ],
-    requiresInferenceProxy: true,
-  },
-  {
-    id: "provider-account-sync",
-    title: msg("Sync provider accounts"),
-    to: "/settings/providers",
-    searchTerms: ["copy transfer accounts api keys another device machine environment remote"],
-    providerSettingsOnly: true,
   },
   {
     id: "usage-providers",
@@ -1701,7 +1681,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
-  "/settings/inference": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1794,20 +1773,6 @@ export function getThreadAutoSettlementSearchAvailability(
   };
 }
 
-interface InferenceProxySearchEnvironment {
-  readonly serverConfig: {
-    readonly environment: { readonly capabilities: { readonly inferenceProxy?: boolean } };
-  } | null;
-}
-
-export function hasInferenceProxyEnvironment(
-  environments: readonly InferenceProxySearchEnvironment[],
-): boolean {
-  return environments.some(
-    (environment) => environment.serverConfig?.environment.capabilities.inferenceProxy === true,
-  );
-}
-
 export function isSettingsSearchScopeAvailable(
   requiredScope: SettingsSearchScope | null,
   scopeKind: ResolvedSettingsScope["kind"],
@@ -1864,7 +1829,6 @@ export function filterAvailableSettingsSearchItems(
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
-      (!item.requiresInferenceProxy || availability.hasInferenceProxy) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||

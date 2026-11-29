@@ -2,10 +2,6 @@ import { pipe } from "effect/Function";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  inferenceHarness,
-  isInferenceAccountReplaced,
-  isInferenceRoutingEnabled,
-  providerLimitedUntilMs,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
@@ -23,39 +19,6 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
-
-export function usesHostedModelCatalog(
-  instanceId: ProviderInstanceId,
-  driver: ProviderDriverKind,
-  config: unknown,
-): boolean {
-  return (
-    instanceId === defaultInstanceIdForDriver(driver) &&
-    inferenceHarness(driver)?.replacesAccounts === true &&
-    isInferenceRoutingEnabled(config)
-  );
-}
-
-export function normalizeHostedModelCatalog(
-  models: ReadonlyArray<ServerProviderModel>,
-  config: unknown,
-): ReadonlyArray<ServerProviderModel> {
-  const hostedSlugs =
-    typeof config === "object" &&
-    config !== null &&
-    "inferenceModels" in config &&
-    Array.isArray(config.inferenceModels)
-      ? new Set<unknown>(config.inferenceModels)
-      : null;
-  // Older hosts mark models discovered through CLI proxy as custom.
-  return models
-    .filter(
-      (model) =>
-        (!model.isCustom && model.isUnavailable) ||
-        (hostedSlugs === null ? !model.isCustom : hostedSlugs.has(model.slug)),
-    )
-    .map((model) => (model.isCustom ? { ...model, isCustom: false } : model));
-}
 
 type ProviderInstanceSettings = Pick<
   ServerSettings,
@@ -98,12 +61,7 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
 function isProviderInstanceEligible(
   entry: Pick<ProviderInstanceEntry, "enabled" | "isAvailable" | "status" | "snapshot">,
 ): boolean {
-  return (
-    entry.enabled &&
-    entry.isAvailable &&
-    entry.status !== "disabled" &&
-    providerLimitedUntilMs(entry.snapshot, Date.now()) === null
-  );
+  return entry.enabled && entry.isAvailable && entry.status !== "disabled";
 }
 
 /** A warning still offers models from sub-providers that report no problem of their own. */
@@ -250,16 +208,9 @@ export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
   settings: ProviderInstanceSettings,
   projectId: ProjectId | null,
-  retainedInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined> = [],
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
-    deriveProviderInstanceEntries(
-      providers.filter(
-        (provider) =>
-          retainedInstanceIds.includes(provider.instanceId) ||
-          !isInferenceAccountReplaced(provider.instanceId, settings.providerInstances),
-      ),
-    ),
+    deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,
   );
@@ -286,15 +237,6 @@ function sortProviderInstanceEntries(
   return sorted;
 }
 
-export function deriveComposerProviderInstanceEntries(
-  providers: ReadonlyArray<ServerProvider>,
-  settings: ProviderInstanceSettings,
-  projectId: ProjectId | null,
-  retainedInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined> = [],
-): ReadonlyArray<ProviderInstanceEntry> {
-  return providerInstanceEntriesFor(providers, settings, projectId, retainedInstanceIds);
-}
-
 function getProviderInstanceEntry(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
@@ -305,20 +247,13 @@ function getProviderInstanceEntry(
 export function getDefaultProviderInstanceModel(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
-  settings?: Pick<ServerSettings, "providerInstances">,
 ): string | undefined {
   const entry = getProviderInstanceEntry(providers, instanceId);
   if (!entry) return undefined;
-  const config = settings?.providerInstances[instanceId]?.config;
-  const catalog = usesHostedModelCatalog(instanceId, entry.driverKind, config)
-    ? normalizeHostedModelCatalog(entry.models, config)
-    : entry.models;
-  const models = catalog.filter((model) => !model.isUnavailable);
   return (
-    models.find((model) => model.isDefault && !model.isCustom)?.slug ??
-    models.find((model) => !model.isCustom)?.slug ??
-    models[0]?.slug ??
-    catalog[0]?.slug ??
+    entry.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
+    entry.models.find((model) => !model.isCustom)?.slug ??
+    entry.models[0]?.slug ??
     DEFAULT_MODEL_BY_PROVIDER[entry.driverKind]
   );
 }
@@ -353,21 +288,11 @@ export function resolveSelectableProviderInstance(
 export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
-  settings?: Pick<ServerSettings, "providerInstances">,
 ): ModelSelection | null {
-  const instanceId = resolveSelectableProviderInstance(
-    settings
-      ? providers.filter(
-          (provider) =>
-            provider.instanceId === selection?.instanceId ||
-            !isInferenceAccountReplaced(provider.instanceId, settings.providerInstances),
-        )
-      : providers,
-    selection?.instanceId,
-  );
+  const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
   if (instanceId === undefined) return null;
   if (selection?.instanceId === instanceId) return selection;
-  const model = getDefaultProviderInstanceModel(providers, instanceId, settings);
+  const model = getDefaultProviderInstanceModel(providers, instanceId);
   return model ? { instanceId, model } : null;
 }
 
@@ -376,15 +301,13 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ProviderInstanceSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = deriveComposerProviderInstanceEntries(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId);
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
     ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry
-    ? getDefaultProviderInstanceModel(providers, entry.instanceId, settings)
-    : undefined;
+  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

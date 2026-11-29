@@ -238,7 +238,7 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import {
-  deriveComposerProviderInstanceEntries,
+  providerInstanceEntriesFor,
   NO_PROVIDER_MODEL_SELECTION,
   resolveProjectDefaultProviderModelSelection,
   shouldShowInstanceBadge,
@@ -1470,11 +1470,10 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadModelInstanceId,
     activeProjectDefaultModelSelection?.instanceId,
   ];
-  const providerInstanceEntries = deriveComposerProviderInstanceEntries(
+  const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
     settings,
     activeProject?.id ?? null,
-    candidateInstanceIds,
   );
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
     entries: providerInstanceEntries,

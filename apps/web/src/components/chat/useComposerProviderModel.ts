@@ -14,8 +14,7 @@ import {
 import {
   NO_PROVIDER_MODEL_SELECTION,
   type ProviderInstanceEntry,
-  deriveComposerProviderInstanceEntries,
-  usesHostedModelCatalog,
+  providerInstanceEntriesFor,
 } from "../../providerInstances";
 import { type UnifiedSettings } from "@t3tools/contracts/settings";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -54,11 +53,11 @@ export function useComposerProviderModel(
     threadStarted,
   } = input;
   const draftModelState = useComposerDraftModelState(threadRef);
-  const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> =
-    deriveComposerProviderInstanceEntries(providerStatuses, settings, activeProjectId, [
-      ...candidateInstanceIds,
-      lockedInstanceId,
-    ]);
+  const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
+    providerStatuses,
+    settings,
+    activeProjectId,
+  );
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     providers: providerStatuses,
@@ -87,14 +86,8 @@ export function useComposerProviderModel(
     settings,
   });
   const selectedProviderModels = selection.selectedProviderEntry?.models ?? NO_PROVIDER_MODELS;
-  const hostedModelCatalog = usesHostedModelCatalog(
-    selectedInstanceId,
-    selectedProvider,
-    settings.providerInstances[selectedInstanceId]?.config,
-  );
   const composerProviderState = getComposerProviderState({
     provider: selectedProvider,
-    hostedModelCatalog,
     model: modelState.selectedModel,
     models: selectedProviderModels,
     promptInjectionState,
@@ -107,7 +100,6 @@ export function useComposerProviderModel(
     selectedInstanceId,
     selectedProvider,
     selectedProviderModels,
-    hostedModelCatalog,
     composerModelOptions: modelState.modelOptions,
     selectedModel: modelState.selectedModel,
     composerProviderState,

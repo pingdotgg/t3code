@@ -16,20 +16,14 @@ import type {
 } from "@t3tools/contracts";
 import {
   isManagedDriverAllowed,
-  isInferenceAccountReplaced,
-  providerLimitedUntilMs,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
-  formatModelSlugName,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
-import {
-  resolveModelShortName,
-  unavailableModelReason,
-} from "@t3tools/client-runtime/provider-clients";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
@@ -195,7 +189,6 @@ function modelOptionProviderContext(
   config: T3ServerConfig | null | undefined,
   requestedInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
-  selectedInstanceId?: ModelSelection["instanceId"],
 ) {
   const providers = config?.providers ?? [];
   const providerInstanceId = requestedInstanceId;
@@ -216,15 +209,10 @@ function modelOptionProviderContext(
     selectableProviders: providers.filter(
       (provider) =>
         matchesLockedProvider(provider) &&
-        (provider.instanceId === providerInstanceId ||
-          provider.instanceId === selectedInstanceId ||
-          !config?.settings ||
-          !isInferenceAccountReplaced(provider.instanceId, config.settings.providerInstances)) &&
         isProviderEnabledForProject(config, provider, projectId) &&
         provider.availability !== "unavailable" &&
         provider.status !== "error" &&
         provider.status !== "disabled" &&
-        providerLimitedUntilMs(provider, Date.now()) === null &&
         // Antigravity's catalog only exists once it is set up; other providers stay
         // listed as unavailable so a pending or failed probe cannot erase them.
         (provider.driver !== "antigravity" ||
@@ -238,29 +226,18 @@ function modelOptionProviderContext(
  * machine-wide state and miss a project that turned this instance off. Pass `null` explicitly
  * outside a project's scope.
  */
+/** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
 export function isModelSelectionUnavailable(
   config: T3ServerConfig | null | undefined,
   selection: ModelSelection | null | undefined,
   projectId: ProjectId | null,
 ): boolean {
-  const provider = config?.providers.find(
-    (candidate) => candidate.instanceId === selection?.instanceId,
-  );
-  return (
-    isProviderSelectionUnavailable(config, selection, provider, projectId) ||
-    (selection != null && unavailableModelReason(provider, selection.model) !== null)
-  );
-}
-
-function isProviderSelectionUnavailable(
-  config: T3ServerConfig | null | undefined,
-  selection: ModelSelection | null | undefined,
-  provider: T3ServerConfig["providers"][number] | undefined,
-  projectId: ProjectId | null,
-): boolean {
   if (!config || !selection) {
     return false;
   }
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
   if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
     return true;
   }
@@ -269,20 +246,15 @@ function isProviderSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
-  if (
+  return (
     !provider ||
     provider.availability === "unavailable" ||
     provider.status === "error" ||
     provider.status === "disabled" ||
-    (provider.requiresListedModel && unavailableModelReason(provider, selection.model) !== null) ||
-    providerLimitedUntilMs(provider, Date.now()) !== null
-  )
-    return true;
-  return (
-    driver === "antigravity" &&
-    (!provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      !provider.models.some((model) => model.slug === selection.model))
+    (driver === "antigravity" &&
+      (!provider.installed ||
+        provider.auth.status === "unauthenticated" ||
+        !provider.models.some((model) => model.slug === selection.model)))
   );
 }
 
@@ -295,8 +267,6 @@ export function describeUnavailableModelSelection(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
   const driver = selectionDriver(config, selection.instanceId);
-  const modelReason = unavailableModelReason(provider, selection.model, m);
-  if (modelReason) return { title: m(msg("Model unavailable")), detail: modelReason };
   if (isDriverDisallowed(config, driver)) {
     const label = providerDisplayLabel({
       driver: driver ?? selection.instanceId,
@@ -348,7 +318,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
-    !isProviderSelectionUnavailable(config, selection, provider, projectId)
+    !isModelSelectionUnavailable(config, selection, projectId)
     ? selection
     : null;
 }
@@ -364,9 +334,7 @@ export function resolveDefaultableModelSelection(
   }
   const provider = config.providers.find((candidate) => candidate.instanceId === usable.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === usable.model);
-  return model?.isUnavailable || (provider?.driver !== "antigravity" && model?.isLegacy)
-    ? null
-    : usable;
+  return provider?.driver !== "antigravity" && model?.isLegacy === true ? null : usable;
 }
 
 export function resolveNewTaskModelSelection(input: {
@@ -409,12 +377,7 @@ export function buildModelOptions(
   includeHidden = false,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
-  const providerContext = modelOptionProviderContext(
-    config,
-    requestedInstanceId,
-    projectId,
-    requestedFallbackSelection?.instanceId,
-  );
+  const providerContext = modelOptionProviderContext(config, requestedInstanceId, projectId);
   const { providerInstanceId } = providerContext;
   const fallbackModelSelection = requestedFallbackSelection;
   const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
@@ -486,7 +449,7 @@ export function buildModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
-        label: model.name === model.slug ? formatModelSlugName(model.slug) : model.name,
+        label: model.name,
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
@@ -499,7 +462,7 @@ export function buildModelOptions(
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         canHide: !model.isCustom,
-        ...(providerUnavailable || model.isUnavailable ? { isUnavailable: true } : {}),
+        ...(providerUnavailable ? { isUnavailable: true } : {}),
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
@@ -557,7 +520,7 @@ export function buildModelOptions(
         : undefined;
       options.set(key, {
         key,
-        label: model?.name ?? formatModelSlugName(fallbackModelSelection.model),
+        label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
@@ -584,13 +547,11 @@ export function buildProviderUpdateRequiredGroups(
   config: T3ServerConfig | null | undefined,
   requestedInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
-  selectedInstanceId?: ModelSelection["instanceId"],
 ): ReadonlyArray<ProviderGroup> {
   return modelOptionProviderContext(
     config,
     requestedInstanceId,
     projectId,
-    selectedInstanceId,
   ).selectableProviders.flatMap((provider) => {
     const updateRequiredModels = provider.updateRequiredModels;
     if (!updateRequiredModels?.length) return [];

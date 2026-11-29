@@ -1,6 +1,5 @@
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { unavailableModelReason } from "@t3tools/client-runtime/provider-clients";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { msg } from "gt-react";
@@ -586,16 +585,13 @@ export function resolveComposerInteractionMode(input: {
 
 export function getProviderModelSendBlockReason(
   provider:
-    | Pick<
-        ServerProvider,
-        "driver" | "installed" | "auth" | "models" | "status" | "requiresListedModel"
-      >
+    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
     | null
     | undefined,
   model: string,
   resolve: MessageResolver = m,
 ): string | null {
-  if (provider?.driver !== "antigravity") return unavailableModelReason(provider, model, resolve);
+  if (provider?.driver !== "antigravity") return null;
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }

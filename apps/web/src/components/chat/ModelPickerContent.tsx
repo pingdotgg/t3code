@@ -2,7 +2,6 @@ import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
-  providerLimitedUntilMs,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -128,7 +127,6 @@ function shouldOfferModelPickerSetup(
     (!entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
       (entry.isAvailable &&
-        providerLimitedUntilMs(entry.snapshot, Date.now()) === null &&
         (options.length === 0 ||
           (!isProviderInstancePickerReady(entry) &&
             options.some((option) => !option.isUnavailable)))))

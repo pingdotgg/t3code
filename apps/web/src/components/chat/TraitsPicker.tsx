@@ -20,6 +20,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { msg, T, useMessages } from "gt-react";
 import { memo } from "react";
@@ -123,16 +124,12 @@ function getSelectedTraits(
   modelOptions: ProviderOptions | null | undefined,
   allowPromptInjectedEffort: boolean,
   planModeEnabled: boolean,
-  hostedModelCatalog = false,
   resolve: MessageResolver = m,
 ) {
   const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
-  const modelIsUnavailable = keepsUnavailableModelOptions(
-    provider,
-    model,
-    models,
-    hostedModelCatalog,
-  );
+  const modelIsUnavailable =
+    keepsUnavailableModelOptions(provider, model) &&
+    resolveSelectableModel(provider, model, models) === null;
   const descriptors = modelIsUnavailable
     ? buildUnavailableModelOptionDescriptors(
         planModeEnabled
@@ -201,7 +198,6 @@ function getSelectedTraits(
 
 export function getTraitsSectionVisibility(input: {
   provider: ProviderDriverKind;
-  hostedModelCatalog?: boolean;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
   promptUltrathink?: PromptUltrathink | undefined;
@@ -218,7 +214,6 @@ export function getTraitsSectionVisibility(input: {
     input.modelOptions,
     input.allowPromptInjectedEffort ?? true,
     input.planModeEnabled,
-    input.hostedModelCatalog,
     input.resolve,
   );
 
@@ -298,7 +293,6 @@ export function getReasoningTraitStep(input: {
 
 export interface TraitsMenuContentProps {
   provider: ProviderDriverKind;
-  hostedModelCatalog?: boolean;
   instanceId?: ProviderInstanceId;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
@@ -317,7 +311,6 @@ export type TraitsSelectionInput = TraitsMenuContentProps & TraitsPersistence;
 /** The model's traits with their shown values, and writers that persist a change. */
 export function useTraitsSelection({
   provider,
-  hostedModelCatalog = false,
   instanceId,
   models,
   model,
@@ -352,7 +345,6 @@ export function useTraitsSelection({
   };
   const selected = getTraitsSectionVisibility({
     provider,
-    hostedModelCatalog,
     models,
     model,
     promptUltrathink,

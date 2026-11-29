@@ -3,7 +3,6 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import { nativeAccountProviders } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -37,9 +36,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { InferenceAccounts } from "./InferenceAccounts";
-import { ProviderAccountSync } from "./ProviderAccountSync";
-import { ClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -98,19 +95,17 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const directProviders = nativeAccountProviders(
-    providers,
-    environment.serverConfig.settings.providerInstances,
-  );
-  const accounts = directProviders.filter(canManageProvider);
-  const claudeAccounts = directProviders.filter(
+  const accounts = providers.filter(canManageProvider);
+  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
+  );
+  const canAddClaude = isManagedDriverAllowed(
+    environment.serverConfig.managedPolicy,
+    CLAUDE_DRIVER,
   );
   return (
     <>
-      {environment.serverConfig.environment.capabilities.inferenceProxy && (
-        <InferenceAccounts environment={environment} providers={providers} />
-      )}
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -127,6 +122,7 @@ function EnvironmentProviders({
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
+      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
   );
 }
@@ -669,11 +665,6 @@ function ProviderAccount({
           }}
         />
       ) : null}
-      <ProviderAccountSync
-        environment={environment}
-        provider={provider}
-        accountLabel={provider.displayName ?? provider.driver}
-      />
     </View>
   );
 }

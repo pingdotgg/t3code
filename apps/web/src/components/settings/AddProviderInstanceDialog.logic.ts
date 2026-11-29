@@ -1,9 +1,3 @@
-import {
-  EnvironmentId,
-  inferenceHarness,
-  ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -150,22 +144,4 @@ export function resolveAcpRegistryWizardNavigation(
     identityStep: ACP_REGISTRY_IDENTITY_STEP,
     prerequisite: { step: 0, error: validation.selectionError },
   });
-}
-
-export function inferenceAccountHostId(
-  instances: ServerSettings["providerInstances"],
-  selection: string,
-  environmentId: EnvironmentId,
-): EnvironmentId | null {
-  if (!inferenceHarness(selection)) return null;
-  const config = instances[ProviderInstanceId.make(selection)]?.config;
-  if (
-    config === null ||
-    typeof config !== "object" ||
-    !("inferenceEnabled" in config) ||
-    config.inferenceEnabled !== true
-  )
-    return null;
-  const hostId = "inferenceHostId" in config ? config.inferenceHostId : undefined;
-  return typeof hostId === "string" && hostId.trim() ? EnvironmentId.make(hostId) : environmentId;
 }

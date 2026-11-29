@@ -41,11 +41,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  normalizeHostedModelCatalog,
-  normalizeProviderAccentColor,
-  usesHostedModelCatalog,
-} from "../../providerInstances";
+import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -68,7 +64,6 @@ import {
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderLimitedUntil } from "./ProviderLimitedUntil";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
@@ -187,10 +182,7 @@ function nextConfigBlobWithValue(
 export function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
-  readonly hostedModelConfig?: unknown;
 }): ReadonlyArray<ServerProviderModel> {
-  if (input.hostedModelConfig !== undefined)
-    return normalizeHostedModelCatalog(input.liveModels ?? [], input.hostedModelConfig);
   const liveCustomModelsBySlug = new Map(
     Arr.filterMap(input.liveModels ?? [], (model) =>
       model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
@@ -980,12 +972,9 @@ export function ProviderInstanceCard({
       return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
     },
   );
-  const hostedModelCatalog =
-    driverKind !== null && usesHostedModelCatalog(instanceId, driverKind, instance.config);
   const modelsForDisplay = deriveProviderModelsForDisplay({
     liveModels: liveProvider?.models,
     customModels,
-    ...(hostedModelCatalog ? { hostedModelConfig: instance.config } : {}),
   });
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
@@ -1284,10 +1273,6 @@ export function ProviderInstanceCard({
                 </span>
               </ProviderStatusDiagnostic>
             </span>
-            <ProviderLimitedUntil
-              provider={liveProvider}
-              className="mt-0.5 block text-xs text-warning-foreground"
-            />
           </span>
         </div>
         <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
@@ -1321,7 +1306,6 @@ export function ProviderInstanceCard({
 
   const editorHeaderAction = (
     <div className="flex shrink-0 items-center gap-1.5">
-      <ProviderLimitedUntil provider={liveProvider} className="text-xs text-warning-foreground" />
       {driverOption?.badgeLabel ? (
         <Badge variant="warning" size="sm" className="shrink-0">
           {driverOption.badgeLabel}
@@ -1587,12 +1571,12 @@ export function ProviderInstanceCard({
               </T>
             </p>
             <ProviderModelsSection
-              canManageCustomModels={!readOnly && !hostedModelCatalog}
+              canManageCustomModels={!readOnly}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}
               models={modelsForDisplay}
-              customModels={hostedModelCatalog ? NO_CUSTOM_MODELS : customModels}
+              customModels={customModels}
               hiddenModels={hiddenModels}
               favoriteModels={favoriteModels}
               modelOrder={modelOrder}
