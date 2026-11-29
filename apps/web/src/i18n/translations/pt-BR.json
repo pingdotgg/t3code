@@ -8623,6 +8623,7 @@
   "f3d6329e49155a25": "Reabrir thread",
   "62430a10261a50af": "Concluir thread",
   "b4ed06cfd051c3f4": "Despertar thread",
+  "98d20fc35db64719": "Reagendar",
   "05c1a270adf3cba8": "Adiar",
   "8b6b79702f5776bd": "Renomear thread",
   "3c857a9759c68dc6": "Gerando novamente…",
@@ -8749,6 +8750,7 @@
       }
     ]
   ],
+  "d21784dd45af777c": ["Conversas reagendadas: ", ["count"]],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -8801,6 +8803,7 @@
       }
     ]
   ],
+  "7f93c99245d6e109": ["Conversas com reagendamento desfeito: ", ["count"]],
   "ead08e66b5cca9e2": [
     "Desafixação desfeita em ",
     [
@@ -8927,6 +8930,7 @@
   "397b79de870fa784": "1 thread fixada",
   "f61766fb193b1c87": "Falha ao desfazer a desafixação",
   "94a54b6af4ff09a7": "Falha ao desfazer a conclusão",
+  "7480840a30a5783b": "Não foi possível restaurar o horário de reativação anterior",
   "d87195520fdeccd9": "Excluir a thread \"esta thread\"?",
   "73ea724d46b688d0": "Barra lateral exibida",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
@@ -21445,6 +21449,7 @@
       }
     ]
   ],
+  "e1ff60d22c7f08f2": ["Reagendadas ", ["count"], ","],
   "926bd643c8c1d1a2": [
     [
       "count",

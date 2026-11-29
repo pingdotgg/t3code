@@ -8595,6 +8595,7 @@
   "f3d6329e49155a25": "Quitar hilo de resueltos",
   "62430a10261a50af": "Resolver hilo",
   "b4ed06cfd051c3f4": "Reactivar hilo",
+  "98d20fc35db64719": "Reprogramar",
   "05c1a270adf3cba8": "Posponer",
   "8b6b79702f5776bd": "Cambiar nombre del hilo",
   "3c857a9759c68dc6": "Regenerando…",
@@ -8721,6 +8722,7 @@
       }
     ]
   ],
+  "d21784dd45af777c": ["Hilos reprogramados: ", ["count"]],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -8771,6 +8773,7 @@
       }
     ]
   ],
+  "7f93c99245d6e109": ["Hilos cuya reprogramación se deshizo: ", ["count"]],
   "ead08e66b5cca9e2": [
     [
       "count",
@@ -8890,6 +8893,7 @@
   "397b79de870fa784": "Se fijó 1 hilo",
   "f61766fb193b1c87": "No se pudo deshacer el desfijado",
   "94a54b6af4ff09a7": "No se pudo deshacer la resolución",
+  "7480840a30a5783b": "No se pudo restaurar la hora de reactivación anterior",
   "d87195520fdeccd9": "¿Eliminar el hilo \"este hilo\"?",
   "73ea724d46b688d0": "Barra lateral visible",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
@@ -21417,6 +21421,7 @@
       }
     ]
   ],
+  "e1ff60d22c7f08f2": ["Reprogramados ", ["count"], ","],
   "926bd643c8c1d1a2": [
     [
       "count",

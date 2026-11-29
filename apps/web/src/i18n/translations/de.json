@@ -8650,6 +8650,7 @@
   "f3d6329e49155a25": "Erledigt aufheben",
   "62430a10261a50af": "Thread erledigen",
   "b4ed06cfd051c3f4": "Thread wecken",
+  "98d20fc35db64719": "Neu planen",
   "05c1a270adf3cba8": "Zurückstellen",
   "8b6b79702f5776bd": "Thread umbenennen",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
@@ -8792,6 +8793,7 @@
     ],
     " zurückgestellt"
   ],
+  "d21784dd45af777c": ["Neu geplante Threads: ", ["count"]],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -8849,6 +8851,7 @@
     ],
     " rückgängig gemacht"
   ],
+  "7f93c99245d6e109": ["Threads mit rückgängig gemachter Neuplanung: ", ["count"]],
   "ead08e66b5cca9e2": [
     "Loslösen von ",
     [
@@ -8978,6 +8981,7 @@
   "397b79de870fa784": "1 Thread angeheftet",
   "f61766fb193b1c87": "Loslösen konnte nicht rückgängig gemacht werden",
   "94a54b6af4ff09a7": "Erledigen konnte nicht rückgängig gemacht werden",
+  "7480840a30a5783b": "Die vorherige Aufwachzeit konnte nicht wiederhergestellt werden",
   "d87195520fdeccd9": "Thread „dieser Thread“ löschen?",
   "73ea724d46b688d0": "Seitenleiste eingeblendet",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",
@@ -21505,6 +21509,7 @@
       }
     ]
   ],
+  "e1ff60d22c7f08f2": ["Neu geplant ", ["count"], ","],
   "926bd643c8c1d1a2": [
     [
       "count",
