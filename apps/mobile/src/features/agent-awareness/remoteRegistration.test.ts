@@ -390,7 +390,7 @@ function snapshotRelayLayer(
       getAgentActivitySnapshot,
       resetTokenCache: Effect.void,
     }),
-  );
+  ).pipe(Layer.merge(layerPersistenceTest));
 }
 
 const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pipe(
@@ -1677,9 +1677,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           subtitle: "Agent work in progress",
           activities: [expect.objectContaining({ status: "Working" })],
         }),
-      ).pipe(Layer.merge(layerPersistenceTest));
-    }
-
       );
     }).pipe(Effect.provide(snapshotRelayLayer()));
   });

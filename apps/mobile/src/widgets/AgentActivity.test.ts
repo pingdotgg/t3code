@@ -15,6 +15,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
   return {
     accessibilityElement: modifier,
     accessibilityLabel: modifier,
+    aspectRatio: modifier,
     activityBackgroundTint: modifier,
     font: modifier,
     foregroundStyle: modifier,
@@ -30,6 +31,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 
 // Hand back the layout function so the test can render it with a chosen environment.
 vi.mock("expo-widgets", () => ({
+  createWidget: () => ({}),
   createLiveActivity: (_name: string, layout: unknown) => layout,
 }));
 

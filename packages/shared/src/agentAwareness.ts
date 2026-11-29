@@ -89,7 +89,7 @@ export interface ProjectThreadAwarenessV2Input {
   readonly thread: Partial<
     Pick<
       OrchestrationV2ThreadShell,
-      "archivedAt" | "snoozedUntil" | "snoozedAt" | "latestRunCompletedAt"
+      "archivedAt" | "snoozedUntil" | "snoozedAt" | "latestRunCompletedAt" | "delegatedFrom"
     >
   > &
     Pick<

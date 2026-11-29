@@ -1764,8 +1764,6 @@
   "98f445984c075971": "Sidochattar startar efter det första meddelandet.",
   "e9cf5c708ad52a85": "Tillgängligt när trådens worktree har konfigurerats.",
   "248c36efb4c636c1": "Har körts i {elapsed} s",
-  "ef6e2ff7e0d943b2": "{count} fler trådar · Öppna {product}",
-  "aac3926be3e2c26c": "Öppna {product} för att uppdatera",
   "5e66c9e2849a8514": "Inaktuell",
   "4f794e3eed73f206": "Misslyckades",
   "cf663207950d6d7a": "Klar",
@@ -1845,8 +1843,6 @@
   "d7b190749dba3db4": "Kunde inte läsa aviseringsbehörigheter.",
   "773cbfec641ff5aa": "Kunde inte begära aviseringsbehörigheter.",
   "2f43856cab225c65": "Agentaviseringar",
-  "f39c0a3bfcf9d2a8": "Logga in för att se agentaktivitet",
-  "79eca9b1e3286ce2": "Aktivitetsantal saknas",
   "00aad9c0be815558": "Agentarbete pågår",
   "e842bf8c291c5213": "Ansluter",
   "b9b1dccabd2ed00d": "Arkiverade trådar",
@@ -5825,5 +5821,9 @@
   "7385ca17ce898a69": "Körande subagenter",
   "f1fe5ff1f4c8bef4": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "0d42104c6921fb4a": "En rad",
-  "c799f2ecb8c6429a": "Radbryt till två rader"
+  "c799f2ecb8c6429a": "Radbryt till två rader",
+  "aac3926be3e2c26c": "Öppna {product} för att uppdatera",
+  "f39c0a3bfcf9d2a8": "Logga in för att se agentaktivitet",
+  "ef6e2ff7e0d943b2": "{count} fler trådar · Öppna {product}",
+  "79eca9b1e3286ce2": "Antalet aktiviteter är inte tillgängligt"
 }

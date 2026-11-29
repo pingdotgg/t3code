@@ -1764,8 +1764,6 @@
   "98f445984c075971": "Los chats laterales empiezan después del primer mensaje.",
   "e9cf5c708ad52a85": "Disponible cuando el worktree del hilo esté configurado.",
   "248c36efb4c636c1": "En ejecución desde hace {elapsed} s",
-  "ef6e2ff7e0d943b2": "{count} hilos más · Abre {product}",
-  "aac3926be3e2c26c": "Abre {product} para actualizar",
   "5e66c9e2849a8514": "Desactualizado",
   "4f794e3eed73f206": "Con errores",
   "cf663207950d6d7a": "Terminado",
@@ -1845,8 +1843,6 @@
   "d7b190749dba3db4": "No se pudieron leer los permisos de notificaciones.",
   "773cbfec641ff5aa": "No se pudieron solicitar los permisos de notificaciones.",
   "2f43856cab225c65": "Alertas de agentes",
-  "f39c0a3bfcf9d2a8": "Inicia sesión para ver la actividad de los agentes",
-  "79eca9b1e3286ce2": "Recuento de actividad no disponible",
   "00aad9c0be815558": "Trabajo de agentes en curso",
   "e842bf8c291c5213": "Conectando",
   "b9b1dccabd2ed00d": "Hilos archivados",
@@ -5819,5 +5815,9 @@
   "7385ca17ce898a69": "Subagentes en ejecución",
   "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "0d42104c6921fb4a": "Una línea",
-  "c799f2ecb8c6429a": "Ajustar a dos líneas"
+  "c799f2ecb8c6429a": "Ajustar a dos líneas",
+  "aac3926be3e2c26c": "Abre {product} para actualizar",
+  "f39c0a3bfcf9d2a8": "Inicia sesión para ver la actividad de los agentes",
+  "ef6e2ff7e0d943b2": "{count} hilos más · Abre {product}",
+  "79eca9b1e3286ce2": "Recuento de actividad no disponible"
 }

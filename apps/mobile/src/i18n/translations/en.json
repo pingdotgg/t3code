@@ -1764,8 +1764,6 @@
   "98f445984c075971": "Side chats start after the first message.",
   "e9cf5c708ad52a85": "Available once the thread's worktree is set up.",
   "248c36efb4c636c1": "Running for {elapsed}s",
-  "ef6e2ff7e0d943b2": "{count} more threads · Open {product}",
-  "aac3926be3e2c26c": "Open {product} to refresh",
   "5e66c9e2849a8514": "Out of date",
   "4f794e3eed73f206": "Failed",
   "cf663207950d6d7a": "Done",
@@ -1845,8 +1843,6 @@
   "d7b190749dba3db4": "Failed to read notification permissions.",
   "773cbfec641ff5aa": "Failed to request notification permissions.",
   "2f43856cab225c65": "Agent alerts",
-  "f39c0a3bfcf9d2a8": "Sign in to see agent activity",
-  "79eca9b1e3286ce2": "Activity count unavailable",
   "00aad9c0be815558": "Agent work in progress",
   "e842bf8c291c5213": "Connecting",
   "b9b1dccabd2ed00d": "Archived threads",
@@ -5827,5 +5823,9 @@
   "7385ca17ce898a69": "Running subagents",
   "f1fe5ff1f4c8bef4": "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
   "0d42104c6921fb4a": "One line",
-  "c799f2ecb8c6429a": "Wrap to two lines"
+  "c799f2ecb8c6429a": "Wrap to two lines",
+  "aac3926be3e2c26c": "Open {product} to refresh",
+  "f39c0a3bfcf9d2a8": "Sign in to see agent activity",
+  "ef6e2ff7e0d943b2": "{count} more threads · Open {product}",
+  "79eca9b1e3286ce2": "Activity count unavailable"
 }

@@ -1764,8 +1764,6 @@
   "98f445984c075971": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "e9cf5c708ad52a85": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "248c36efb4c636c1": "Läuft seit {elapsed} s",
-  "ef6e2ff7e0d943b2": "{count} weitere Threads · {product} öffnen",
-  "aac3926be3e2c26c": "{product} zum Aktualisieren öffnen",
   "5e66c9e2849a8514": "Veraltet",
   "4f794e3eed73f206": "Fehlgeschlagen",
   "cf663207950d6d7a": "Fertig",
@@ -1845,8 +1843,6 @@
   "d7b190749dba3db4": "Benachrichtigungsberechtigungen konnten nicht gelesen werden.",
   "773cbfec641ff5aa": "Benachrichtigungsberechtigungen konnten nicht angefordert werden.",
   "2f43856cab225c65": "Agenten-Benachrichtigungen",
-  "f39c0a3bfcf9d2a8": "Anmelden, um die Agentenaktivität zu sehen",
-  "79eca9b1e3286ce2": "Aktivitätsanzahl nicht verfügbar",
   "00aad9c0be815558": "Agentenarbeit läuft",
   "e842bf8c291c5213": "Verbindet",
   "b9b1dccabd2ed00d": "Archivierte Threads",
@@ -5825,5 +5821,9 @@
   "7385ca17ce898a69": "Laufende Subagenten",
   "f1fe5ff1f4c8bef4": "Halte ein Element gedrückt, um es in eine andere Zeile oder zu „Ausgeblendet“ zu ziehen. Tippe auf den Titel, Branch oder Umgebung, um die Darstellung zu ändern.",
   "0d42104c6921fb4a": "Eine Zeile",
-  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen"
+  "c799f2ecb8c6429a": "Auf zwei Zeilen umbrechen",
+  "aac3926be3e2c26c": "{product} zum Aktualisieren öffnen",
+  "f39c0a3bfcf9d2a8": "Anmelden, um die Agentenaktivität zu sehen",
+  "ef6e2ff7e0d943b2": "{count} weitere Threads · {product} öffnen",
+  "79eca9b1e3286ce2": "Aktivitätsanzahl nicht verfügbar"
 }
