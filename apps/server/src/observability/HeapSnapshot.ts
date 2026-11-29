@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import * as NodeV8 from "node:v8";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -45,13 +46,21 @@ export const writeHeapSnapshot = Effect.fn("server.heapSnapshot", { root: true }
     const snapshots = yield* Effect.forEach(
       (yield* fs.readDirectory(directory)).filter((name) => name.endsWith(SNAPSHOT_SUFFIX)),
       (name) =>
-        fs.stat(NodePath.join(directory, name)).pipe(
-          Effect.map((info) => ({
-            name,
-            mtime: Option.getOrUndefined(info.mtime)?.getTime() ?? 0,
-          })),
+        fs.lstat(NodePath.join(directory, name)).pipe(
+          Effect.map((info) =>
+            info.type === "File"
+              ? Option.some({
+                  name,
+                  mtime: Option.getOrUndefined(info.mtime)?.getTime() ?? 0,
+                })
+              : Option.none(),
+          ),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeedNone,
+          ),
         ),
-    );
+    ).pipe(Effect.map(Array.getSomes));
     snapshots.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
     yield* Effect.forEach(snapshots.slice(RETAINED_SNAPSHOTS), ({ name }) =>
       fs.remove(NodePath.join(directory, name), { force: true }),
