@@ -39,6 +39,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
+    addSubview(headerBlur)
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -69,11 +70,34 @@ final class KeyboardInsetHostView: UIView {
 
   private var appliedHeaderInset: CGFloat = 0
 
+  /// A soft blur under the header for flipped lists, fading out below the bar like the soft scroll
+  /// edge effect UIKit draws for an unflipped list.
+  private let headerBlur: UIVisualEffectView = {
+    let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    view.isUserInteractionEnabled = false
+    view.isHidden = true
+    let mask = CAGradientLayer()
+    mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+    view.layer.mask = mask
+    return view
+  }()
+
   override func layoutSubviews() {
     super.layoutSubviews()
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== headerBlur }
+    let fade: CGFloat = 24
+    headerBlur.frame = CGRect(x: 0, y: 0, width: bounds.width, height: safeAreaInsets.top + fade)
+    if let mask = headerBlur.layer.mask as? CAGradientLayer {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      mask.frame = headerBlur.bounds
+      let solid = NSNumber(value: Double(safeAreaInsets.top / max(headerBlur.bounds.height, 1)))
+      mask.locations = [0, solid, 1]
+      CATransaction.commit()
+    }
+    bringSubviewToFront(headerBlur)
     let composer = children.last
     composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
     observeHeight(of: composer)
@@ -151,10 +175,13 @@ final class KeyboardInsetHostView: UIView {
     }
     // iOS 26's scroll edge effect blurs a flipped list end to end. Hiding it here, on every
     // layout, covers lists that reach the window after the screen's mount.
+    // iOS 26's scroll edge effects follow the list's own edges, which the flip swaps: the top one
+    // blurred the list end to end and the header never got one. headerBlur stands in for it.
     if #available(iOS 26.0, *), isFlipped(scrollView), !scrollView.topEdgeEffect.isHidden {
       scrollView.topEdgeEffect.isHidden = true
       scrollView.bottomEdgeEffect.isHidden = true
     }
+    headerBlur.isHidden = !isFlipped(scrollView)
     let delta = total - appliedInset
     let indicatorDelta = indicator - appliedIndicatorInset
     guard delta != 0 || indicatorDelta != 0 else { return }

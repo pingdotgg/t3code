@@ -660,13 +660,25 @@ private final class ComposeTab: UIView {
       registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
         (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
       }
+      // UIKit sends hinge updates only on devices with a hinge, whatever their bars show.
+      addInteraction(UIHingeInteraction { [weak self] _, update in
+        guard let self, update.hinge != nil, !Self.hasHinge else { return }
+        Self.hasHinge = true
+        self.applyPlacement()
+      })
     }
     #endif
   }
 
   /// The iPhone Duo's system rail holds the tab bar, like apps/mobile's: the floating capsule steps
   /// aside, and compose moves into the bar of a screen that asks for it (UIKit lifts it into the rail).
+  /// Whether this device has a hinge (the iPhone Duo), which always holds its tabs in the rail.
+  /// The vertical bar edge alone can't decide it: hiding the tab bar leaves no bar on that edge,
+  /// so a launch that read "no rail" kept the tabs hidden until the next fold.
+  private static var hasHinge = false
+
   private var usesRail: Bool {
+    if Self.hasHinge { return true }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
       // The tab bar controller's traits settle before this overlay's, which can still be the

@@ -349,9 +349,6 @@ export function ThreadScreen() {
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
-          // The flipped timeline can't drive the bar's scroll edge effect, so the bar keeps
-          // UIKit's material background instead.
-          materialBackground
           minimization="automatic"
           title={{
             text: shell?.title ?? params.title,
