@@ -14,7 +14,7 @@ function patch(path: string) {
 }
 
 describe("mobile PR test file filter", () => {
-  it("recognizes test names and directories while keeping mocks in their own category", () => {
+  it("recognizes test and mock paths while preserving Git’s path separators", () => {
     const paths = [
       "src/app.test.ts",
       "src/app.spec.tsx",
@@ -30,7 +30,9 @@ describe("mobile PR test file filter", () => {
       "AppTest.kt",
       "AppSpec.java",
       "AppTests.cs",
-      "src\\__tests__\\app.ts",
+      "src/app.test.ts.snap",
+      "src/__snapshots__/app.snap",
+      "tests/helpers/fixtures.json",
     ];
     expect(paths.filter(isTestChangedFile)).toEqual(paths);
     expect(
@@ -43,9 +45,7 @@ describe("mobile PR test file filter", () => {
         "specification.md",
         "AppTest.ts",
         "pnpm-lock.yaml",
-        "src/app.test.ts.snap",
-        "src/__snapshots__/app.snap",
-        "tests/helpers/fixtures.json",
+        "src\\__tests__\\app.ts",
       ].filter(isTestChangedFile),
     ).toEqual([]);
   });

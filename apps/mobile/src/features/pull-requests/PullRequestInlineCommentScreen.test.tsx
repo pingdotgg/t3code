@@ -306,12 +306,12 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   };
   act(() => root.render(<PullRequestInlineCommentScreen route={route} />));
   act(() => mocks.form!.onChangeText("Rename this"));
-  await act(async () => mocks.buttons.get("Save")!.onPress());
+  await act(async () => mocks.buttons.get("Add to review")!.onPress());
   expect(mocks.alert).toHaveBeenCalled();
   expect(mocks.goBack).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
 
-  await act(async () => mocks.buttons.get("Save")!.onPress());
+  await act(async () => mocks.buttons.get("Add to review")!.onPress());
   expect(mocks.comments).toEqual([
     expect.objectContaining({ id: "generated", body: "Rename this" }),
   ]);

@@ -2747,9 +2747,6 @@ const make = Effect.gen(function* () {
                       : { expectedStackHeads: input.expectedStackHeads }),
                     ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
                     ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
-                    ...(input.expectedHeadSha === undefined
-                      ? {}
-                      : { expectedHeadSha: input.expectedHeadSha }),
                     ...(input.adminOverride === undefined
                       ? {}
                       : { adminOverride: input.adminOverride }),
