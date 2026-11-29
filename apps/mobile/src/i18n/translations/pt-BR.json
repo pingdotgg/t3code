@@ -5809,5 +5809,7 @@
   "e33bdd19b7802faf": "Pasta superior",
   "08a3427d8dd7653e": "Edita o caminho da pasta",
   "5fc0800f0642c3f3": "Editar caminho",
-  "caf4e5b6ebbf7c15": "Buscar pastas"
+  "caf4e5b6ebbf7c15": "Buscar pastas",
+  "e85f1987430a11e3": "Abra {parentPath} primeiro e depois use Nova pasta para criar {folderName}.",
+  "ed0f68363d6a650e": "Caminho da pasta"
 }

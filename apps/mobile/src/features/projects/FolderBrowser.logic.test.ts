@@ -171,6 +171,16 @@ describe("revealScrollOffset", () => {
     expect(revealScrollOffset({ ...rail, itemX, itemWidth, scrollX })).toBe(offset);
   });
 
+  it.each([
+    { viewportWidth: 200, itemX: 100, itemWidth: 190, scrollX: 0 },
+    { viewportWidth: 24, itemX: 25, itemWidth: 1, scrollX: 27 },
+    { viewportWidth: 200, itemX: 100, itemWidth: 200, scrollX: 99.5 },
+  ])("reveals the full chip when only the chip fits ($viewportWidth pt)", (input) => {
+    const offset = revealScrollOffset({ ...rail, ...input }) ?? input.scrollX;
+    expect(offset).toBeLessThanOrEqual(input.itemX);
+    expect(offset + input.viewportWidth).toBeGreaterThanOrEqual(input.itemX + input.itemWidth);
+  });
+
   it("waits for the rail to be measured", () => {
     expect(
       revealScrollOffset({ ...rail, viewportWidth: 0, itemX: 400, itemWidth: 80, scrollX: 0 }),

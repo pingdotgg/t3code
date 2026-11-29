@@ -5817,5 +5817,7 @@
   "e33bdd19b7802faf": "Enclosing folder",
   "08a3427d8dd7653e": "Edits the folder path",
   "5fc0800f0642c3f3": "Edit path",
-  "caf4e5b6ebbf7c15": "Search folders"
+  "caf4e5b6ebbf7c15": "Search folders",
+  "e85f1987430a11e3": "Open {parentPath} first, then use New folder to create {folderName}.",
+  "ed0f68363d6a650e": "Folder path"
 }

@@ -1068,11 +1068,13 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           : gt("Enter an absolute folder path.");
   // Only the default root is made with its first project; a chosen parent must already exist.
   // Collapsed, nothing is listed, so the host's own error reports a missing parent.
+  const browsedDirectoryMissing = isMissingBrowsePathFailure(browse.browseState.failure);
   const customLocationMissing =
     locationOpen &&
     customParentPath !== null &&
     customLocationError === null &&
-    (browse.willCreateFolder || isMissingBrowsePathFailure(browse.browseState.failure));
+    (browse.willCreateFolder || browsedDirectoryMissing);
+  const enclosingFolder = browse.browsePath.parentPath;
   const blocksCustomLocation = customLocationError !== null || customLocationMissing;
   const pathPreview =
     location !== null ? getNewProjectPathPreview(location.parentPath, trimmedName) : null;
@@ -1377,9 +1379,13 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
               onFolderNavigated={shellScroll.scrollToTop}
               missingFolderHint={
                 customLocationMissing
-                  ? gt("This folder does not exist yet. Create it with New folder first.")
-                  : location.customParentPath === null &&
-                      isMissingBrowsePathFailure(browse.browseState.failure)
+                  ? browsedDirectoryMissing && enclosingFolder !== null
+                    ? gt("Open {parentPath} first, then use New folder to create {folderName}.", {
+                        parentPath: enclosingFolder,
+                        folderName: inferProjectTitleFromPath(browse.browsePath.directoryPath),
+                      })
+                    : gt("This folder does not exist yet. Create it with New folder first.")
+                  : location.customParentPath === null && browsedDirectoryMissing
                     ? gt("This folder does not exist yet. Creating the project creates it.")
                     : null
               }

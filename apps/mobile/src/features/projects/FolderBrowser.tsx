@@ -28,7 +28,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard, Platform, ScrollView, View, type ScrollViewInstance } from "react-native";
+import { Keyboard, ScrollView, View, type ScrollViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -270,8 +270,10 @@ export function useBrowsePathInput(
   useLayoutEffect(() => {
     if (interactionRef.current.environmentId !== environmentId) {
       interactionRef.current = { generation: interactionRef.current.generation + 1, environmentId };
+      browseNavigation.invalidate();
+      setNavigatingEnvironmentId(undefined);
     }
-  });
+  }, [browseNavigation, environmentId]);
   const setPathInput = (path: string) => {
     bumpInteraction();
     browseNavigation.invalidate();
@@ -581,7 +583,8 @@ export function FolderBrowser(props: {
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchActive = trimmedSearchQuery.length > 0;
   const searchedEntries = isSearchActive
-    ? filterFilesystemBrowseEntries(visibleEntries, trimmedSearchQuery).visibleEntries
+    ? filterFilesystemBrowseEntries(browseState.data?.entries ?? [], trimmedSearchQuery)
+        .visibleEntries
     : visibleEntries;
   const requestedSearch =
     props.environment.supportsSearchDirectories && canReadFiles
@@ -669,10 +672,7 @@ export function FolderBrowser(props: {
     containerWidth === null ? 0 : containerWidth - (split && sidebarOpen ? SIDEBAR_WIDTH : 0);
   // A phone's Finder drops the title row: the last crumb and the submit button already name it.
   const showsTitleRow = !finderMode || split;
-  // Android's button has no compact size, so its Finder keeps the round icon button.
-  const labelsNewFolder =
-    !finderMode ||
-    (Platform.OS !== "android" && split && paneWidth >= LABELED_NEW_FOLDER_MIN_PANE_WIDTH);
+  const labelsNewFolder = !finderMode || (split && paneWidth >= LABELED_NEW_FOLDER_MIN_PANE_WIDTH);
   // An error keeps the path field open, so Edit path cannot fold it away.
   const pathFieldForced = props.revealsPathField === true || browsePath.directoryPath.length === 0;
   const canEditPath = finderMode && !pathFieldForced;

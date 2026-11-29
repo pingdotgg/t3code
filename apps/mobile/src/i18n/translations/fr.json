@@ -5809,5 +5809,7 @@
   "e33bdd19b7802faf": "Dossier parent",
   "08a3427d8dd7653e": "Modifie le chemin du dossier",
   "5fc0800f0642c3f3": "Modifier le chemin",
-  "caf4e5b6ebbf7c15": "Rechercher des dossiers"
+  "caf4e5b6ebbf7c15": "Rechercher des dossiers",
+  "e85f1987430a11e3": "Ouvrez d’abord {parentPath}, puis utilisez Nouveau dossier pour créer {folderName}.",
+  "ed0f68363d6a650e": "Chemin du dossier"
 }

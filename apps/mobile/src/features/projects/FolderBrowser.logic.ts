@@ -373,8 +373,10 @@ export function revealScrollOffset(input: {
   const { itemX, itemWidth, scrollX, viewportWidth, contentWidth, margin } = input;
   if (viewportWidth <= 0) return null;
   const maxScroll = Math.max(0, contentWidth - viewportWidth);
-  const start = itemX - margin;
-  const end = itemX + itemWidth + margin;
+  const padding =
+    itemWidth <= viewportWidth ? Math.min(margin, (viewportWidth - itemWidth) / 2) : margin;
+  const start = itemX - padding;
+  const end = itemX + itemWidth + padding;
   const target =
     start < scrollX || end - start > viewportWidth
       ? start
@@ -383,5 +385,5 @@ export function revealScrollOffset(input: {
         : null;
   if (target === null) return null;
   const clamped = Math.min(maxScroll, Math.max(0, target));
-  return Math.abs(clamped - scrollX) < 1 ? null : clamped;
+  return clamped === scrollX ? null : clamped;
 }

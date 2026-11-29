@@ -5,7 +5,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -238,6 +237,7 @@ function isValidDirectoryName(name: string, platform: NodeJS.Platform): boolean 
   return (
     platform !== "win32" ||
     (!/[<>:"|?*]/.test(name) &&
+      !Array.from(name).some((character) => character.charCodeAt(0) < 32) &&
       !name.endsWith(" ") &&
       !trimmed.endsWith(".") &&
       !WINDOWS_RESERVED_DIRECTORY_NAME.test(trimmed))
@@ -247,21 +247,19 @@ function isValidDirectoryName(name: string, platform: NodeJS.Platform): boolean 
 const nodeErrorCode = (cause: unknown) =>
   Predicate.hasProperty(cause, "code") ? cause.code : undefined;
 
-const isMissingDirectory = (code: unknown) => code === "ENOENT" || code === "ENOTDIR";
+const isMissingDirectory = (cause: PlatformError.PlatformError) =>
+  cause.reason._tag === "NotFound" || nodeErrorCode(cause.reason.cause) === "ENOTDIR";
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
-// Shared by every probe that may touch a dead mount; see makeBoundedFsCall.
-const MAX_CONCURRENT_BOUNDED_FS_CALLS = 2;
-// Long enough for a slow disk to spin up, short enough that a hung mount fails visibly.
-const BROWSE_READ_DIRECTORY_TIMEOUT = Duration.seconds(5);
-
-// Split Node's default four libuv workers 2+2 so browse and places/search can each tolerate a stalled volume.
+// Leave one of Node's default four libuv workers free for unrelated filesystem calls.
+const MAX_CONCURRENT_BOUNDED_FS_CALLS = 3;
+// Browse reads leave capacity for the picker's other operations.
 const MAX_PENDING_BROWSE_READS = 2;
-
-const browseReadTimeout = (directory: string) =>
-  boundedFsCallError("readdir", directory, { status: "busy" });
+// Allow time for a slow disk to spin up without hanging the picker on a dead mount.
+const BROWSE_READ_DIRECTORY_TIMEOUT = Duration.seconds(5);
+const CREATE_DIRECTORY_BUDGET_MILLIS = 5_000;
 
 const createDirectoryError = (
   parentPath: string,
@@ -277,7 +275,6 @@ const lstatType = (stats: { isDirectory(): boolean; isSymbolicLink(): boolean })
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   const boundedFsCall = makeBoundedFsCall(MAX_CONCURRENT_BOUNDED_FS_CALLS);
@@ -345,21 +342,64 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  // One read per folder at a time: reopening a folder on a hung mount joins the read already
-  // stuck there instead of tying up another fs worker.
-  const pendingBrowseReads = new Map<string, ReturnType<typeof readDirents>>();
-  const readBrowseDirectory = (directory: string) => {
-    const pending = pendingBrowseReads.get(directory);
-    if (pending !== undefined) return pending;
-    if (pendingBrowseReads.size >= MAX_PENDING_BROWSE_READS) {
-      return Promise.reject(browseReadTimeout(directory));
-    }
-    const read = readDirents(directory).finally(() => {
-      pendingBrowseReads.delete(directory);
-    });
-    pendingBrowseReads.set(directory, read);
-    return read;
-  };
+  const boundedPathCall = Effect.fnUntraced(function* <A>(
+    deadline: number,
+    method: string,
+    target: string,
+    run: () => Promise<A>,
+  ) {
+    const remainingMillis = deadline - (yield* Clock.currentTimeMillis);
+    const result: BoundedFsResult<A> =
+      remainingMillis > 0
+        ? yield* boundedFsCall(run, Duration.millis(remainingMillis))
+        : { status: "busy" };
+    if (result.status === "done") return result.value;
+    return yield* boundedFsCallError(method, target, result);
+  });
+  const boundedLinkInspector = (deadline: number): LinkInspector => ({
+    lstat: (target) =>
+      boundedPathCall(deadline, "lstat", target, () => NodeFSP.lstat(target)).pipe(
+        Effect.map((stats) => ({ type: lstatType(stats) })),
+      ),
+    readLink: (target) =>
+      boundedPathCall(deadline, "readLink", target, () => NodeFSP.readlink(target)),
+  });
+
+  // Reopening a folder joins its queued or running read, even after a running read times out.
+  const enqueueBrowseRead = (directory: string) =>
+    boundedFsCall.enqueue(() => readDirents(directory));
+  const pendingBrowseReads = new Map<
+    string,
+    NonNullable<ReturnType<typeof enqueueBrowseRead>> & { readers: number }
+  >();
+  const readBrowseDirectory = (directory: string) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const pending = pendingBrowseReads.get(directory);
+        if (pending !== undefined) {
+          pending.readers++;
+          return pending;
+        }
+        if (pendingBrowseReads.size >= MAX_PENDING_BROWSE_READS) return undefined;
+        const request = enqueueBrowseRead(directory);
+        if (request === undefined) return undefined;
+
+        const read = { ...request, readers: 1 };
+        pendingBrowseReads.set(directory, read);
+        void read.promise.finally(() => {
+          if (pendingBrowseReads.get(directory) === read) pendingBrowseReads.delete(directory);
+        });
+        return read;
+      }),
+      (read) =>
+        read?.wait(BROWSE_READ_DIRECTORY_TIMEOUT) ?? Effect.succeed({ status: "busy" } as const),
+      (read) =>
+        Effect.sync(() => {
+          if (read === undefined) return;
+          read.readers--;
+          if (read.readers === 0 && read.cancelPending()) pendingBrowseReads.delete(directory);
+        }),
+    );
 
   const browse: WorkspaceEntries["Service"]["browse"] = Effect.fn("WorkspaceEntries.browse")(
     function* (input) {
@@ -375,22 +415,15 @@ export const make = Effect.gen(function* () {
           parentPath,
           cause,
         });
-      const dirents = yield* Effect.tryPromise({
-        try: () => readBrowseDirectory(parentPath),
-        catch: readError,
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: BROWSE_READ_DIRECTORY_TIMEOUT,
-          orElse: () => Effect.fail(readError(browseReadTimeout(parentPath))),
-        }),
-        Effect.catchIf(
-          (error) => {
-            const code = nodeErrorCode(error.cause);
-            return code === "EACCES" || code === "EPERM";
-          },
-          () => Effect.succeed([]),
-        ),
-      );
+      const read = yield* readBrowseDirectory(parentPath);
+      if (read.status === "busy") {
+        return yield* readError(boundedFsCallError("readdir", parentPath, read));
+      }
+      if (read.status === "failed") {
+        const code = nodeErrorCode(read.cause);
+        if (code !== "EACCES" && code !== "EPERM") return yield* readError(read.cause);
+      }
+      const dirents = read.status === "done" ? read.value : [];
 
       const showHidden = endsWithSeparator || prefix.startsWith(".");
       const lowerPrefix = prefix.toLowerCase();
@@ -470,49 +503,41 @@ export const make = Effect.gen(function* () {
     const parentPath = relative
       ? path.resolve(expandedAnchor, input.parentPath)
       : path.resolve(expandedAnchor);
-    const localParent = yield* resolveLocalDirectory(parentPath, path, fileSystem).pipe(
-      Effect.mapError((cause) =>
-        createDirectoryError(
-          parentPath,
-          cause.reason._tag === "NotFound" ? "parent_missing" : "create_directory_failed",
-          cause,
-        ),
-      ),
-    );
+    const deadline = (yield* Clock.currentTimeMillis) + CREATE_DIRECTORY_BUDGET_MILLIS;
+    const parentError = (cause: PlatformError.PlatformError) =>
+      createDirectoryError(
+        parentPath,
+        isMissingDirectory(cause) ? "parent_missing" : "create_directory_failed",
+        cause,
+      );
+    const localParent = yield* resolveLocalDirectory(
+      parentPath,
+      path,
+      boundedLinkInspector(deadline),
+    ).pipe(Effect.mapError(parentError));
     if (localParent.kind !== "local") {
       return yield* createDirectoryError(
         parentPath,
         localParent.kind === "network" ? "create_directory_failed" : "parent_missing",
       );
     }
-    const canonicalParent = yield* Effect.tryPromise({
-      try: () => NodeFSP.realpath(localParent.path),
-      catch: (cause) =>
-        createDirectoryError(
-          parentPath,
-          isMissingDirectory(nodeErrorCode(cause)) ? "parent_missing" : "create_directory_failed",
-          cause,
-        ),
-    });
+    const canonicalParent = yield* boundedPathCall(deadline, "realPath", localParent.path, () =>
+      NodeFSP.realpath(localParent.path),
+    ).pipe(Effect.mapError(parentError));
     if (isNetworkPath(canonicalParent)) {
       return yield* createDirectoryError(parentPath, "create_directory_failed");
     }
 
-    yield* Effect.tryPromise({
-      try: () => NodeFSP.mkdir(path.join(canonicalParent, name), { recursive: false }),
-      catch: (cause) => {
-        const code = nodeErrorCode(cause);
-        return createDirectoryError(
-          parentPath,
-          code === "EEXIST"
-            ? "already_exists"
-            : isMissingDirectory(code)
-              ? "parent_missing"
-              : "create_directory_failed",
-          cause,
-        );
-      },
-    });
+    const target = path.join(canonicalParent, name);
+    yield* boundedPathCall(deadline, "mkdir", target, () =>
+      NodeFSP.mkdir(target, { recursive: false }),
+    ).pipe(
+      Effect.mapError((cause) =>
+        cause.reason._tag === "AlreadyExists"
+          ? createDirectoryError(parentPath, "already_exists", cause)
+          : parentError(cause),
+      ),
+    );
     return { path: path.join(parentPath, name), name };
   });
 
@@ -562,32 +587,14 @@ export const make = Effect.gen(function* () {
         }),
       );
     if (isNetworkPath(expandedRoot)) return yield* notLocalDirectory();
-    const boundedRootCall = Effect.fnUntraced(function* <A>(
-      method: string,
-      target: string,
-      run: () => Promise<A>,
-    ) {
-      const remainingMillis = deadline - (yield* Clock.currentTimeMillis);
-      const result: BoundedFsResult<A> =
-        remainingMillis > 0
-          ? yield* boundedFsCall(run, Duration.millis(remainingMillis))
-          : { status: "busy" };
-      if (result.status === "done") return result.value;
-      return yield* boundedFsCallError(method, target, result);
-    });
-    const rootInspector: LinkInspector = {
-      lstat: (target) =>
-        boundedRootCall("lstat", target, () => NodeFSP.lstat(target)).pipe(
-          Effect.map((stats) => ({ type: lstatType(stats) })),
-        ),
-      readLink: (target) => boundedRootCall("readLink", target, () => NodeFSP.readlink(target)),
-    };
     // Resolve link by link before any stat so a share is refused without being contacted.
-    const localRoot = yield* resolveLocalDirectory(requestedRoot, path, rootInspector).pipe(
-      Effect.mapError(readError),
-    );
+    const localRoot = yield* resolveLocalDirectory(
+      requestedRoot,
+      path,
+      boundedLinkInspector(deadline),
+    ).pipe(Effect.mapError(readError));
     if (localRoot.kind !== "local") return yield* notLocalDirectory();
-    const rootPath = yield* boundedRootCall("realPath", localRoot.path, () =>
+    const rootPath = yield* boundedPathCall(deadline, "realPath", localRoot.path, () =>
       NodeFSP.realpath(localRoot.path),
     ).pipe(Effect.mapError(readError));
     if (isNetworkPath(rootPath)) return yield* notLocalDirectory();

@@ -5815,5 +5815,7 @@
   "e33bdd19b7802faf": "Übergeordneter Ordner",
   "08a3427d8dd7653e": "Bearbeitet den Ordnerpfad",
   "5fc0800f0642c3f3": "Pfad bearbeiten",
-  "caf4e5b6ebbf7c15": "Ordner durchsuchen"
+  "caf4e5b6ebbf7c15": "Ordner durchsuchen",
+  "e85f1987430a11e3": "Öffne zuerst {parentPath} und lege dann {folderName} mit „Neuer Ordner“ an.",
+  "ed0f68363d6a650e": "Ordnerpfad"
 }

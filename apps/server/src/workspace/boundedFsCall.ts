@@ -19,7 +19,7 @@ const BUSY: BoundedFsResult<never> = { status: "busy" };
 // An fs call holds a libuv worker (4 by default) until it settles, so a slot is taken before `run`
 // and freed only when its promise settles, even after a timeout or interruption. Callers wait for
 // a slot within their timeout, but are refused at once while every slot is held by a stuck call.
-export function makeBoundedFsCall(maxConcurrent: number): BoundedFsCall {
+export function makeBoundedFsCall(maxConcurrent: number) {
   let inFlight = 0;
   let stuck = 0;
   // Insertion-ordered, so slots go to waiters first come, first served.
@@ -33,52 +33,63 @@ export function makeBoundedFsCall(maxConcurrent: number): BoundedFsCall {
     inFlight--;
   };
 
-  return <A>(run: () => Promise<A>, timeout: Duration.Input) =>
-    Effect.suspend(() => {
-      let state: "waiting" | "running" | "stuck" | "settled" = "waiting";
-      const runSafely = async (): Promise<BoundedFsResult<A>> => {
-        try {
-          return { status: "done", value: await run() };
-        } catch (cause) {
-          return { status: "failed", cause };
-        }
-      };
-      return Effect.callback<BoundedFsResult<A>>((resume) => {
-        if (stuck >= maxConcurrent) {
-          resume(Effect.succeed(BUSY));
-          return;
-        }
-        const launch = () => {
-          state = "running";
-          void runSafely().then((result) => {
-            if (state === "stuck") stuck--;
-            state = "settled";
-            releaseSlot();
-            resume(Effect.succeed(result));
-          });
-        };
-        if (inFlight < maxConcurrent) {
-          inFlight++;
-          launch();
-          return;
-        }
-        waiters.add(launch);
-        return Effect.sync(() => {
-          waiters.delete(launch);
-        });
-      }).pipe(
-        Effect.timeoutOption(timeout),
-        Effect.map(
-          Option.getOrElse((): BoundedFsResult<A> => {
-            if (state === "running") {
-              state = "stuck";
-              stuck++;
-            }
-            return BUSY;
-          }),
-        ),
+  const enqueue = <A>(run: () => Promise<A>) => {
+    if (stuck >= maxConcurrent) return undefined;
+
+    let state: "queued" | "running" | "stuck" | "settled" = "queued";
+    const { promise, resolve } = Promise.withResolvers<BoundedFsResult<A>>();
+    const settle = (result: BoundedFsResult<A>) => {
+      if (state === "stuck") stuck--;
+      state = "settled";
+      releaseSlot();
+      resolve(result);
+    };
+    const launch = () => {
+      state = "running";
+      void (async () => run())().then(
+        (value) => settle({ status: "done", value }),
+        (cause: unknown) => settle({ status: "failed", cause }),
       );
-    });
+    };
+    if (inFlight < maxConcurrent) {
+      inFlight++;
+      launch();
+    } else {
+      waiters.add(launch);
+    }
+
+    return {
+      promise,
+      wait: (timeout: Duration.Input) =>
+        Effect.promise(() => promise).pipe(
+          Effect.timeoutOption(timeout),
+          Effect.map(
+            Option.getOrElse((): BoundedFsResult<A> => {
+              if (state === "running") {
+                state = "stuck";
+                stuck++;
+              }
+              return BUSY;
+            }),
+          ),
+        ),
+      cancelPending() {
+        if (!waiters.delete(launch)) return false;
+        state = "settled";
+        resolve(BUSY);
+        return true;
+      },
+    };
+  };
+
+  const call: BoundedFsCall = (run, timeout) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => enqueue(run)),
+      (request) => request?.wait(timeout) ?? Effect.succeed(BUSY),
+      (request) => Effect.sync(() => void request?.cancelPending()),
+    );
+
+  return Object.assign(call, { enqueue });
 }
 
 const ERRNO_REASONS: Readonly<Record<string, PlatformError.SystemErrorTag>> = {

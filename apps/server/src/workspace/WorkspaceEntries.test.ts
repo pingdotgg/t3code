@@ -1338,6 +1338,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }
         for (const name of [
           "one:two",
+          "one\ttwo",
+          "one\u001ftwo",
           "trailing.",
           "trailing ",
           "CON",
@@ -1350,7 +1352,50 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             .pipe(Effect.provideService(HostProcess.Platform, "win32"), Effect.flip);
           expect(error).toMatchObject({ failure: "invalid_directory_name" });
         }
+
+        const valid = yield* entries
+          .createDirectory({ parentPath, name: "two words" })
+          .pipe(Effect.provideService(HostProcess.Platform, "win32"));
+        expect(valid.name).toBe("two words");
       }),
+    );
+
+    it.effect.each(["lstat", "realpath", "mkdir"] as const)(
+      "returns a typed timeout while %s is stalled",
+      (method) =>
+        Effect.gen(function* () {
+          const entries = yield* WorkspaceEntries.WorkspaceEntries;
+          const parentPath = yield* makeTempDir();
+          const hang = makeHang(undefined);
+          if (method === "lstat") {
+            const stat = yield* Effect.promise(() => NodeFSP.lstat(parentPath));
+            vi.spyOn(NodeFSP, "lstat").mockImplementationOnce(() => hang.hang().then(() => stat));
+          } else if (method === "realpath") {
+            vi.spyOn(NodeFSP, "realpath").mockImplementationOnce(() =>
+              hang.hang().then(() => parentPath),
+            );
+          } else {
+            vi.spyOn(NodeFSP, "mkdir").mockImplementationOnce(hang.hang);
+          }
+
+          yield* Effect.gen(function* () {
+            const create = yield* Effect.forkChild(
+              entries
+                .createDirectory({ parentPath, name: "new" })
+                .pipe(Effect.flip, Effect.timeoutOption("6 seconds")),
+            );
+            yield* Effect.promise(() => hang.called);
+            yield* TestClock.adjust("6 seconds");
+            expect(yield* Fiber.join(create)).toMatchObject({
+              _tag: "Some",
+              value: {
+                _tag: "WorkspaceEntriesCreateDirectoryFailedError",
+                failure: "create_directory_failed",
+                cause: { reason: { _tag: "TimedOut" } },
+              },
+            });
+          }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(hang.release)));
+        }),
     );
 
     it.effect("rejects unsupported path styles and unanchored explicit relative paths", () =>
@@ -1514,6 +1559,68 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }).pipe(Effect.provide(TestClock.layer()), Effect.ensuring(Effect.sync(read.release)));
       }),
     );
+    it.effect("shares a queued browse read while all slots are busy", () =>
+      Effect.gen(function* () {
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const cwd = yield* makeTempDir();
+        const partialPath = yield* appendSeparator(cwd);
+        const cancelledPath = yield* appendSeparator(yield* makeTempDir());
+        const stats = yield* Effect.promise(() => NodeFSP.stat(cwd));
+        const first = makeHang(stats);
+        const second = makeHang(stats);
+        const third = makeHang(stats);
+        vi.spyOn(NodeFSP, "stat")
+          .mockImplementationOnce(first.hang)
+          .mockImplementationOnce(second.hang)
+          .mockImplementationOnce(third.hang);
+        const readdir = vi.mocked(NodeFSP.readdir);
+        readdir.mockClear();
+        const places = workspaceEntries.places.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, cwd),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+        yield* Effect.gen(function* () {
+          const firstPlaces = yield* Effect.forkChild(places);
+          yield* Effect.promise(() => Promise.all([first.called, second.called]));
+          const secondPlaces = yield* Effect.forkChild(places);
+          yield* Effect.promise(() => third.called);
+
+          const cancelled = yield* Effect.forkChild(
+            workspaceEntries.browse({ partialPath: cancelledPath }),
+            { startImmediately: true },
+          );
+          const firstBrowse = yield* Effect.forkChild(workspaceEntries.browse({ partialPath }), {
+            startImmediately: true,
+          });
+          const secondBrowse = yield* Effect.forkChild(workspaceEntries.browse({ partialPath }), {
+            startImmediately: true,
+          });
+          yield* Fiber.interrupt(cancelled);
+          expect(readdir).not.toHaveBeenCalled();
+
+          first.release();
+          expect(yield* Fiber.join(firstBrowse)).toMatchObject({ entries: [] });
+          expect(yield* Fiber.join(secondBrowse)).toMatchObject({ entries: [] });
+          expect(readdir).toHaveBeenCalledTimes(1);
+
+          second.release();
+          third.release();
+          yield* Fiber.join(firstPlaces);
+          yield* Fiber.join(secondPlaces);
+        }).pipe(
+          Effect.provide(TestClock.layer()),
+          Effect.ensuring(
+            Effect.sync(() => {
+              first.release();
+              second.release();
+              third.release();
+            }),
+          ),
+        );
+      }),
+    );
+
     it.effect("bounds stalled browse reads while callers can still join an existing read", () =>
       Effect.gen(function* () {
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -1567,6 +1674,83 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
   });
+
+  it.effect("shares a three-call budget and holds a timed-out mkdir's slot until it settles", () =>
+    Effect.gen(function* () {
+      const entries = yield* WorkspaceEntries.WorkspaceEntries;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const parentPath = yield* makeTempDir();
+      const target = path.join(parentPath, "first");
+      const hungPath = yield* appendSeparator(yield* makeTempDir());
+      const healthyPath = yield* appendSeparator(yield* makeTempDir());
+      const mkdir = makeHang(undefined);
+      const realpath = makeHang(parentPath);
+      const read = makeHang<Awaited<ReturnType<typeof NodeFSP.readdir>>>([]);
+      const actualMkdir = NodeFSP.mkdir;
+      let lateCreation = Promise.resolve(undefined);
+      vi.spyOn(NodeFSP, "mkdir").mockImplementationOnce(() => {
+        lateCreation = mkdir
+          .hang()
+          .then(() => actualMkdir(target))
+          .then(() => undefined);
+        return lateCreation;
+      });
+      const readdir = vi.mocked(NodeFSP.readdir);
+      readdir.mockClear();
+      readdir.mockImplementationOnce(read.hang as unknown as typeof NodeFSP.readdir);
+
+      yield* Effect.gen(function* () {
+        const creating = yield* Effect.forkChild(
+          entries.createDirectory({ parentPath, name: "first" }).pipe(Effect.flip),
+        );
+        yield* Effect.promise(() => mkdir.called);
+        vi.spyOn(NodeFSP, "realpath").mockImplementationOnce(realpath.hang);
+        yield* Effect.forkChild(entries.createDirectory({ parentPath, name: "second" }));
+        yield* Effect.promise(() => realpath.called);
+        yield* Effect.forkChild(entries.browse({ partialPath: hungPath }));
+        yield* Effect.promise(() => read.called);
+        const queued = yield* Effect.forkChild(
+          entries.browse({ partialPath: healthyPath }).pipe(Effect.flip),
+          { startImmediately: true },
+        );
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Fiber.join(queued)).toMatchObject({
+          _tag: "WorkspaceEntriesReadDirectoryError",
+          cause: { reason: { _tag: "TimedOut" } },
+        });
+        expect(yield* Fiber.join(creating)).toMatchObject({
+          _tag: "WorkspaceEntriesCreateDirectoryFailedError",
+          cause: { reason: { _tag: "TimedOut" } },
+        });
+
+        expect(yield* entries.browse({ partialPath: healthyPath }).pipe(Effect.flip)).toMatchObject(
+          {
+            _tag: "WorkspaceEntriesReadDirectoryError",
+            cause: { reason: { _tag: "TimedOut" } },
+          },
+        );
+        expect(readdir).toHaveBeenCalledTimes(1);
+        expect(yield* fileSystem.exists(target)).toBe(false);
+
+        mkdir.release();
+        yield* Effect.promise(() => lateCreation);
+        expect(yield* fileSystem.exists(target)).toBe(true);
+        expect(yield* entries.browse({ partialPath: healthyPath })).toMatchObject({ entries: [] });
+        expect(readdir).toHaveBeenCalledTimes(2);
+      }).pipe(
+        Effect.provide(TestClock.layer()),
+        Effect.ensuring(
+          Effect.promise(async () => {
+            mkdir.release();
+            realpath.release();
+            read.release();
+            await lateCreation.catch(() => {});
+          }),
+        ),
+      );
+    }),
+  );
 
   describe("places", () => {
     it.effect("lists Home first, then only the home folders that exist", () =>
@@ -1702,7 +1886,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("falls back to the usual mount folders when mountinfo cannot be read", () =>
       Effect.gen(function* () {
         const entries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const home = yield* makeTempDir({ prefix: "t3code-workspace-places-no-proc-" });
+        for (const name of ["wsl", "wslg", "c"]) {
+          yield* fileSystem.makeDirectory(path.join(home, name));
+        }
+        const mountEntries = yield* Effect.promise(() =>
+          NodeFSP.readdir(home, { withFileTypes: true }),
+        );
         const actualReadFile = NodeFSP.readFile;
         const readFile = vi
           .spyOn(NodeFSP, "readFile")
@@ -1710,8 +1902,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             target === "/proc/self/mountinfo"
               ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
               : actualReadFile(target, options)) as typeof NodeFSP.readFile);
-        const readdir = vi.mocked(NodeFSP.readdir);
+        const readdir = vi.mocked<
+          (target: string, options: { withFileTypes: true }) => Promise<typeof mountEntries>
+        >(NodeFSP.readdir);
         readdir.mockClear();
+        readdir.mockImplementation((target) =>
+          Promise.resolve(target === "/mnt" ? mountEntries : []),
+        );
 
         const result = yield* entries.places.pipe(
           Effect.provideService(HostProcess.HomeDirectory, home),
@@ -1723,9 +1920,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(readdir.mock.calls.map(([target]) => target)).toEqual(
           expect.arrayContaining(["/mnt", "/media/user", "/run/media/user"]),
         );
-        expect(result.places.find((place) => place.group === "locations")).toMatchObject({
-          path: "/",
-        });
+        expect(result.places.map((place) => place.path)).toContain("/mnt/c");
+        expect(result.places.map((place) => place.path)).not.toContain("/mnt/wsl");
+        expect(result.places.map((place) => place.path)).not.toContain("/mnt/wslg");
       }),
     );
   });

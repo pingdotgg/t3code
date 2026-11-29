@@ -562,65 +562,92 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const rollbackNamedFolder = ({
+    workspaceRoot,
+    canonicalParent,
+    identity,
+  }: Effect.Success<ReturnType<typeof claimNamedFolder>>) => {
+    const canonicalRoot = path.join(canonicalParent, path.basename(workspaceRoot));
+    const removeUnownedFolder = Effect.gen(function* () {
+      const parent = yield* resolveLocalDirectory(path.dirname(workspaceRoot), path, fileSystem);
+      if (parent.kind !== "local") return;
+      const realParent = yield* fileSystem.realPath(parent.path);
+      if (path.relative(canonicalParent, realParent) !== "") return;
+      if (Option.isSome(yield* projects.getByWorkspaceRoot(canonicalRoot))) return;
+      if (
+        workspaceRoot !== canonicalRoot &&
+        Option.isSome(yield* projects.getByWorkspaceRoot(workspaceRoot))
+      ) {
+        return;
+      }
+      for (const project of (yield* projects.snapshot).projects) {
+        const target = yield* resolveLocalDirectory(project.workspaceRoot, path, fileSystem).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed({ kind: "not_directory" } as const),
+          ),
+        );
+        if (target.kind !== "local") continue;
+        const resolved = yield* fileSystem.realPath(target.path);
+        if (path.relative(canonicalRoot, resolved) === "") return;
+      }
+      const current = yield* fileSystem.lstat(canonicalRoot);
+      if (
+        current.type !== "Directory" ||
+        current.dev !== identity.dev ||
+        !Option.exists(identity.ino, (ino) => ino !== 0n && Option.contains(current.ino, ino))
+      ) {
+        return;
+      }
+      yield* fileSystem.remove(canonicalRoot, { recursive: true });
+    });
+    // ProjectService also accepts and stores the original path through a symlink.
+    return projects
+      .withWorkspaceLock(
+        canonicalRoot,
+        workspaceRoot === canonicalRoot
+          ? removeUnownedFolder
+          : Effect.suspend(() => projects.withWorkspaceLock(workspaceRoot, removeUnownedFolder)),
+      )
+      .pipe(Effect.ignore);
+  };
+
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const { workspaceRoot, canonicalParent, identity } = yield* claimNamedFolder(
-      input.name,
-      input.parentPath,
-    );
-    const rollback = projects
-      .withWorkspaceLock(
-        workspaceRoot,
+    return yield* Effect.acquireUseRelease(
+      claimNamedFolder(input.name, input.parentPath),
+      ({ workspaceRoot }) =>
         Effect.gen(function* () {
-          const parent = yield* resolveLocalDirectory(
-            path.dirname(workspaceRoot),
-            path,
-            fileSystem,
-          );
-          if (parent.kind !== "local") return;
-          const realParent = yield* fileSystem.realPath(parent.path);
-          if (path.relative(canonicalParent, realParent) !== "") return;
-          const canonicalRoot = path.join(realParent, path.basename(workspaceRoot));
-          const current = yield* fileSystem.lstat(canonicalRoot);
-          if (
-            current.type !== "Directory" ||
-            current.dev !== identity.dev ||
-            !Option.exists(identity.ino, (ino) => ino !== 0n && Option.contains(current.ino, ino))
-          ) {
-            return;
-          }
-          if (Option.isSome(yield* projects.getByWorkspaceRoot(workspaceRoot))) return;
-          yield* fileSystem.remove(canonicalRoot, { recursive: true });
+          const [commitError, id] = yield* Effect.all([
+            scaffoldRepository(workspaceRoot, input.name).pipe(
+              Effect.mapError((cause) => namedFolderError(workspaceRoot, cause)),
+            ),
+            random
+              .uuidV4()
+              .pipe(
+                Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+              ),
+          ]);
+          const project = yield* projects
+            .create({
+              commandId: CommandId.make(`named-project:${id}`),
+              projectId: ProjectId.make(id),
+              title: input.name,
+              workspaceRoot,
+              ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+            })
+            .pipe(
+              Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+            );
+          return {
+            projectId: project.id,
+            workspaceRoot,
+            ...(commitError === undefined ? {} : { commitError }),
+          };
         }),
-      )
-      .pipe(Effect.ignore);
-    const prepared = yield* Effect.all([
-      scaffoldRepository(workspaceRoot, input.name).pipe(
-        Effect.mapError((cause) => namedFolderError(workspaceRoot, cause)),
-      ),
-      random
-        .uuidV4()
-        .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause }))),
-    ]).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : rollback)));
-    const [commitError, id] = prepared;
-    const project = yield* projects
-      .create({
-        commandId: CommandId.make(`named-project:${id}`),
-        projectId: ProjectId.make(id),
-        title: input.name,
-        workspaceRoot,
-        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-      })
-      .pipe(
-        Effect.tapError(() => rollback),
-        Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
-      );
-    return {
-      projectId: project.id,
-      workspaceRoot,
-      ...(commitError === undefined ? {} : { commitError }),
-    };
+      (claim, exit) => (Exit.isSuccess(exit) ? Effect.void : rollbackNamedFolder(claim)),
+    );
   });
 
   return ManagedProjectFolders.of({

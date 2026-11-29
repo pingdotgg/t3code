@@ -38,6 +38,7 @@ const state = vi.hoisted(() => ({
   /** Folder names listed under a browsed directory, or the error browsing it fails with. */
   browse: {} as Record<string, readonly string[] | Error>,
   browseLoad: null as Promise<unknown> | null,
+  browseRequests: [] as string[],
   createDirectory: vi.fn(),
   prompt: vi.fn(),
   /** New-project roots of hosts other than "environment". */
@@ -268,6 +269,7 @@ vi.mock("../../state/query", () => ({
     }
     if (atom?.kind !== "browse" || !atom.input) return idle;
     const { partialPath } = atom.input;
+    state.browseRequests.push(partialPath);
     const listing = state.browse[partialPath] ?? [];
     if (listing instanceof Error) return { ...idle, error: listing.message, failure: listing };
     return {
@@ -1142,6 +1144,7 @@ function resetFolderState(scopes: readonly string[]) {
   state.os = "linux";
   state.browse = {};
   state.browseLoad = null;
+  state.browseRequests = [];
   state.places = null;
   state.searchResults = {};
   state.searchRequests = [];
@@ -1268,6 +1271,7 @@ describe("new folder", () => {
       change: (screen: Awaited<ReturnType<typeof localFolder>>) =>
         act(async () => screen.input("~/projects/my-app")!.onChangeText("/elsewhere/")),
       expectedPath: "/elsewhere/",
+      restoredPath: "/elsewhere/",
     },
     {
       name: "another host is chosen",
@@ -1276,10 +1280,11 @@ describe("new folder", () => {
           createElement(AddProjectLocalFolderScreen, { environmentId: "another-environment" }),
         ),
       expectedPath: "~/",
+      restoredPath: "/work/",
     },
   ])(
     "does not navigate when $name while a folder is being created",
-    async ({ change, expectedPath }) => {
+    async ({ change, expectedPath, restoredPath }) => {
       resetFolderState([...browseScopes, AuthFilesystemWriteScope]);
       state.environments = [
         { environmentId: "environment", environmentLabel: "Environment" },
@@ -1302,7 +1307,7 @@ describe("new folder", () => {
       await screen.render(
         createElement(AddProjectLocalFolderScreen, { environmentId: "environment" }),
       );
-      expect(screen.input("~/projects/my-app")?.value).not.toBe("/work/notes/");
+      expect(screen.input("~/projects/my-app")?.value).toBe(restoredPath);
     },
   );
 
@@ -1597,9 +1602,17 @@ describe("new project location", () => {
   });
 
   it.each([
-    { name: "a new name in a listed folder", path: "/projects/new-parent" },
-    { name: "a folder that is not there", path: "/srv/missing/" },
-  ])("asks for New folder first when Location is $name", async ({ path }) => {
+    {
+      name: "a new name in a listed folder",
+      path: "/projects/new-parent",
+      hint: "This folder does not exist yet. Create it with New folder first.",
+    },
+    {
+      name: "a folder that is not there",
+      path: "/srv/missing/",
+      hint: "Open /srv/ first, then use New folder to create missing.",
+    },
+  ])("explains how to create the missing Location for $name", async ({ path, hint }) => {
     const screen = await newProject();
     await act(async () => {
       state.browse["/srv/missing/"] = new FilesystemBrowseError({
@@ -1612,16 +1625,14 @@ describe("new project location", () => {
     await screen.pressRow("Location");
     await screen.location(path);
 
-    expect(screen.text()).toContain(
-      "This folder does not exist yet. Create it with New folder first.",
-    );
+    expect(screen.text()).toContain(hint);
     expect(screen.errors()).toEqual([]);
     expect(screen.button("Create project")?.disabled).toBe(true);
     await screen.create();
     expect(state.createNewCalls).toEqual([]);
 
     await screen.location("/projects/client");
-    expect(screen.text()).not.toContain("Create it with New folder first.");
+    expect(screen.text()).not.toContain(hint);
     expect(screen.button("Create project")?.disabled).toBe(false);
   });
 
@@ -1703,6 +1714,36 @@ describe("new project location", () => {
     expect(screen.row("Location")?.textContent).toBe("Location/projects/client");
   });
 
+  it("discards a folder still opening when the host changes", async () => {
+    state.otherNewProjectsRoots = { "another-environment": "/srv/projects" };
+    const screen = await newProject();
+    state.environments = [
+      { environmentId: "environment", environmentLabel: "Environment" },
+      { environmentId: "another-environment", environmentLabel: "Another environment" },
+    ];
+    state.browse["/srv/projects/"] = ["notes"];
+    await screen.name("new-project");
+    await screen.pressRow("Location");
+
+    const opening = Promise.withResolvers<void>();
+    state.browseLoad = opening.promise;
+    await screen.pressRow("client");
+    expect(screen.button("Create project")?.disabled).toBe(true);
+
+    await screen.pressRow("Another environment");
+    await screen.pressRow("Environment");
+    expect(screen.button("Create project")?.disabled).toBe(false);
+
+    await screen.pressRow("Another environment");
+    await act(async () => opening.resolve());
+    expect(screen.row("Location")?.textContent).toBe("Location/srv/projects");
+    await screen.pressRow("notes");
+    expect(screen.row("Location")?.textContent).toBe("Location/srv/projects/notes");
+
+    await screen.pressRow("Environment");
+    expect(screen.row("Location")?.textContent).toBe("Location/projects");
+  });
+
   it("lists nothing until Location opens, and stays calm when the default folder is new", async () => {
     const screen = await newProject();
     const missingRoot = new FilesystemBrowseError({
@@ -1714,8 +1755,10 @@ describe("new project location", () => {
       state.browse = { "/projects/": missingRoot };
     });
     expect(screen.text()).not.toContain("Browse folders");
+    expect(state.browseRequests).not.toContain("/projects/");
 
     await screen.pressRow("Location");
+    expect(state.browseRequests).toContain("/projects/");
 
     expect(screen.text()).toContain(
       "This folder does not exist yet. Creating the project creates it.",
@@ -2005,7 +2048,11 @@ describe("Finder folder browser", () => {
     expect(screen.control("Edit path")).toBeUndefined();
     expect(screen.control("Places")).toBeUndefined();
 
-    await act(async () => screen.input("Search folders")!.onChangeText("no"));
+    await act(async () => screen.input("~/projects/my-app")!.onChangeText("/work/ap"));
+    expect(screen.row("app")).toBeDefined();
+    expect(screen.row("notes")).toBeUndefined();
+
+    await act(async () => screen.input("Search folders")!.onChangeText("n"));
     expect(state.searchRequests).toEqual([]);
     expect(screen.row("notes")).toBeDefined();
     expect(screen.row("app")).toBeUndefined();

@@ -5817,5 +5817,7 @@
   "e33bdd19b7802faf": "Folder nadrzędny",
   "08a3427d8dd7653e": "Edytuje ścieżkę folderu",
   "5fc0800f0642c3f3": "Edytuj ścieżkę",
-  "caf4e5b6ebbf7c15": "Szukaj folderów"
+  "caf4e5b6ebbf7c15": "Szukaj folderów",
+  "e85f1987430a11e3": "Najpierw otwórz {parentPath}, a następnie utwórz {folderName} przyciskiem Nowy folder.",
+  "ed0f68363d6a650e": "Ścieżka folderu"
 }

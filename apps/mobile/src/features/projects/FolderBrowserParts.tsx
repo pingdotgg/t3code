@@ -34,8 +34,10 @@ export interface PlaceSection {
 }
 
 export function ProjectPathInput(props: FolderPathField & { readonly autoFocus: boolean }) {
+  const gt = useGT();
   return (
     <TextInput
+      accessibilityLabel={gt("Folder path")}
       className="min-h-12 rounded-[24px] px-4 py-2.5 text-base leading-snug"
       value={props.value}
       onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}

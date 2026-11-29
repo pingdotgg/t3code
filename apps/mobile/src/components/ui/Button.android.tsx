@@ -3,6 +3,7 @@ import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   Box,
   Button as ComposeButton,
+  CompositionLocalProvider,
   LoadingIndicator,
   FilledTonalButton,
   Row,
@@ -23,6 +24,8 @@ export function Button(props: ButtonProps) {
   const typography = useScaledTextRole("footnote");
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const tone = props.tone ?? "secondary";
+  const compact = props.size === "compact";
+  const minHeight = compact ? 36 : 48;
   const Component =
     tone === "text" ? TextButton : tone === "secondary" ? FilledTonalButton : ComposeButton;
   const containerColor =
@@ -67,48 +70,53 @@ export function Button(props: ButtonProps) {
           ignoreSafeAreaKeyboardInsets
           style={props.fullWidth ? { width: "100%" } : { alignSelf: "flex-start" }}
         >
-          <Component
-            enabled={!props.disabled && !props.loading}
-            onClick={props.onPress}
-            modifiers={[
-              defaultMinSize({ minHeight: 48 }),
-              ...(props.fullWidth ? [fillMaxWidth()] : []),
-            ]}
-            colors={{
-              containerColor,
-              contentColor,
-              disabledContainerColor: colors["--color-subtle-strong"],
-              disabledContentColor: colors["--color-foreground-muted"],
-            }}
+          <CompositionLocalProvider
+            values={compact ? { minimumInteractiveComponentSize: minHeight } : {}}
           >
-            <Row verticalAlignment="center">
-              {props.loading ? (
-                <>
-                  <LoadingIndicator
-                    modifiers={[size(mediumIconSize, mediumIconSize)]}
-                    color={colors["--color-foreground-muted"]}
-                  />
-                  <Box modifiers={[size(8 * scale, 1)]} />
-                </>
-              ) : props.icon ? (
-                <>
-                  <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
-                    <View style={{ width: mediumIconSize, height: mediumIconSize }}>
-                      <SymbolView
-                        name={props.icon}
-                        size={mediumIconSize}
-                        tintColor={
-                          props.disabled ? colors["--color-foreground-muted"] : contentColor
-                        }
-                      />
-                    </View>
-                  </RNHostView>
-                  <Box modifiers={[size(8 * scale, 1)]} />
-                </>
-              ) : null}
-              <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
-            </Row>
-          </Component>
+            <Component
+              enabled={!props.disabled && !props.loading}
+              onClick={props.onPress}
+              modifiers={[
+                defaultMinSize({ minHeight }),
+                ...(props.fullWidth ? [fillMaxWidth()] : []),
+              ]}
+              {...(compact ? { contentPadding: { start: 20, end: 20, top: 4, bottom: 4 } } : {})}
+              colors={{
+                containerColor,
+                contentColor,
+                disabledContainerColor: colors["--color-subtle-strong"],
+                disabledContentColor: colors["--color-foreground-muted"],
+              }}
+            >
+              <Row verticalAlignment="center">
+                {props.loading ? (
+                  <>
+                    <LoadingIndicator
+                      modifiers={[size(mediumIconSize, mediumIconSize)]}
+                      color={colors["--color-foreground-muted"]}
+                    />
+                    <Box modifiers={[size(8 * scale, 1)]} />
+                  </>
+                ) : props.icon ? (
+                  <>
+                    <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
+                      <View style={{ width: mediumIconSize, height: mediumIconSize }}>
+                        <SymbolView
+                          name={props.icon}
+                          size={mediumIconSize}
+                          tintColor={
+                            props.disabled ? colors["--color-foreground-muted"] : contentColor
+                          }
+                        />
+                      </View>
+                    </RNHostView>
+                    <Box modifiers={[size(8 * scale, 1)]} />
+                  </>
+                ) : null}
+                <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
+              </Row>
+            </Component>
+          </CompositionLocalProvider>
         </NativeThemeHost>
       </View>
     </View>

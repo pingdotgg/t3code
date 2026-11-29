@@ -5815,5 +5815,7 @@
   "e33bdd19b7802faf": "Överordnad mapp",
   "08a3427d8dd7653e": "Redigerar mappens sökväg",
   "5fc0800f0642c3f3": "Redigera sökväg",
-  "caf4e5b6ebbf7c15": "Sök mappar"
+  "caf4e5b6ebbf7c15": "Sök mappar",
+  "e85f1987430a11e3": "Öppna {parentPath} först och skapa sedan {folderName} med Ny mapp.",
+  "ed0f68363d6a650e": "Mappsökväg"
 }

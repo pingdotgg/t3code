@@ -5809,5 +5809,7 @@
   "e33bdd19b7802faf": "Carpeta superior",
   "08a3427d8dd7653e": "Edita la ruta de la carpeta",
   "5fc0800f0642c3f3": "Editar ruta",
-  "caf4e5b6ebbf7c15": "Buscar carpetas"
+  "caf4e5b6ebbf7c15": "Buscar carpetas",
+  "e85f1987430a11e3": "Abre primero {parentPath} y luego usa Nueva carpeta para crear {folderName}.",
+  "ed0f68363d6a650e": "Ruta de la carpeta"
 }

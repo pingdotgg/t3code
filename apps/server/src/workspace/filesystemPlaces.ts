@@ -209,7 +209,8 @@ export const listFilesystemPlaces = Effect.fnUntraced(function* (input: {
             Effect.map((dirents) =>
               dirents
                 .filter((dirent) => dirent.isDirectory())
-                .map((dirent) => volumePlace(dirent.name, path.join(parent, dirent.name))),
+                .map((dirent) => volumePlace(dirent.name, `${parent}/${dirent.name}`))
+                .filter((place) => isUserMountPoint(place.path)),
             ),
           ),
         { concurrency: MAX_CONCURRENT_PLACE_PROBES },

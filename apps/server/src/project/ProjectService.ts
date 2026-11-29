@@ -457,13 +457,24 @@ export const make = Effect.gen(function* () {
       });
       return { receipt };
     });
+    const commitAtWorkspace = Effect.gen(function* () {
+      if (workspaceRoot === undefined) return yield* planAndCommit;
+      const canonicalRoot = yield* fileSystem
+        .realPath(workspaceRoot)
+        .pipe(Effect.orElseSucceed(() => workspaceRoot));
+      // Rollback locks the physical root. The lexical lock still protects the stored path.
+      const validateAndCommit = normalizeWorkspaceRoot({ projectId, workspaceRoot }).pipe(
+        Effect.andThen(planAndCommit),
+      );
+      return yield* workspaceLocks.withLock(
+        canonicalRoot,
+        canonicalRoot === workspaceRoot
+          ? validateAndCommit
+          : workspaceLocks.withLock(workspaceRoot, validateAndCommit),
+      );
+    });
     const outcome = yield* projectLocks
-      .withLock(
-        projectId,
-        workspaceRoot === undefined
-          ? planAndCommit
-          : workspaceLocks.withLock(workspaceRoot, planAndCommit),
-      )
+      .withLock(projectId, commitAtWorkspace)
       .pipe(Effect.mapError(dispatchError));
     if (outcome === null) return;
     if ("refused" in outcome) return yield* Effect.failCause(outcome.refused);
