@@ -1002,8 +1002,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const parsedSlashCommand =
-      composerHoldsOnlyText &&
-      multipleModelSelections === null
+      composerHoldsOnlyText && multipleModelSelections === null
         ? parseStandaloneComposerSlashCommand(trimmed)
         : null;
     if (parsedSlashCommand === "voice") {
