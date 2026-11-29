@@ -201,6 +201,7 @@ import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
 import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
+import Presentation from "./office/Presentation";
 import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
@@ -1382,6 +1383,56 @@ describe("Word document preview select all", () => {
     expect(selection).toContain("Throughput improved after worker migration.");
     expect(selection).not.toContain("Transcript text from the chat thread.");
     expect(selection).not.toContain("Fit to width");
+  });
+});
+
+describe("PowerPoint preview select all", () => {
+  it("selects only the slides and speaker notes, excluding surrounding UI and subheader", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const RealWorker = globalThis.Worker;
+    class StubSlideWorker extends EventTarget {
+      postMessage(message: { id?: number; method?: string }) {
+        if (typeof message.id !== "number") return;
+        const value =
+          message.method === "open"
+            ? [{ width: 960, height: 540, hidden: false, notes: "Mention the hiring plan." }]
+            : { kind: "cancelled" };
+        queueMicrotask(() =>
+          this.dispatchEvent(
+            new MessageEvent("message", {
+              data: { id: message.id, ok: true, value, transferred: [] },
+            }),
+          ),
+        );
+      }
+      terminate() {}
+    }
+    using _worker = stubGlobal(
+      "Worker",
+      function WorkerStub(scriptURL: string | URL, options?: WorkerOptions) {
+        if (String(scriptURL).includes("presentation.worker")) return new StubSlideWorker();
+        return new RealWorker(scriptURL, options);
+      },
+    );
+    const noop = () => {};
+    await using screen = await render(
+      <>
+        <p>Transcript text from the chat thread.</p>
+        {sized(<Presentation bytes={new ArrayBuffer(8)} onDetails={noop} onError={noop} />)}
+      </>,
+    );
+    await expect.element(screen.getByText("Mention the hiring plan.")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Mention the hiring plan."));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    const selection = window.getSelection()?.toString() ?? "";
+    window.getSelection()?.removeAllRanges();
+    expect(selection).toContain("Mention the hiring plan.");
+    expect(selection).not.toContain("Transcript text from the chat thread.");
+    expect(selection).not.toContain("Slide 1 of 1");
   });
 });
 
