@@ -1,4 +1,7 @@
-import { RelayAuthInvalidError } from "@t3tools/contracts/relay";
+import {
+  RelayAuthInvalidError,
+  RelayEnvironmentLinkUnavailableError,
+} from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -9,6 +12,31 @@ import {
 } from "./errorPresentation.ts";
 
 describe("relayProtectedErrorMessage", () => {
+  it.each([
+    {
+      provisioningStage: "ensure-tunnel",
+      expected:
+        "Relay cannot provision the managed endpoint (managed_endpoint_provisioning_failed). Failed stage: ensure-tunnel.",
+    },
+    {
+      provisioningStage: undefined,
+      expected:
+        "Relay cannot provision the managed endpoint (managed_endpoint_provisioning_failed).",
+    },
+  ])(
+    "presents provisioning failures with stage $provisioningStage",
+    ({ provisioningStage, expected }) => {
+      const error = new RelayEnvironmentLinkUnavailableError({
+        code: "environment_link_unavailable",
+        reason: "managed_endpoint_provisioning_failed",
+        ...(provisioningStage === undefined ? {} : { provisioningStage }),
+        traceId: "trace-1",
+      });
+
+      expect(relayProtectedErrorMessage(error)).toBe(expected);
+    },
+  );
+
   it("presents clock skew as one possible cause when the relay omits the reason", () => {
     const error = new RelayAuthInvalidError({
       code: "auth_invalid",

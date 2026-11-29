@@ -34,7 +34,6 @@
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",
-    "@t3tools/client-runtime": "workspace:*",
     "@types/node": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
     "vite": "catalog:",

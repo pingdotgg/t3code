@@ -37,10 +37,8 @@ import {
   RelayEnvironmentAuth,
   RelayEnvironmentPrincipal,
   RelayApi,
-  RelayEnvironmentLinkUnavailableError,
   RelayEnvironmentLinkRequest,
 } from "@t3tools/contracts/relay";
-import { relayProtectedErrorMessage } from "@t3tools/client-runtime/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 
 import {
@@ -93,7 +91,6 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
 };
 
 const encodeLinkRequest = Schema.encodeEffect(Schema.fromJsonString(RelayEnvironmentLinkRequest));
-const decodeLinkUnavailableError = Schema.decodeUnknownEffect(RelayEnvironmentLinkUnavailableError);
 
 describe("managed endpoint provisioning errors", () => {
   it.effect("returns the failed stage without exposing provider secrets through HTTP", () => {
@@ -183,10 +180,8 @@ describe("managed endpoint provisioning errors", () => {
         provisioningStage: "ensure-tunnel",
         traceId,
       });
-      const error = yield* decodeLinkUnavailableError(body);
-      expect(relayProtectedErrorMessage(error)).toBe(
-        "Relay cannot provision the managed endpoint (managed_endpoint_provisioning_failed). Failed stage: ensure-tunnel.",
-      );
+      expect(JSON.stringify(body)).not.toContain("private-provider-token");
+      expect(JSON.stringify(body)).not.toContain("private-tunnel-id");
     }).pipe(Effect.scoped);
   });
 });
