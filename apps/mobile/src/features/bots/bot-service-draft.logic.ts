@@ -14,7 +14,21 @@ export function botServiceKey(name: string): string {
     .replace(/^-+|-+$/gu, "");
 }
 
-/** Shared services must be remote HTTPS endpoints; the server checks the rest. */
+function isLoopbackOrTailnetHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/, "");
+  if (normalized === "localhost" || normalized === "[::1]" || normalized === "::1") return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  const tailnetV4 = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(normalized);
+  if (tailnetV4 !== null) {
+    const second = Number(tailnetV4[1]);
+    return second >= 64 && second <= 127;
+  }
+  if (normalized.replace(/^\[|\]$/g, "").startsWith("fd7a:115c:a1e0:")) return true;
+  if (normalized.endsWith(".ts.net")) return true;
+  return normalized.length > 0 && !normalized.includes(".") && !normalized.includes(":");
+}
+
+/** Shared services use HTTPS on the public internet, or HTTP/HTTPS on loopback and Tailscale Tailnet. */
 export function botServiceDraft(name: string, url: string): BotServiceDraft {
   const trimmedName = name.trim();
   const trimmedUrl = url.trim();
@@ -28,7 +42,10 @@ export function botServiceDraft(name: string, url: string): BotServiceDraft {
   } catch {
     return { kind: "incomplete" };
   }
-  if (parsed.protocol !== "https:") return { kind: "insecure" };
+  const allowed =
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && isLoopbackOrTailnetHost(parsed.hostname));
+  if (!allowed) return { kind: "insecure" };
   return {
     kind: "ready",
     input: { serviceKey, name: trimmedName, serverUrl: trimmedUrl },

@@ -22,10 +22,26 @@ function serviceKeyFor(name: string, serverUrl: string): string {
   return slug.length > 0 ? slug : new URL(serverUrl).host;
 }
 
-function parseHttpsUrl(value: string): URL | null {
+function isLoopbackOrTailnetHost(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/\.$/, "");
+  if (normalized === "localhost" || normalized === "[::1]" || normalized === "::1") return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) return true;
+  const tailnetV4 = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(normalized);
+  if (tailnetV4 !== null) {
+    const second = Number(tailnetV4[1]);
+    return second >= 64 && second <= 127;
+  }
+  if (normalized.replace(/^\[|\]$/g, "").startsWith("fd7a:115c:a1e0:")) return true;
+  if (normalized.endsWith(".ts.net")) return true;
+  return normalized.length > 0 && !normalized.includes(".") && !normalized.includes(":");
+}
+
+function parseServiceUrl(value: string): URL | null {
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" ? url : null;
+    if (url.protocol === "https:") return url;
+    if (url.protocol === "http:" && isLoopbackOrTailnetHost(url.hostname)) return url;
+    return null;
   } catch {
     return null;
   }
@@ -43,7 +59,7 @@ function AddServiceForm({
   const [serverUrl, setServerUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const add = useAtomCommand(botPlatformEnvironment.connectionsAdd);
-  const url = parseHttpsUrl(serverUrl);
+  const url = parseServiceUrl(serverUrl);
   const trimmedName = name.trim();
   const canAdd = !busy && trimmedName.length > 0 && url !== null;
 

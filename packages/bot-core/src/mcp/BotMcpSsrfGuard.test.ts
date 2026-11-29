@@ -10,11 +10,16 @@ import {
 } from "./BotMcpSsrfGuard.ts";
 
 describe("BotMcpSsrfGuard", () => {
-  it("accepts HTTPS and loopback HTTP only", () => {
+  it("accepts HTTPS, loopback HTTP, and Tailnet HTTP/HTTPS", () => {
     expect(Result.isSuccess(validateServiceUrl("https://services.example.com/mcp"))).toBe(true);
     expect(Result.isSuccess(validateServiceUrl("http://127.0.0.1:3000/mcp"))).toBe(true);
     expect(Result.isSuccess(validateServiceUrl("http://localhost/mcp"))).toBe(true);
     expect(Result.isSuccess(validateServiceUrl("http://[::1]/mcp"))).toBe(true);
+    expect(Result.isSuccess(validateServiceUrl("http://100.64.1.2:8080/mcp"))).toBe(true);
+    expect(Result.isSuccess(validateServiceUrl("https://100.100.100.100/mcp"))).toBe(true);
+    expect(Result.isSuccess(validateServiceUrl("http://[fd7a:115c:a1e0::1]:8080/mcp"))).toBe(true);
+    expect(Result.isSuccess(validateServiceUrl("http://box.tail1234.ts.net:8080/mcp"))).toBe(true);
+    expect(Result.isSuccess(validateServiceUrl("http://mac-mini:8080/mcp"))).toBe(true);
     expect(Result.isSuccess(validateServiceUrl("http://example.com/mcp"))).toBe(false);
   });
 
@@ -50,8 +55,29 @@ describe("BotMcpSsrfGuard", () => {
       expect(Result.isFailure(validateResolvedAddresses(validated.success, ["10.1.2.3"]))).toBe(
         true,
       );
+      expect(Result.isFailure(validateResolvedAddresses(validated.success, ["100.64.1.2"]))).toBe(
+        true,
+      );
       expect(
         Result.isSuccess(validateResolvedAddresses(validated.success, ["93.184.216.34"])),
+      ).toBe(true);
+    }
+    const tailnetValidated = validateServiceUrl("http://box.tail1234.ts.net:8080/mcp");
+    expect(Result.isSuccess(tailnetValidated)).toBe(true);
+    if (Result.isSuccess(tailnetValidated)) {
+      expect(
+        Result.isSuccess(validateResolvedAddresses(tailnetValidated.success, ["100.64.1.2"])),
+      ).toBe(true);
+      expect(
+        Result.isSuccess(
+          validateResolvedAddresses(tailnetValidated.success, ["fd7a:115c:a1e0::42"]),
+        ),
+      ).toBe(true);
+      expect(
+        Result.isFailure(validateResolvedAddresses(tailnetValidated.success, ["169.254.169.254"])),
+      ).toBe(true);
+      expect(
+        Result.isFailure(validateResolvedAddresses(tailnetValidated.success, ["192.168.1.5"])),
       ).toBe(true);
     }
   });

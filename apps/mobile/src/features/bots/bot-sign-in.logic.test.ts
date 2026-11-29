@@ -28,7 +28,7 @@ describe("bot sign-in", () => {
     expect(pastedCallbackUrl(" \n ")).toBeNull();
   });
 
-  it("adds only HTTPS services, keyed by their name", () => {
+  it("adds HTTPS services and Tailnet/loopback HTTP services, keyed by their name", () => {
     expect(botServiceDraft("GitHub Issues", " https://mcp.example.com/mcp ")).toEqual({
       kind: "ready",
       input: {
@@ -37,6 +37,11 @@ describe("bot sign-in", () => {
         serverUrl: "https://mcp.example.com/mcp",
       },
     });
+    expect(botServiceDraft("Tailnet MCP", "http://100.64.1.2:8080/mcp").kind).toBe("ready");
+    expect(botServiceDraft("Tailnet Box", "http://box.tail1234.ts.net:8080/mcp").kind).toBe(
+      "ready",
+    );
+    expect(botServiceDraft("Local MCP", "http://127.0.0.1:3000/mcp").kind).toBe("ready");
     expect(botServiceDraft("Notes", "http://mcp.example.com/mcp").kind).toBe("insecure");
     expect(botServiceDraft("Notes", "not a url").kind).toBe("incomplete");
     expect(botServiceDraft("!!!", "https://mcp.example.com").kind).toBe("incomplete");

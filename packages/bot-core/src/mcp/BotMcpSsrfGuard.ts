@@ -27,6 +27,7 @@ export interface ValidatedServiceUrl {
   readonly normalized: string;
   readonly hostname: string;
   readonly loopback: boolean;
+  readonly tailnet: boolean;
   readonly literalIp: boolean;
 }
 
@@ -89,6 +90,20 @@ const parseIpv6 = (input: string): Uint8Array | null => {
   return bytes;
 };
 
+const ipv4BytesAreTailnet = (bytes: Uint8Array): boolean => {
+  const first = bytes[0] ?? 0;
+  const second = bytes[1] ?? 0;
+  return first === 100 && second >= 64 && second <= 127;
+};
+
+const ipv6BytesAreTailnet = (bytes: Uint8Array): boolean =>
+  bytes[0] === 0xfd &&
+  bytes[1] === 0x7a &&
+  bytes[2] === 0x11 &&
+  bytes[3] === 0x5c &&
+  bytes[4] === 0xa1 &&
+  bytes[5] === 0xe0;
+
 const ipv4BytesAreForbidden = (bytes: Uint8Array): boolean => {
   const first = bytes[0] ?? 0;
   const second = bytes[1] ?? 0;
@@ -96,7 +111,7 @@ const ipv4BytesAreForbidden = (bytes: Uint8Array): boolean => {
     first === 0 ||
     first === 10 ||
     first === 127 ||
-    (first === 100 && second >= 64 && second <= 127) ||
+    ipv4BytesAreTailnet(bytes) ||
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168) ||
@@ -121,7 +136,7 @@ const ipv6BytesAreForbidden = (bytes: Uint8Array): boolean => {
   );
 };
 
-export type IpAddressClass = "public" | "loopback" | "forbidden" | "invalid";
+export type IpAddressClass = "public" | "loopback" | "tailnet" | "forbidden" | "invalid";
 
 export const classifyIpAddress = (input: string): IpAddressClass => {
   const address = input.startsWith("[") && input.endsWith("]") ? input.slice(1, -1) : input;
@@ -129,6 +144,7 @@ export const classifyIpAddress = (input: string): IpAddressClass => {
     const bytes = parseIpv4(address);
     if (bytes === null) return "invalid";
     if (bytes[0] === 127) return "loopback";
+    if (ipv4BytesAreTailnet(bytes)) return "tailnet";
     return ipv4BytesAreForbidden(bytes) ? "forbidden" : "public";
   }
   if (NodeNet.isIPv6(address)) {
@@ -136,6 +152,7 @@ export const classifyIpAddress = (input: string): IpAddressClass => {
     if (bytes === null) return "invalid";
     const isLoopback = bytes.slice(0, 15).every((byte) => byte === 0) && bytes[15] === 1;
     if (isLoopback) return "loopback";
+    if (ipv6BytesAreTailnet(bytes)) return "tailnet";
     return ipv6BytesAreForbidden(bytes) ? "forbidden" : "public";
   }
   return "invalid";
@@ -144,6 +161,15 @@ export const classifyIpAddress = (input: string): IpAddressClass => {
 export const isLoopbackHostname = (hostname: string): boolean => {
   const normalized = hostname.toLowerCase();
   return normalized === "localhost" || classifyIpAddress(normalized) === "loopback";
+};
+
+/** Tailscale IP literals (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), `.ts.net` FQDNs, or MagicDNS short names. */
+export const isTailnetHostname = (hostname: string): boolean => {
+  const normalized = hostname.toLowerCase().replace(/\.$/, "");
+  if (normalized.length === 0 || isLoopbackHostname(normalized)) return false;
+  if (classifyIpAddress(normalized) === "tailnet") return true;
+  if (normalized.endsWith(".ts.net")) return true;
+  return !normalized.includes(".") && !normalized.includes(":");
 };
 
 const failUrl = (
@@ -168,17 +194,18 @@ export const validateServiceUrl = (
 
   const hostname = url.hostname.toLowerCase();
   const loopback = isLoopbackHostname(hostname);
+  const tailnet = isTailnetHostname(hostname);
   if (url.username.length > 0 || url.password.length > 0) {
     return failUrl("embedded_credentials", hostname);
   }
   if (url.hash.length > 0) return failUrl("fragment_not_allowed", hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && (loopback || tailnet))) {
     return failUrl("unsupported_protocol", hostname);
   }
 
   const ipClass = classifyIpAddress(hostname);
   const literalIp = ipClass !== "invalid";
-  if (!loopback && (ipClass === "forbidden" || ipClass === "loopback")) {
+  if (!loopback && !tailnet && (ipClass === "forbidden" || ipClass === "loopback")) {
     return failUrl("forbidden_ip_address", hostname);
   }
 
@@ -187,11 +214,12 @@ export const validateServiceUrl = (
     normalized: url.toString(),
     hostname,
     loopback,
+    tailnet,
     literalIp,
   });
 };
 
-/** DNS answers are untrusted too: every answer must be public, or loopback for a loopback service. */
+/** DNS answers are untrusted too: public hosts must stay public, loopback stays loopback, tailnet stays on tailnet/loopback. */
 export const validateResolvedAddresses = (
   validated: ValidatedServiceUrl,
   addresses: ReadonlyArray<string>,
@@ -202,6 +230,10 @@ export const validateResolvedAddresses = (
     if (classification === "invalid") return failUrl("dns_resolution_failed", validated.hostname);
     if (validated.loopback) {
       if (classification !== "loopback") {
+        return failUrl("forbidden_ip_address", validated.hostname);
+      }
+    } else if (validated.tailnet) {
+      if (classification !== "tailnet" && classification !== "loopback") {
         return failUrl("forbidden_ip_address", validated.hostname);
       }
     } else if (classification !== "public") {
