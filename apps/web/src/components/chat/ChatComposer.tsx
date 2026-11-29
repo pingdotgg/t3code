@@ -167,8 +167,6 @@ import {
   type ShortcutMatchContext,
 } from "../../keybindings";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { isEditableFocused } from "../../lib/editableFocus";
-import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { resolveVoiceAvailability } from "../../voice/voiceAvailability";
 import { toggleThreadVoice, useVoicePhaseFor, voiceMode } from "../../voice/voiceMode";
 import { ComposerVoiceButton, VoiceModeStrip } from "./VoiceModeStrip";
@@ -1270,13 +1268,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isCommandPaletteOpen() || event.isComposing || event.keyCode === 229) return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: {
-          terminalFocus: getTerminalFocusOwner() !== null,
-          terminalOpen,
+          ...getShortcutContext(event.target),
           modelPickerOpen: isComposerModelPickerOpen,
-          editableFocus: isEditableFocused(event.target),
-          composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
-          draftThreadRoute: routeKind === "draft",
-          turnRunning: phase === "running",
         },
       });
       if (command === "voice.toggleMute") {
@@ -1296,11 +1289,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return () => window.removeEventListener("keydown", handler, true);
   }, [
     backgroundThread,
+    getShortcutContext,
     isComposerModelPickerOpen,
     keybindings,
-    phase,
-    routeKind,
-    terminalOpen,
     toggleVoice,
     voiceSupported,
   ]);

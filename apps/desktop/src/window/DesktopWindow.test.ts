@@ -1665,21 +1665,26 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
 
-        const answerPermission = vi.mocked(
+        const requestHandlers = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,
-        ).mock.lastCall?.[0];
+        ).mock;
+        assert.lengthOf(requestHandlers.calls, 1);
+        const answerPermission = requestHandlers.lastCall?.[0];
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+        for (const [permission, requestingUrl, allowed] of [
+          ["openExternal", "t3code-dev://app/", false],
+          ["media", "https://example.com/frame", false],
+          ["media", "t3code-dev://app/", true],
+        ] as const) {
           const callback = vi.fn();
           answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
-            requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
+            isMainFrame: true,
+            requestingUrl,
           });
-          return callback.mock.lastCall?.[0];
-        });
-        assert.deepEqual(answers, [false, true]);
+          assert.deepEqual(callback.mock.calls, [[allowed]]);
+        }
       }).pipe(Effect.provide(layer));
     }),
   );

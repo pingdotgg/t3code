@@ -1,3 +1,4 @@
+import { threadShortcutContext } from "./Sidebar.logic";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -2869,7 +2870,11 @@ function OpenCommandPaletteDialog(props: {
 
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
-      context: { modelPickerOpen: false, editableFocus: true },
+      context: {
+        ...threadShortcutContext(previewPanelThreadRef),
+        editableFocus: true,
+        draftThreadRoute: paletteRouteTarget?.kind === "draft",
+      },
     });
     if (command === "thread.pin") {
       const highlightedItem = findHighlightedCommandPaletteItem(
