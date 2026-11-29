@@ -1687,6 +1687,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         titleLine === "bottom" &&
           !inFolderVariant &&
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+        // A growing card sizes by its lines, so the redesign's 20px terminal button must not
+        // stretch this 16px line.
+        titleGrows && titleLine !== "bottom" && "h-4",
       )}
     >
       {renderLine("bottom", tokensFor("bottom"))}
