@@ -13,7 +13,7 @@ import { ServerConfig } from "../../config.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as UsageService from "../../usage/UsageService.ts";
 import { dayIn } from "../work/money.ts";
-import { endOfDay, ownerZone, startOfDay } from "../work/recordRows.ts";
+import { ownerZone, startOfDay } from "../work/recordRows.ts";
 
 type Tokens = KinCacheDailyResult["tokens"];
 type UsageByKind = Omit<KinCacheDailyResult["upkeep"], "byKind">;
@@ -21,12 +21,14 @@ type Counts = {
   readonly kind: string;
   readonly sent: string | null;
   readonly reason: string | null;
+  readonly counted: number;
   readonly count: number;
   readonly withoutUsage: number;
   readonly failedOrWithoutUsage: number;
   readonly budgetUnits: number;
 };
 type Metered = Tokens & {
+  readonly cacheWrite1h: number;
   readonly kind: string;
   readonly model: string;
   readonly reportedCostUsd: number | null;
@@ -76,13 +78,18 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
   const zone = yield* ownerZone(orgId);
   const localDate = requested ?? dayIn(now, zone);
   const from = startOfDay(localDate, zone);
-  const until = endOfDay(localDate, zone) + 1;
+  // The next day's start, not this one plus 24 hours: a day whose midnight is skipped is shorter.
+  const next = DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(localDate), { days: 1 }));
+  const until = startOfDay(next, zone);
+  // A wake-up that ended before starting a run sent nothing. A turn that ran and then failed is
+  // not a turn, but what it sent was charged, so its tokens and spend count.
   const inDay = sql`w.org_id = ${orgId} AND w.started_at >= ${from} AND w.started_at < ${until}
-    AND (w.kind <> 'turn' OR w.status = 'completed')`;
+    AND (w.kind <> 'turn' OR (w.run_id IS NOT NULL AND w.status <> 'running'))`;
 
   const counts = yield* sql<Counts>`
     WITH activity AS (
       SELECT w.kind, w.status, w.ended_at, c.units,
+        CASE WHEN w.kind <> 'turn' OR w.status = 'completed' THEN 1 ELSE 0 END AS counted,
         CASE WHEN w.kind = 'turn' THEN json_extract(w.carry_json, '$.sent') END AS sent,
         CASE WHEN w.kind = 'turn' AND json_extract(w.carry_json, '$.sent') = 'fresh'
           AND json_type(w.carry_json, '$.reason') = 'text' THEN json_extract(w.carry_json, '$.reason')
@@ -95,11 +102,11 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
       LEFT JOIN kin_budget_charges c ON c.org_id = w.org_id AND c.wakeup_id = w.wakeup_id
       WHERE ${inDay}
     )
-    SELECT kind, sent, reason, COUNT(*) AS count, SUM(1 - metered) AS "withoutUsage",
+    SELECT kind, sent, reason, counted, COUNT(*) AS count, SUM(1 - metered) AS "withoutUsage",
       SUM(CASE WHEN status NOT IN ('running', 'completed')
         OR (ended_at IS NOT NULL AND metered = 0) THEN 1 ELSE 0 END) AS "failedOrWithoutUsage",
       COALESCE(SUM(units), 0) AS "budgetUnits"
-    FROM activity GROUP BY kind, sent, reason ORDER BY kind, sent, reason`;
+    FROM activity GROUP BY kind, sent, reason, counted ORDER BY kind, sent, reason, counted`;
 
   const metered = yield* sql<Metered>`
     WITH wakeups AS MATERIALIZED (
@@ -109,6 +116,9 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
         json_extract(w.tokens_json, '$.input') AS input,
         COALESCE(json_extract(w.tokens_json, '$.read'), 0) AS cached,
         COALESCE(json_extract(w.tokens_json, '$.written'), 0) AS written,
+        -- A keep-warm request is only sent on an hour's cache (sessionUpkeepQuery.send).
+        CASE WHEN w.kind = 'upkeep' THEN COALESCE(json_extract(w.tokens_json, '$.written'), 0)
+          ELSE 0 END AS written1h,
         COALESCE(json_extract(w.tokens_json, '$.output'), 0) AS output,
         json_extract(w.tokens_json, '$.cost') AS reported
       FROM wakeups w WHERE ${sql.literal(meteredRaw)}
@@ -122,13 +132,18 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
           - COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)) AS input,
         COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0) AS cached,
         COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0) AS written,
+        -- The cache lifetime Claude's adapter saw written; Kin's owner seat asks for an hour.
+        CASE WHEN json_extract(u.value, '$.tokenUsage.promptCacheTtlMs') >= 3600000
+          THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)
+          ELSE 0 END AS written1h,
         COALESCE(json_extract(u.value, '$.turnTokenUsage.outputTokens'), 0) AS output,
         NULL AS reported
       FROM wakeups w, json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u
       WHERE ${sql.literal(meteredLedger)}
     )
     SELECT kind, model, SUM(input) AS input, SUM(cached) AS "cacheRead",
-      SUM(written) AS "cacheWrite", SUM(output) AS output, SUM(reported) AS "reportedCostUsd"
+      SUM(written) AS "cacheWrite", SUM(written1h) AS "cacheWrite1h", SUM(output) AS output,
+      SUM(reported) AS "reportedCostUsd"
     FROM usage GROUP BY kind, model, reported IS NOT NULL ORDER BY kind, model, reported IS NOT NULL`;
   return { localDate, counts, metered };
 });
@@ -148,17 +163,20 @@ const make = Effect.gen(function* () {
     );
     const prices = yield* usage
       .priceAggregatedUsage(
-        metered.map(({ model, input, cacheRead, cacheWrite, output, reportedCostUsd }) => ({
-          model,
-          totals: {
-            uncachedInputTokens: input,
-            cachedInputTokens: cacheRead,
-            cacheCreationTokens: cacheWrite,
-            outputTokens: output,
-            reasoningTokens: 0,
-          },
-          reportedCostUsd,
-        })),
+        metered.map(
+          ({ model, input, cacheRead, cacheWrite, cacheWrite1h, output, reportedCostUsd }) => ({
+            model,
+            cacheCreation1hTokens: cacheWrite1h,
+            totals: {
+              uncachedInputTokens: input,
+              cachedInputTokens: cacheRead,
+              cacheCreationTokens: cacheWrite,
+              outputTokens: output,
+              reasoningTokens: 0,
+            },
+            reportedCostUsd,
+          }),
+        ),
       )
       .pipe(Effect.orElseSucceed(() => metered.map(() => null)));
 
@@ -169,6 +187,10 @@ const make = Effect.gen(function* () {
     let turnsWithoutUsage = 0;
     for (const row of counts) {
       const prior = byKind.get(row.kind) ?? empty();
+      if (row.counted === 0) {
+        byKind.set(row.kind, { ...prior, budgetUnits: prior.budgetUnits + row.budgetUnits });
+        continue;
+      }
       byKind.set(row.kind, {
         ...prior,
         count: prior.count + row.count,

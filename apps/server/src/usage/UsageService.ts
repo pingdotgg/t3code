@@ -163,7 +163,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
-type AggregatePriceInput = Pick<PricedRecord, "model" | "totals" | "reportedCostUsd">;
+type AggregatePriceInput = Pick<
+  PricedRecord,
+  "model" | "totals" | "cacheCreation1hTokens" | "reportedCostUsd"
+>;
 
 export class UsageService extends Context.Service<
   UsageService,

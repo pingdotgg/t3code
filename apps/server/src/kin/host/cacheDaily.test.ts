@@ -15,10 +15,14 @@ import * as CacheDaily from "./cacheDaily.ts";
 const orgId = KinOrgId.make("tidewater");
 const localDate = "2026-11-28";
 const at = Date.parse("2026-11-28T12:00:00Z");
-const ledger = (input = 100, cacheRead = 9800, cacheWrite = 100, output = 40) =>
+const ledger = (input = 100, cacheRead = 9800, cacheWrite = 100, output = 40, oneHour = false) =>
   JSON.stringify([
     {
       providerTurnId: "test-ledger",
+      // Claude's adapter records the lifetime its request wrote; Kin's owner seat asks for an hour.
+      ...(oneHour
+        ? { tokenUsage: { usedTokens: 0, promptCacheTtlMs: 3_600_000, updatedAt: "" } }
+        : {}),
       turnTokenUsage: {
         usageStatus: "complete",
         inputTokens: input + cacheRead + cacheWrite,
@@ -56,6 +60,8 @@ const wake = Effect.fn("CacheDailyTest.wake")(function* (
     readonly sent?: "fresh" | "carried" | "refill";
     readonly reason?: string;
     readonly units?: number;
+    /** A wake-up that never started a model run has none. */
+    readonly run?: string | null;
   } = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -65,10 +71,12 @@ const wake = Effect.fn("CacheDailyTest.wake")(function* (
     options.sent === undefined
       ? null
       : JSON.stringify({ sent: options.sent, reason: options.reason });
+  const kind = options.kind ?? "turn";
+  const run = options.run === undefined ? (kind === "turn" ? `run-${id}` : null) : options.run;
   yield* sql`INSERT INTO kin_wakeups (org_id, wakeup_id, agent_id, model, started_at, ended_at,
-    status, event_ids, kind, tokens_json, carry_json)
+    status, event_ids, kind, tokens_json, carry_json, run_id)
     VALUES (${orgId}, ${id}, 'dispatch', 'fixture', ${start}, ${status === "running" ? null : start + 1000},
-      ${status}, '[]', ${options.kind ?? "turn"}, ${options.tokens === undefined ? ledger() : options.tokens}, ${carry})`;
+      ${status}, '[]', ${kind}, ${options.tokens === undefined ? ledger() : options.tokens}, ${carry}, ${run})`;
   if (options.units !== undefined) {
     yield* sql`INSERT INTO kin_budget (org_id, day) VALUES (${orgId}, ${localDate}) ON CONFLICT DO NOTHING`;
     yield* sql`INSERT INTO kin_budget_charges (org_id, wakeup_id, day, units, tokens_json)
@@ -83,10 +91,12 @@ const services = CacheDaily.layer.pipe(
       priceAggregatedUsage: (rows) =>
         Effect.succeed(
           rows.map(
-            ({ totals, reportedCostUsd }) =>
+            ({ totals, cacheCreation1hTokens, reportedCostUsd }) =>
               reportedCostUsd ??
               (totals.uncachedInputTokens +
                 totals.cacheCreationTokens +
+                // An hour's write costs 1.6 times a five-minute one, as Claude's prices do.
+                0.6 * (cacheCreation1hTokens ?? 0) +
                 totals.outputTokens +
                 totals.cachedInputTokens * 0.1) /
                 100_000,
@@ -117,11 +127,12 @@ it.effect("read share, carried and fresh counts and reasons for a fixed day of r
       yield* wake("running", { status: "running", tokens: null });
       const day = yield* figure;
       assert.strictEqual(day.turns, 8);
+      // The failed turn is not a turn, but what it read and spent still counts.
       assert.deepStrictEqual(day.tokens, {
-        input: 800,
-        cacheRead: 78400,
-        cacheWrite: 800,
-        output: 320,
+        input: 900,
+        cacheRead: 88200,
+        cacheWrite: 900,
+        output: 360,
       });
       assert.strictEqual(day.readShare, 0.98);
       assert.strictEqual(day.carried, 2);
@@ -131,10 +142,70 @@ it.effect("read share, carried and fresh counts and reasons for a fixed day of r
         new_chat: 1,
         a_future_reason: 1,
       });
-      assert.strictEqual(day.turnBudgetUnits, 100);
-      assert.closeTo(day.costPerTurnUsd!, 0.0122, 1e-12);
+      assert.strictEqual(day.turnBudgetUnits, 1099);
+      assert.closeTo(day.costPerTurnUsd!, (0.0122 * 9) / 8, 1e-12);
     }),
   ),
+);
+
+it.effect(
+  "a reviewer's day: no-op wake-ups aren't turns, failed spend counts, an hour's writes cost an hour's price",
+  () =>
+    withFixture(
+      Effect.gen(function* () {
+        // Tidewater's day 2026-11-28 in Asia/Kolkata runs 2026-11-27T18:30Z to 2026-11-28T18:30Z.
+        yield* wake("warm", {
+          sent: "carried",
+          units: 500,
+          tokens: ledger(200, 19_000, 800, 100, true),
+        });
+        yield* wake("cold", {
+          sent: "fresh",
+          reason: "cold_large",
+          units: 2000,
+          tokens: ledger(500, 0, 20_000, 300, true),
+        });
+        yield* wake("crashed", { status: "failed", units: 300, tokens: ledger(100, 5000, 0, 50) });
+        // Routine content with nothing new: finished before any run, nothing sent, nothing charged.
+        yield* wake("nothing-new", { run: null, tokens: null });
+        yield* wake("last-ms", { sent: "carried", at: Date.parse("2026-11-28T18:29:59.999Z") });
+        yield* wake("next-day", { sent: "carried", at: Date.parse("2026-11-28T18:30:00.000Z") });
+        yield* wake("ping", {
+          kind: "upkeep",
+          units: 30,
+          tokens: '{"input":5,"read":20000,"written":0,"output":1,"cost":0.003}',
+        });
+        yield* wake("ping-lost", { kind: "upkeep", status: "failed", tokens: null });
+        const day = yield* figure;
+        assert.strictEqual(day.turns, 3);
+        assert.strictEqual(day.turnsWithoutUsage, 0);
+        assert.deepStrictEqual(day.tokens, {
+          input: 900,
+          cacheRead: 33_800,
+          cacheWrite: 20_900,
+          output: 490,
+        });
+        assert.strictEqual(day.readShare, 33_800 / 55_600);
+        assert.strictEqual(day.carried, 2);
+        assert.strictEqual(day.fresh, 1);
+        assert.deepStrictEqual(day.freshByReason, { cold_large: 1 });
+        assert.strictEqual(day.turnBudgetUnits, 2800);
+        // warm 3480 + cold 32800 + crashed 650 + last-ms 1220, in hundred-thousandths of a dollar.
+        assert.closeTo(day.turnCostUsd!, 0.3815, 1e-12);
+        assert.closeTo(day.costPerTurnUsd!, (0.3815 + 0.003) / 3, 1e-12);
+        assert.deepStrictEqual(
+          { ...day.upkeep, byKind: [] },
+          {
+            count: 2,
+            failedOrWithoutUsage: 1,
+            budgetUnits: 30,
+            tokens: { input: 5, cacheRead: 20_000, cacheWrite: 0, output: 1 },
+            costUsd: 0.003,
+            byKind: [],
+          },
+        );
+      }),
+    ),
 );
 
 it.effect("a keep-warm row is not a turn and its spend is counted once", () =>
@@ -223,6 +294,12 @@ it.effect(
         yield* wake("spring-last", { at: Date.parse("2026-03-09T03:59:59Z") });
         yield* wake("spring-next", { at: Date.parse("2026-03-09T04:00:00Z") });
         assert.strictEqual((yield* cache.day({ orgId, localDate: "2026-03-08" })).turns, 1);
+        // Santiago's clocks skip from 00:00 to 01:00 on 2026-09-06: that day has 23 hours, and
+        // 00:30 the next morning belongs to the 7th alone.
+        yield* sql`UPDATE kin_trigger_settings SET time_zone = 'America/Santiago' WHERE org_id = ${orgId}`;
+        yield* wake("after-short-day", { at: Date.parse("2026-09-07T03:30:00Z") });
+        assert.strictEqual((yield* cache.day({ orgId, localDate: "2026-09-06" })).turns, 0);
+        assert.strictEqual((yield* cache.day({ orgId, localDate: "2026-09-07" })).turns, 1);
       }),
     ),
 );
