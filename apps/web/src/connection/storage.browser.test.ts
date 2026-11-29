@@ -1,8 +1,15 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -67,6 +74,76 @@ describe("IndexedDB query cache", () => {
       yield* store.save(environmentId, "diff", "small");
       yield* store.save(environmentId, "diff", "x".repeat(4 * 1024 * 1024 + 1));
       expect(yield* store.load(environmentId, "diff")).toEqual(Option.none());
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
+
+const threadSnapshot = (id: string) => {
+  const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+  const threadId = ThreadId.make(id);
+  const instanceId = ProviderInstanceId.make("codex");
+  const projection: OrchestrationV2ThreadProjection = {
+    thread: {
+      id: threadId,
+      projectId: ProjectId.make("project"),
+      title: id,
+      providerInstanceId: instanceId,
+      modelSelection: { instanceId, model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+    runs: [],
+    attempts: [],
+    nodes: [],
+    subagents: [],
+    providerSessions: [],
+    providerThreads: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    plans: [],
+    turnItems: [],
+    checkpointScopes: [],
+    checkpoints: [],
+    contextHandoffs: [],
+    contextTransfers: [],
+    visibleTurnItems: [],
+    updatedAt: now,
+  };
+  return { snapshotSequence: 1, projection, historyCursor: null, hasMoreHistory: false };
+};
+
+describe("IndexedDB thread cache", () => {
+  it.effect("keeps only the 64 most recently saved threads", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const environmentId = EnvironmentId.make("thread-bounded");
+      const ids = Array.from({ length: 70 }, (_, index) => `thread-${index}`);
+      yield* Effect.forEach(ids, (id) =>
+        cache
+          .saveThread(environmentId, threadSnapshot(id))
+          .pipe(Effect.andThen(TestClock.adjust("1 millis"))),
+      );
+      const kept = yield* Effect.forEach(ids, (id) =>
+        cache.loadThread(environmentId, ThreadId.make(id)).pipe(Effect.map(Option.isSome)),
+      );
+      expect(kept.filter(Boolean)).toHaveLength(64);
+      expect(kept.slice(0, 6)).toEqual(Array(6).fill(false));
+      expect(kept.at(-1)).toBe(true);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 });
