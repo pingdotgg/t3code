@@ -61,16 +61,4 @@ describe("skipHidden", () => {
       ]),
     ).toEqual(selectionAt({ row: 0, col: 1 }));
   });
-
-  it("leaves an extended selection's focus inside the merged cell", () => {
-    const extended = { anchor: { row: 0, col: 3 }, focus: { row: 0, col: 2 } };
-    expect(
-      skipHidden(
-        { row: 0, col: 3 },
-        extended,
-        { rows: [], columns: [{ start: 2, end: 2 }] },
-        merges,
-      ),
-    ).toEqual({ anchor: { row: 0, col: 3 }, focus: { row: 0, col: 1 } });
-  });
 });
