@@ -2263,12 +2263,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (activeThread.settleWhenDone != null || activeThread.runtime?.activeRunId != null);
     if (!deferred) setOptimisticDrop(drop);
     void (async () => {
-      const run = async (
-        operation: Promise<AtomCommandResult<unknown, unknown>>,
-        title: string,
-      ) => {
+      const run = async <A,>(operation: Promise<AtomCommandResult<A, unknown>>, title: string) => {
         const result = await operation;
-        if (result._tag === "Success") return true;
+        if (result._tag === "Success") return result;
         setOptimisticDrop((current) => (current === drop ? null : current));
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
@@ -2280,7 +2277,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }),
           );
         }
-        return false;
+        return null;
       };
       switch (plan.kind) {
         case "settle": {
@@ -2290,8 +2287,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const settled = await run(settleThread(threadRef), gt("Failed to settle thread")).finally(
             () => settlingThreadKeysRef.current.delete(activeKey),
           );
+          if (settled?.value.deferred) {
+            setOptimisticDrop((current) => (current === drop ? null : current));
+          }
           if (
             settled &&
+            !settled.value.deferred &&
             shouldNavigateAfterThreadPark({
               threadKey: activeKey,
               currentThreadKey: readRouteThreadKey(router),

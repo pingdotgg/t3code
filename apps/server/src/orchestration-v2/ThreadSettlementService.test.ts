@@ -2832,7 +2832,7 @@ it.effect.each([
     name: "completed response with terminal",
     status: "completed" as const,
     terminal: true,
-    action: null,
+    action: "thread.settle",
   },
   {
     name: "cancelled followup with terminal",

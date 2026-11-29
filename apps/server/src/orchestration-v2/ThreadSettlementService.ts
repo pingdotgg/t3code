@@ -409,7 +409,6 @@ export const make = Effect.gen(function* () {
           )
             return;
           const hasActiveTerminal = yield* terminals.hasActiveSubprocess({ threadId: thread.id });
-          if (thread.status === "completed" && hasActiveTerminal) return;
           const sequence = yield* orchestrator.getThreadEventSequence(thread.id);
           yield* orchestrator.dispatch({
             type: "thread.settle",
@@ -427,10 +426,10 @@ export const make = Effect.gen(function* () {
           }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
+            () =>
               Effect.logWarning("requested thread settlement skipped", {
                 threadId: thread.id,
-                cause: Cause.pretty(cause),
+                failure: "unexpected",
               }),
           ),
         ),
