@@ -449,21 +449,20 @@ function FontFamilySettingsRow({
   );
   const acceptsFamily = (candidate: string) =>
     isFontFamilyAvailable(candidate) && (!requireMonospace || isMonospaceFamily(candidate));
+  const draftTrimmed = draft.trim();
   const commitDraft = (next: string) => {
     setDraftSettled(true);
     const normalized = next.trim();
-    if (normalized.length === 0 || acceptsFamily(normalized)) {
-      if (normalized !== value) onValueChange(normalized);
-    }
+    if (normalized.length > 0 && !acceptsFamily(normalized)) return false;
+    if (normalized !== value) onValueChange(normalized);
+    return true;
   };
   const flushDraft = () => {
     const pending = commitTimerRef.current;
     cancelPendingCommit();
-    if (pending !== null && pending.value === value) commitDraft(draft);
-    const accepted = pending?.value === value && (!draftTrimmed || acceptsFamily(draftTrimmed));
-    if (draftTrimmed === value || accepted) setDraft(draftTrimmed);
+    const committed = pending !== null && pending.value === value && commitDraft(draft);
+    if (committed || draftTrimmed === value) setDraft(draftTrimmed);
   };
-  const draftTrimmed = draft.trim();
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
   const resetToDefault = () => {
     cancelPendingCommit();
