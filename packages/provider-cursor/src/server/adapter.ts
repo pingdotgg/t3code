@@ -3134,11 +3134,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ...mcpServers,
               };
               for (const [name, config] of Object.entries(turnMcpServers)) {
-                const builtIn = name === T3_MCP_SERVER && mcpServers !== undefined;
-                if (
-                  skip.includes(name) ||
-                  (!builtIn && Equal.equals(rejected.definitions.get(name), config))
-                ) {
+                if (skip.includes(name) || Equal.equals(rejected.definitions.get(name), config)) {
                   delete turnMcpServers[name];
                 }
               }
