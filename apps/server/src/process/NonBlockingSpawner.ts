@@ -60,21 +60,33 @@ const childPath = ({ env, extendEnv }: ChildProcess.CommandOptions) => {
   return value === undefined || !Redacted.isRedacted(value) ? value : Redacted.value(value);
 };
 
-// The spawn error Effect's Node spawner reports when execvp fails with `code`.
-const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "EACCES") => {
-  const syscall = `spawn ${command.command}`;
+// Linux spawn errnos and their Effect error reasons.
+const spawnErrors = {
+  ENOENT: { reason: "NotFound", errno: -2 },
+  EACCES: { reason: "PermissionDenied", errno: -13 },
+  ENOTDIR: { reason: "BadResource", errno: -20 },
+} as const;
+
+const spawnFailure = (command: ChildProcess.StandardCommand, code: keyof typeof spawnErrors) => {
+  const { reason, errno } = spawnErrors[code];
+  // Node throws ENOTDIR synchronously, without attaching command details to the errno.
+  const syscall = code === "ENOTDIR" ? "spawn" : `spawn ${command.command}`;
   return PlatformError.systemError({
-    _tag: code === "ENOENT" ? "NotFound" : "PermissionDenied",
+    _tag: reason,
     module: "ChildProcess",
     method: "spawn",
     pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
     syscall,
     cause: Object.assign(new Error(`${syscall} ${code}`), {
-      errno: code === "ENOENT" ? -2 : -13,
+      errno,
       code,
       syscall,
-      path: command.command,
-      spawnargs: command.args.map((arg) => (Redacted.isRedacted(arg) ? "<redacted>" : arg)),
+      ...(code === "ENOTDIR"
+        ? {}
+        : {
+            path: command.command,
+            spawnargs: command.args.map((arg) => (Redacted.isRedacted(arg) ? "<redacted>" : arg)),
+          }),
     }),
   });
 };
@@ -99,8 +111,8 @@ const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
 
 /**
  * Fails as a native spawn does when the command is missing or not executable: callers read
- * that error to tell a CLI that is not installed from one that failed. execvp reports EACCES
- * when a candidate exists but cannot be run, and ENOENT otherwise.
+ * that error to tell a CLI that is not installed from one that failed. When PATH is exhausted,
+ * execvp reports EACCES if any candidate was denied, or the last lookup error otherwise.
  */
 const findExecutable = Effect.fnUntraced(function* (
   command: ChildProcess.StandardCommand,
@@ -115,20 +127,19 @@ const findExecutable = Effect.fnUntraced(function* (
     : (childPath(command.options) ?? DEFAULT_PATH)
         .split(":")
         .map((entry) => `${fromCwd(entry || ".")}/${command.command}`);
-  let denied = false;
+  let failure: keyof typeof spawnErrors = "ENOENT";
   for (const candidate of candidates) {
     const error = yield* check(
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
       candidate,
       NodeFS.constants.X_OK,
     );
-    // Like execvp, skip PATH entries that cannot be traversed as directories.
-    if (!explicitPath && error?.code === "ENOTDIR") continue;
-    // Any other errno is left for `env` to report through its exit code.
-    if (error === undefined || (error.code !== "ENOENT" && error.code !== "EACCES")) return;
-    denied ||= error.code === "EACCES";
+    const code = error?.code;
+    // Other errors, including ENOTDIR for explicit paths, are left for env to report.
+    if (code !== "ENOENT" && code !== "EACCES" && (code !== "ENOTDIR" || explicitPath)) return;
+    if (failure !== "EACCES") failure = code;
   }
-  return yield* spawnFailure(command, denied ? "EACCES" : "ENOENT");
+  return yield* spawnFailure(command, failure);
 });
 
 const make = Effect.gen(function* () {
