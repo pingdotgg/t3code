@@ -176,6 +176,7 @@ function resolveCommandEditorArgs(
         return [target];
       return Option.isSome(parsedTarget) ? ["--goto", positionedTarget] : [target];
     case "line-column":
+      if (isDirectory) return [target];
       return Option.match(parsedTarget, {
         onNone: () => [target],
         onSome: ({ path, line, column }) => [
@@ -570,7 +571,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     }
     const { command, baseArgs } = resolved.value;
     const isDirectory =
-      editorDef.launchStyle === "goto" &&
+      editorDef.launchStyle !== "direct-path" &&
       (yield* (yield* FileSystem.FileSystem).stat(target).pipe(
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
