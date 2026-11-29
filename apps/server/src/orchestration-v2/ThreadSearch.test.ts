@@ -1071,6 +1071,59 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     }),
   );
 
+  it.effect("reads links with angle-bracketed addresses or titles as their text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:bittern");
+      const cited = ThreadId.make("thread:bittern-cited");
+      const titled = ThreadId.make("thread:bittern-titled");
+      const escaped = ThreadId.make("thread:bittern-escaped");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(cited, project),
+          message(
+            cited,
+            "bittern-cited",
+            "assistant",
+            "Edited [notes.md](</Users/me/Bittern Notes/notes.md>) and ![](</tmp/Bittern Shots/a.png>)",
+          ),
+          thread(titled, project),
+          message(
+            titled,
+            "bittern-titled",
+            "user",
+            'Read [the guide](https://x.dev/a "Bittern guide")',
+          ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "bittern-escaped",
+            "assistant",
+            "Open [\\_\\_wader\\_\\_.py](</Users/me/Bittern Notes/__wader__.py>) now",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // Each thread shows only the link text, so no address or title can be found.
+      assert.deepEqual((yield* search.search({ query: "bittern" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "notes.md" })).matches.map((match) => match.snippet),
+        ["Edited notes.md and"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "guide" })).matches.map((match) => match.snippet),
+        ["Read the guide"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "__wader__" })).matches.map((match) => match.snippet),
+        ["Open __wader__.py now"],
+      );
+    }),
+  );
+
   it.effect("reads at most the newest 10,000 index hits, however many the filters drop", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
