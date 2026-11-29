@@ -10,6 +10,7 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +32,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
@@ -539,6 +541,98 @@ describe("DesktopBackendManager", () => {
 
       yield* Deferred.succeed(finishOutputDrain, void 0);
       assert.equal((yield* Fiber.join(runFiber)).code.pipe(Option.getOrUndefined), 1);
+    }),
+  );
+
+  it.effect("publishes the verified WSL backend on the Windows Tailscale node until exit", () =>
+    Effect.gen(function* () {
+      const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const published = yield* Deferred.make<void>();
+      const loopbackProbed = yield* Ref.make(false);
+      const route = yield* Ref.make(false);
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          assert.isTrue(ChildProcess.isStandardCommand(command));
+          if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die(command);
+          if (command.command === "wsl.exe") {
+            return makeProcess({ exitCode: Deferred.await(backendExit) });
+          }
+          assert.equal(command.command, "tailscale.exe");
+          const args = command.args;
+          let stdout = "";
+          if (args[0] === "status") {
+            stdout = '{"Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[]}}';
+          } else if (args[1] === "status") {
+            stdout = (yield* Ref.get(route))
+              ? '{"Web":{"windows.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}'
+              : "{}";
+          } else if (args.includes("--bg")) {
+            assert.isTrue(yield* Ref.get(loopbackProbed));
+            assert.deepEqual(args, ["serve", "--bg", "--https=8443", "http://127.0.0.1:3773"]);
+            yield* Ref.set(route, true);
+            yield* Deferred.succeed(published, undefined);
+          } else {
+            assert.deepEqual(args, ["serve", "--https=8443", "--set-path=/", "off"]);
+            yield* Ref.set(route, false);
+          }
+          return makeProcess({ stdout: Stream.encodeText(Stream.make(stdout)) });
+        }),
+      );
+      const httpClientLayer = layerHttpClient((request) =>
+        Effect.gen(function* () {
+          const url = new URL(request.url);
+          if (url.pathname === "/launch-proof") {
+            if (url.hostname === "127.0.0.1") yield* Ref.set(loopbackProbed, true);
+            return HttpClientResponse.fromWeb(request, new Response("current launch"));
+          }
+          if (url.protocol === "https:") {
+            assert.equal(url.origin, "https://windows.example.ts.net:8443");
+            if (!(yield* Ref.get(route))) return responseForRequest(request, 404);
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              environmentId: "wsl-backend",
+              label: "WSL backend",
+              platform: { os: "linux", arch: "x64" },
+              serverVersion: "0.1.9",
+              capabilities: { repositoryIdentity: true },
+            }),
+          );
+        }),
+      );
+      const services = Layer.mergeAll(
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HostProcess.Platform, "win32"),
+        httpClientLayer,
+      );
+      yield* Effect.gen(function* () {
+        const backend = yield* DesktopBackendManager.runBackendProcess({
+          ...pollingConfig,
+          executablePath: "wsl.exe",
+          httpBaseUrl: new URL("http://172.27.0.99:3773"),
+          readinessProbe: Effect.succeed({
+            path: "/launch-proof",
+            accept: (body) => Effect.succeed(body === "current launch"),
+          }),
+          hostTailscaleServe: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+          desktopTelemetryStream: Stream.empty,
+        }).pipe(Effect.scoped, Effect.forkChild);
+        yield* Deferred.await(published);
+        const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
+          networkInterfaces: {},
+          port: 3773,
+          serveEnabled: true,
+          servePort: 8443,
+        });
+        assert.deepEqual(
+          endpoints.map(({ httpBaseUrl, status }) => [httpBaseUrl, status]),
+          [["https://windows.example.ts.net:8443/", "available"]],
+        );
+        yield* Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0));
+        yield* Fiber.join(backend);
+        assert.isFalse(yield* Ref.get(route));
+      }).pipe(Effect.provide(services));
     }),
   );
 

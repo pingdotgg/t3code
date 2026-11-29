@@ -602,7 +602,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly port: number;
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
-    readonly tailscaleServe: Pick<
+    readonly hostTailscaleServe?: Pick<
       DesktopServerExposure.DesktopServerExposureBackendConfig,
       "tailscaleServeEnabled" | "tailscaleServePort"
     >;
@@ -632,8 +632,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
     desktopReadinessSecret: input.readiness.secret,
-    tailscaleServeEnabled: input.tailscaleServe.tailscaleServeEnabled,
-    tailscaleServePort: input.tailscaleServe.tailscaleServePort,
+    tailscaleServeEnabled: false,
+    tailscaleServePort: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.tailscaleServePort,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 
@@ -722,6 +722,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     httpBaseUrl,
     // wsl.exe carries no control channel, so the backend proves over HTTP that it is this launch.
     readinessProbe: input.readiness.probe,
+    ...(input.hostTailscaleServe === undefined
+      ? {}
+      : { hostTailscaleServe: input.hostTailscaleServe }),
     captureOutput: true,
     ...(runningDistro !== null ? { runningDistro } : {}),
   };
@@ -858,7 +861,10 @@ export const make = Effect.gen(function* () {
       port: backendExposure.port,
       distro: persistedSettings.wslDistro,
       readiness: yield* makeLaunchReadiness,
-      tailscaleServe: backendExposure,
+      hostTailscaleServe: {
+        tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
+        tailscaleServePort: backendExposure.tailscaleServePort,
+      },
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
@@ -936,10 +942,6 @@ export const make = Effect.gen(function* () {
           ...shared,
           ...input,
           readiness,
-          tailscaleServe: {
-            tailscaleServeEnabled: false,
-            tailscaleServePort: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.tailscaleServePort,
-          },
         }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),

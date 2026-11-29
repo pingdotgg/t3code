@@ -37,6 +37,7 @@ import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslTailscaleServe from "../wsl/DesktopWslTailscaleServe.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
@@ -94,6 +95,10 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly preflightFailure: Option.Option<PreflightFailure>;
   /** Set for a backend without a control channel; each evaluation yields a fresh probe. */
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
+  readonly hostTailscaleServe?: {
+    readonly tailscaleServeEnabled: boolean;
+    readonly tailscaleServePort: number;
+  };
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
   readonly wslT3Home?: string | null;
@@ -666,7 +671,33 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ),
   );
 
-  yield* probeReadiness().pipe(Effect.repeat({ while: (ready) => !ready }), Effect.forkScoped);
+  const hostServe = options.hostTailscaleServe;
+  const readinessProbe = options.readinessProbe;
+  const publishHostServe =
+    hostServe?.tailscaleServeEnabled && readinessProbe !== undefined
+      ? Effect.gen(function* () {
+          // The distro IP can be ready before Windows forwards its port onto loopback.
+          yield* waitForHttpReady({
+            ...readinessContext,
+            readinessProbe,
+            httpBaseUrl: new URL(`http://127.0.0.1:${options.bootstrap.port}`),
+            timeout: Duration.seconds(10),
+          });
+          yield* DesktopWslTailscaleServe.publish({
+            localPort: options.bootstrap.port,
+            servePort: hostServe.tailscaleServePort,
+          });
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not publish WSL Tailscale HTTPS.", { cause }),
+          ),
+        )
+      : Effect.void;
+  yield* probeReadiness().pipe(
+    Effect.repeat({ while: (ready) => !ready }),
+    Effect.andThen(publishHostServe),
+    Effect.forkScoped,
+  );
 
   const exit = yield* handle.exitCode.pipe(
     Effect.withSpan("desktop.backendProcess.awaitExit"),
