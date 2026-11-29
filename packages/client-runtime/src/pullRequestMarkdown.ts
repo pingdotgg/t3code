@@ -82,7 +82,6 @@ function videoTagSource(html: string): string | undefined {
 }
 
 const STANDALONE_VIDEO_TAG_PATTERN = /^\s*<video\b/iu;
-const VIDEO_TAG_END_PATTERN = /<\/video>\s*$/iu;
 const VIDEO_TAG_CLOSE_PATTERN = /<\/video>/iu;
 
 /** Bounded like `VIDEO_TAG_MAX_LINES`; room for a before/after table with several rows. */
@@ -484,12 +483,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
     const lastCandidate = Math.min(index + VIDEO_TAG_MAX_LINES, lines.length) - 1;
     let cursor = index;
-    while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
+    let closingTag = VIDEO_TAG_CLOSE_PATTERN.exec(lines[cursor]!);
+    while (closingTag === null && cursor < lastCandidate) {
       cursor += 1;
+      closingTag = VIDEO_TAG_CLOSE_PATTERN.exec(lines[cursor]!);
     }
-    const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
-      : undefined;
+    const source =
+      closingTag !== null &&
+      lines[cursor]!.slice(closingTag.index + closingTag[0].length).trim() === ""
+        ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
+        : undefined;
     if (source !== undefined && webUrl(source) !== null) {
       flushMarkdown();
       segments.push({
