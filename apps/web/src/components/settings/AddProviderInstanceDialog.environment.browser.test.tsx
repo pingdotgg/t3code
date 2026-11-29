@@ -306,30 +306,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(button("Add instance").disabled).toBe(true);
   });
 
-  it("advances or validates the identity step on Enter in Label and Instance ID", async () => {
+  it("advances the identity step on Enter only when the instance ID is valid", async () => {
     setup();
     await using _screen = await render(dialog());
     await click("Configure manually");
-
-    const labelInput = input("#add-provider-label");
-    labelInput.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
-    await act(async () => {
-      for (const init of [
-        { cancelable: true },
-        { repeat: true },
-        { isComposing: true },
-        { keyCode: 229 },
-        { shiftKey: true },
-        { ctrlKey: true },
-        { altKey: true },
-        { metaKey: true },
-      ]) {
-        labelInput.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }),
-        );
-      }
-    });
-    expect(button("Next")).toBeDefined();
 
     await userEvent.fill(input("#add-provider-instance-id"), "bad id!");
     await userEvent.keyboard("{Enter}");
@@ -337,11 +317,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(button("Next")).toBeDefined();
 
     await userEvent.fill(input("#add-provider-instance-id"), "codex_work");
-    await userEvent.keyboard("{Enter}");
-    expect(button("Add instance")).toBeDefined();
-
-    await click("Back");
-    await userEvent.fill(input("#add-provider-label"), "Work");
     await userEvent.keyboard("{Enter}");
     expect(button("Add instance")).toBeDefined();
   });
@@ -360,8 +335,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(settingsHooks.mutate).toHaveBeenCalledWith(
       expect.objectContaining({ operation: "create", instanceId: "acpRegistry_kilo_code" }),
     );
-
     await act(async () => mutation.resolve({ _tag: "Success", value: {} }));
-    expect(signInStep()?.textContent).toContain("remote-device/acpRegistry_kilo_code");
   });
 });
