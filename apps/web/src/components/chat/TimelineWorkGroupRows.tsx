@@ -914,11 +914,14 @@ export function BackgroundActivityTimelineRow({
                 }
               >
                 <span className="min-w-0 truncate">{answer}</span>
-                {/* The task names give way first, then the answer; the calendar always stays. */}
+                {/* The task names give way first, then the answer; the calendar always stays.
+                    Names with under 12ch of room wrap to the clipped second line. */}
                 {tasks ? (
-                  <span className="flex min-w-3 grow basis-0 items-center gap-1 overflow-hidden">
-                    <CalendarClockIcon aria-hidden className="size-3 shrink-0" />
-                    <span className="truncate">{tasks}</span>
+                  <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
+                    <span className="flex h-lh shrink-0 items-center">
+                      <CalendarClockIcon aria-hidden className="size-3" />
+                    </span>
+                    <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
                   </span>
                 ) : null}
               </TooltipTrigger>
