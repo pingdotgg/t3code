@@ -95,6 +95,7 @@ describe("resolveThreadListV2SnoozePresets", () => {
       secondary: "snooze",
       now: laterMinute,
       presets: undefined,
+      is24Hour: false,
     });
 
     expect(presets.find((preset) => preset.id === "after:60")?.snoozedUntil).toBe(
@@ -102,6 +103,20 @@ describe("resolveThreadListV2SnoozePresets", () => {
     );
     // The evening preset is gone by 19:15; a reading from 10:00 would still offer it.
     expect(presets.map((preset) => preset.id)).not.toContain("at:today:18:00");
+  });
+
+  it("names preset times on the phone's clock", () => {
+    const morning = new Date(2026, 4, 8, 10).toISOString();
+    const label = (is24Hour: boolean) =>
+      resolveThreadListV2SnoozePresets({
+        secondary: "snooze",
+        now: morning,
+        presets: undefined,
+        is24Hour,
+      }).find((preset) => preset.id === "at:today:18:00")?.whenLabel;
+
+    expect(label(true)).toContain("18:00");
+    expect(label(false)).toMatch(/6:00\sPM/);
   });
 });
 

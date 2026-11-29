@@ -23,6 +23,7 @@ import { Fragment, type ReactNode, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -638,6 +639,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const is24Hour = useSystemUses24HourClock();
   return (
     <SettingsScreen title={gt("Account", { $context: "screen title" })}>
       <ScrollView
@@ -695,6 +697,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                       {new Date(window.resetsAt).toLocaleString(undefined, {
                         dateStyle: "medium",
                         timeStyle: "short",
+                        hourCycle: is24Hour ? "h23" : "h12",
                       })}
                     </Var>
                   </T>

@@ -44,6 +44,7 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
@@ -477,6 +478,7 @@ function ChartCard(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const locale = useLocale();
+  const is24Hour = useSystemUses24HourClock();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -517,12 +519,17 @@ function ChartCard(props: {
         <View className="flex-row items-center justify-between">
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(props.days[0] ?? "", locale, is24Hour, props.timeZone)
               : usageAxisDayLabel(props.sinceDay, locale)}
           </Text>
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(
+                  props.days[props.days.length - 1] ?? "",
+                  locale,
+                  is24Hour,
+                  props.timeZone,
+                )
               : usageAxisDayLabel(props.untilDay, locale)}
           </Text>
         </View>

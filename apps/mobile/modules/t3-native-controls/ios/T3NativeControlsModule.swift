@@ -57,6 +57,13 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    // The "j" skeleton resolves to the hour symbol the region and the 24-Hour Time switch pick:
+    // "H"/"k" for a 24-hour clock, "h"/"K" for a 12-hour one.
+    Function("is24HourFormat") { () -> Bool in
+      let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: Locale.autoupdatingCurrent) ?? ""
+      return format.contains("H") || format.contains("k")
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

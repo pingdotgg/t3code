@@ -19,6 +19,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -30,6 +31,7 @@ export function UsageLimitRecoveryCard({
   environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const is24Hour = useSystemUses24HourClock();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +76,7 @@ export function UsageLimitRecoveryCard({
         day: "numeric",
         hour: "numeric",
         minute: "2-digit",
+        hourCycle: is24Hour ? "h23" : "h12",
       })
     : null;
   const resetText =

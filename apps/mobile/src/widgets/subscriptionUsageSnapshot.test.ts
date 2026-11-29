@@ -54,6 +54,7 @@ describe("subscription widget snapshots", () => {
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([provider({ displayName: "private@example.com" })]),
       deepLink,
+      false,
     );
     expect(snapshot.checkedAt).toBe(now);
     expect(snapshot.providers[0]).toMatchObject({
@@ -97,6 +98,7 @@ describe("subscription widget snapshots", () => {
         }),
       ]),
       deepLink,
+      false,
     );
     const session = snapshot.providers[0]?.windows.find((w) => w.kind === "session");
     expect(session?.accounts).toStrictEqual([
@@ -139,6 +141,7 @@ describe("subscription widget snapshots", () => {
         ),
       ),
       deepLink,
+      false,
     );
     expect(snapshot.providers[0]?.windows[0]?.accounts?.map((a) => a.name)).toStrictEqual(expected);
   });
@@ -170,11 +173,11 @@ describe("subscription widget snapshots", () => {
         },
       ],
     ]);
-    expect(buildSubscriptionUsageSnapshot(input, deepLink).providers[0]?.detail).toBe(
+    expect(buildSubscriptionUsageSnapshot(input, deepLink, false).providers[0]?.detail).toBe(
       "Subscription remaining",
     );
     input.get(EnvironmentId.make("env"))!.serverConfig.providers = [];
-    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink, false);
     expect(snapshot.providers[0]?.name).toBe("Codex");
     expect(JSON.stringify(snapshot)).not.toContain("example.com");
   });
@@ -187,6 +190,7 @@ describe("subscription widget snapshots", () => {
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([provider({ usageLimits: { checkedAt, windows } })]),
       deepLink,
+      false,
     );
     expect(snapshot.providers[0]?.windows).toHaveLength(6);
     expect(snapshot.providers[0]?.totalWindows).toBe(20);
@@ -207,9 +211,20 @@ describe("subscription widget snapshots", () => {
         ],
       },
     });
-    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink, false);
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
+  });
+});
+
+describe("subscription widget clock", () => {
+  it("formats reset times on the phone's clock and hands it to the widget", () => {
+    const snapshot = buildSubscriptionUsageSnapshot(presentations(), deepLink, true);
+    expect(snapshot.hourCycle).toBe("h23");
+    expect(snapshot.providers[0]?.windows[0]?.reset).not.toMatch(/AM|PM/);
+    const twelveHour = buildSubscriptionUsageSnapshot(presentations(), deepLink, false);
+    expect(twelveHour.hourCycle).toBe("h12");
+    expect(twelveHour.providers[0]?.windows[0]?.reset).toMatch(/AM|PM/);
   });
 });
 
@@ -219,6 +234,7 @@ describe("subscription widget expiry", () => {
     return buildSubscriptionUsageSnapshot(
       presentations([provider({ usageLimits: { checkedAt, windows: [{ ...window, resetsAt }] } })]),
       deepLink,
+      false,
     ).providers[0];
   }
 
@@ -262,6 +278,7 @@ describe("subscription widget expiry", () => {
           ),
         ),
         deepLink,
+        false,
       );
       expect(snapshot.providers[0]).toMatchObject({
         detail: "2 accounts · pooled",
