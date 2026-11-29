@@ -454,7 +454,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
               : null,
             limits: account.usageLimits,
           },
-          source.routesClients === true,
+          servesInstances(source, presentation.serverConfig?.providers ?? []),
         );
       }
     }
@@ -911,6 +911,16 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
+/** Whether an enabled instance sends its requests through the hub, which then serves its turns. */
+function servesInstances(
+  source: UsageLimitSourceSnapshot,
+  providers: readonly ServerProvider[],
+): boolean {
+  return providers.some(
+    (provider) => provider.enabled && instanceHubs(provider, [source]).length > 0,
+  );
+}
+
 // Antigravity meters Gemini Argon, Gemini Carbon, other Gemini, and Claude/GPT models apart.
 function antigravityQuotaFamily(id: string) {
   if (!id.startsWith("gemini")) return "shared";
@@ -1046,8 +1056,8 @@ export function collectProviderUsageLimits(
         (a, b) =>
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
-    const routed = sources
-      .filter((source) => source.routesClients === true)
+    // Through a hub, native figures describe whichever pooled account served the turn.
+    const routed = hubs
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
         ({ account }) =>

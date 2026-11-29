@@ -334,40 +334,48 @@ describe("pools", () => {
     }
   });
 
-  it("takes figures from a hub that clients route through, even over a fresher native read", () => {
-    const native = provider({
-      driver: claude,
-      instanceId: ProviderInstanceId.make("claude"),
-      auth: { status: "authenticated", email: "same@example.com" },
-      usageLimits: {
-        checkedAt: "2026-09-03T11:30:00.000Z",
-        windows: [{ ...window, usedPercent: 90 }],
-      },
-    });
+  it("takes figures from the hub an instance sends turns through, even over a fresher native read", () => {
     const hubAccount = {
       id: "claude-same@example.com.json",
       driver: claude,
       email: "same@example.com",
       usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
     };
-    const withHub = (routesClients: boolean) =>
+    const withHub = (endpoint: string | undefined) =>
       new Map([
         [
           EnvironmentId.make("env-a"),
           {
             ...laptop,
             serverConfig: {
-              providers: [native],
-              usageLimitSources: [{ ...source, routesClients, accounts: [hubAccount] }],
+              providers: [
+                provider({
+                  driver: claude,
+                  instanceId: ProviderInstanceId.make("claude"),
+                  auth: {
+                    status: "authenticated",
+                    email: "same@example.com",
+                    ...(endpoint ? { type: "customEndpoint", endpoint } : {}),
+                  },
+                  usageLimits: {
+                    checkedAt: "2026-09-03T11:30:00.000Z",
+                    windows: [{ ...window, usedPercent: 90 }],
+                  },
+                }),
+              ],
+              usageLimitSources: [{ ...source, origin: "http://hub:8317", accounts: [hubAccount] }],
             },
           },
         ],
       ]);
-    const routed = collectLimitAccounts(withHub(true));
+    const usedPercent = (endpoint: string | undefined) =>
+      collectLimitAccounts(withHub(endpoint))[0]?.limits.windows[0]?.usedPercent;
+    const routed = collectLimitAccounts(withHub("http://hub:8317"));
     expect(routed).toHaveLength(1);
     expect(routed[0]?.limits.windows[0]?.usedPercent).toBe(10);
     expect(routed[0]?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
-    expect(collectLimitAccounts(withHub(false))[0]?.limits.windows[0]?.usedPercent).toBe(90);
+    expect(usedPercent(undefined)).toBe(90);
+    expect(usedPercent("http://other:8317")).toBe(90);
   });
 
   it("redeems only the routing hub's own credit when it supplies the figures", () => {
@@ -402,9 +410,19 @@ describe("pools", () => {
             {
               ...laptop,
               serverConfig: {
-                providers: [],
+                // The instance has no usage reading, so no native row.
+                providers: [
+                  provider({
+                    driver: claude,
+                    auth: { status: "authenticated", endpoint: "http://hub:8317" },
+                  }),
+                ],
                 usageLimitSources: [
-                  { ...source, routesClients: true, accounts: [hubAccount(10, routedCredit)] },
+                  {
+                    ...source,
+                    origin: "http://hub:8317",
+                    accounts: [hubAccount(10, routedCredit)],
+                  },
                   observing,
                 ],
               },
@@ -1495,40 +1513,41 @@ describe("/usage-limits", () => {
     },
   ];
 
-  it("reports a routing hub's figures for the selected account, and native ones otherwise", () => {
-    const fresher = provider({
-      ...selected,
-      usageLimits: {
-        checkedAt: "2026-09-03T11:30:00.000Z",
-        windows: [{ ...window, usedPercent: 90 }],
-      },
-    });
-    const usedPercent = (routesClients: boolean) =>
-      collectProviderUsageLimits(
-        fresher.instanceId,
-        [fresher],
-        sources.map((source) => ({ ...source, routesClients })),
-        now,
-      )?.accounts[0]?.limits.windows[0]?.usedPercent;
-    expect(usedPercent(true)).toBe(window.usedPercent);
-    expect(usedPercent(false)).toBe(90);
+  const sentTo = (endpoint: string | undefined) => ({
+    ...selected.auth,
+    ...(endpoint ? { type: "customEndpoint", endpoint } : {}),
+  });
+
+  it("reports the figures of the hub an instance sends turns through, and native ones otherwise", () => {
+    const usedPercent = (endpoint: string | undefined) => {
+      const fresher = provider({
+        ...selected,
+        auth: sentTo(endpoint),
+        usageLimits: {
+          checkedAt: "2026-09-03T11:30:00.000Z",
+          windows: [{ ...window, usedPercent: 90 }],
+        },
+      });
+      return collectProviderUsageLimits(fresher.instanceId, [fresher], sources, now)?.accounts[0]
+        ?.limits.windows[0]?.usedPercent;
+    };
+    expect(usedPercent("http://hub:8317")).toBe(window.usedPercent);
+    expect(usedPercent(undefined)).toBe(90);
+    expect(usedPercent("http://other:8317")).toBe(90);
 
     const failed = provider({
       ...selected,
+      auth: sentTo("http://hub:8317"),
       usageLimits: { ...limits, unavailable: { reason: "probeFailed" } },
     });
-    const report = collectProviderUsageLimits(
-      failed.instanceId,
-      [failed],
-      sources.map((source) => ({ ...source, routesClients: true })),
-      now,
-    );
+    const report = collectProviderUsageLimits(failed.instanceId, [failed], sources, now);
     expect(report?.accounts.map((account) => account.id)).toEqual([failed.instanceId, "hub:oss"]);
   });
 
   it("redeems only the routing hub's own credit when it supplies the figures", () => {
     const nativeCredit = provider({
       ...selected,
+      auth: sentTo("http://hub:8317"),
       usageLimits: {
         checkedAt: "2026-09-03T11:30:00.000Z",
         windows: [{ ...window, usedPercent: 90 }],
@@ -1538,7 +1557,6 @@ describe("/usage-limits", () => {
     const hubs = (routedCredit?: string) => [
       {
         ...sources[0]!,
-        routesClients: true,
         accounts: [
           {
             ...sources[0]!.accounts[0]!,
@@ -1554,6 +1572,7 @@ describe("/usage-limits", () => {
       {
         ...sources[0]!,
         id: UsageLimitSourceId.make("observer"),
+        origin: "http://observer:8317",
         accounts: [
           {
             ...sources[0]!.accounts[0]!,
