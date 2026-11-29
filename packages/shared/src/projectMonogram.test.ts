@@ -55,8 +55,14 @@ describe("projectMonogram", () => {
     ["ಕ್ಷೇತ್ರ", "ಕ್ಷೇತ್ರ"],
     ["ක්\u200Dරියාව ව්\u200Dයාපෘතිය", "ක්\u200Dරිව්\u200Dයා"],
     ["க்ஷேத்திரம் திட்டம்", "க்ஷேதி"],
+    ["ਪ੍ਰੋਜੈਕਟ ਯੋਜਨਾ", "ਪ੍ਰੋਯੋ"],
+    ["ਪੰਜਾਬੀ ਪ੍ਰੋਜੈਕਟ", "ਪੰਪ੍ਰੋ"],
   ])("keeps conjuncts intact in %s", (name, expected) => {
     expect(projectMonogram(name)).toBe(expected);
+  });
+
+  it("keeps ordinary Tamil consonants separate after a pulli", () => {
+    expect(projectMonogram("அன்பு")).toBe("அபு");
   });
 
   it.each([

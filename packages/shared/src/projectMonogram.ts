@@ -3,14 +3,23 @@ import { splitGraphemes } from "unicode-segmenter/grapheme";
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 
-// Default grapheme boundaries split some Tamil, Kannada, and Sinhala conjuncts.
+// Default grapheme boundaries split some Gurmukhi, Kannada, and Sinhala conjuncts.
 const CONJUNCT_BOUNDARY =
-  /(?:\u0BCD\u200D?[\u0B95-\u0BB9]|\u0CCD\u200D?[\u0C95-\u0CB9]|(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6])$/u;
+  /(?:\u0A4D\u200D?[ਯਰਵਹ]|\u0CCD\u200D?[\u0C95-\u0CB9]|(?:\u0DCA\u200D|\u200D\u0DCA)[\u0D9A-\u0DC6])$/u;
+
+function joinsConjunct(pending: string, next: string): boolean {
+  // Tamil usually retains a visible pulli. Only kṣa and the two spellings of śrī join here.
+  return (
+    CONJUNCT_BOUNDARY.test(pending.slice(-2) + next[0]) ||
+    (/க்\u200D?$/u.test(pending) && next.startsWith("ஷ")) ||
+    (/[ஶஸ]்\u200D?$/u.test(pending) && next.startsWith("ரீ"))
+  );
+}
 
 function* monogramGlyphs(run: string) {
   let pending = "";
   for (const grapheme of splitGraphemes(run)) {
-    if (/^\p{M}/u.test(grapheme) || CONJUNCT_BOUNDARY.test(pending.slice(-2) + grapheme[0])) {
+    if (/^\p{M}/u.test(grapheme) || joinsConjunct(pending, grapheme)) {
       pending += grapheme;
     } else {
       if (pending) yield pending;
