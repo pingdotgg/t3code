@@ -2,7 +2,6 @@ import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
-import { getFormattingLocale } from "~/i18n/runtime";
 
 const NOTIFICATION_PREFERENCES = [
   ["notifyOnApproval", msg("approvals")],
@@ -42,6 +41,7 @@ export function mobileClientNotificationDetail(
 
 export function mobileClientUpdatedAtLabel(
   updatedAt: string,
+  locale: string | undefined,
   resolve: MessageResolver = m,
 ): string {
   const date = new Date(updatedAt);
@@ -49,7 +49,7 @@ export function mobileClientUpdatedAtLabel(
     ? resolve(msg("Update time unavailable"))
     : resolve(
         msg("Updated {date}", {
-          date: new Intl.DateTimeFormat(getFormattingLocale(), {
+          date: new Intl.DateTimeFormat(locale, {
             dateStyle: "medium",
             timeStyle: "short",
           }).format(date),
