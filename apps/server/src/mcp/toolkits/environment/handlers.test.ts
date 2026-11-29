@@ -3,6 +3,8 @@ import {
   CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type Project,
+  ProjectId,
   ProviderInstanceId,
   SecretRef,
   type ServerSettingsPatch,
@@ -20,6 +22,7 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Projects from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -30,6 +33,7 @@ import { EnvironmentToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:preferences");
 const threadId = ThreadId.make("thread:preferences");
+const projectId = ProjectId.make("project:preferences");
 
 const layerEnvironment = (overrides: {
   readonly getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
@@ -68,6 +72,12 @@ const layerEnvironment = (overrides: {
       ...(overrides.updateSettings === undefined
         ? {}
         : { updateSettings: overrides.updateSettings }),
+    }),
+    Layer.mock(Projects.ProjectService)({
+      getById: (id) =>
+        id === projectId
+          ? Effect.succeedSome({ id: projectId } as unknown as Project)
+          : Effect.succeedNone,
     }),
     Layer.mock(SecretRequests.SecretRequests)(
       overrides.consumeSecret === undefined ? {} : { consume: overrides.consumeSecret },
@@ -264,3 +274,69 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
     ),
   ),
 );
+
+it.effect("t3_mcp_server_update with projectId changes only that project's entry", () => {
+  const linear = {
+    enabled: true,
+    transport: {
+      type: "http" as const,
+      url: "https://mcp.linear.app/mcp",
+      headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+    },
+  };
+  let saved: ServerSettingsPatch | undefined;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", { projectId, name: "docs", server: { enabled: false } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(saved).toEqual({
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: false, mcpServers: { linear, docs: { enabled: false } } },
+      },
+    });
+    expect(result.at(-1)?.result).toEqual({
+      servers: {
+        linear: {
+          enabled: true,
+          url: "https://mcp.linear.app/mcp",
+          headers: { Authorization: { stored: true } },
+        },
+        docs: { enabled: false },
+      },
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                },
+              },
+              projectSettingsOverrides: {
+                [projectId]: { defaultAutoPull: false, mcpServers: { linear } },
+              },
+            },
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                saved = patch;
+                return {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  projectSettingsOverrides: {
+                    [projectId]: patch.projectSettingsOverrides![projectId]!,
+                  },
+                };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
