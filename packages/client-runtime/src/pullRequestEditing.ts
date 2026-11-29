@@ -1,8 +1,35 @@
-import type {
-  PullRequestComment,
-  PullRequestDetail,
-  PullRequestReviewThread,
+import {
+  pullRequestLabelKey,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestFilterOptions,
+  type PullRequestLabel,
+  type PullRequestReviewThread,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
+
+export function repositoryLabelCandidates(
+  initial: PullRequestFilterOptions | null,
+  searched: PullRequestFilterOptions | null,
+  query: string,
+  provider: SourceControlProviderKind | undefined,
+): ReadonlyArray<PullRequestLabel> {
+  const local = initial?.repositoryScoped === true ? initial.labels : [];
+  if (query.length === 0) return local;
+  const needle = query.toLowerCase();
+  const byKey = new Map<string, PullRequestLabel>();
+  const remote = searched?.repositoryScoped === true ? searched.labels : [];
+  for (const label of [...remote, ...local]) {
+    if (
+      label.name.toLowerCase().includes(needle) ||
+      label.description?.toLowerCase().includes(needle)
+    ) {
+      const key = pullRequestLabelKey(label.name, provider);
+      if (!byKey.has(key)) byKey.set(key, label);
+    }
+  }
+  return [...byKey.values()];
+}
 
 type EditingSubject = Pick<
   PullRequestDetail,

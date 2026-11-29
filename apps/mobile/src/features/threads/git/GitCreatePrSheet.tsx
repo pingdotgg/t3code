@@ -1,4 +1,10 @@
-import { PULL_REQUEST_CHANGE_BATCH_LIMIT, type PullRequestLabel } from "@t3tools/contracts";
+import {
+  PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  PULL_REQUEST_FILTER_QUERY_LIMIT,
+  pullRequestLabelKey,
+  type PullRequestLabel,
+} from "@t3tools/contracts";
+import { repositoryLabelCandidates } from "@t3tools/client-runtime/pull-request-editing";
 import { requiresDefaultBranchConfirmation } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -40,10 +46,6 @@ type GitCreatePrSheetProps = StaticScreenProps<
   } & GitRepositoryRouteParams
 >;
 
-function labelKey(name: string): string {
-  return name.trim().toLowerCase();
-}
-
 export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -82,33 +84,50 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
   const [query, setQuery] = useState("");
   const [selectedLabels, setSelectedLabels] = useState<ReadonlyArray<PullRequestLabel>>([]);
   const trimmedQuery = query.trim();
+  const labelKey = (name: string) => pullRequestLabelKey(name, providerKind);
+  const labelScope =
+    supportsLabels &&
+    selectedThread !== null &&
+    selectedThreadProject !== null &&
+    selectedThreadCwd !== null
+      ? {
+          environmentId: selectedThread.environmentId,
+          input: {
+            kind: "labels" as const,
+            projectId: selectedThreadProject.id,
+            repositoryCwd: selectedThreadCwd,
+          },
+        }
+      : null;
 
   const initialLabels = useEnvironmentQuery(
-    supportsLabels && selectedThread !== null && selectedThreadProject !== null
-      ? composerPullRequests.filterOptions({
-          environmentId: selectedThread.environmentId,
-          input: { kind: "labels", projectId: selectedThreadProject.id },
-        })
-      : null,
+    labelScope === null ? null : composerPullRequests.filterOptions(labelScope),
   );
-  const needsRemoteSearch = initialLabels.data?.truncated === true && trimmedQuery.length > 0;
+  const needsRemoteSearch =
+    initialLabels.data?.repositoryScoped === true &&
+    initialLabels.data.truncated &&
+    trimmedQuery.length > 0;
   const searchLabels = useEnvironmentQuery(
-    supportsLabels && selectedThread !== null && selectedThreadProject !== null && needsRemoteSearch
+    labelScope !== null && needsRemoteSearch
       ? composerPullRequests.filterOptions({
-          environmentId: selectedThread.environmentId,
-          input: { kind: "labels", projectId: selectedThreadProject.id, query: trimmedQuery },
+          ...labelScope,
+          input: { ...labelScope.input, query: trimmedQuery },
         })
       : null,
   );
 
   const activeQuery = needsRemoteSearch ? searchLabels : initialLabels;
-  const needle = trimmedQuery.toLowerCase();
-  const candidates = (activeQuery.data?.labels ?? initialLabels.data?.labels ?? []).filter(
-    (label) =>
-      needle.length === 0 ||
-      label.name.toLowerCase().includes(needle) ||
-      (label.description ?? "").toLowerCase().includes(needle),
+  const candidates = repositoryLabelCandidates(
+    initialLabels.data,
+    needsRemoteSearch ? searchLabels.data : null,
+    trimmedQuery,
+    providerKind,
   );
+  const labelsPending = activeQuery.isPending && activeQuery.data === null;
+  const labelsFailed =
+    activeQuery.error !== null ||
+    (activeQuery.data !== null && activeQuery.data.repositoryScoped !== true);
+  const labelsTruncated = activeQuery.data?.repositoryScoped === true && activeQuery.data.truncated;
   const selectedKeys = new Set(selectedLabels.map((label) => labelKey(label.name)));
   const atLimit = selectedLabels.length >= PULL_REQUEST_CHANGE_BATCH_LIMIT;
   const busy = gitState.gitOperationLabel !== null;
@@ -177,7 +196,7 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
       automaticallyAdjustKeyboardInsets
       contentContainerClassName="px-5 pt-4 gap-4"
     >
-      {supportsLabels ? (
+      {labelScope !== null ? (
         <View className="gap-3">
           <View className="flex-row items-center justify-between gap-2">
             <Text className="text-sm font-t3-medium text-foreground">
@@ -201,7 +220,7 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
                     key={label.name}
                     accessibilityRole="button"
                     accessibilityLabel={gt("Remove {name}", { name: label.name })}
-                    className="max-w-full flex-row items-center gap-1.5 rounded-2xl bg-grouped-card px-3 py-1"
+                    className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center justify-center gap-1.5 rounded-2xl bg-grouped-card px-3 android:min-h-[48px] android:min-w-[48px]"
                     style={color ? { backgroundColor: `${color}20` } : undefined}
                     onPress={() => toggleLabel(label)}
                   >
@@ -233,20 +252,24 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
             value={query}
             onChangeText={setQuery}
             placeholder={gt("Search labels")}
+            maxLength={PULL_REQUEST_FILTER_QUERY_LIMIT}
             returnKeyType="search"
             className="rounded-xl bg-subtle px-4 py-2.5 text-base"
           />
 
-          {activeQuery.isPending && activeQuery.data === null ? (
+          {labelsPending ? (
             <AppActivityIndicator className="my-4" />
-          ) : activeQuery.error !== null && activeQuery.data === null ? (
+          ) : labelsFailed ? (
             <Text className="py-2 text-xs text-foreground-muted">
               {gt("The labels could not be read.")} {activeQuery.error}
             </Text>
-          ) : candidates.length === 0 ? (
-            <Text className="py-2 text-sm text-foreground-muted">
-              {needle ? gt("No label matches that.") : gt("This repository has no labels.")}
-            </Text>
+          ) : null}
+          {candidates.length === 0 ? (
+            labelsPending || labelsFailed || labelsTruncated ? null : (
+              <Text className="py-2 text-sm text-foreground-muted">
+                {trimmedQuery ? gt("No label matches that.") : gt("This repository has no labels.")}
+              </Text>
+            )
           ) : (
             <View>
               {candidates.map((item, index) => {
@@ -268,6 +291,17 @@ export function GitCreatePrSheet(props: GitCreatePrSheetProps) {
               })}
             </View>
           )}
+          {labelsTruncated ? (
+            <Text className="text-xs text-foreground-muted">
+              {trimmedQuery ? (
+                gt(
+                  "This repository has more labels than are listed here. Apply the rest on the host.",
+                )
+              ) : (
+                <T>Type to search more labels on the host.</T>
+              )}
+            </Text>
+          ) : null}
           {atLimit ? (
             <Text className="text-xs text-foreground-muted">
               {gt("Up to {limit} labels can be added at creation.", {

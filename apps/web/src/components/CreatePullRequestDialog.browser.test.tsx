@@ -39,6 +39,7 @@ vi.mock("~/state/query", () => ({
         versionControlSystems: [],
         sourceControlProviders: [],
         labels: state.labels,
+        repositoryScoped: true,
         authors: [],
         references: [],
         truncated: false,

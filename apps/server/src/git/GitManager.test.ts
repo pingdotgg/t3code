@@ -5789,6 +5789,22 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       ]);
 
+      const gitlabLabelWrites: Array<PullRequestLabelChangeInput> = [];
+      const gitlabLabels = yield* makeManager({
+        providerScenario: { kind: "gitlab", prListSequence: [[open]] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void gitlabLabelWrites.push(input)),
+        },
+      });
+      yield* gitlabLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["bug", "Bug", " Bug "],
+      });
+      expect(gitlabLabelWrites.map(({ labels }) => labels)).toEqual([["bug", "Bug"]]);
+
       // Applying labels fails clearly when the host does not list the PR yet or refuses them.
       const unlistedLabels = yield* makeManager({
         providerScenario: { prListSequence: [[], []] },
@@ -5826,7 +5842,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       );
       expect(refusedError.message).toContain("could not apply labels");
-      expect(refusedError.message).toContain("triage access");
+      expect(refusedError.message).not.toContain("triage access");
 
       // Stacked actions apply labels when creating a PR and reject them on commit-only actions.
       const stackedLabels: Array<PullRequestLabelChangeInput> = [];

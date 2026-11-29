@@ -1,9 +1,11 @@
-import type {
-  PullRequestActor,
-  PullRequestCapabilities,
-  PullRequestComment,
-  PullRequestDetail,
-  PullRequestViewerPermissions,
+import {
+  SourceControlProviderKind,
+  type PullRequestActor,
+  type PullRequestCapabilities,
+  type PullRequestComment,
+  type PullRequestDetail,
+  type PullRequestFilterOptions,
+  type PullRequestViewerPermissions,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,10 +14,38 @@ import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
   descriptionDraftInForce,
+  repositoryLabelCandidates,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
 } from "./pullRequestEditing.ts";
+
+it("keeps cached description matches alongside fresh repository label matches", () => {
+  const initial = {
+    labels: [
+      { name: "bug", color: null, description: "Needs triage" },
+      { name: "Bug", color: null, description: "Needs triage" },
+      { name: "docs", color: null },
+    ],
+    authors: [],
+    references: [],
+    repositoryScoped: true,
+    truncated: true,
+  } satisfies PullRequestFilterOptions;
+  const searched = {
+    ...initial,
+    labels: [{ name: "triage", color: null }],
+    truncated: false,
+  } satisfies PullRequestFilterOptions;
+  const gitlab = SourceControlProviderKind.make("gitlab");
+  expect(
+    repositoryLabelCandidates(initial, searched, "triage", gitlab).map(({ name }) => name),
+  ).toEqual(["triage", "bug", "Bug"]);
+  const { repositoryScoped: _, ...unscoped } = searched;
+  expect(
+    repositoryLabelCandidates(initial, unscoped, "triage", gitlab).map(({ name }) => name),
+  ).toEqual(["bug", "Bug"]);
+});
 
 type Subject = Pick<PullRequestDetail, "author" | "capabilities" | "viewer" | "viewerPermissions">;
 

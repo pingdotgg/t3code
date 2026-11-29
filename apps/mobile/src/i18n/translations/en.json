@@ -5836,5 +5836,7 @@
   "fe2ad968aa10be38": "No label matches that.",
   "36b7fbe31bde05f3": "This repository has no labels.",
   "45875444dc076992": "Up to {limit} labels can be added at creation.",
-  "57cf9916f5ec222f": "Labels (optional)"
+  "57cf9916f5ec222f": "Labels (optional)",
+  "2764eab1d2853980": "This repository has more labels than are listed here. Apply the rest on the host.",
+  "6829b30ed8b74fa4": "Type to search more labels on the host."
 }

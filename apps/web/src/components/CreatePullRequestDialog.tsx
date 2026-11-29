@@ -1,11 +1,14 @@
 import {
   PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  PULL_REQUEST_FILTER_QUERY_LIMIT,
+  pullRequestLabelKey,
   type EnvironmentId,
   type ProjectId,
   type PullRequestLabel,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { repositoryLabelCandidates } from "@t3tools/client-runtime/pull-request-editing";
 import { CheckIcon, TagIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -33,25 +36,13 @@ import { PullRequestPeopleGhost } from "./pullRequest/PullRequestGhosts";
 
 export type CreatePullRequestDialogAction = "create_pr" | "commit_push_pr";
 
-function labelKey(name: string): string {
-  return name.trim().toLowerCase();
-}
-
-function matchesLabel(label: PullRequestLabel, query: string): boolean {
-  if (query.length === 0) return true;
-  const needle = query.toLowerCase();
-  return (
-    label.name.toLowerCase().includes(needle) ||
-    (label.description ?? "").toLowerCase().includes(needle)
-  );
-}
-
 export function CreatePullRequestDialog({
   open,
   onOpenChange,
   action,
   environmentId,
   projectId,
+  repositoryCwd,
   folderName,
   gitStatus,
   terminology,
@@ -64,6 +55,7 @@ export function CreatePullRequestDialog({
   action: CreatePullRequestDialogAction;
   environmentId: EnvironmentId | null;
   projectId: ProjectId | null;
+  repositoryCwd: string;
   folderName: string | undefined;
   gitStatus: VcsStatusResult | null;
   terminology: ChangeRequestTerminology;
@@ -87,33 +79,44 @@ export function CreatePullRequestDialog({
   const term = changeRequestTermKind(terminology);
   const canPickLabels = supportsLabels && environmentId !== null && projectId !== null;
   const trimmedQuery = query.trim();
+  const provider = gitStatus?.sourceControlProvider?.kind;
+  const labelKey = (name: string) => pullRequestLabelKey(name, provider);
 
   const initialLabelsQuery = useEnvironmentQuery(
     open && canPickLabels
       ? pullRequestEnvironment.filterOptions({
           environmentId,
-          input: { kind: "labels", projectId },
+          input: { kind: "labels", projectId, repositoryCwd },
         })
       : null,
     messages,
   );
-  const needsRemoteSearch = initialLabelsQuery.data?.truncated === true && trimmedQuery.length > 0;
+  const needsRemoteSearch =
+    initialLabelsQuery.data?.repositoryScoped === true &&
+    initialLabelsQuery.data.truncated &&
+    trimmedQuery.length > 0;
   const searchLabelsQuery = useEnvironmentQuery(
     open && canPickLabels && needsRemoteSearch
       ? pullRequestEnvironment.filterOptions({
           environmentId,
-          input: { kind: "labels", projectId, query: trimmedQuery },
+          input: { kind: "labels", projectId, repositoryCwd, query: trimmedQuery },
         })
       : null,
     messages,
   );
 
   const activeQuery = needsRemoteSearch ? searchLabelsQuery : initialLabelsQuery;
-  const availableLabels = (
-    activeQuery.data?.labels ??
-    initialLabelsQuery.data?.labels ??
-    []
-  ).filter((label) => matchesLabel(label, trimmedQuery));
+  const availableLabels = repositoryLabelCandidates(
+    initialLabelsQuery.data,
+    needsRemoteSearch ? searchLabelsQuery.data : null,
+    trimmedQuery,
+    provider,
+  );
+  const labelsPending = activeQuery.isPending && activeQuery.data === null;
+  const labelsFailed =
+    activeQuery.error !== null ||
+    (activeQuery.data !== null && activeQuery.data.repositoryScoped !== true);
+  const labelsTruncated = activeQuery.data?.repositoryScoped === true && activeQuery.data.truncated;
   const selectedKeys = new Set(selectedLabels.map((label) => labelKey(label.name)));
   const atLabelLimit = selectedLabels.length >= PULL_REQUEST_CHANGE_BATCH_LIMIT;
 
@@ -271,6 +274,7 @@ export function CreatePullRequestDialog({
                 size="sm"
                 aria-label={gt("Search labels")}
                 placeholder={gt("Search labels")}
+                maxLength={PULL_REQUEST_FILTER_QUERY_LIMIT}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -282,22 +286,21 @@ export function CreatePullRequestDialog({
                     role="listbox"
                     aria-label={gt("Repository labels")}
                   >
-                    {activeQuery.isPending &&
-                    activeQuery.data === null &&
-                    initialLabelsQuery.data === null ? (
+                    {labelsPending ? (
                       <PullRequestPeopleGhost rows={4} />
-                    ) : activeQuery.error !== null &&
-                      activeQuery.data === null &&
-                      initialLabelsQuery.data === null ? (
+                    ) : labelsFailed ? (
                       <p className="p-2 text-xs text-muted-foreground">
                         {gt("The labels could not be read.")} {activeQuery.error}
                       </p>
-                    ) : availableLabels.length === 0 ? (
-                      <p className="p-2 text-xs text-muted-foreground">
-                        {trimmedQuery.length > 0
-                          ? gt("No label matches that.")
-                          : gt("This repository has no labels.")}
-                      </p>
+                    ) : null}
+                    {availableLabels.length === 0 ? (
+                      labelsPending || labelsFailed || labelsTruncated ? null : (
+                        <p className="p-2 text-xs text-muted-foreground">
+                          {trimmedQuery.length > 0
+                            ? gt("No label matches that.")
+                            : gt("This repository has no labels.")}
+                        </p>
+                      )
                     ) : (
                       availableLabels.map((label) => {
                         const selected = selectedKeys.has(labelKey(label.name));
@@ -329,9 +332,15 @@ export function CreatePullRequestDialog({
                         );
                       })
                     )}
-                    {initialLabelsQuery.data?.truncated === true && trimmedQuery.length === 0 ? (
+                    {labelsTruncated ? (
                       <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                        <T>Type to search more labels on the host.</T>
+                        {trimmedQuery.length === 0 ? (
+                          <T>Type to search more labels on the host.</T>
+                        ) : (
+                          gt(
+                            "This repository has more labels than are listed here. Apply the rest on the host.",
+                          )
+                        )}
                       </p>
                     ) : null}
                   </div>

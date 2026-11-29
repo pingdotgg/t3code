@@ -41,6 +41,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   PULL_REQUEST_CHANGE_BATCH_LIMIT,
+  pullRequestLabelKey,
   SourceControlProviderError,
   type SourceControlWritingStyleSettings,
   type ThreadId,
@@ -3242,7 +3243,7 @@ export const make = Effect.gen(function* () {
         detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
       });
     }
-    const labels = normalizeCreatedLabels(input.labels);
+    const labels = (input.labels ?? []).map((name) => name.trim()).filter(Boolean);
     if (labels.length > 0 && !(yield* labelOpened(input, result, labels, "createPullRequest"))) {
       return yield* new GitManagerError({
         operation: "createPullRequest",
@@ -3252,23 +3253,6 @@ export const make = Effect.gen(function* () {
     }
     return result;
   });
-
-  const normalizeCreatedLabels = (
-    labels: ReadonlyArray<string> | undefined,
-  ): ReadonlyArray<string> => {
-    if (!labels || labels.length === 0) return [];
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    for (const raw of labels) {
-      const trimmed = raw.trim();
-      if (trimmed.length === 0) continue;
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      normalized.push(trimmed);
-    }
-    return normalized;
-  };
 
   /** Applies labels to a newly opened (or retried) pull request. */
   const labelOpened = Effect.fn("GitManager.labelOpened")(
@@ -3291,10 +3275,17 @@ export const make = Effect.gen(function* () {
       const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
       if (key === null) return false;
       const ref = { projectId, ...key };
-      for (let index = 0; index < labels.length; index += PULL_REQUEST_CHANGE_BATCH_LIMIT) {
+      const provider = yield* sourceControlProvider(input.cwd);
+      const byKey = new Map<string, string>();
+      for (const label of labels) {
+        const labelKey = pullRequestLabelKey(label, provider.kind);
+        if (!byKey.has(labelKey)) byKey.set(labelKey, label);
+      }
+      const uniqueLabels = [...byKey.values()];
+      for (let index = 0; index < uniqueLabels.length; index += PULL_REQUEST_CHANGE_BATCH_LIMIT) {
         yield* pullRequests.setLabels({
           ...ref,
-          labels: labels.slice(index, index + PULL_REQUEST_CHANGE_BATCH_LIMIT),
+          labels: uniqueLabels.slice(index, index + PULL_REQUEST_CHANGE_BATCH_LIMIT),
           applied: true,
         });
       }
@@ -3307,7 +3298,7 @@ export const make = Effect.gen(function* () {
             new GitManagerError({
               operation,
               cwd: input.cwd,
-              detail: `Opened the pull request, but could not apply labels: ${cause.message}`,
+              detail: "Opened the pull request, but could not apply labels.",
               cause,
             }),
         ),
@@ -4313,7 +4304,7 @@ export const make = Effect.gen(function* () {
             detail: "Feature-branch checkout is only supported for commit actions.",
           });
         }
-        const labels = normalizeCreatedLabels(input.labels);
+        const labels = (input.labels ?? []).map((name) => name.trim()).filter(Boolean);
         if (labels.length > 0 && !wantsPr) {
           return yield* new GitManagerError({
             operation: "runStackedAction",

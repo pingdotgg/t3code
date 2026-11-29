@@ -18,6 +18,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
+  pullRequestLabelKey,
   resolvePullRequestAuthorFilter,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -709,13 +710,15 @@ function rankFilterOptions<A>(
     readonly textsOf: (item: A) => ReadonlyArray<string | null>;
     /** Ties keep the hosts' order instead of sorting by key. */
     readonly hostOrder?: boolean;
+    readonly exactKeys?: boolean;
   },
 ): { readonly items: ReadonlyArray<A>; readonly truncated: boolean } {
   const query = input.query?.trim().toLowerCase() ?? "";
   const unique = new Map<string, A>();
   for (const page of pages) {
     for (const item of page.items) {
-      const key = input.keyOf(item).toLowerCase();
+      const name = input.keyOf(item);
+      const key = input.exactKeys ? name : name.toLowerCase();
       if (!unique.has(key)) unique.set(key, item);
     }
   }
@@ -2841,6 +2844,66 @@ export const make = Effect.gen(function* () {
         { concurrency: REPOSITORY_CONCURRENCY },
       ).pipe(Effect.map((pages) => pages.flat()));
     if (input.kind === "labels") {
+      if (input.repositoryCwd !== undefined) {
+        const cwd = input.repositoryCwd;
+        const identity = yield* repositoryIdentities.resolve(cwd);
+        const target =
+          identity === null
+            ? undefined
+            : repositories.find(
+                ({ project }) => project.repositoryIdentity?.canonicalKey === identity.canonicalKey,
+              );
+        const list = target?.api.listRepositoryLabels;
+        if (target === undefined || list === undefined) {
+          return yield* new PullRequestOperationError({
+            operation: "filterOptions",
+            detail:
+              "The selected checkout does not have a supported label repository in this project.",
+          });
+        }
+        const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new PullRequestOperationError({
+                operation: "filterOptions",
+                detail: "Could not resolve the change request host for this checkout.",
+                cause,
+              }),
+          ),
+        );
+        if (
+          provider.kind !== target.kind ||
+          (provider.createsChangeRequestsIn !== undefined &&
+            (context === null ||
+              !(yield* provider.createsChangeRequestsIn({
+                cwd,
+                context,
+                repository: target.repository,
+              }))))
+        ) {
+          return yield* new PullRequestOperationError({
+            operation: "filterOptions",
+            detail: "This checkout creates change requests in a different repository.",
+          });
+        }
+        const page = yield* list({ ...refOf(target), cwd }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new PullRequestOperationError({
+                operation: "filterOptions",
+                detail: "The host could not list labels for the selected repository.",
+                cause,
+              }),
+          ),
+        );
+        const { items, truncated } = rankFilterOptions([page], {
+          query: input.query,
+          keyOf: (label) => pullRequestLabelKey(label.name, target.kind),
+          textsOf: (label) => [label.name, label.description ?? null],
+          exactKeys: true,
+        });
+        return { labels: items, authors: [], references: [], truncated, repositoryScoped: true };
+      }
       const pages = yield* gather<PullRequestLabel>((project) =>
         project.api.listRepositoryLabels?.(refOf(project)),
       );

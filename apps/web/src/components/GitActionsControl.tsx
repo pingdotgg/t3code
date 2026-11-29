@@ -2018,6 +2018,7 @@ function CheckoutGitActionsControl({
       </Dialog>
 
       <CreatePullRequestDialog
+        key={`${activeEnvironmentId}:${gitCwd}`}
         open={createPrDialogAction !== null}
         onOpenChange={(open) => {
           if (!open) setCreatePrDialogAction(null);
@@ -2025,6 +2026,7 @@ function CheckoutGitActionsControl({
         action={createPrDialogAction ?? "create_pr"}
         environmentId={activeEnvironmentId}
         projectId={owner?.projectId ?? null}
+        repositoryCwd={gitCwd}
         folderName={target?.name}
         gitStatus={gitStatusForActions ?? null}
         terminology={changeRequestTerminology}

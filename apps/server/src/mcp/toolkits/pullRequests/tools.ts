@@ -684,7 +684,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push this thread's branch, then open its PR and link it, or return its open PR.",
+  description: "Push, create or reuse a PR, and link it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     title: TrimmedNonEmptyString,
@@ -693,8 +693,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     draft: Schema.optional(Schema.Boolean),
     labels: Schema.optional(UpdateNames),
     private: Schema.optional(Schema.Boolean).annotate({
-      description:
-        "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
+      description: "Writers only. No origin push. Host support required.",
     }),
   }),
   success: CreatePullRequestResult,

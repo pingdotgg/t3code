@@ -593,13 +593,23 @@ export type PullRequestListStatsResult = typeof PullRequestListStatsResult.Type;
 export const PullRequestFilterOptionKind = Schema.Literals(["labels", "authors", "references"]);
 export type PullRequestFilterOptionKind = typeof PullRequestFilterOptionKind.Type;
 
+export const PULL_REQUEST_FILTER_QUERY_LIMIT = 100;
+
+export function pullRequestLabelKey(name: string, provider: SourceControlProviderKind | undefined) {
+  const trimmed = name.trim();
+  return provider === "gitlab" ? trimmed : trimmed.toLowerCase();
+}
+
 /** Scoped like `PullRequestListInput`, so the options come from the repositories it lists. */
 export const PullRequestFilterOptionsInput = Schema.Struct({
   kind: PullRequestFilterOptionKind,
   projectId: Schema.optional(ProjectId),
   projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(100))),
   host: Schema.optional(TrimmedNonEmptyString),
-  query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
+  query: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(PULL_REQUEST_FILTER_QUERY_LIMIT)),
+  ),
+  repositoryCwd: Schema.optional(TrimmedNonEmptyString),
   /** For `references`, the sigil typed, so a host can search only what it links. */
   sigil: Schema.optional(PullRequestReferenceSigil),
 });
@@ -617,6 +627,7 @@ export type PullRequestReferenceCandidate = typeof PullRequestReferenceCandidate
 
 export const PullRequestFilterOptions = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
+  repositoryScoped: Schema.optional(Schema.Literal(true)),
   authors: Schema.Array(PullRequestActor),
   // Servers from before reference completion send no key.
   references: Schema.Array(PullRequestReferenceCandidate).pipe(

@@ -31,7 +31,10 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProvider } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import {
+  fakePullRequestProvider,
+  fakeSourceControlProvider,
+} from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
@@ -1347,6 +1350,96 @@ it.effect("offers each label once across repositories, despite one that cannot b
     );
     assert.strictEqual(reads.filter((repository) => repository === "pingdotgg/t3code").length, 1);
     assert.strictEqual(result.truncated, false);
+  }),
+);
+
+it.effect("searches only the selected repository's labels from its worktree", () =>
+  Effect.gen(function* () {
+    const api = project({
+      id: "p1",
+      title: "API",
+      workspaceRoot: "/ws/api",
+      repository: "acme/api",
+      provider: "gitlab",
+    });
+    const web = project({
+      id: "p1",
+      title: "Web",
+      workspaceRoot: "/ws/web",
+      repository: "acme/web",
+      provider: "gitlab",
+    });
+    const reads: Array<{ cwd: string; repository: string; query?: string | undefined }> = [];
+    const kind = SourceControlProviderKind.make("gitlab");
+    let createsInSelectedRepo = true;
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "Workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "api", path: "/ws/api", discovered: true },
+            { name: "web", path: "/ws/web", discovered: true },
+          ],
+        },
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          cwd === "/ws/api" || cwd === "/worktrees/api"
+            ? (api.repositoryIdentity ?? null)
+            : cwd === "/ws/web"
+              ? (web.repositoryIdentity ?? null)
+              : null,
+        ),
+      resolveHandle: () =>
+        Effect.succeed({
+          context: {
+            provider: { kind, name: "GitLab", baseUrl: "https://gitlab.com" },
+            remoteName: "origin",
+            remoteUrl: "https://gitlab.com/acme/api.git",
+          },
+          provider: fakeSourceControlProvider(kind, {
+            createsChangeRequestsIn: () => Effect.succeed(createsInSelectedRepo),
+          }),
+        }),
+      providers: [
+        fakePullRequestProvider(kind, {
+          listRepositoryLabels: ({ cwd, repository, query }) => {
+            reads.push({ cwd, repository, query });
+            return query === "unavailable"
+              ? Effect.fail(requestFailed)
+              : Effect.succeed({
+                  items: [
+                    { name: "bug", color: null },
+                    { name: "Bug", color: null },
+                  ],
+                  truncated: false,
+                });
+          },
+        }),
+      ],
+    });
+    const input = { kind: "labels", projectId: api.id, repositoryCwd: "/worktrees/api" } as const;
+    const initial = yield* service.filterOptions(input);
+    const searched = yield* service.filterOptions({ ...input, query: "bug" });
+    const failure = yield* Effect.flip(service.filterOptions({ ...input, query: "unavailable" }));
+    createsInSelectedRepo = false;
+    const mismatch = yield* Effect.flip(service.filterOptions(input));
+    assert.strictEqual(initial.repositoryScoped, true);
+    assert.deepStrictEqual(
+      initial.labels.map(({ name }) => name),
+      ["bug", "Bug"],
+    );
+    assert.deepStrictEqual(
+      searched.labels.map(({ name }) => name),
+      ["bug", "Bug"],
+    );
+    assert.strictEqual(failure._tag, "PullRequestOperationError");
+    assert.include(mismatch.message, "different repository");
+    assert.deepStrictEqual(reads, [
+      { cwd: "/worktrees/api", repository: "acme/api", query: undefined },
+      { cwd: "/worktrees/api", repository: "acme/api", query: "bug" },
+      { cwd: "/worktrees/api", repository: "acme/api", query: "unavailable" },
+    ]);
   }),
 );
 
