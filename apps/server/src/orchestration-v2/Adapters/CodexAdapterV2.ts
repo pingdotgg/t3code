@@ -1913,6 +1913,7 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly extendEnv?: boolean | undefined;
   readonly threadId?: string | undefined;
 }) {
   const launch = yield* (yield* AgentScope).wrap({
@@ -1923,14 +1924,14 @@ export const makeCodexAppServerSpawnCommand = Effect.fn(
     env: input.env,
     shared: true,
   });
-  const spawnCommand = yield* resolveSpawnCommand(
-    launch.command,
-    launch.args,
-    input.env === undefined ? {} : { env: input.env },
-  );
+  const spawnCommand = yield* resolveSpawnCommand(launch.command, launch.args, {
+    ...(input.env === undefined ? {} : { env: input.env }),
+    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
+  });
   return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(input.env === undefined ? {} : { env: input.env }),
+    ...(input.extendEnv === undefined ? {} : { extendEnv: input.extendEnv }),
     shell: spawnCommand.shell,
     forceKillAfter: CODEX_APP_SERVER_FORCE_KILL_AFTER,
   });
