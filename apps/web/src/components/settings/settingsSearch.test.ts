@@ -80,6 +80,16 @@ describe("searchSettings", () => {
     expect(searchSettings("1password").map((item) => item.to)).not.toContain("/settings/secrets");
   });
 
+  it("sends Slack searches to its Source control section", () => {
+    for (const query of ["slack", "mcp gateway", "direct messages"]) {
+      expect(searchSettings(query)[0], query).toMatchObject({
+        id: "slack",
+        to: "/settings/source-control",
+        scope: "environment-defaults",
+      });
+    }
+  });
+
   it("finds the Scheduled tasks page", () => {
     expect(searchSettings("scheduled tasks")[0]).toMatchObject({
       id: "scheduled-tasks",
@@ -224,6 +234,7 @@ describe("searchSettings", () => {
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
+      ["Slack", "slack"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
@@ -257,6 +268,11 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
+    const slack = getSettingsSearchTargetScope("slack")!;
+    expect(slack.scope).toBe("environment-defaults");
+    expect(isSettingsSearchScopeAvailable(slack.scope, "environment")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(slack.scope, "all")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(slack.scope, "project")).toBe(false);
     for (const id of ["response-streaming", "speech-project-dictionary"]) {
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }

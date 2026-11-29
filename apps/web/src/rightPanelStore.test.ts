@@ -1,8 +1,16 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  RunId,
+  SlackChannelId,
+  type SlackConversationRef,
+  SlackTs,
+  ThreadId,
+} from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { openSlackConversationInPanel, openSlackInboxInPanel } from "./components/slack/slackPanel";
 import { reopenClosedView } from "./reopenClosedView";
 import {
   hostRightPanel,
@@ -1276,5 +1284,106 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
     expect(surfaceIds()).toEqual(["browser:tab-a", "terminal:term-1", "diff", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+});
+
+describe("slack surface", () => {
+  const channel: SlackConversationRef = { channelId: SlackChannelId.make("C0123ABC") };
+  const thread: SlackConversationRef = {
+    channelId: SlackChannelId.make("D0456DEF"),
+    threadTs: SlackTs.make("1700000000.000100"),
+  };
+  const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+  const slackSurfaces = () => panel().surfaces.filter((surface) => surface.kind === "slack");
+
+  it("opens the panel on one active Slack surface holding the conversation, replacing an earlier one", () => {
+    openSlackConversationInPanel(refA, channel);
+    expect(panel().isOpen).toBe(true);
+    expect(panel().activeSurfaceId).toBe("slack");
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: channel }]);
+
+    openSlackConversationInPanel(refA, thread);
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: thread }]);
+  });
+
+  it("activates the surface over other tabs without clearing its conversation", () => {
+    openSlackConversationInPanel(refA, channel);
+    useRightPanelStore.getState().open(refA, "diff");
+    expect(panel().activeSurfaceId).toBe("diff");
+
+    openSlackInboxInPanel(refA);
+    expect(panel().activeSurfaceId).toBe("slack");
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: channel }]);
+  });
+
+  it("opens the inbox on the list when nothing was open before", () => {
+    openSlackInboxInPanel(refA);
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack" }]);
+    expect(panel().isOpen).toBe(true);
+  });
+
+  it("goes back to the list by removing the conversation but keeping the surface", () => {
+    openSlackConversationInPanel(refA, channel);
+    useRightPanelStore.getState().setSlackConversation(refA, null);
+    const [surface] = slackSurfaces();
+    expect(surface).toEqual({ id: "slack", kind: "slack" });
+    expect(surface).not.toHaveProperty("conversation");
+    expect(panel().activeSurfaceId).toBe("slack");
+
+    useRightPanelStore.getState().setSlackConversation(refA, thread);
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: thread }]);
+  });
+
+  it("keeps each thread's Slack surface separate", () => {
+    openSlackConversationInPanel(refA, channel);
+    openSlackConversationInPanel(refB, thread);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toEqual([{ id: "slack", kind: "slack", conversation: channel }]);
+  });
+
+  it("restores the surface and its conversation ids after a reload", async () => {
+    openSlackConversationInPanel(refA, thread);
+    await reloadRightPanelStore();
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: thread }]);
+    expect(panel().activeSurfaceId).toBe("slack");
+  });
+
+  it.each([
+    { name: "a malformed channel id", conversation: { channelId: "not-a-channel" } },
+    {
+      name: "a malformed thread ts",
+      conversation: { channelId: "C0123ABC", threadTs: "1700000000.1" },
+    },
+    { name: "a non-object", conversation: "C0123ABC" },
+    { name: "null", conversation: null },
+  ])("keeps the surface and drops a persisted conversation with $name", ({ conversation }) => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "slack",
+          surfaces: [{ id: "slack", kind: "slack", conversation }],
+        },
+      },
+    });
+    const state = migrated.byThreadKey["env-1:thread-A"]!;
+    expect(state.surfaces).toEqual([{ id: "slack", kind: "slack" }]);
+    expect(state.surfaces[0]).not.toHaveProperty("conversation");
+    expect(state.activeSurfaceId).toBe("slack");
+  });
+
+  it("reopens a closed Slack tab as the Slack surface", async () => {
+    openSlackConversationInPanel(refA, channel);
+    useRightPanelStore.getState().closeSurface(refA, "slack");
+    expect(slackSurfaces()).toEqual([]);
+    await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("A Slack tab must not create a browser session");
+      },
+    });
+    expect(slackSurfaces()).toHaveLength(1);
+    expect(panel().activeSurfaceId).toBe("slack");
   });
 });

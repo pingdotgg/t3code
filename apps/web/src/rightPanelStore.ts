@@ -3,7 +3,14 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RunId,
+  SlackConversationRef,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -23,8 +30,16 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "issue",
   "side-chat",
+  "slack",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+
+/** Holds ids only: Slack's API terms bar persisting message text. */
+export interface SlackSurface {
+  readonly id: "slack";
+  readonly kind: "slack";
+  readonly conversation?: SlackConversationRef;
+}
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
@@ -94,7 +109,10 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId };
+  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
+  | SlackSurface;
+
+const isSlackConversationRef = Schema.is(SlackConversationRef);
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 15;
@@ -183,6 +201,10 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  /** Omitting `conversation` keeps whatever view the Slack surface already shows. */
+  openSlack: (ref: ScopedThreadRef, conversation?: SlackConversationRef) => void;
+  /** `null` goes back to the list. */
+  setSlackConversation: (ref: ScopedThreadRef, conversation: SlackConversationRef | null) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -256,7 +278,32 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "slack":
+      return { id: "slack", kind };
   }
+};
+
+const withSlackConversation = (
+  current: ThreadRightPanelState,
+  conversation: SlackConversationRef | null | undefined,
+): ThreadRightPanelState => {
+  const existing = current.surfaces.find((surface) => surface.kind === "slack");
+  const shown =
+    conversation === undefined
+      ? existing?.kind === "slack"
+        ? existing.conversation
+        : undefined
+      : (conversation ?? undefined);
+  const next: SlackSurface = {
+    id: "slack",
+    kind: "slack",
+    ...(shown === undefined ? {} : { conversation: shown }),
+  };
+  const upserted = upsertSurface(current, next);
+  return {
+    ...upserted,
+    surfaces: upserted.surfaces.map((surface) => (surface.kind === "slack" ? next : surface)),
+  };
 };
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
@@ -624,6 +671,16 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "slack") {
+                      const conversation = (surface as { conversation?: unknown }).conversation;
+                      return [
+                        {
+                          id: "slack",
+                          kind: "slack",
+                          ...(isSlackConversationRef(conversation) ? { conversation } : {}),
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -858,6 +915,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               }),
             };
           }),
+        ),
+      openSlack: (ref, conversation) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            withSlackConversation(current, conversation),
+          ),
+        ),
+      setSlackConversation: (ref, conversation) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            withSlackConversation(current, conversation),
+          ),
         ),
       openIssue: (ref, target) =>
         set((state) =>

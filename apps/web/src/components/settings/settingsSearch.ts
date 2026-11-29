@@ -1175,6 +1175,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["linear jira issues tracker team api key connect bind project"],
   },
   {
+    id: "slack",
+    title: "Slack",
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: ["slack mcp gateway cli messages mentions direct messages inbox"],
+  },
+  {
     id: "source-control",
     title: "Source control",
     to: "/settings/source-control",

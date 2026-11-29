@@ -132,4 +132,27 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
   });
+
+  it("keeps a closed Slack tab across a reload and drops one with a foreign id", async () => {
+    const slack = (id: string) =>
+      ({ kind: "panel-tab", threadRef: refA, surface: { kind: "slack", id } }) as const;
+    const kept = {
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "slack", id: "slack" },
+    } as const;
+    const keptId = useClosedViewStore.getState().remember(kept);
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          { ...slack("slack:other"), id: "bad" } as unknown as ClosedViewEntry,
+          ...useClosedViewStore.getState().entries,
+        ],
+      },
+      version: 1,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([{ ...kept, id: keptId }]);
+  });
 });
