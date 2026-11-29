@@ -423,6 +423,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   );
 });
 
+function syncOtherAnswerHeight(element: HTMLTextAreaElement) {
+  const borderHeight = element.offsetHeight - element.clientHeight;
+  element.style.overflowY = "hidden";
+  element.style.height = "0px";
+  element.style.height = `${element.scrollHeight + borderHeight}px`;
+  if (element.scrollHeight > element.clientHeight) {
+    element.style.overflowY = "auto";
+  }
+}
+
 function OtherAnswerField({
   questionId,
   value,
@@ -460,8 +470,7 @@ function OtherAnswerField({
         ref={(element) => {
           inputRef.current = element;
           if (!element) return;
-          element.style.height = "0px";
-          element.style.height = `${element.scrollHeight}px`;
+          syncOtherAnswerHeight(element);
         }}
         data-pending-user-input-other={questionId}
         value={value}
@@ -475,8 +484,7 @@ function OtherAnswerField({
         }}
         onChange={(event) => {
           const element = event.currentTarget;
-          element.style.height = "0px";
-          element.style.height = `${element.scrollHeight}px`;
+          syncOtherAnswerHeight(element);
           onChange(element.value);
         }}
         onKeyDown={(event) => {
