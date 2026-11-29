@@ -266,8 +266,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       canSteer,
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
-  // Stop lives in the timeline, so an empty composer mid-run is a plain, disabled Submit.
-  const isRunningFollowUp = isRunning && hasSendableContent;
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
@@ -334,12 +332,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
+  // Stop lives in the timeline, so an empty composer mid-run is a plain, disabled Submit.
+  const isRunningFollowUp = isRunning && hasSendableContent;
 
   const submitLabel = isEditingQueuedMessage
     ? gt("Update queued message")
     : compactsBeforeSend
       ? gt("Compact and send")
-      : isRunningFollowUp && isQueuing
+      : hasSendableContent && isQueuing
         ? gt("Queue message")
         : isRunningFollowUp
           ? gt("Steer message")
@@ -404,7 +404,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <Spinner size="sm" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunningFollowUp && isQueuing ? (
+      ) : hasSendableContent && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunningFollowUp ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
