@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -565,6 +566,10 @@ export function createThreadEnvironmentAtoms<R, E>(
             environmentId,
             input: { threadId, commandId, snoozedUntil: action.snoozedUntil },
           }),
+    readFamily: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:read-family",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
