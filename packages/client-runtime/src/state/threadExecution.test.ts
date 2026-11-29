@@ -945,6 +945,46 @@ describe("formatModelSelectionEffort", () => {
       readSelectedEffortValue(customSelection, models[1]?.capabilities?.optionDescriptors),
     ).toBe("deep");
   });
+
+  it("labels a Pi subagent by its own thinking level", () => {
+    const models = [
+      {
+        slug: "opencode-go/deepseek-v4.1-flash",
+        name: "DeepSeek V4.1 Flash",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "thinking",
+              label: "Thinking",
+              type: "select",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "high", label: "High" },
+                { id: "max", label: "Max", isDefault: true },
+              ],
+            },
+          ],
+        }),
+      },
+    ];
+    const childSelection = createModelSelection(
+      ProviderInstanceId.make("pi"),
+      "opencode-go/deepseek-v4.1-flash",
+      [{ id: "thinking", value: "high" }],
+    );
+
+    expect(
+      readSelectedEffortValue(childSelection, models[0]?.capabilities?.optionDescriptors),
+    ).toBe("high");
+    expect(
+      formatSubagentEffort({
+        modelSlug: "opencode-go/deepseek-v4.1-flash",
+        modelSelection: childSelection,
+        provider: { driver: ProviderDriverKind.make("pi"), models },
+      }),
+    ).toBe("High");
+  });
 });
 
 describe("isBackgroundWorkStopPending", () => {
