@@ -318,18 +318,44 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("wakes the checkpoint worker once per window, not once per write", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      using notifications = vi.spyOn(checkpointWorkers.at(-1)!, "postMessage");
-      for (let write = 0; write < 20; write++) {
-        yield* sql`UPDATE counters SET value = ${write} WHERE id = 1`;
-      }
-      assert.isBelow(notifications.mock.calls.length, 15);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect(
+  "spaces checkpoint notifications one window apart and sends one after the last write",
+  () =>
+    Effect.gen(function* () {
+      const { filename } = yield* makeTempDatabase;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const worker = checkpointWorkers.at(-1)!;
+        const post = worker.postMessage.bind(worker);
+        const times: Array<number> = [];
+        let lastWriteStart = 0;
+        let notified: (() => void) | undefined;
+        using _spy = vi.spyOn(worker, "postMessage").mockImplementation((message) => {
+          const now = performance.now();
+          times.push(now);
+          post(message);
+          if (now >= lastWriteStart) notified?.();
+        });
+        for (let write = 0; write < 20; write++) {
+          // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- Asserts a lower bound on gaps between real timer fires; load only widens gaps.
+          lastWriteStart = performance.now();
+          yield* sql`UPDATE counters SET value = ${write} WHERE id = 1`;
+        }
+        // Resolves on the first notification after the last write began, which may be the trailing one.
+        yield* Effect.callback<void>((resume) => {
+          const done = () => resume(Effect.void);
+          if (times.at(-1)! >= lastWriteStart) return done();
+          notified = done;
+          return Effect.sync(() => {
+            notified = undefined;
+          });
+        });
+        assert.isAbove(times.length, 0);
+        for (let index = 1; index < times.length; index++) {
+          assert.isAtLeast(times[index]! - times[index - 1]!, 40);
+        }
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("commits on the worker writer after a returning write timed out on a lock", () =>
