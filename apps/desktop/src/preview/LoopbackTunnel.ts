@@ -580,18 +580,22 @@ const make = Effect.gen(function* () {
         NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(target));
       // An ephemeral 127.0.0.1 port can be one an IPv6 server here already answers `localhost`
       // on. Rejected binds stay open until one is kept so the kernel cannot hand them back.
+      // Only ::1 is probed: a dual-stack :: probe collides with this very 127.0.0.1 bind.
       const bindEphemeral = Effect.gen(function* () {
         const rejected = yield* Scope.fork(scope);
-        for (let attempt = 1; ; attempt++) {
+        for (let attempt = 0; attempt < EPHEMERAL_BIND_ATTEMPTS; attempt++) {
           const kept = yield* Scope.fork(scope);
           const server = yield* bind(0, kept);
           const port = (server.address as NetAddress.InetAddress).port;
-          if (attempt === EPHEMERAL_BIND_ATTEMPTS || !(yield* servedOverIpv6(port))) {
+          if (yield* net.canListenOnHost(port, "::1")) {
             yield* Scope.close(rejected, Exit.void);
             return server;
           }
           yield* Scope.addFinalizer(rejected, Scope.close(kept, Exit.void));
         }
+        return yield* new NetService.NetError({
+          message: "Every ephemeral port tried is already served over IPv6 here.",
+        });
       });
       const server = yield* (
         (yield* servedOverIpv6(remotePort)) ? bindEphemeral : bind(remotePort)
