@@ -116,15 +116,22 @@ export const renderCliShim = (input: {
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
     'export APPIMAGE="$app"',
     // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
-    // Ctrl-C to the CLI directly. A background child would read /dev/null, so pass stdin on fd 9.
+    // Ctrl-C to the CLI directly. A signal that lands before `cli=$!` is held and forwarded after.
+    "cli=",
+    "pending=",
+    `on_signal() { if [ -n "$cli" ]; then kill -"$1" "$cli" 2>/dev/null; else pending=$1; fi; }`,
+    "trap 'on_signal TERM' TERM",
+    "trap 'on_signal HUP' HUP",
+    "trap : INT",
+    // A background child would read /dev/null, so pass stdin on fd 9.
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
+    '[ -z "$pending" ] || exit 130',
     `${run("$mount")} <&9 9<&- &`,
     "cli=$!",
     "exec 9<&-",
-    `trap 'kill -TERM "$cli" 2>/dev/null' TERM`,
-    `trap 'kill -HUP "$cli" 2>/dev/null' HUP`,
     "trap '' INT",
+    '[ -z "$pending" ] || kill -"$pending" "$cli" 2>/dev/null',
     "status=0",
     'wait "$cli" || status=$?',
     // A trapped signal interrupts wait; wait again for the CLI's own exit status.

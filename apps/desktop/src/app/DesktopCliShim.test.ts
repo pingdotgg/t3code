@@ -75,6 +75,15 @@ const SLOW_SERVER = [
   "",
 ].join("\n");
 
+// Stops the launcher between starting the server and recording its PID, until the test sends CONT.
+const pauseAfterLaunch = (shim: string) => {
+  const script = NodeFS.readFileSync(shim, "utf8").split("\n");
+  const launch = script.flatMap((line, index) => (line.endsWith(" <&9 9<&- &") ? [index] : []));
+  expect(launch).toHaveLength(1);
+  script.splice(launch[0]! + 1, 0, `sh -c 'trap "" TERM HUP; echo "gate $$" >&3; kill -STOP $$'`);
+  NodeFS.writeFileSync(shim, script.join("\n"));
+};
+
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
 
@@ -103,15 +112,20 @@ const lines = (stream: NodeJS.ReadableStream) => {
 describe("renderCliShim", () => {
   // Ctrl-C, an SSH hangup, or a supervisor signals the process group. systemd's default KillMode
   // also signals the mounter, and KillMode=mixed signals only the launcher.
+  // A signal can also land while the server is starting, before the launcher knows its PID.
   it.skipIf(!hasSetsid).each([
-    ["SIGTERM", "the process group"],
-    ["SIGHUP", "the process group"],
-    ["SIGTERM", "every process"],
-    ["SIGTERM", "the launcher"],
+    ["SIGTERM", "the process group", "running"],
+    ["SIGHUP", "the process group", "running"],
+    ["SIGTERM", "every process", "running"],
+    ["SIGTERM", "the launcher", "running"],
+    ["SIGTERM", "the launcher", "starting"],
+    ["SIGHUP", "the launcher", "starting"],
+    ["SIGHUP", "the process group", "starting"],
   ] as const)(
-    "keeps the AppImage mounted until the server exits after %s to %s",
-    async (signal, target) => {
+    "keeps the AppImage mounted until the server exits after %s to %s while it is %s",
+    async (signal, target, phase) => {
       const { root, shim } = fakeAppImage(true, SLOW_SERVER);
+      if (phase === "starting") pauseAfterLaunch(shim);
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -123,17 +137,23 @@ describe("renderCliShim", () => {
         const events = lines(child.stdio[3] as NodeJS.ReadableStream);
         const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
         await stdout.until((line) => line === "ready");
+        const gate =
+          phase === "starting"
+            ? Number((await events.until((line) => line.startsWith("gate "))).slice(5))
+            : undefined;
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
         process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
         if (target === "every process") process.kill(mounter, signal);
+        if (gate !== undefined) process.kill(gate, "SIGCONT");
+        const first = await events.until((line) => line === "stopping" || line === "unmounted");
+        expect(first).toBe("stopping");
         // The shell runs pending traps in ascending signal number, and WINCH outnumbers TERM and
         // HUP, so a mounter that also got the group signal unmounts before it answers this probe.
         process.kill(mounter, "SIGWINCH");
         const mount = await events.until((line) => line === "mounted" || line === "unmounted");
         expect(mount).toBe("mounted");
 
-        await events.until((line) => line === "stopping");
         child.stdin!.end("go\n");
         expect(await exited).toBe(7);
         expect(events.seen.slice(-2)).toEqual(["stopped go", "unmounted"]);
