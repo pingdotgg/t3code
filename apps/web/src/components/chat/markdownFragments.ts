@@ -68,7 +68,19 @@ export function handleMarkdownFragmentClick(
   // Never let the browser follow the fragment or write it to the URL: desktop keeps
   // its route in the hash, so replacing the hash navigates away from the thread.
   event.preventDefault();
-  findMarkdownFragmentTarget(event.currentTarget, href)?.scrollIntoView({ block: "start" });
+  const target = findMarkdownFragmentTarget(event.currentTarget, href);
+  if (target) scrollToTop(target);
+}
+
+// scrollIntoView also scrolls overflow-hidden ancestors, shifting the panel under its header.
+function scrollToTop(target: HTMLElement) {
+  for (let node = target.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY !== "auto" && overflowY !== "scroll") continue;
+    node.scrollTop += target.getBoundingClientRect().top - node.getBoundingClientRect().top;
+    return;
+  }
+  document.scrollingElement?.scrollBy(0, target.getBoundingClientRect().top);
 }
 
 type HeadingHastNode = {

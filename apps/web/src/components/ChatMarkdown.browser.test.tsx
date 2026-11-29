@@ -795,22 +795,36 @@ describe("ChatMarkdown skill chips", () => {
 });
 
 describe("ChatMarkdown headings", () => {
-  it("keeps user-content in authored fragments distinct from the sanitizer prefix", async () => {
+  it("follows authored user-content fragments by scrolling only the nearest scroller", async () => {
     setup();
-    await using screen = await renderText(
-      "[Open deployment](#deployment)\n\n" +
-        "[Open user content deployment](#user-content-deployment)\n\n" +
-        "## Deployment\n\n## User Content Deployment",
+    const gap = `\n\n${Array.from({ length: 20 }, () => "Filler.").join("\n\n")}\n\n`;
+    await using screen = await render(
+      <div data-testid="clip" style={{ height: 200, overflow: "hidden" }}>
+        <div style={{ height: 50 }}>Header</div>
+        <div data-testid="scroller" style={{ height: 300, overflowY: "auto" }}>
+          <ChatMarkdown
+            cwd="/tmp/project"
+            text={
+              "[Open deployment](#deployment)\n\n" +
+              "[Open user content deployment](#user-content-deployment)" +
+              `${gap}## Deployment${gap}## User Content Deployment${gap}`
+            }
+          />
+        </div>
+      </div>,
     );
+    const clip = screen.getByTestId("clip").element();
+    const scroller = screen.getByTestId("scroller").element();
     const [deployment, userContentDeployment] = screen.container.querySelectorAll("h2");
-    using scrollDeployment = vi.spyOn(deployment!, "scrollIntoView");
-    using scrollUserContentDeployment = vi.spyOn(userContentDeployment!, "scrollIntoView");
+    const offsetInScroller = (node: Element) =>
+      node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
 
     await userEvent.click(screen.getByRole("link", { name: "Open deployment" }));
+    expect(offsetInScroller(deployment!)).toBeCloseTo(0, 0);
+    scroller.scrollTop = 0;
     await userEvent.click(screen.getByRole("link", { name: "Open user content deployment" }));
-
-    expect(scrollDeployment).toHaveBeenCalledExactlyOnceWith({ block: "start" });
-    expect(scrollUserContentDeployment).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+    expect(offsetInScroller(userContentDeployment!)).toBeCloseTo(0, 0);
+    expect(clip.scrollTop).toBe(0);
   });
 
   it("keeps insight streaming, reference links, and heading anchors in one message", async () => {
