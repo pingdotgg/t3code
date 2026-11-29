@@ -522,6 +522,18 @@ export const layer = Layer.effect(
     const cloudRuns = yield* FiberSet.make();
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+    // Checked at fire time too: rows saved before this fallback, or whose folder has
+    // since stopped being a repository, still carry a worktree strategy.
+    const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
+      function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+        return strategy.type === "worktree" &&
+          ((yield* managedFolders.isScratchProject(projectId)) ||
+            (yield* threadLaunch.isNonGitProject(projectId)))
+          ? ({ type: "root" } as const)
+          : strategy;
+      },
+    );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -1190,7 +1202,17 @@ export const layer = Layer.effect(
                             ? yield* placement.launchElsewhere({ task: active, prompt, fireKey })
                             : Option.none();
                         if (Option.isSome(placed)) return null;
-                        const { threadId } = yield* threadLaunch.launch(launchInput);
+                        // A folder that is not a Git repository, Scratch included, cannot hold a
+                        // worktree. Checked at fire time too: rows saved before this fallback,
+                        // or whose folder has since stopped being a repository, still carry one.
+                        const workspaceStrategy = yield* resolveWorkspaceStrategy(
+                          active.projectId,
+                          active.workspaceStrategy,
+                        );
+                        const { threadId } = yield* threadLaunch.launch({
+                          ...launchInput,
+                          workspaceStrategy,
+                        });
                         if (threadMode !== "new_thread") yield* bindThread(active, threadId);
                         return threadId;
                       })
@@ -1696,13 +1718,10 @@ export const layer = Layer.effect(
               return { token, secret, secretChanged };
             })
           : { token: null, secret: null, secretChanged: true };
-      // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
-      const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
-        input.workspaceStrategy.type === "worktree" &&
-        ((yield* managedFolders.isScratchProject(input.projectId)) ||
-          (yield* threadLaunch.isNonGitProject(input.projectId)))
-          ? { type: "root" }
-          : input.workspaceStrategy;
+      const workspaceStrategy = yield* resolveWorkspaceStrategy(
+        input.projectId,
+        input.workspaceStrategy,
+      );
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
