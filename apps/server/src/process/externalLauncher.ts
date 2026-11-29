@@ -32,6 +32,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -935,15 +936,30 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
           cause,
         }),
     );
+  const commandMissing = (error: ExternalLauncherBrowserSpawnError) =>
+    PlatformError.isPlatformError(error.cause) &&
+    error.cause.reason._tag === "NotFound" &&
+    error.cause.reason.method === "spawn";
   return yield* spawnBrowser(launch).pipe(
     Effect.catchTags({
-      ExternalLauncherBrowserSpawnError: (error) =>
-        launch.command === resolveWslPowerShellPath() &&
-        PlatformError.isPlatformError(error.cause) &&
-        error.cause.reason._tag === "NotFound" &&
-        error.cause.reason.method === "spawn"
-          ? spawnBrowser({ ...launch, command: WSL_POWERSHELL_COMMAND })
-          : Effect.fail(error),
+      ExternalLauncherBrowserSpawnError: (error) => {
+        if (launch.command !== resolveWslPowerShellPath() || !commandMissing(error)) {
+          return Effect.fail(error);
+        }
+        const launchFromPath = spawnBrowser({ ...launch, command: WSL_POWERSHELL_COMMAND });
+        return toHostDrivePath(resolvePowerShellPath()).pipe(
+          Effect.flatMap((command) =>
+            command.startsWith("/") && command !== launch.command
+              ? spawnBrowser({ ...launch, command }).pipe(
+                  Effect.catchTags({
+                    ExternalLauncherBrowserSpawnError: (error) =>
+                      commandMissing(error) ? launchFromPath : Effect.fail(error),
+                  }),
+                )
+              : launchFromPath,
+          ),
+        );
+      },
     }),
   );
 });
