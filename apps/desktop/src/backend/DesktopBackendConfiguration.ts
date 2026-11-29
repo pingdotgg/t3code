@@ -632,8 +632,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     desktopBootstrapToken: input.bootstrapToken,
     desktopBootstrapSecret: input.bootstrapSecret,
     desktopReadinessSecret: input.readiness.secret,
+    // PortSchema rejects 0 even when Tailscale Serve is disabled.
     tailscaleServeEnabled: false,
-    tailscaleServePort: DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS.tailscaleServePort,
+    tailscaleServePort: 443,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 
@@ -938,11 +939,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const shared = yield* sharedInputs;
         const readiness = yield* makeLaunchReadiness;
-        return yield* resolveWslStartConfig({
-          ...shared,
-          ...input,
-          readiness,
-        }).pipe(
+        return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
           Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
