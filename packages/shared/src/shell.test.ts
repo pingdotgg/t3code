@@ -18,7 +18,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
-  buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
   pathSetup,
   pathSetupCommand,
@@ -100,29 +99,23 @@ describe("readEnvironmentFromLoginShell", () => {
         );
 
         const names = ["MISSING_VAR", "PATH", "EMPTY_VAR", "CUSTOM_VAR"];
-        const output = NodeChildProcess.execFileSync(
-          shell,
-          [
-            "--no-history",
-            "--config",
-            config,
-            "--env-config",
-            envConfig,
-            "-ilc",
-            buildEnvironmentCaptureCommand(shell, names),
-          ],
-          {
-            encoding: "utf8",
-            timeout: 5000,
-            killSignal: "SIGKILL",
-            env: { HOME: home, XDG_CONFIG_HOME: home, PATH: toolPath },
-          },
-        );
+        let output = "";
+        const environment = readEnvironmentFromLoginShell(shell, names, (file, args, options) => {
+          output = NodeChildProcess.execFileSync(
+            file,
+            ["--no-history", "--config", config, "--env-config", envConfig, ...args],
+            {
+              ...options,
+              env: { HOME: home, XDG_CONFIG_HOME: home, PATH: toolPath },
+            },
+          );
+          return output;
+        });
         const expected = {
           PATH: `${toolPath}:${extraToolPath}:rel/dir:`,
           CUSTOM_VAR: "  first\nsecond  ",
         };
-        expect(extractEnvironmentValues(output, names)).toEqual(expected);
+        expect(environment).toEqual(expected);
         expect(extractEnvironmentValues(output, names, { preserveEmpty: true })).toEqual({
           ...expected,
           EMPTY_VAR: "",
