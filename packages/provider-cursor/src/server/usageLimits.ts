@@ -1,6 +1,7 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,7 +14,11 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
+import {
+  DEFAULT_CURSOR_API_ENDPOINT,
+  decodeCursorAccessToken,
+  exchangeCursorApiKey,
+} from "./apiKey.ts";
 
 const CursorUsageResponse = Schema.Struct({
   billingCycleStart: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
@@ -74,8 +79,8 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       DEFAULT_CURSOR_API_ENDPOINT
     ).replace(/\/$/, "");
     let token = environment.CURSOR_AUTH_TOKEN?.trim();
-    const apiKey = environment.CURSOR_API_KEY?.trim();
-    if (!token && apiKey) {
+    const apiKey = token ? undefined : environment.CURSOR_API_KEY?.trim();
+    if (apiKey) {
       if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -100,7 +105,12 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return cursorUsageResponseToLimits(body, checkedAt);
+    const limits = cursorUsageResponseToLimits(body, checkedAt);
+    const subject = apiKey ? decodeCursorAccessToken(token)?.sub : undefined;
+    if (!subject || limits.unavailable) return limits;
+    const digest = yield* Digest.Digest;
+    const fingerprint = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(subject));
+    return { ...limits, credentialFingerprint: `account:${fingerprint}` };
   }).pipe(
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() =>

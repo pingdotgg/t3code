@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -52,6 +53,7 @@ const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
 
 export type CursorDriverEnv =
   | CursorAdapterV2DriverEnv
+  | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | Path.Path
@@ -99,6 +101,7 @@ export const CursorDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
+    const digest = yield* Digest.Digest;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
     const continuationIdentity = defaultProviderContinuationIdentity({
@@ -221,6 +224,12 @@ export const CursorDriver: ProviderDriver<
       sdkRunner,
     );
 
+    const readUsageLimits = (apiKey: string | undefined) =>
+      readCursorUsageLimits(effectiveConfig, { ...processEnv, CURSOR_API_KEY: apiKey }).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(Digest.Digest, digest),
+      );
+
     const checkProvider = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
       Effect.flatMap((apiKey) =>
@@ -240,10 +249,9 @@ export const CursorDriver: ProviderDriver<
                 snapshot.auth.status === "authenticated"
               ),
             (snapshot) =>
-              readCursorUsageLimits(effectiveConfig, {
-                ...processEnv,
-                CURSOR_API_KEY: apiKey,
-              }).pipe(Effect.map((usageLimits) => ({ ...snapshot, usageLimits }))),
+              readUsageLimits(apiKey).pipe(
+                Effect.map((usageLimits) => ({ ...snapshot, usageLimits })),
+              ),
           ),
         ),
       ),
@@ -284,13 +292,7 @@ export const CursorDriver: ProviderDriver<
 
     const checkUsageLimits = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((apiKey) =>
-        readCursorUsageLimits(effectiveConfig, {
-          ...processEnv,
-          CURSOR_API_KEY: apiKey,
-        }),
-      ),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.flatMap(readUsageLimits),
     );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);

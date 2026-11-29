@@ -6,16 +6,18 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { CursorCredentialSource } from "./accountCache.ts";
-import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
+import {
+  DEFAULT_CURSOR_API_ENDPOINT,
+  decodeCursorAccessToken,
+  exchangeCursorApiKey,
+} from "./apiKey.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -48,8 +50,6 @@ class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsa
 ) {}
 
 const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidError({ reason }));
-
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const decodeTeams = Schema.decodeUnknownEffect(
   Schema.Struct({ teams: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.Number }))) }),
@@ -109,16 +109,9 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
   const accountHash = (value: string) => digest.digestHex(Digest.sha256, textEncoder.encode(value));
   const readSession = Effect.fn("CursorAccountUsage.readSession")(function* (apiKey: string) {
     const accessToken = yield* exchangeCursorApiKey(apiKey);
-    const payload = Base64Url.decodeString(accessToken.split(".")[1] ?? "");
-    if (Result.isFailure(payload)) return yield* invalid("Invalid authentication");
-    const authentication = object(
-      yield* decodeJson(payload.success).pipe(
-        Effect.catch(() => invalid("Invalid authentication")),
-      ),
-    );
-    const subject = authentication.sub;
-    if (typeof subject !== "string" || !subject) return yield* invalid("Invalid authentication");
-    const accountKey = yield* accountHash(subject);
+    const authentication = decodeCursorAccessToken(accessToken);
+    if (!authentication) return yield* invalid("Invalid authentication");
+    const accountKey = yield* accountHash(authentication.sub);
     const membershipRequest = Effect.fn("CursorAccountUsage.membershipRequest")(function* (
       method: string,
     ) {
