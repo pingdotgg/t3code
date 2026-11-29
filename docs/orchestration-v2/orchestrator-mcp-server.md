@@ -420,6 +420,13 @@ still waits on after its run completed. A subagent or `background_task` holds
 the thread. A command or monitor holds it only with `awaited: true`, since agents
 often leave a dev server running.
 
+A `waiting` status does not mean the thread needs the user: a run waits after its
+turn for its checkpoint, and awaited background work reports `waiting` too. List
+items say what the user owes in `pendingRequestKind`: `approval`, `user_input`,
+or `null`. It is always sent, so a reader takes its absence as a linked
+environment that predates it and treats that environment's `waiting` as needing
+the user.
+
 ### `t3_thread_update`
 
 Updates metadata for the calling thread or any other thread in the environment.

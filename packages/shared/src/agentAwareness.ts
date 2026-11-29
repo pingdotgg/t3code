@@ -39,6 +39,15 @@ export interface SubagentRequestAwareness {
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
+/** What a thread's own pending request needs from the user. A credential refresh needs nothing. */
+export function pendingRequestKindForUser(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
+): "approval" | "user_input" | null {
+  const kind = thread.pendingRuntimeRequest?.kind;
+  if (kind === undefined || kind === "auth_refresh") return null;
+  return kind === "user_input" ? "user_input" : "approval";
+}
+
 /**
  * Provider-native subagents ask on their parent. The coordinator answers child questions,
  * but not a card only the user can answer, such as a secret.
@@ -155,12 +164,9 @@ function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
 ): AgentAwarenessPhase | null {
-  if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";
-  if (
-    thread.pendingRuntimeRequest !== null &&
-    thread.pendingRuntimeRequest.kind !== "auth_refresh"
-  ) {
-    return "waiting_for_approval";
+  const requestKind = pendingRequestKindForUser(thread);
+  if (requestKind !== null) {
+    return requestKind === "user_input" ? "waiting_for_input" : "waiting_for_approval";
   }
   // The parent can finish its own turn while a delegated child keeps working,
   // so a child's request outranks the parent's run status.

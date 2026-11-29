@@ -1,4 +1,10 @@
-import type { EnvironmentId, IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type IsoDateTime,
+  isUnfinishedRunStatus,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 
 export type RollupPullRequestState = "open" | "closed" | "merged";
 export type RollupPullRequestChecksState = "passing" | "failing" | "pending";
@@ -65,6 +71,30 @@ export type RollupThreadStatus =
   | "running"
   | "idle"
   | "settled";
+
+/** The `t3_thread_list` fields a rollup status comes from, kept loose across peer versions. */
+export interface ListedThreadStatusInput {
+  readonly status: string;
+  readonly settled: boolean;
+  readonly pendingRequestKind?: string | null | undefined;
+}
+
+export function rollupThreadStatusFromListedThread(
+  thread: ListedThreadStatusInput,
+): RollupThreadStatus {
+  if (thread.settled) return "settled";
+  if (thread.pendingRequestKind != null) {
+    return thread.pendingRequestKind === "approval" ? "waiting_approval" : "waiting_input";
+  }
+  if (thread.status === "failed") return "error";
+  // Compatibility for linked environments that predate `pendingRequestKind`: their `waiting` cannot
+  // tell a request from checkpoint or background work, so it still reads as needing the user.
+  // MetaProjectRuntimeWiring logs such peers; remove once every supported peer sends the field.
+  if (thread.pendingRequestKind === undefined && thread.status === "waiting") {
+    return "waiting_input";
+  }
+  return isUnfinishedRunStatus(thread.status) ? "running" : "idle";
+}
 
 export interface RollupThreadInput {
   readonly environmentId: EnvironmentId;

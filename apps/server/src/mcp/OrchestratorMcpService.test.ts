@@ -12,6 +12,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpListScheduledTasksInput,
+  OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -24,6 +25,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -72,6 +74,10 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as MetaProjectRuntimeWiring from "../metaProject/MetaProjectRuntimeWiring.ts";
+import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -81,6 +87,7 @@ import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const encodeThreadList = Schema.encodeEffect(OrchestratorMcpThreadListResult);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -5322,6 +5329,29 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    // One thread per reason a listed thread is still live.
+    {
+      ...shell("thread:w-checkpoint", "project:wait", false),
+      status: "waiting" as const,
+      activityRunStatus: "waiting" as const,
+    },
+    {
+      ...shell("thread:w-background", "project:wait", false),
+      activityRunStatus: null,
+      pendingBackgroundTasks: [
+        { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
+      ],
+    },
+    ...(["command", "user_input", "auth_refresh"] as const).map((kind) => ({
+      ...shell(`thread:w-${kind}`, "project:wait", false),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make(`request:${kind}`),
+        kind,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+      },
+    })),
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
@@ -5445,6 +5475,74 @@ describe("OrchestratorMcpService thread list", () => {
         listed.threads.map((thread) => thread.threadId),
         ["thread:a-awaiting-command"],
       );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("tells a linked environment's rollup what each live thread waits on", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:wait") });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [
+          String(thread.threadId),
+          thread.status,
+          thread.pendingRequestKind,
+        ]),
+        [
+          ["thread:w-checkpoint", "waiting", null],
+          ["thread:w-background", "waiting", null],
+          ["thread:w-command", "running", "approval"],
+          ["thread:w-user_input", "running", "user_input"],
+          ["thread:w-auth_refresh", "running", null],
+        ],
+      );
+
+      const rollupStatuses = (threadPage: unknown) =>
+        MetaProjectService.MetaProjectDataSource.pipe(
+          Effect.flatMap((dataSource) =>
+            dataSource.fetchRemoteEnvironmentSnapshot!(EnvironmentId.make("environment:peer"), []),
+          ),
+          Effect.map((snapshot) => snapshot?.rollupThreads?.map((thread) => thread.status)),
+          Effect.provide(
+            MetaProjectRuntimeWiring.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(PeerMcpClient.PeerMcpClient)({
+                    call: (input) =>
+                      // oxlint-disable-next-line t3code/no-inline-schema-compile -- the mock decodes with whatever schema each call passes in.
+                      Schema.decodeUnknownEffect(input.success)(
+                        input.tool === "t3_thread_list"
+                          ? threadPage
+                          : { projects: [], nextCursor: null },
+                      ).pipe(Effect.orDie),
+                  }),
+                  Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone }),
+                ),
+              ),
+            ),
+          ),
+        );
+      // What a linked environment receives over the wire.
+      const page = yield* encodeThreadList(listed);
+      assert.deepStrictEqual(yield* rollupStatuses(page), [
+        "running",
+        "running",
+        "waiting_approval",
+        "waiting_input",
+        "running",
+      ]);
+      // A peer that predates pendingRequestKind cannot tell its waits apart.
+      const legacyPage = {
+        ...page,
+        threads: page.threads.map(({ pendingRequestKind: _, ...thread }) => thread),
+      };
+      assert.deepStrictEqual(yield* rollupStatuses(legacyPage), [
+        "waiting_input",
+        "waiting_input",
+        "running",
+        "running",
+        "running",
+      ]);
     }).pipe(Effect.provide(service)),
   );
 
