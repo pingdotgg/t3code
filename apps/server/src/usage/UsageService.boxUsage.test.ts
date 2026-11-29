@@ -75,12 +75,12 @@ const setup = Effect.gen(function* () {
       providerInstances: {
         [ProviderInstanceId.make("claudeAgent")]: {
           driver: ProviderDriverKind.make("claudeAgent"),
-          usageAccess: "allowed",
+          usageAccess: "allowed" as const,
           config: { homePath: NodePath.join(home, "claude") },
         },
         [ProviderInstanceId.make("codex")]: {
           driver: ProviderDriverKind.make("codex"),
-          usageAccess: "allowed",
+          usageAccess: "allowed" as const,
           config: { homePath: NodePath.join(home, "codex") },
         },
       },
