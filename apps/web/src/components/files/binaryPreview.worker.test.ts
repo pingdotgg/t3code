@@ -229,3 +229,36 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it("lists a TAR member once when the archive appends a newer copy", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const members = [encode("one\n"), encode("two, longer\n")];
+  const bytes = new Uint8Array(members.length * 1024 + 1024);
+  members.forEach((content, index) => {
+    const offset = index * 1024;
+    bytes.set(encode("a.txt"), offset);
+    bytes.set(encode(content.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode("0"), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(content, offset + 512);
+  });
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "appended.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path, size }) => ({ path, size }))).toEqual([
+      { path: "a.txt", size: 12 },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

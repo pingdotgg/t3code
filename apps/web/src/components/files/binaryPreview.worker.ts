@@ -160,7 +160,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  const listed = entries.filter((entry) => entry.directory || files.has(entry.path));
+  // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
+  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
+  const listed = entries.filter(
+    (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+  );
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
 }
