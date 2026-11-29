@@ -233,6 +233,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
   const router = getRouter(
@@ -300,6 +301,7 @@ it("a machine chip stashed in one thread restores with its machine in another", 
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-stash-machine");
   const machine = environmentContextRecord(EnvironmentId.make("environment-build"), "Build box");
@@ -360,6 +362,7 @@ it("a question that opens while a stashed file is checked keeps a machine stash"
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   usePromptStashStore.getState().stashEntry({
     id: "stash-late-question",
@@ -411,6 +414,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-27443");
   const threadId = ThreadId.make("thread-27443");
@@ -440,6 +444,7 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-image-only-interrupted");
   useComposerDraftStore
@@ -494,6 +499,7 @@ it.each(["new", "existing"] as const)(
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
     });
     const draftId = DraftId.make(`draft-upload-wait-${kind}`);
     if (kind === "new") {
@@ -580,6 +586,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -616,6 +623,7 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
 
   const router = getRouter(
@@ -642,6 +650,7 @@ it("retains each thread's diff selection when returning from another thread or S
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const aRef = scopeThreadRef(ENVIRONMENT_ID, a.id);
   const bRef = scopeThreadRef(ENVIRONMENT_ID, b.id);
@@ -704,6 +713,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-28338");
   const drafts = useComposerDraftStore.getState();
@@ -742,6 +752,7 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -777,6 +788,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -811,6 +823,7 @@ it("opening a thread or returning to the window on a touch tablet does not focus
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
@@ -853,6 +866,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
@@ -909,6 +923,7 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -944,6 +959,7 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
   useRightPanelStore.getState().openThread(parentRef, otherSide.id);
@@ -989,6 +1005,7 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
   useRightPanelStore.getState().openThread(parentRef, subagent.id);
@@ -1024,6 +1041,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -1114,6 +1132,7 @@ it("opening Settings without a page event closes the composer model picker and p
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
   });
   const draftId = DraftId.make("draft-29219");
   useComposerDraftStore

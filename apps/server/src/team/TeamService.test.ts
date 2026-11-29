@@ -141,9 +141,40 @@ describe("TeamService", () => {
         const sessions = yield* SessionStore.SessionStore;
 
         const ownerSession = yield* sessions.issue({ subject: "owner-browser" });
+        const subscribed = yield* Deferred.make<void>();
+        const initializationEvents = yield* team.streamState(ownerSession.sessionId).pipe(
+          Stream.tap((event) =>
+            event.type === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "assetsUpdated"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(subscribed);
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
           payload: { name: "Acme Engineering", ownerPseudo: "Alice" },
+        });
+        const seeded = (yield* team.getState(ownerSession.sessionId)).preprompts;
+        expect(seeded).toEqual([
+          expect.objectContaining({
+            name: "GitHub access via T3 Code tools",
+            providerDriver: "*",
+            injectionScope: "thread",
+            enabled: true,
+          }),
+        ]);
+
+        const published = yield* Fiber.join(initializationEvents);
+        expect(published).toContainEqual({
+          version: 1,
+          type: "prepromptUpserted",
+          payload: seeded?.[0],
+        });
+        expect(published).toContainEqual({
+          version: 1,
+          type: "assetsUpdated",
+          payload: { teamId: init.team.id, revision: 1 },
         });
         expect(init.team.name).toBe("Acme Engineering");
         expect(init.owner.pseudo).toBe("Alice");
@@ -3514,7 +3545,7 @@ describe("TeamService", () => {
         const bobState = yield* team.getState(bobSession.sessionId);
         expect(bobState.providers).toHaveLength(1);
         expect(bobState.skills).toHaveLength(1);
-        expect(bobState.preprompts).toHaveLength(1);
+        expect(bobState.preprompts).toHaveLength(2);
         expect(bobState.assetsRevision).toBeGreaterThanOrEqual(2);
 
         // C5: regular and modo sessions MUST NOT hold AuthProvidersManageScope.

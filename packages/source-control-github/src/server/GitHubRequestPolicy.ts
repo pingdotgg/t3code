@@ -28,10 +28,53 @@ export const PinnedGitHubCredential = Context.Reference<{
   readonly host: string;
   readonly token: Redacted.Redacted<string>;
   readonly credentialFingerprint: string;
+  readonly apiBaseUrl?: string;
   readonly source?: GitHubCredentials.GitHubCredentialSource;
 } | null>("@t3tools/source-control-github/server/GitHubRequestPolicy/PinnedGitHubCredential", {
   defaultValue: () => null,
 });
+
+export function matchesPinnedGitHubHost(
+  host: string,
+  pinned: { readonly host: string; readonly apiBaseUrl?: string } | null,
+): boolean {
+  if (pinned === null) return false;
+  const requested = normalizeHost(host);
+  const expected = normalizeHost(pinned.host);
+  if (pinned.apiBaseUrl === undefined) return requested === expected;
+  try {
+    const api = new URL(pinned.apiBaseUrl);
+    if (!["http:", "https:"].includes(api.protocol) || api.username !== "" || api.password !== "")
+      return false;
+    const hostname =
+      api.hostname === "api.github.com"
+        ? "github.com"
+        : api.hostname.startsWith("api.") && api.hostname.endsWith(".ghe.com")
+          ? api.hostname.slice(4)
+          : api.hostname;
+    const requestedUrl = new URL(`${api.protocol}//${requested}`);
+    const expectedUrl = new URL(`${api.protocol}//${expected}`);
+    if (
+      requestedUrl.hostname !== hostname ||
+      expectedUrl.hostname !== hostname ||
+      requestedUrl.username !== "" ||
+      requestedUrl.password !== "" ||
+      requestedUrl.pathname !== "/" ||
+      requestedUrl.search !== "" ||
+      requestedUrl.hash !== ""
+    )
+      return false;
+    const port = Number(api.port || (api.protocol === "https:" ? 443 : 80));
+    const requestedPort = /:([0-9]+)$/.exec(requested)?.[1];
+    const expectedPort = /:([0-9]+)$/.exec(expected)?.[1];
+    return (
+      (requestedPort === undefined || Number(requestedPort) === port) &&
+      (expectedPort === undefined || Number(expectedPort) === port)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestError>()(
   "GitHubApiRequestError",
@@ -302,7 +345,7 @@ export const make = Effect.gen(function* () {
   const choose = Effect.fn("GitHubRest.credential")(function* (host: string, personal: boolean) {
     const pinned = yield* PinnedGitHubCredential;
     if (pinned !== null) {
-      if (pinned.host !== host) {
+      if (!matchesPinnedGitHubHost(host, pinned)) {
         return yield* new GitHubApiAuthenticationError({ host, operation: "credential" });
       }
       return {

@@ -11,12 +11,23 @@ import {
   AuthSessionId,
   EnvironmentId,
   ProviderSessionId,
+  RunId,
+  ProviderInstanceId,
+  type TeamMemberId,
   TeamEnvironmentRecordId,
   ThreadId,
+  TeamId,
 } from "@t3tools/contracts";
 import { applyProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { pinTeamGitHubTool, withTeamTurnGitHubCredential } from "./mcpGitHubAccess.ts";
+import { McpGitEnvironment } from "./mcpGitEnvironment.ts";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -32,6 +43,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as BwrapSandbox from "./bwrapSandbox.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
 import * as TeamGitHubHttp from "./githubBrokerHttp.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
@@ -347,6 +360,107 @@ describe("TeamGitHubBroker", () => {
   });
 
   it.live(
+    "fails closed for a persisted local team project before any broker session exists",
+    () => {
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FetchHttpClient.layer,
+        Layer.mock(TeamAssetsRepository.TeamAssetsRepository)({
+          findLocalTeamIdForProject: () => Effect.succeedSome(TeamId.make("persisted-team")),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+        }),
+      );
+      return Effect.gen(function* () {
+        const threadId = ThreadId.make("persisted-local-team-thread");
+        const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+        expect(yield* broker.resolveMcpContext(threadId)).toEqual({
+          authorKind: "member",
+          authorMemberId: null,
+        });
+        let hostTouched = false;
+        const result = yield* Effect.result(
+          pinTeamGitHubTool(
+            "read_issue",
+            Effect.sync(() => {
+              hostTouched = true;
+            }),
+          ).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              environmentId: EnvironmentId.make("local-laptop"),
+              requestNamespace: "fresh-server",
+              capabilities: new Set(["issues"] as const),
+              issuedAt: 1,
+              client: undefined,
+              thread: {
+                threadId,
+                providerSessionId: "mcp-local",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+              },
+            }),
+          ),
+        );
+        expect(result._tag).toBe("Failure");
+        expect(hostTouched).toBe(false);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(TeamGitHubBroker.layer.pipe(Layer.provideMerge(dependencies))),
+      );
+    },
+  );
+
+  it.live(
+    "denies idle never-leased threads and permits only the active pre-lease turn author",
+    () => {
+      let activeRunId: RunId | null = null;
+      const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: (threadId) => Effect.sync(() => liveThreadShell(threadId, { activeRunId })),
+        getRun: () => Effect.undefined,
+      });
+      return Effect.gen(function* () {
+        const fake = yield* Effect.acquireRelease(Effect.promise(startFakeGitHubServer), (server) =>
+          Effect.promise(server.close),
+        );
+        yield* withAllowedGitHubOrigins([fake.baseUrl]);
+        const sessions = yield* SessionStore.SessionStore;
+        const teams = yield* TeamService.TeamService;
+        const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+        const session = yield* sessions.issue({ subject: "alice" });
+        const { owner } = yield* teams.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { name: "Acme", ownerPseudo: "alice" },
+        });
+        yield* teams.connectMyGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+        });
+        const threadId = ThreadId.make("pre-lease-thread");
+        yield* teams.recordThreadCreated({ sessionId: session.sessionId, threadId });
+        const input = { threadId, authorKind: "member" as const, authorMemberId: owner.id };
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        activeRunId = RunId.make("pre-lease-run");
+        yield* teams.recordTurnAuthoredByMember({
+          threadId,
+          turnId: activeRunId,
+          memberId: owner.id,
+        });
+        expect((yield* broker.resolveMcpCredential(input))?.token).toBe("PAT_ALICE");
+        expect(
+          yield* broker.resolveMcpCredential({
+            ...input,
+            authorKind: "team_automation",
+            authorMemberId: null,
+          }),
+        ).toBeNull();
+        activeRunId = null;
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(makeBrokerStack().pipe(Layer.provide(projection))));
+    },
+  );
+
+  it.live(
     "brokers per-turn GIT_ASKPASS and gh wrapper without static GH_TOKEN and revokes on turn end, Interrupt, Send now, and suspension",
     () =>
       Effect.gen(function* () {
@@ -465,6 +579,139 @@ describe("TeamGitHubBroker", () => {
           authorMemberId: aliceId,
         });
 
+        const pinnedTools = [
+          "pull_request_read",
+          "pull_request_list",
+          "pull_request_create",
+          "pull_request_update",
+          "pull_request_respond",
+          "pull_request_review",
+          "pull_request_merge",
+          "ci_logs",
+          "ci_rerun",
+          "list_issues",
+          "read_issue",
+          "create_issue",
+          "comment_on_issue",
+          "set_issue_state",
+        ];
+        const callPinned = (name: string, memberId: TeamMemberId, sessionId: ProviderSessionId) =>
+          pinTeamGitHubTool(
+            name,
+            Effect.gen(function* () {
+              const credential = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+              expect(credential).not.toBeNull();
+              if (name === "pull_request_create") {
+                const env = { ...process.env, ...(yield* McpGitEnvironment) };
+                expect(env.GH_TOKEN).toBeUndefined();
+                expect(env.GIT_AUTHOR_NAME).toBe(
+                  memberId === aliceId ? "Alice Owner" : "Bob Regular",
+                );
+                const accepted = yield* runHelper(
+                  env.GIT_ASKPASS!,
+                  [`Password for '${fakeGitHub.baseUrl}':`],
+                  env,
+                );
+                expect(accepted.status).toBe(0);
+                expect(accepted.stdout.trim()).toBe(Redacted.value(credential!.token));
+                const refused = yield* runHelper(
+                  env.GIT_ASKPASS!,
+                  ["Password for 'https://attacker.example':"],
+                  env,
+                );
+                expect(refused.status).not.toBe(0);
+                expect(refused.stdout).toBe("");
+              }
+              return Redacted.value(credential!.token);
+            }),
+          ).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              environmentId: EnvironmentId.make("mcp-test-env"),
+              requestNamespace: sessionId,
+              capabilities: new Set(["pull-requests", "issues"] as const),
+              issuedAt: 1,
+              client: undefined,
+              thread: {
+                threadId,
+                actingMemberId: memberId,
+                providerSessionId: `mcp-credential-${sessionId}`,
+                providerInstanceId: ProviderInstanceId.make("codex"),
+              },
+            }),
+          );
+        for (const tool of pinnedTools)
+          expect(yield* callPinned(tool, aliceId, aliceSessionId)).toBe("PAT_ALICE");
+
+        const aliceMcpScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("mcp-test-env"),
+          requestNamespace: "alice-git-push",
+          issuedAt: 1,
+          capabilities: new Set(["pull-requests"]),
+          client: undefined,
+          thread: {
+            threadId,
+            actingMemberId: aliceId,
+            providerSessionId: "mcp-alice",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        };
+        const toolError = new GitHubRequestPolicy.GitHubApiResponseError({
+          host: "github.com",
+          operation: "createPullRequest",
+          status: 422,
+        });
+        yield* withTeamTurnGitHubCredential(
+          Effect.gen(function* () {
+            const env = { ...process.env, ...(yield* McpGitEnvironment) };
+            for (const remote of [
+              "git@ghe.example:acme/app.git",
+              "ssh://git@ghe.example/acme/app.git",
+              "ssh://ghe.example/acme/app.git",
+            ]) {
+              const rewritten = yield* runHelper("git", ["ls-remote", "--get-url", remote], env);
+              expect(rewritten.status).toBe(0);
+              expect(rewritten.stdout.trim()).toBe("https://ghe.example:8443/acme/app.git");
+            }
+          }),
+          true,
+        ).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+          Effect.provideService(TeamGitHubBroker.TeamGitHubBroker, {
+            ...broker,
+            resolveMcpCredential: (input) =>
+              broker
+                .resolveMcpCredential(input)
+                .pipe(
+                  Effect.map((credential) =>
+                    credential === null
+                      ? null
+                      : { ...credential, apiBaseUrl: "https://ghe.example:8443/api/v3" },
+                  ),
+                ),
+          }),
+        );
+        const preserved = yield* Effect.flip(
+          withTeamTurnGitHubCredential(Effect.fail(toolError), true).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+          ),
+        );
+        expect(preserved).toBe(toolError);
+        const preparationFailure = yield* Effect.flip(
+          withTeamTurnGitHubCredential(Effect.succeed("must not run"), true).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+            Effect.provideService(TeamGitHubBroker.TeamGitHubBroker, {
+              ...broker,
+              prepareMcpGitEnvironment: () =>
+                Effect.fail(
+                  new TeamGitHubBroker.TeamGitHubBrokerStartError({
+                    cause: new Error("Preparation fixture"),
+                  }),
+                ),
+            }),
+          ),
+        );
+        expect(preparationFailure._tag).toBe("OrchestratorMcpFailure");
+
         const askpassUser = yield* runHelper(
           aliceChildEnv.GIT_ASKPASS!,
           [`Username for '${fakeGitHub.baseUrl}':`],
@@ -537,6 +784,11 @@ describe("TeamGitHubBroker", () => {
         const afterInterrupt = yield* runHelper("gh", ["auth", "token"], aliceChildEnv);
         expect(afterInterrupt.status).not.toBe(0);
 
+        for (const tool of pinnedTools)
+          expect((yield* Effect.result(callPinned(tool, aliceId, aliceSessionId)))._tag).toBe(
+            "Failure",
+          );
+
         // Bob's Turn 2 on the same thread (recycled session)
         yield* broker.revokeSessionChannel(aliceSessionId);
         const bobProviderSessionId = ProviderSessionId.make("ps-bob");
@@ -565,6 +817,12 @@ describe("TeamGitHubBroker", () => {
           authorKind: "member",
           authorMemberId: bobId,
         });
+
+        for (const tool of pinnedTools)
+          expect(yield* callPinned(tool, bobId, bobProviderSessionId)).toBe("PAT_BOB");
+        expect((yield* Effect.result(callPinned("read_issue", aliceId, aliceSessionId)))._tag).toBe(
+          "Failure",
+        );
 
         // Alice's old session broker token STILL fails even while Bob's turn is active!
         expect((yield* runHelper("gh", ["auth", "token"], aliceChildEnv)).status).not.toBe(0);
@@ -601,6 +859,14 @@ describe("TeamGitHubBroker", () => {
         });
         expect((yield* runHelper("gh", ["auth", "token"], autoEnv)).status).not.toBe(0);
 
+        expect(
+          yield* broker.resolveMcpCredential({
+            threadId,
+            authorKind: "team_automation",
+            authorMemberId: null,
+          }),
+        ).toBeNull();
+
         // Regular Bob cannot configure team automation GitHub account
         const bobSetAuto = yield* Effect.result(
           teamService.setAutomationGitHub({
@@ -623,6 +889,14 @@ describe("TeamGitHubBroker", () => {
           authorMemberId: null,
         });
         expect((yield* runHelper("gh", ["auth", "token"], autoEnv)).stdout.trim()).toBe("PAT_BOT");
+
+        expect(
+          (yield* broker.resolveMcpCredential({
+            threadId,
+            authorKind: "team_automation",
+            authorMemberId: null,
+          }))?.token,
+        ).toBe("PAT_BOT");
 
         // Clearing automation account immediately revokes active automation turn lease
         yield* teamService.clearAutomationGitHub({ sessionId: ownerSession.sessionId });
@@ -2032,6 +2306,48 @@ describe("TeamGitHubBroker", () => {
             expect(issued?.hasCredential).toBe(true);
             expect(issued?.identity?.githubLogin).toBe("alice-gh");
 
+            const localPin = (threadId: ThreadId) =>
+              pinTeamGitHubTool("read_issue", GitHubRequestPolicy.PinnedGitHubCredential).pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, {
+                  environmentId: remoteEnvId,
+                  requestNamespace: "local-mcp",
+                  issuedAt: 1,
+                  capabilities: new Set(["issues"] as const),
+                  client: undefined,
+                  thread: {
+                    threadId,
+                    providerSessionId: "local-mcp-token",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                  },
+                }),
+                Effect.provide(
+                  Layer.mock(TeamService.TeamService)({
+                    isTeamConfigured: () => Effect.succeed(false),
+                  }),
+                ),
+              );
+            const noCredentialThread = ThreadId.make("local-team-no-github");
+            yield* remoteBroker.prepareSessionEnvironment({
+              providerSessionId: ProviderSessionId.make("no-github"),
+              threadId: noCredentialThread,
+              authorKind: "member",
+              authorMemberId: null,
+              identityOverride: null,
+            });
+            expect(yield* remoteBroker.resolveMcpContext(noCredentialThread)).toEqual({
+              authorKind: "member",
+              authorMemberId: null,
+            });
+            expect(
+              (yield* Effect.result(
+                remoteBroker.prepareMcpGitEnvironment({
+                  threadId: noCredentialThread,
+                  authorKind: "member",
+                  authorMemberId: null,
+                }),
+              ))._tag,
+            ).toBe("Failure");
+            expect((yield* Effect.result(localPin(noCredentialThread)))._tag).toBe("Failure");
             const remoteSessionId = ProviderSessionId.make("ps-remote-1");
             const remoteEnvOverride = yield* remoteBroker.prepareSessionEnvironment({
               providerSessionId: remoteSessionId,
@@ -2061,6 +2377,50 @@ describe("TeamGitHubBroker", () => {
               authorKind: "member",
               authorMemberId: null,
             });
+
+            expect(yield* remoteBroker.resolveMcpContext(remoteThreadId)).toEqual({
+              authorKind: "member",
+              authorMemberId: null,
+            });
+            expect(Redacted.value((yield* localPin(remoteThreadId))!.token)).toBe("PAT_ALICE");
+            const mcpScope = yield* Scope.fork(yield* Scope.Scope);
+            const scopedMcpEnv = yield* remoteBroker
+              .prepareMcpGitEnvironment({
+                threadId: remoteThreadId,
+                authorKind: "member",
+                authorMemberId: null,
+              })
+              .pipe(Effect.provideService(Scope.Scope, mcpScope));
+            expect(Object.values(scopedMcpEnv)).not.toContain("PAT_ALICE");
+            const mcpEnv = { ...remoteHostEnv, ...scopedMcpEnv };
+            expect(
+              (yield* runHelper(
+                mcpEnv.GIT_ASKPASS!,
+                [`Password for '${fakeGitHub.baseUrl}':`],
+                mcpEnv,
+              )).stdout.trim(),
+            ).toBe("PAT_ALICE");
+
+            const closedScope = yield* Scope.fork(yield* Scope.Scope);
+            const closedChannelEnv = {
+              ...remoteHostEnv,
+              ...(yield* remoteBroker
+                .prepareMcpGitEnvironment({
+                  threadId: remoteThreadId,
+                  authorKind: "member",
+                  authorMemberId: null,
+                })
+                .pipe(Effect.provideService(Scope.Scope, closedScope))),
+            };
+            yield* Scope.close(closedScope, Exit.void);
+            expect(
+              (yield* runHelper(
+                closedChannelEnv.GIT_ASKPASS!,
+                [`Password for '${fakeGitHub.baseUrl}':`],
+                closedChannelEnv,
+              )).status,
+            ).not.toBe(0);
+            expect((yield* runHelper("gh", ["api", "/user"], remoteChildEnv)).status).toBe(0);
 
             // Remote GIT_ASKPASS and gh api both resolve Alice's PAT on-demand from Team Server!
             const remoteAskpass = yield* runHelper(
@@ -2092,6 +2452,19 @@ describe("TeamGitHubBroker", () => {
             });
             const afterRevoke = yield* runHelper("gh", ["api", "/user"], remoteChildEnv);
             expect(afterRevoke.status).not.toBe(0);
+            expect(
+              (yield* runHelper(
+                mcpEnv.GIT_ASKPASS!,
+                [`Password for '${fakeGitHub.baseUrl}':`],
+                mcpEnv,
+              )).status,
+            ).not.toBe(0);
+            expect(yield* remoteBroker.resolveMcpContext(remoteThreadId)).toEqual({
+              authorKind: "member",
+              authorMemberId: null,
+            });
+            expect((yield* Effect.result(localPin(remoteThreadId)))._tag).toBe("Failure");
+            yield* Scope.close(mcpScope, Exit.void);
           }).pipe(Effect.provide(remoteBrokerLayer));
 
           // Confirm Team Server's own broker also shows the remote lease is now revoked

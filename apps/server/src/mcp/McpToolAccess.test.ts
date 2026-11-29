@@ -7,6 +7,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  TeamMemberId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -481,6 +482,60 @@ it.effect.each([
     Effect.map((outcome) => expect(outcome).toBe(expected)),
     Effect.provide(linkedProbeServer),
   ),
+);
+
+it.effect(
+  "blocks linked GitHub tools from team callers while preserving personal forwarding",
+  () => {
+    const forwarded: Array<string> = [];
+    const GitHubForwardToolkit = Toolkit.make(
+      Tool.make("pull_request_read", linkedProbe),
+      Tool.make("watch_pull_request", linkedProbe),
+      Tool.make("write_pull_request_guides", linkedProbe),
+    );
+    const server = McpHttpServer.toolkitRegistration(
+      GitHubForwardToolkit,
+      McpToolAccess.toLayer(GitHubForwardToolkit, {
+        pull_request_read: McpToolAccess.reads(ranHere),
+        watch_pull_request: McpToolAccess.reads(ranHere),
+        write_pull_request_guides: McpToolAccess.reads(ranHere),
+      }),
+    ).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(PeerForwarding.PeerForwarding)({
+          call: (_scope, tool) =>
+            Effect.sync(() => {
+              forwarded.push(tool.name);
+              return { ran: "forwarded" } as never;
+            }),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const teamScope = {
+        ...supervised,
+        thread: { ...supervised.thread!, actingMemberId: TeamMemberId.make("alice") },
+      };
+      for (const name of ["pull_request_read", "watch_pull_request", "write_pull_request_guides"]) {
+        expect(yield* call(name, teamScope, { environmentId: box })).toBe("capability_denied");
+      }
+      expect(forwarded).toEqual([]);
+      for (const name of ["pull_request_read", "watch_pull_request", "write_pull_request_guides"]) {
+        expect(yield* call(name, supervised, { environmentId: box })).toBe("forwarded");
+      }
+      expect(forwarded).toEqual([
+        "pull_request_read",
+        "watch_pull_request",
+        "write_pull_request_guides",
+      ]);
+    }).pipe(Effect.provide(server));
+  },
 );
 
 it.effect("refuses a linked environment to a tool that acts as its calling thread", () =>

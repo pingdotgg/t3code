@@ -18,6 +18,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { openTeamGitHubOnboarding } from "./teamGitHubOnboardingState";
 import { Spinner } from "../ui/spinner";
 
 export function formatTeamRoleLabel(role: TeamRole, gt: ReturnType<typeof useGT>): string {
@@ -39,12 +40,14 @@ export function TeamJoinForm({
   initialPseudo,
   onJoined,
   onCancel,
+  onSubmittingChange,
 }: {
   readonly initialServerUrl: string;
   readonly initialToken: string;
   readonly initialPseudo: string | null;
   readonly onJoined: (result: TeamInviteJoinResult) => void;
   readonly onCancel?: () => void;
+  readonly onSubmittingChange?: (submitting: boolean) => void;
 }) {
   const gt = useGT();
   const hasInitialInvite = initialServerUrl.trim().length > 0 && initialToken.trim().length > 0;
@@ -113,6 +116,7 @@ export function TeamJoinForm({
     }
 
     setSubmitting(true);
+    onSubmittingChange?.(true);
     setErrorMessage(null);
     const result = await runRedeem({
       serverUrl: trimmedServer,
@@ -120,8 +124,10 @@ export function TeamJoinForm({
       pseudo: normalizedPseudo,
     });
     setSubmitting(false);
+    onSubmittingChange?.(false);
 
     if (result._tag === "Success") {
+      openTeamGitHubOnboarding(result.value.environmentId);
       onJoined(result.value);
       return;
     }

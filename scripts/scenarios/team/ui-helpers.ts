@@ -28,6 +28,13 @@ export async function confirmDestructiveActionDialog(page: Page): Promise<void> 
   await confirmButton.click();
 }
 
-export async function selectTeamWorkspace(page: Page): Promise<void> {
-  await page.getByTestId("workspace-team").first().click({ timeout: 20_000 });
+export async function selectTeamWorkspace(page: Page, justJoined = false): Promise<void> {
+  const team = page.getByTestId("workspace-team").first();
+  const skip = page.getByTestId("team-github-skip");
+  const colleagues = page.getByTestId("team-colleagues-toggle");
+  if (justJoined) await skip.waitFor({ state: "visible", timeout: 20_000 });
+  await team.or(skip).or(colleagues).first().waitFor({ state: "visible", timeout: 20_000 });
+  if (await skip.isVisible()) await skip.click();
+  if (await team.isVisible()) await team.click();
+  else await colleagues.waitFor({ state: "visible", timeout: 20_000 });
 }

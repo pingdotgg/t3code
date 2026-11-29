@@ -20,6 +20,8 @@ import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { TeamForkThreadDialogHost } from "../components/team/TeamForkThreadDialog";
+import { TeamUsageModeGate } from "../components/team/TeamUsageModeGate";
+import { TeamGitHubOnboardingDialog } from "../components/team/TeamGitHubOnboardingDialog";
 import { TeamJoinDialogHost } from "../components/team/TeamJoinDialog";
 import { TeamLocalThreadSyncCoordinator } from "../components/team/TeamLocalThreadSyncCoordinator";
 import { TeamGitHubReconnectNotice } from "../components/team/TeamGitHubReconnectNotice";
@@ -237,6 +239,8 @@ function RootRouteBranch() {
 
   return (
     <>
+      <TeamUsageModeGate requireConnectedEnvironment={authGateState.status === "hosted-static"} />
+      <TeamGitHubOnboardingDialog />
       <ChatGptWelcomeCoordinator />
       {isWelcome ? (
         <>

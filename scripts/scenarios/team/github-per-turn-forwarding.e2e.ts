@@ -4,12 +4,17 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  parseTeamJoinLink,
+  makeTeamProviderInstanceId,
+} from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { rpcClient, runPromise } from "../t3.ts";
+import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import {
   confirmDestructiveActionDialog,
@@ -40,6 +45,28 @@ const waitForRelease = (turnNum) =>
     };
     check();
   });
+
+const mcpCall = async (name, args = {}) => {
+  const endpoint = process.env.T3_ACP_MCP_ENDPOINT;
+  const headers = {
+    authorization: process.env.T3_ACP_MCP_AUTHORIZATION,
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  };
+  const init = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "github-e2e", version: "1" } },
+  }) });
+  await init.text();
+  const response = await fetch(endpoint, { method: "POST", headers: {
+    ...headers,
+    "mcp-protocol-version": "2025-06-18",
+    ...(init.headers.get("mcp-session-id") ? { "mcp-session-id": init.headers.get("mcp-session-id") } : {}),
+  }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }) });
+  const raw = await response.text();
+  const line = raw.split("\\n").map((part) => part.trim()).find((part) => part.startsWith("data:") || part.startsWith("{"));
+  return JSON.parse(line?.startsWith("data:") ? line.slice(5).trim() : line ?? "{}");
+};
 
 const extractPromptText = (params) => {
   if (!params || !Array.isArray(params.prompt)) return "";
@@ -74,6 +101,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const promptText = extractPromptText(params);
     const shouldHold = promptText.includes("HOLD_TURN");
 
+    const githubStatus = await mcpCall("github_status");
+    const githubSearch = await mcpCall("github_search", { query: "auth", repository: "org/repo", kind: "issue", state: "open", limit: 3 });
+    const pullRequestRead = await mcpCall("pull_request_read", { repository: "org/repo", number: 1 });
+    const listIssues = await mcpCall("list_issues", { query: "auth" });
+    const ciLogs = await mcpCall("ci_logs", { repository: "org/repo", number: 2 });
     const filePath = join(process.cwd(), "turn-" + turnNum + ".txt");
     writeFileSync(filePath, "turn " + turnNum + " pid=" + process.pid + "\\n", "utf8");
 
@@ -101,6 +133,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         turnNum,
         pid: process.pid,
         promptText,
+        githubStatus, githubSearch, pullRequestRead, listIssues, ciLogs,
         hasStaticGhToken: Object.prototype.hasOwnProperty.call(process.env, "GH_TOKEN"),
         hasStaticGitHubToken: Object.prototype.hasOwnProperty.call(process.env, "GITHUB_TOKEN"),
         gitAuthorName: process.env.GIT_AUTHOR_NAME ?? null,
@@ -150,6 +183,16 @@ interface GitHubProbeRecord {
   readonly turnNum: number;
   readonly pid: number;
   readonly promptText: string;
+  readonly githubStatus: {
+    readonly result?: {
+      readonly isError?: boolean;
+      readonly content?: ReadonlyArray<{ readonly text?: string }>;
+    };
+  };
+  readonly githubSearch: GitHubProbeRecord["githubStatus"];
+  readonly pullRequestRead: GitHubProbeRecord["githubStatus"];
+  readonly listIssues: GitHubProbeRecord["githubStatus"];
+  readonly ciLogs: GitHubProbeRecord["githubStatus"];
   readonly hasStaticGhToken: boolean;
   readonly hasStaticGitHubToken: boolean;
   readonly gitAuthorName: string | null;
@@ -246,7 +289,7 @@ async function createInviteAndJoin(input: {
     .getByTestId("team-join-preview")
     .waitFor({ state: "visible", timeout: 15_000 });
   await invitee.page.getByTestId("team-join-submit").click();
-  await selectTeamWorkspace(invitee.page);
+  await selectTeamWorkspace(invitee.page, true);
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
@@ -273,7 +316,10 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const projectDir = await topology.teamServer.project(
     "team-github-repo",
     { "README.md": "# Team GitHub M7\n" },
-    { gitOriginUrl: fakeGitHub.repoUrl },
+    {
+      gitOriginUrl: fakeGitHub.repoUrl,
+      gitConfiguredOriginUrl: "https://github.localhost/org/repo.git",
+    },
   );
   const probeScriptPath = NodePath.join(topology.teamServer.home, "github-probe-acp.mjs");
   NodeFS.writeFileSync(probeScriptPath, GITHUB_PROBE_ACP, "utf8");
@@ -320,6 +366,63 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await alice.page
     .getByTestId("teams-settings-tabs")
     .waitFor({ state: "visible", timeout: 20_000 });
+
+  await selectTeamSettingsTab(alice.page, "skills");
+  await expect
+    .poll(() => alice.page.getByTestId("team-preprompts-list").textContent())
+    .toContain("GitHub access via T3 Code tools");
+
+  await openTeamInviteForm(alice.page);
+  await alice.page.getByTestId("team-invite-role-select").click();
+  await alice.page.getByRole("option", { name: "Owner", exact: true }).click();
+  await alice.page.getByTestId("team-invite-pseudo-input").fill("probe-setup");
+  await alice.page.getByTestId("team-invite-create").click();
+  await expect
+    .poll(() => alice.page.getByTestId("team-invite-weblink").inputValue())
+    .toContain("pseudo=probe-setup");
+  const setupInvite = parseTeamJoinLink(
+    await alice.page.getByTestId("team-invite-weblink").inputValue(),
+  );
+  const setupSession = await alice.page.request.post(
+    `${topology.teamServer.origin}/api/team/invites/redeem`,
+    { data: { token: setupInvite!.token, pseudo: "probe-setup" } },
+  );
+  expect(setupSession.status()).toBe(200);
+  const { accessToken } = (await setupSession.json()) as { readonly accessToken: string };
+  await runPromise(
+    Effect.gen(function* () {
+      const client = yield* rpcClientForToken(topology.teamServer.origin, accessToken);
+      const state = yield* client["team.getState"]({});
+      if (state.team === null) throw new Error("Missing team");
+      yield* client["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "GitHub Probe",
+        deliveryStrategy: "remote-only",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+        enabled: true,
+      });
+      yield* client["server.updateSettings"]({
+        patch: {
+          defaultModelSelection: {
+            instanceId: makeTeamProviderInstanceId(state.team.id, probeInstanceId),
+            model: "default",
+          },
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
+  await alice.open("/settings/projects");
+  await alice.page
+    .getByRole("button", { name: /team-github-repo/i })
+    .first()
+    .click();
+  await alice.page.getByTestId("project-team-select").click();
+  await alice.page.getByRole("option", { name: "Acme GitHub M7", exact: true }).click();
+  await expect
+    .poll(() => alice.page.getByTestId("project-team-select").textContent())
+    .toContain("Acme GitHub M7");
+  await alice.open("/settings/teams");
 
   const bobJoinLink = await createInviteAndJoin({
     inviter: alice,
@@ -433,6 +536,39 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .toBe(0);
 
   const turn1 = readProbeRecords(probeLogPath)[0]!;
+  expect(turn1.githubStatus.result?.isError).not.toBe(true);
+  expect(JSON.stringify(turn1.githubStatus)).toContain("alice-gh");
+  expect(turn1.githubSearch.result?.isError).not.toBe(true);
+  expect(JSON.stringify(turn1.githubSearch)).toContain("Fix auth");
+  const aliceSearchRequests = fakeGitHub
+    .apiRequests()
+    .filter((request) => request.url.startsWith("/search/issues"));
+  expect(aliceSearchRequests.map((request) => request.token)).toEqual([fakeGitHub.tokens.alice]);
+  const searchQuery = new URL(aliceSearchRequests[0]!.url, fakeGitHub.origin).searchParams.get("q");
+  expect(searchQuery).toContain("repo:org/repo");
+  expect(searchQuery).toContain("is:issue");
+  expect(searchQuery).toContain("is:open");
+  const aliceGraphql = fakeGitHub.apiRequests().filter((request) => request.url === "/graphql");
+
+  expect(
+    aliceGraphql.some((request) => request.body.includes("PullRequest")),
+    JSON.stringify({
+      pr: turn1.pullRequestRead,
+      ci: turn1.ciLogs,
+      issue: turn1.listIssues,
+      paths: fakeGitHub.apiRequests().map((request) => request.url),
+    }),
+  ).toBe(true);
+  expect(aliceGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
+  expect(
+    aliceGraphql.some(
+      (request) =>
+        (JSON.parse(request.body) as { variables?: { number?: number } }).variables?.number === 2,
+    ),
+  ).toBe(true);
+  expect(aliceGraphql.every((request) => request.token === fakeGitHub.tokens.alice)).toBe(true);
+  expect(turn1.promptText).toContain("github_status");
+  expect(turn1.promptText).toContain("github_search");
   expect(turn1.hasStaticGhToken).toBe(false);
   expect(turn1.hasStaticGitHubToken).toBe(false);
   expect(turn1.gitAuthorName).toBe("Alice Owner");
@@ -501,6 +637,28 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .toBe(0);
 
   const turn2 = readProbeRecords(probeLogPath)[1]!;
+  expect(turn2.githubStatus.result?.isError).not.toBe(true);
+  expect(JSON.stringify(turn2.githubStatus)).toContain("bob-gh");
+  expect(turn2.githubSearch.result?.isError).not.toBe(true);
+  expect(
+    fakeGitHub
+      .apiRequests()
+      .filter((request) => request.url.startsWith("/search/issues"))
+      .map((request) => request.token),
+  ).toEqual([fakeGitHub.tokens.alice, fakeGitHub.tokens.bob]);
+  const bobGraphql = fakeGitHub
+    .apiRequests()
+    .filter((request) => request.url === "/graphql")
+    .slice(aliceGraphql.length);
+  expect(bobGraphql.some((request) => request.body.includes("PullRequest"))).toBe(true);
+  expect(bobGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
+  expect(
+    bobGraphql.some(
+      (request) =>
+        (JSON.parse(request.body) as { variables?: { number?: number } }).variables?.number === 2,
+    ),
+  ).toBe(true);
+  expect(bobGraphql.every((request) => request.token === fakeGitHub.tokens.bob)).toBe(true);
   expect(turn2.pid).not.toBe(turn1.pid);
   expect(turn2.hasStaticGhToken).toBe(false);
   expect(turn2.hasStaticGitHubToken).toBe(false);
@@ -649,4 +807,33 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     "ok",
     "utf8",
   );
+  await bob.open("/settings/teams");
+  await selectTeamSettingsTab(bob.page, "providers");
+  await bob.page.getByTestId("team-my-github-disconnect").click();
+  await confirmDestructiveActionDialog(bob.page);
+  await bob.page.getByTestId("team-my-github-token-input").waitFor({ state: "visible" });
+  fakeGitHub.reset();
+  await bob.open("/");
+  await selectTeamWorkspace(bob.page);
+  await bob.page.getByRole("button", { name: "New thread" }).first().click();
+  await bobComposer.waitFor({ state: "visible" });
+  await bobComposer.fill("Unconfigured GitHub must fail closed");
+  await bobComposer.press("Enter");
+  await expect
+    .poll(() =>
+      readProbeRecords(probeLogPath).some((record) =>
+        record.promptText.includes("Unconfigured GitHub must fail closed"),
+      ),
+    )
+    .toBe(true);
+  const unconfigured = readProbeRecords(probeLogPath).find((record) =>
+    record.promptText.includes("Unconfigured GitHub must fail closed"),
+  )!;
+  const disconnectedStatus = JSON.parse(
+    unconfigured.githubStatus.result?.content?.map((item) => item.text ?? "").join("\n") ?? "{}",
+  );
+  expect(disconnectedStatus).toMatchObject({ connected: false });
+  expect(unconfigured.githubSearch.result?.isError).toBe(true);
+  expect(JSON.stringify(unconfigured.githubSearch)).toContain("Connect GitHub in Settings");
+  expect(fakeGitHub.apiRequests()).toEqual([]);
 });

@@ -140,8 +140,7 @@ export const make = Effect.gen(function* () {
       {
         host,
         operation: input.operation,
-        // All current paths spend `core`; search would need a different resource.
-        resource: "core",
+        resource: new URL(input.request.url).pathname.includes("/search/") ? "search" : "core",
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
@@ -190,8 +189,9 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const rest: GitHubRest["Service"]["rest"] = (input) => {
-    const url = `${gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
+  const rest: GitHubRest["Service"]["rest"] = Effect.fn("GitHubRest.rest")(function* (input) {
+    const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+    const url = `${GitHubRequestPolicy.matchesPinnedGitHubHost(input.host, pinned) && pinned?.apiBaseUrl !== undefined ? pinned.apiBaseUrl.replace(/\/+$/, "") : gitHubApiUrls(input.host).rest}/${input.path.replace(/^\/+/, "")}`;
     const base = HttpClientRequest.make(input.method ?? "GET")(url).pipe(
       HttpClientRequest.setHeader("accept", input.accept ?? "application/vnd.github+json"),
     );
@@ -203,7 +203,7 @@ export const make = Effect.gen(function* () {
       input.body === undefined
         ? withEtag
         : withEtag.pipe(HttpClientRequest.bodyJsonUnsafe(input.body));
-    return SourceControlRateLimit.Interactive.pipe(
+    return yield* SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((interactive) =>
         send({
           host: input.host,
@@ -217,7 +217,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-  };
+  });
 
   return GitHubRest.of({
     rest,

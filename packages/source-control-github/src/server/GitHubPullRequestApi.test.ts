@@ -742,6 +742,37 @@ it.effect(
         accountId: "123",
         viewer: "same-account",
       });
+      const offset = requests.length;
+      yield* cli
+        .withVerifiedCredential(
+          { cwd: "/repo", host: "github.localhost", repository: "owner/repo" },
+          () =>
+            cli.commentOnPullRequest({
+              cwd: "/repo",
+              host: "github.localhost",
+              repository: "owner/repo",
+              number: 1,
+              body: "team comment",
+            }),
+        )
+        .pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host: "github.localhost",
+            token: Redacted.make("team-alice"),
+            credentialFingerprint: "team-alice",
+            apiBaseUrl: "http://github.localhost:12345",
+          }),
+        );
+      expect(
+        requests
+          .slice(offset)
+          .every((request) => request.url.startsWith("http://github.localhost:12345/")),
+      ).toBe(true);
+      expect(requests.slice(offset).map((request) => request.authorization)).toEqual([
+        "Bearer team-alice",
+        "Bearer team-alice",
+        "Bearer team-alice",
+      ]);
     }),
 );
 

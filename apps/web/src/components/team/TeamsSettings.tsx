@@ -39,6 +39,7 @@ import { isElectron } from "~/env";
 import { configuredHostedAppUrl } from "~/hostedPairing";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowMinute } from "~/hooks/useNowMinute";
+import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { environmentCatalog } from "~/connection/catalog";
@@ -187,11 +188,18 @@ function resolveShareableWebAppBaseUrl(): string {
 }
 
 export function TeamsSettings({
+  onboarding = false,
+  onInitializingChange,
+  onInitialized,
   initialEnvironmentId = null,
 }: {
+  readonly onboarding?: boolean;
+  readonly onInitializingChange?: (initializing: boolean) => void;
+  readonly onInitialized?: () => void;
   readonly initialEnvironmentId?: EnvironmentId | null;
 }) {
   const gt = useGT();
+  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
   const locationHash = useLocation({ select: (location) => location.hash });
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -337,6 +345,7 @@ export function TeamsSettings({
       return;
     }
     setInitializing(true);
+    onInitializingChange?.(true);
     const result = await runInitialize({
       environmentId: selectedEnvironmentId,
       input: {
@@ -345,7 +354,9 @@ export function TeamsSettings({
       },
     });
     setInitializing(false);
+    onInitializingChange?.(false);
     if (result._tag === "Success") {
+      onInitialized?.();
       setTeamNameInput("");
       setOwnerPseudoInput("");
       setMyPseudoDraft(null);
@@ -622,6 +633,26 @@ export function TeamsSettings({
 
   return (
     <SettingsPageContainer>
+      {!onboarding ? (
+        <SettingsSection title={gt("Workspaces", { $id: "team.usage.workspaces" })}>
+          <SettingsRow
+            id="teams-personal-workspace"
+            title={gt("Enable personal workspace (me)", { $id: "team.usage.toggle" })}
+            control={
+              <Switch
+                data-testid="team-personal-workspace-switch"
+                checked={personalEnabled}
+                onCheckedChange={(checked) => {
+                  void updateClientSettings({
+                    personalWorkspaceEnabled: checked,
+                    usageModeConfiguredAt: new Date().toISOString(),
+                  });
+                }}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
       {connectedEnvironments.length > 1 && selectedEnvironment !== null ? (
         <SettingsSection title={gt("Team server")} icon={<UsersIcon className="size-4" />}>
           <SettingsRow
@@ -1331,66 +1362,68 @@ export function TeamsSettings({
         </>
       )}
 
-      <SettingsSection
-        id="teams-join"
-        title={gt("Join a team")}
-        icon={<LinkIcon className="size-4" />}
-        headerAction={
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="team-join-manual-open"
-            onClick={() =>
-              openTeamJoinDialog({
-                serverUrl: "",
-                token: "",
-                prefilledPseudo: null,
-              })
-            }
-          >
-            <KeyRoundIcon />
-            <T>Join manually with server URL &amp; token</T>
-          </Button>
-        }
-      >
-        <SettingsRow
-          title={gt("Paste invite link")}
-          description={gt(
-            "Enter a team deep link (t3code://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.",
-          )}
+      {!onboarding ? (
+        <SettingsSection
+          id="teams-join"
+          title={gt("Join a team")}
+          icon={<LinkIcon className="size-4" />}
+          headerAction={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="team-join-manual-open"
+              onClick={() =>
+                openTeamJoinDialog({
+                  serverUrl: "",
+                  token: "",
+                  prefilledPseudo: null,
+                })
+              }
+            >
+              <KeyRoundIcon />
+              <T>Join manually with server URL &amp; token</T>
+            </Button>
+          }
         >
-          <form className="mt-2 space-y-2 pb-3" onSubmit={handleOpenJoinLink}>
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <Input
-                  data-testid="team-paste-invite-input"
-                  aria-label={gt("Team invite link")}
-                  value={joinLinkInput}
-                  onChange={(event) => {
-                    setJoinLinkInput(event.currentTarget.value);
-                    if (joinLinkError) setJoinLinkError(null);
-                  }}
-                  placeholder="t3code://team/join?server=..."
-                />
+          <SettingsRow
+            title={gt("Paste invite link")}
+            description={gt(
+              "Enter a team deep link (t3code://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.",
+            )}
+          >
+            <form className="mt-2 space-y-2 pb-3" onSubmit={handleOpenJoinLink}>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    data-testid="team-paste-invite-input"
+                    aria-label={gt("Team invite link")}
+                    value={joinLinkInput}
+                    onChange={(event) => {
+                      setJoinLinkInput(event.currentTarget.value);
+                      if (joinLinkError) setJoinLinkError(null);
+                    }}
+                    placeholder="t3code://team/join?server=..."
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  data-testid="team-paste-invite-submit"
+                >
+                  <T>Continue</T>
+                </Button>
               </div>
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                data-testid="team-paste-invite-submit"
-              >
-                <T>Continue</T>
-              </Button>
-            </div>
-            {joinLinkError ? (
-              <p className="text-xs text-destructive" role="alert">
-                {joinLinkError}
-              </p>
-            ) : null}
-          </form>
-        </SettingsRow>
-      </SettingsSection>
+              {joinLinkError ? (
+                <p className="text-xs text-destructive" role="alert">
+                  {joinLinkError}
+                </p>
+              ) : null}
+            </form>
+          </SettingsRow>
+        </SettingsSection>
+      ) : null}
 
       {teamState.team !== null ? (
         <Dialog

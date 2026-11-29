@@ -13,6 +13,8 @@ import {
   TeamViewId,
   ThreadId,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -135,8 +137,55 @@ const fixture = (route?: (typeof threads)[number]) => (
   </RegistryContext.Provider>
 );
 
+function resetSettings() {
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  selectSidebarWorkspace(null);
+  return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+}
+
 describe("TeamWorkspaceBar", () => {
+  it("keeps personal items hidden while company workspace snapshots reconnect", async () => {
+    using _settings = resetSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, personalWorkspaceEnabled: false });
+    teams = new Map();
+    await using screen = await render(fixture());
+    expect(screen.getByTestId("projects").query()?.textContent).toBe("");
+    expect(screen.getByTestId("threads").query()?.textContent).toBe("");
+  });
+
+  it("hides circles for a sole company workspace and excludes personal projects and threads", async () => {
+    using _settings = resetSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, personalWorkspaceEnabled: false });
+    teams = new Map([[hub, teamState]]);
+    await using screen = await render(fixture(threads[0]));
+    expect(screen.getByRole("tablist").query()).toBeNull();
+    await expect
+      .element(screen.getByTestId("projects"))
+      .toHaveTextContent("team-project, remote-project");
+    expect(screen.getByTestId("threads").query()?.textContent).toBe(
+      "thread:team-project, thread:remote-project",
+    );
+  });
+
+  it("shows two company workspaces without offering me", async () => {
+    using _settings = resetSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, personalWorkspaceEnabled: false });
+    teams = new Map([
+      [hub, teamState],
+      [
+        EnvironmentId.make("other"),
+        { ...teamState, team: { ...teamState.team!, id: TeamId.make("other"), name: "Other" } },
+      ],
+    ]);
+    await using screen = await render(fixture());
+    await expect
+      .element(screen.getByRole("tab", { name: "Acme Corp" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByRole("tab", { name: "Other" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "me" }).query()).toBeNull();
+  });
   it("hides the tabs and preserves all sidebar entities in personal mode", async () => {
+    using _settings = resetSettings();
     teams = new Map();
     await using screen = await render(fixture());
     expect(screen.getByRole("tablist").query()).toBeNull();
@@ -146,6 +195,7 @@ describe("TeamWorkspaceBar", () => {
   });
 
   it("scopes projects and threads to the selected workspace and follows thread navigation", async () => {
+    using _settings = resetSettings();
     teams = new Map([[hub, teamState]]);
     selectSidebarWorkspace(null);
     using _reset = { [Symbol.dispose]: () => selectSidebarWorkspace(null) };

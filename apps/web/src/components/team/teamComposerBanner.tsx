@@ -14,6 +14,7 @@ import {
 
 import type { MessageResolver } from "~/i18n/messages";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
+import { openTeamGitHubOnboarding } from "./teamGitHubOnboardingState";
 import { Button } from "../ui/button";
 
 export function formatTeamThreadPostBlockReason(
@@ -255,6 +256,50 @@ export function teamPendingNotesComposerBannerItem(input: {
               }),
             )}
       </span>
+    ),
+  };
+}
+
+export function teamMissingGitHubComposerBannerItem(
+  context: {
+    readonly teamEnvironmentId: import("@t3tools/contracts").EnvironmentId | null;
+    readonly teamState: import("@t3tools/client-runtime/team").TeamEnvironmentState;
+  },
+  resolve: MessageResolver,
+): ComposerBannerStackItem | null {
+  const { teamEnvironmentId, teamState } = context;
+  if (
+    teamEnvironmentId === null ||
+    teamState.currentMember === null ||
+    teamState.myGitHubIdentity !== null
+  )
+    return null;
+  return {
+    id: "team-missing-github",
+    variant: "warning",
+    icon: <AlertCircleIcon aria-hidden className="size-3.5" />,
+    title: (
+      <span data-testid="team-github-missing-banner">
+        {resolve(
+          msg("This thread cannot interact with GitHub", { $id: "team.github.missing.title" }),
+        )}
+      </span>
+    ),
+    description: resolve(
+      msg(
+        "Git push, pull requests, issues, and CI are unavailable until you connect your GitHub account.",
+        { $id: "team.github.missing.description" },
+      ),
+    ),
+    actions: (
+      <Button
+        size="xs"
+        variant="outline"
+        data-testid="team-github-setup"
+        onClick={() => openTeamGitHubOnboarding(teamEnvironmentId)}
+      >
+        {resolve(msg("Set up GitHub authentication", { $id: "team.github.missing.setup" }))}
+      </Button>
     ),
   };
 }

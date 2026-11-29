@@ -1533,6 +1533,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "teams-personal-workspace",
+    title: msg("Enable personal workspace (me)", { $id: "team.usage.toggle" }),
+    to: "/settings/teams",
+    targetId: "teams-personal-workspace",
+    searchTerms: [msg("personal workspace company organization", { $id: "team.usage.search" })],
+  },
+  {
     id: "teams-workspace",
     title: msg("Teams"),
     to: "/settings/teams",

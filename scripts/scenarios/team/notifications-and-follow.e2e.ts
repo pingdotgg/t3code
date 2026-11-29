@@ -53,7 +53,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
       waitUntil: "domcontentloaded",
     });
     await member.page.getByTestId("team-join-submit").click();
-    await selectTeamWorkspace(member.page);
+    await selectTeamWorkspace(member.page, true);
     await member.page.getByTestId("team-colleagues-toggle").waitFor({ state: "visible" });
   }
 

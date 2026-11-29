@@ -1,0 +1,7 @@
+{"type": "transcript_start", "provider": "acpRegistry", "protocol": "acp.ndjson-jsonrpc", "version": "1", "scenario": "echo_tool"}
+{"type": "expect_outbound", "frame": {"kind": "request", "method": "session/prompt", "params": "<any>"}}
+{"type": "emit_inbound", "frame": {"kind": "notification", "method": "session/update", "params": {"sessionId": "dev-replay-session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "<prompt-echo>"}}}}}
+{"type": "emit_inbound", "frame": {"kind": "notification", "method": "session/update", "params": {"sessionId": "dev-replay-session", "update": {"sessionUpdate": "tool_call", "toolCallId": "dummy-sleep", "kind": "execute", "title": "sleep 30 (mock)", "status": "in_progress", "rawInput": {"command": "sleep 30"}}}}}
+{"type": "emit_inbound", "frame": {"kind": "notification", "method": "session/update", "params": {"sessionId": "dev-replay-session", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "dummy-sleep", "status": "completed", "rawOutput": "Dummy sleep completed successfully (exit code 0)."}}}, "afterMs": 300000}
+{"type": "emit_inbound", "frame": {"kind": "notification", "method": "session/update", "params": {"sessionId": "dev-replay-session", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "The dummy tool call completed successfully (exit code 0)."}}}}}
+{"type": "emit_inbound", "frame": {"kind": "response", "method": "session/prompt", "result": {"stopReason": "end_turn"}}}

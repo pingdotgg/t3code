@@ -583,6 +583,79 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
 });
 
 describe("GitHubSourceControlProvider writes", () => {
+  it.effect(
+    "routes custom-port team references and creates PRs through the pinned API authority",
+    () => {
+      const host = "github.enterprise.test";
+      const remoteUrl = `https://${host}:8443/acme/web.git`;
+      const { layer } = harness({
+        remotes: remotesOutput(["origin", remoteUrl]),
+        originUrls: `${remoteUrl}\n`,
+      });
+      return Effect.gen(function* () {
+        const requests: Array<{ url: string; authorization: string | undefined }> = [];
+        const http = HttpClient.make((request) => {
+          requests.push({ url: request.url, authorization: request.headers.authorization });
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(encodeJson({ number: 1 }), {
+                status: 201,
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+          );
+        });
+        const api = yield* GitHubRest.make.pipe(Effect.provideService(HttpClient.HttpClient, http));
+        const provider = yield* GitHubSourceControlProvider.make.pipe(
+          Effect.provideService(GitHubRest.GitHubRest, api),
+        );
+        const context = { ...githubContext(host), remoteUrl };
+        assert.strictEqual(
+          yield* provider.resolveRemoteWebHost!({
+            cwd: "/repo",
+            context,
+            resolveContext: (input) => Effect.succeed(input.context),
+          }),
+          host,
+        );
+        assert.strictEqual(
+          yield* provider.resolveRemoteWebHost!({
+            cwd: "/repo",
+            context: { ...context, requestedHost: `${host}:8443` },
+            resolveContext: (input) => Effect.succeed(input.context),
+          }),
+          `${host}:8443`,
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+        yield* fs.writeFileString(bodyFile, "Team PR");
+        yield* provider.createChangeRequest({
+          cwd: "/repo",
+          context,
+          baseRefName: "main",
+          headSelector: "feature",
+          title: "Team PR",
+          bodyFile,
+        });
+        assert.deepStrictEqual(requests, [
+          {
+            url: `https://${host}:8443/api/v3/repos/acme/web/pulls`,
+            authorization: "Bearer member",
+          },
+        ]);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: `${host}:8443`,
+          token: Redacted.make("member"),
+          credentialFingerprint: "member",
+          apiBaseUrl: `https://${host}:8443/api/v3`,
+        }),
+      );
+    },
+  );
+
   it.effect("creates a cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubRest.GitHubRestInput> = [];
     const { layer } = harness({

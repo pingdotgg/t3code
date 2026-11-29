@@ -8,6 +8,7 @@ import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/h
 import { GraphQLClient, GraphQLResolver } from "effect/graphql";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
@@ -93,6 +94,32 @@ const readStats = (host: string, number = 7) =>
 const stats = { additions: 3, deletions: 1 };
 
 describe("GitHubGraphQlAuth", () => {
+  it.effect("retains per-turn pinned credentials across batched GraphQL requests", () => {
+    const { layer, requests } = harness(() =>
+      json({ data: { _0_repository: { pullRequest: stats } } }),
+    );
+    return Effect.gen(function* () {
+      for (const [index, token] of ["alice", "bob"].entries()) {
+        yield* readStats(index === 0 ? "GITHUB.LOCALHOST" : "github.localhost:12345").pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host: "github.localhost:12345",
+            token: Redacted.make(token),
+            credentialFingerprint: token,
+            apiBaseUrl: "http://github.localhost:12345",
+          }),
+        );
+      }
+      expect(requests.map((request) => request.headers.authorization)).toEqual([
+        "Bearer alice",
+        "Bearer bob",
+      ]);
+      expect(requests.map((request) => request.url)).toEqual([
+        "http://github.localhost:12345/graphql",
+        "http://github.localhost:12345/graphql",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("asks again with the user's own credential when the app token gets NOT_FOUND", () => {
     const { layer, requests } = harness(
       (request) =>

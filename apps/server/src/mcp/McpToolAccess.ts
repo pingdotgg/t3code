@@ -23,6 +23,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import { pinTeamGitHubTool, assertTeamGitHubForwardingAllowed } from "../team/mcpGitHubAccess.ts";
 import * as TeamMcpAccess from "../team/mcpAccess.ts";
 import {
   assertFullAccessNamingLink,
@@ -491,7 +492,9 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         params: object,
       ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
       handlers[name] = (params: object) =>
-        TeamMcpAccess.assertActiveMemberIfTeamConfigured.pipe(Effect.andThen(here(params)));
+        TeamMcpAccess.assertActiveMemberIfTeamConfigured.pipe(
+          Effect.andThen(pinTeamGitHubTool(name, here(params))),
+        );
       continue;
     }
     const forwarded = forwardedOf(declaration) as
@@ -509,10 +512,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         yield* TeamMcpAccess.assertActiveMemberIfTeamConfigured;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
-        if (target === undefined) return yield* here(params);
+        if (target === undefined) return yield* pinTeamGitHubTool(name, here(params));
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         // Enforce per-environment team ACLs before forwarding across environments.
         yield* TeamMcpAccess.assertCanAccessEnvironment(target);
+        yield* assertTeamGitHubForwardingAllowed(name);
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {

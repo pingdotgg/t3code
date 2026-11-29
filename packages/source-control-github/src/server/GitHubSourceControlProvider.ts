@@ -1014,9 +1014,17 @@ export const make = Effect.gen(function* () {
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
     refineRepositoryIdentity,
-    resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
-      ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),
-    ),
+    resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(function* ({
+      context,
+    }) {
+      const host = gitHubApiHostForRemote(context.remoteUrl);
+      const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      if (host === null || !GitHubRequestPolicy.matchesPinnedGitHubHost(host, pinned)) return host;
+      return context.requestedHost !== undefined &&
+        GitHubRequestPolicy.matchesPinnedGitHubHost(context.requestedHost, pinned)
+        ? context.requestedHost.trim().toLowerCase()
+        : new URL(`https://${host}`).hostname;
+    }),
     // GitHub matches bare heads; read a full page to disambiguate forks by owner. A default branch
     // collides with most forks, so its owner-qualified lookup has GitHub filter by owner instead.
     headBranchProbe: ({ headSelectors, ownerHeadSelector }) => ({

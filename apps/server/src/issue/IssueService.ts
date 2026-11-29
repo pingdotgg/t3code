@@ -82,11 +82,11 @@ class DetailRead implements Equal.Equal {
   }
 }
 
-/** One issue as one tracker account sees it; the host's credential is the server's own. */
-function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
-  return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
+function detailCacheKey(project: ProjectTrackerBinding, key: string, credentialScope = ""): string {
+  const base = [project.tracker, project.host, project.accountId ?? "", project.scope, key]
     .map((part) => part.toLowerCase())
     .join(" ");
+  return credentialScope === "" ? base : `${base}\0${credentialScope}`;
 }
 
 const interactive =
@@ -246,7 +246,14 @@ const make = Effect.gen(function* () {
   });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+    SourceControlRateLimit.CredentialScope.pipe(
+      Effect.flatMap((scope) =>
+        Cache.invalidate(
+          details,
+          new DetailRead(detailCacheKey(project, key, scope), Effect.never),
+        ),
+      ),
+    );
 
   const resolveStandaloneBindings = (
     binding: IssueTrackerProjectBinding | undefined,
@@ -589,8 +596,9 @@ const make = Effect.gen(function* () {
     capabilities: project.api.capabilities,
   });
 
-  const detail: IssueService["Service"]["detail"] = (input) =>
-    requireProject(input).pipe(
+  const detail = Effect.fn("IssueService.detail")(function* (input: IssueDetailInput) {
+    const scope = yield* SourceControlRateLimit.CredentialScope;
+    return yield* requireProject(input).pipe(
       Effect.tap((project) =>
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
@@ -598,7 +606,7 @@ const make = Effect.gen(function* () {
         Cache.get(
           details,
           new DetailRead(
-            detailCacheKey(project, input.key),
+            detailCacheKey(project, input.key, scope),
             project.api
               .getIssue({
                 cwd: project.project.workspaceRoot,
@@ -611,6 +619,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );
+  });
 
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(

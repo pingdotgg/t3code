@@ -40,6 +40,7 @@ import {
 import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
+import { McpGitEnvironment, isolateTeamMcpPush } from "../team/mcpGitEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
@@ -1428,8 +1429,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           GIT_OPTIONAL_LOCKS: "0",
           ...input.env,
           ...trace2Monitor.env,
+          ...(yield* McpGitEnvironment),
         };
-        const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        const serverEnv = yield* isolateTeamMcpPush(
+          commandInput,
+          { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) },
+          hostPlatform,
+          commandSpawner,
+        );
         const hooksPolicy = yield* GitVcsDriver.RepositoryHooks;
         const sandboxCheck =
           teamBwrapSandbox === true
