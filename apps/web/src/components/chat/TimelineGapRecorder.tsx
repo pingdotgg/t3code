@@ -15,6 +15,7 @@ const OPEN_RECHECK_MS = 10_000;
 const MAX_EVENTS = 8;
 // A blank stretch that heals before the delayed checks look is still recorded: the visible list is
 // sampled every SAMPLE_MS and a stretch of FLASH_PX or more lasting FLASH_MS or more is reported.
+// Painted rows overlapping by GAP_PX or more for FLASH_MS are reported too; they leave no blank.
 const SAMPLE_MS = 50;
 const FLASH_PX = 150;
 const FLASH_MS = 100;
@@ -180,14 +181,14 @@ function visibleList(monitor: Monitor) {
   return { list, viewport, sized };
 }
 
-/** The tallest stretch of the viewport, between the first row's top and the last row's bottom, no mounted row covers. */
-function largestBlankStretch(monitor: Monitor): number | null {
+/** In the viewport between the first row's top and the last row's bottom: the tallest stretch no mounted row covers, and the most two painted rows overlap. */
+function viewportStretches(monitor: Monitor): { blank: number; overlap: number } | null {
   const found = visibleList(monitor);
   if (!found) return null;
   const { list, viewport, sized } = found;
   const state = list.getState();
   const count = state.data.length;
-  if (count === 0) return 0;
+  if (count === 0) return { blank: 0, overlap: 0 };
   const view = viewport.getBoundingClientRect();
   const zoom = viewport.offsetHeight ? view.height / viewport.offsetHeight : 1;
   const base = sized.getBoundingClientRect().top;
@@ -197,7 +198,7 @@ function largestBlankStretch(monitor: Monitor): number | null {
     lastTop !== undefined && lastSize !== undefined ? lastTop + lastSize : sized.offsetHeight;
   const top = Math.max(view.top, base + (state.positionAtIndex(0) ?? 0) * zoom);
   const bottom = Math.min(view.bottom, base + rowsBottom * zoom);
-  if (bottom - top < FLASH_PX * zoom) return 0;
+  if (bottom - top < FLASH_PX * zoom) return { blank: 0, overlap: 0 };
   const covered: [number, number][] = [];
   for (const slot of sized.children) {
     if (!(slot instanceof HTMLElement) || slot.style.position !== "absolute") continue;
@@ -207,12 +208,14 @@ function largestBlankStretch(monitor: Monitor): number | null {
   covered.sort((a, b) => a[0] - b[0]);
   let reached = top;
   let largest = 0;
+  let overlap = 0;
   for (const [rowTop, rowBottom] of covered) {
     if (rowTop > reached) largest = Math.max(largest, Math.min(rowTop, bottom) - reached);
+    else if (rowTop >= top) overlap = Math.max(overlap, Math.min(reached, rowBottom) - rowTop);
     reached = Math.max(reached, rowBottom);
     if (reached >= bottom) break;
   }
-  return Math.max(largest, bottom - reached) / zoom;
+  return { blank: Math.max(largest, bottom - reached) / zoom, overlap: overlap / zoom };
 }
 
 function measure(monitor: Monitor): GapSnapshot | null {
@@ -413,40 +416,43 @@ function scheduleRecheck(monitor: Monitor) {
   }, OPEN_RECHECK_MS);
 }
 
-/** Reports a blank stretch that lasts FLASH_MS, with the list's state when it appeared and what changed by the time it healed. */
+interface OpenStretch {
+  startedAt: number;
+  px: number;
+  data: unknown;
+  events: string[];
+  snapshot: GapSnapshot;
+}
+
+/** Reports a blank or overlap stretch that lasts FLASH_MS, with the list's state when it appeared and what changed by the time it healed. */
 function sampleBlankStretches(monitor: Monitor) {
-  let blank: {
-    startedAt: number;
-    px: number;
-    data: unknown;
-    events: string[];
-    snapshot: GapSnapshot;
-  } | null = null;
-  const interval = window.setInterval(() => {
-    if (document.visibilityState !== "visible") return;
-    const now = performance.now();
-    const px = largestBlankStretch(monitor);
-    if (px !== null && px >= FLASH_PX) {
-      if (blank) {
-        blank.px = Math.max(blank.px, px);
+  const open: Record<"blank stretch" | "overlap stretch", OpenStretch | null> = {
+    "blank stretch": null,
+    "overlap stretch": null,
+  };
+  const follow = (phase: keyof typeof open, px: number | null, minPx: number, now: number) => {
+    const stretch = open[phase];
+    if (px !== null && px >= minPx) {
+      if (stretch) {
+        stretch.px = Math.max(stretch.px, px);
         return;
       }
       const snapshot = measure(monitor);
       if (snapshot) {
         const data = monitor.list()?.getState().data;
-        blank = { startedAt: now, px, data, events: [...monitor.events], snapshot };
+        open[phase] = { startedAt: now, px, data, events: [...monitor.events], snapshot };
       }
       return;
     }
-    if (!blank) return;
-    const { startedAt, px: largest, data, events, snapshot } = blank;
-    blank = null;
+    if (!stretch) return;
+    open[phase] = null;
+    const { startedAt, px: largest, data, events, snapshot } = stretch;
     if (now - startedAt < FLASH_MS) return;
     const list = monitor.list();
     const state = px === null ? undefined : list?.getState();
     saveReport({
       at: new Date().toISOString(),
-      phase: "blank stretch",
+      phase,
       threadKey: monitor.threadKey,
       durationMs: Math.round(now - startedAt),
       largestPx: r1(largest),
@@ -466,6 +472,13 @@ function sampleBlankStretches(monitor: Monitor) {
       ...snapshot,
     });
     announce(monitor);
+  };
+  const interval = window.setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    const now = performance.now();
+    const stretches = viewportStretches(monitor);
+    follow("blank stretch", stretches?.blank ?? null, FLASH_PX, now);
+    follow("overlap stretch", stretches?.overlap ?? null, GAP_PX, now);
   }, SAMPLE_MS);
   return () => window.clearInterval(interval);
 }

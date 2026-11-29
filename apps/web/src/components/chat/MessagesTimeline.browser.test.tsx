@@ -1435,6 +1435,46 @@ describe("MessagesTimeline messages", () => {
     expect(report!.missingRows).toHaveLength(slots.length);
   });
 
+  it("reports painted rows that overlap while the delayed gap checks are not looking", async () => {
+    setup();
+    localStorage.removeItem("t3dev:timeline-gap-reports");
+    using _timers = fakeTimers();
+    const props = baseProps();
+    const entries = Array.from({ length: 120 }, (_, index) =>
+      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `overlap-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    const overlapReports = () =>
+      timelineGapDevApi
+        .gapReports()
+        .filter(
+          (report): report is { phase: string; durationMs: number; largestPx: number } =>
+            (report as { phase?: string }).phase === "overlap stretch",
+        );
+    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
+    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
+    const view = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+    const row = [...screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")].find(
+      (candidate) => {
+        const { top } = candidate.getBoundingClientRect();
+        return top > view.top + 200 && top < view.bottom - 200;
+      },
+    )!;
+    try {
+      row.style.translate = "0 -120px";
+      await act(() => vi.advanceTimersByTimeAsync(400));
+    } finally {
+      row.style.translate = "";
+    }
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(overlapReports()).toHaveLength(1);
+    const [report] = overlapReports();
+    expect(report!.durationMs).toBeGreaterThanOrEqual(100);
+    expect(report!.largestPx).toBeGreaterThanOrEqual(110);
+  });
+
   it("re-measures rows its hidden pane sized at another width once the pane shows again", async () => {
     const props = baseProps();
     const entries = Array.from({ length: 4 }, (_, index) =>
