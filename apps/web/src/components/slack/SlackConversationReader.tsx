@@ -257,6 +257,7 @@ function SlackConversationReaderBody({
   const status = reader.activity.state?.status;
   const summary = conversation?.conversation ?? row?.conversation;
   const isThread = conversationRef.threadTs !== undefined;
+  const topic = conversation?.conversation.topic;
   const teamId =
     (status !== undefined && status._tag !== "not-connected" ? status.teamId : undefined) ??
     summary?.teamId;
@@ -410,6 +411,16 @@ function SlackConversationReaderBody({
           )}
         </span>
       </div>
+      {placement === "page" && !isThread && !reader.isPending && topic ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={<p className="shrink-0 truncate px-2 pb-2 text-xs text-muted-foreground" />}
+          >
+            {topic}
+          </TooltipTrigger>
+          <TooltipPopup>{topic}</TooltipPopup>
+        </Tooltip>
+      ) : null}
       {reconnecting ? (
         <div className="shrink-0 px-2 pb-1.5">
           <SlackReconnectingBanner />
