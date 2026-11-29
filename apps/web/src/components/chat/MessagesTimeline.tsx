@@ -272,7 +272,8 @@ interface MessagesTimelineProps {
   awaitingUser?: "approval" | "input" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
-  turnFooter?: ReactNode;
+  /** The footer shows present-turn cards, so Stop belongs below them rather than on a row. */
+  presentTurnShown?: boolean;
   footer?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -387,7 +388,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
-  turnFooter = null,
+  presentTurnShown = false,
   footer = null,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
@@ -841,7 +842,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !canResume &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    turnFooter === null &&
     footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
@@ -1244,7 +1244,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     unmatchedPendingApprovals.length === 0 &&
     !compactionAwaitingRow &&
     !isPreparingWorktree &&
-    turnFooter === null &&
+    !presentTurnShown &&
     lastTimelineRow !== undefined &&
     ((lastTimelineRow.kind === "thinking" && pendingApprovalsByRequestId.size === 0) ||
       (lastTimelineRow.kind === "work-live" &&
@@ -1252,6 +1252,39 @@ const ConversationTimeline = memo(function ConversationTimeline({
         lastTimelineRow.entry.itemType === "reasoning"))
       ? lastTimelineRow.id
       : null;
+  const footerThreadAction =
+    showStop && requestInterrupt && inlineStopRowId === null ? (
+      <div className="messages-timeline-row-frame">
+        <div
+          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          data-timeline-root="true"
+        >
+          <TimelineStopGenerationButton
+            disabled={!canOperateThread}
+            pending={stopPending}
+            onInterrupt={requestInterrupt}
+          />
+        </div>
+      </div>
+    ) : !showStop && canResume && onResume ? (
+      <div className="messages-timeline-row-frame">
+        <div
+          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          data-timeline-root="true"
+        >
+          <TimelineResumeThreadButton
+            disabled={
+              !canOperateThread ||
+              isRevertingCheckpoint ||
+              isPreparingWorktree ||
+              resumeDisabled ||
+              stopPhase === "landed"
+            }
+            onResume={onResume}
+          />
+        </div>
+      </div>
+    ) : null;
   const activityState: TimelineRowActivityState = {
     isWorking,
     isCompacting: compactionAwaitingRow,
@@ -1267,6 +1300,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     inlineStopRowId,
     onInterrupt: showStop ? (requestInterrupt ?? null) : null,
     stopPending,
+    footerThreadAction,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.
@@ -1502,40 +1536,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </div>
         </TimelineRowCtx>
       ) : null}
-      {turnFooter}
-      {showStop && requestInterrupt && inlineStopRowId === null ? (
-        <div className="messages-timeline-row-frame">
-          <div
-            className="chat-content-lane flex justify-end overflow-x-clip pb-2"
-            data-timeline-root="true"
-          >
-            <TimelineStopGenerationButton
-              disabled={!canOperateThread}
-              pending={stopPending}
-              onInterrupt={requestInterrupt}
-            />
-          </div>
-        </div>
-      ) : !showStop && canResume && onResume ? (
-        <div className="messages-timeline-row-frame">
-          <div
-            className="chat-content-lane flex justify-end overflow-x-clip pb-2"
-            data-timeline-root="true"
-          >
-            <TimelineResumeThreadButton
-              disabled={
-                !canOperateThread ||
-                isRevertingCheckpoint ||
-                isPreparingWorktree ||
-                resumeDisabled ||
-                stopPhase === "landed"
-              }
-              onResume={onResume}
-            />
-          </div>
-        </div>
-      ) : null}
-      {footer}
+      {footer ?? footerThreadAction}
     </TimelineListFooter>
   );
 

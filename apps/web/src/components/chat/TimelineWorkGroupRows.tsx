@@ -493,6 +493,11 @@ export function TimelineResumeThreadButton({
   );
 }
 
+/** Where the timeline footer shows Stop or Resume when no row holds it inline. */
+export function TimelineThreadActionSlot() {
+  return use(TimelineRowActivityCtx).footerThreadAction;
+}
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();

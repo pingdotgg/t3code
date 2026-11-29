@@ -44,6 +44,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { TimelineThreadActionSlot } from "./TimelineWorkGroupRows";
 import {
   THOUGHT_PREVIEW_MAX_LENGTH,
   THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
@@ -3098,7 +3099,7 @@ it("renders the Stop button inline on the right for thinking rows and drops belo
   expect(onResume).toHaveBeenCalledOnce();
 });
 
-it("renders the Stop button below turnFooter cards and above queued footer items", async () => {
+it("renders the Stop button where the footer places its slot", async () => {
   const onInterrupt = vi.fn();
   const runId = RunId.make("run-turn-footer");
   const base = baseProps();
@@ -3112,8 +3113,14 @@ it("renders the Stop button below turnFooter cards and above queued footer items
       canOperateThread
       canInterrupt
       onInterrupt={onInterrupt}
-      turnFooter={<div data-testid="turn-footer-card">Active question card</div>}
-      footer={<div data-testid="queued-footer">Queued follow-up</div>}
+      presentTurnShown
+      footer={
+        <>
+          <div data-testid="turn-footer-card">Active question card</div>
+          <TimelineThreadActionSlot />
+          <div data-testid="queued-footer">Queued follow-up</div>
+        </>
+      }
     />,
   );
 

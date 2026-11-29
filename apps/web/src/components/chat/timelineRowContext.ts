@@ -123,6 +123,8 @@ export interface TimelineRowActivityState {
   inlineStopRowId: string | null;
   onInterrupt: (() => void) | null;
   stopPending: boolean;
+  /** Stop or Resume when no timeline row carries it; the footer places it via a slot. */
+  footerThreadAction: ReactNode;
 }
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
