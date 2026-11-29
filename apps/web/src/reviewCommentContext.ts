@@ -440,7 +440,7 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffReviewLine>): strin
   if (!firstLine || !lastLine) return "line";
   const firstNumber = firstLine.newLineNumber ?? firstLine.oldLineNumber;
   const lastNumber = lastLine.newLineNumber ?? lastLine.oldLineNumber;
-  if (firstNumber === null || lastNumber === null) {
+  if (firstNumber === null || lastNumber === null || firstNumber > lastNumber) {
     return lines.length === 1 ? "line" : `${lines.length} lines`;
   }
 
@@ -484,6 +484,12 @@ export function buildDiffReviewComment(input: {
 
   const normalizedStartIndex = Math.min(startIndex, endIndex);
   const normalizedEndIndex = Math.max(startIndex, endIndex);
+  const startSide = input.range.side ?? "additions";
+  const endSide = input.range.endSide ?? startSide;
+  const selection =
+    startIndex > endIndex
+      ? { start: input.range.end, side: endSide, end: input.range.start, endSide: startSide }
+      : { start: input.range.start, side: startSide, end: input.range.end, endSide };
   const selectedLines = buildDiffReviewLines(input.fileDiff, includeExpandedContext, {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
@@ -505,12 +511,7 @@ export function buildDiffReviewComment(input: {
       ...selectedLines.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
     ].join("\n"),
     fenceLanguage: "diff",
-    selection: {
-      start: input.range.start,
-      side: input.range.side ?? "additions",
-      end: input.range.end,
-      endSide: input.range.endSide ?? input.range.side ?? "additions",
-    },
+    selection,
   };
 }
 

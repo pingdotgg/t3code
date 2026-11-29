@@ -94,6 +94,10 @@ function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
       entry.revision = headRevision(line.slice("index ".length));
     } else if (line.startsWith("deleted file mode")) {
       entry.deleted = true;
+    } else if (line.startsWith("copy from ")) {
+      entry.oldPath = unquoteGitPatchPath(line.slice("copy from ".length));
+    } else if (line.startsWith("copy to ")) {
+      entry.newPath = unquoteGitPatchPath(line.slice("copy to ".length));
     } else if (line.startsWith("rename from ")) {
       entry.oldPath = unquoteGitPatchPath(line.slice("rename from ".length));
     } else if (line.startsWith("rename to ")) {
@@ -158,8 +162,11 @@ export function truncateLongDiffLines(patch: string, maxLength: number): string 
     .map((line) => {
       if (line.startsWith(ENTRY)) inBody = false;
       else if (line.startsWith("@@")) inBody = true;
-      if (!inBody || line.length <= maxLength + 1) return line;
-      return `${line.slice(0, maxLength + 1)}${cutLineNote(line.length - 1 - maxLength)}`;
+      const contentEnd = line.endsWith("\r") ? line.length - 1 : line.length;
+      if (!inBody || contentEnd <= maxLength + 1) return line;
+      let end = maxLength + 1;
+      if ((line.codePointAt(end - 1) ?? 0) > 0xffff) end -= 1;
+      return `${line.slice(0, end)}${cutLineNote(contentEnd - end)}${line.slice(contentEnd)}`;
     })
     .join("\n");
 }

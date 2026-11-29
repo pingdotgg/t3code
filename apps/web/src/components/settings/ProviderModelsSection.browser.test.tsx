@@ -179,3 +179,78 @@ it("cancels adding or editing a custom model on Escape without closing Settings"
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
 });
+
+it("clears the model filter on Escape without closing Settings", async () => {
+  const manyModels = Array.from({ length: 9 }, (_, index) => ({
+    slug: `gpt-${index}`,
+    name: `GPT ${index}`,
+    isCustom: false,
+    capabilities: null,
+  }));
+  await using _screen = await render(
+    <AppRouteModal label="Settings">{section({ models: manyModels })}</AppRouteModal>,
+    { router: "/settings/providers" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const filter = page.getByRole("textbox", { name: "Filter models" });
+  await userEvent.type(filter, "gpt 1");
+  for (const composition of [
+    { key: "Escape", isComposing: true, keyCode: 27 },
+    { key: "Escape", isComposing: false, keyCode: 229 },
+  ]) {
+    // Safari ends the composition just before the Escape keydown.
+    await act(() => {
+      filter.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      filter
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { ...composition, bubbles: true }));
+    });
+    await expect.element(filter).toHaveValue("gpt 1");
+  }
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(filter).toHaveValue("");
+  await expect.element(filter).toHaveFocus();
+  // Holding Escape repeats the keydown, which must not also close Settings.
+  await act(() => {
+    filter
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }));
+  });
+  await expect.element(settings).toHaveAttribute("data-open");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+});
+
+it("saves the custom model editor on Enter in text inputs without affecting IME or buttons", async () => {
+  const onChange = vi.fn(async () => true);
+  const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+  await using screen = await render(
+    section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
+  );
+  const edit = screen.getByRole("button", { name: "Edit kept-model", exact: true });
+  const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
+  await userEvent.click(edit);
+  await userEvent.fill(displayName, "Renamed");
+  for (const init of [{ isComposing: true, keyCode: 13 }, { keyCode: 229 }]) {
+    await act(() => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init });
+      displayName.element().dispatchEvent(event);
+    });
+  }
+  expect(onChange).not.toHaveBeenCalled();
+  await expect.element(displayName).toBeInTheDocument();
+  (screen.getByRole("button", { name: "Cancel", exact: true }).element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(displayName).not.toBeInTheDocument();
+  expect(onChange).not.toHaveBeenCalled();
+
+  await userEvent.click(edit);
+  await userEvent.fill(displayName, "Renamed");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(displayName).not.toBeInTheDocument();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({ slug: "kept-model", name: "Renamed" }),
+  ]);
+});
