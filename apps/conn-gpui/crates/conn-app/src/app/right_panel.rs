@@ -409,9 +409,9 @@ impl ConnApp {
     /// With no tab open it is never a browser: the right panel holds other threads' browsers,
     /// and an empty thread shows the launcher, not one of them.
     pub(super) fn right_panel_surface(&self) -> PanelSurface {
-        let fallback = match self.layout.right_panel_tab {
+        let fallback = match &self.layout.right_panel_tab {
             RightPanelTab::Browser => RightPanelTab::Files,
-            tab => tab,
+            tab => tab.clone(),
         };
         self.right_panel_tabs
             .active()
@@ -468,13 +468,34 @@ impl ConnApp {
         surface: PanelSurface,
         cx: &mut Context<'_, Self>,
     ) {
-        let surface = if self.shown_thread_has_project() {
+        let surface = if self.shown_thread_has_project() || !self.surface_needs_project(&surface) {
             surface
         } else {
-            surface.without_project()
+            PanelSurface::Kind(RightPanelTab::Tasks)
         };
         self.right_panel_tabs.activate(surface);
         self.show_right_panel_surface(cx);
+    }
+
+    fn addon_needs_project(&self, id: &str) -> bool {
+        self.panel_addons
+            .iter()
+            .find(|addon| addon.manifest.id == id)
+            .is_some_and(|addon| addon.manifest.needs_project)
+    }
+
+    fn tab_needs_project(&self, tab: &RightPanelTab) -> bool {
+        match tab {
+            RightPanelTab::Addon(id) => self.addon_needs_project(id),
+            other => other.needs_project(),
+        }
+    }
+
+    fn surface_needs_project(&self, surface: &PanelSurface) -> bool {
+        match surface {
+            PanelSurface::Kind(tab) => self.tab_needs_project(tab),
+            PanelSurface::File(_) | PanelSurface::Browser(_) => false,
+        }
     }
 
     /// Whether the thread (or draft) in view has a project. A General thread is on the server's
@@ -505,18 +526,22 @@ impl ConnApp {
 
     /// `tab`, or Tasks when the shown thread has no project and `tab` needs one.
     pub(super) fn tab_for_shown_thread(&self, tab: RightPanelTab) -> RightPanelTab {
-        if self.shown_thread_has_project() {
+        if self.shown_thread_has_project() || !self.tab_needs_project(&tab) {
             tab
         } else {
-            tab.without_project()
+            RightPanelTab::Tasks
         }
     }
 
     /// The tabs the strip shows: those the shown thread may have. Open tabs that need a project
     /// stay open behind them for when the thread has one.
     pub(super) fn visible_right_panel_tabs(&self) -> Vec<PanelSurface> {
+        let has_project = self.shown_thread_has_project();
         self.right_panel_tabs
-            .visible(self.shown_thread_has_project())
+            .visible(has_project)
+            .into_iter()
+            .filter(|surface| has_project || !self.surface_needs_project(surface))
+            .collect()
     }
 
     /// Opens the right panel on the active tab.
@@ -669,15 +694,25 @@ impl ConnApp {
     pub(super) fn available_right_panel_tabs(&self) -> Vec<RightPanelTab> {
         let thread = self.layout.selected_thread_id.is_some();
         let has_project = self.shown_thread_has_project();
-        RightPanelTab::MENU_ORDER
+        let mut tabs: Vec<RightPanelTab> = RightPanelTab::MENU_ORDER
             .into_iter()
-            .filter(|tab| crate::panels::is_tab_enabled(*tab))
+            .filter(crate::panels::is_tab_enabled)
             .filter(|tab| has_project || !tab.needs_project())
             .filter(|tab| match tab {
                 RightPanelTab::Browser | RightPanelTab::Tasks => true,
                 _ => thread,
             })
-            .collect()
+            .collect();
+        for addon in self.panel_addons.iter() {
+            if !has_project && addon.manifest.needs_project {
+                continue;
+            }
+            if addon.manifest.needs_project && !thread {
+                continue;
+            }
+            tabs.push(RightPanelTab::Addon(addon.manifest.id.clone()));
+        }
+        tabs
     }
 
     /// Handles a surface's letter while the launcher shows and nothing has the keyboard, as

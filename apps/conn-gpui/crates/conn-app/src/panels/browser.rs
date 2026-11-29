@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::a11y::ConnA11yExt as _;
@@ -44,6 +45,7 @@ use super::annotations::{
     AnnotationAction, AnnotationSubject, AnnotationUiState, QueuePopoverAnchor,
     QueuePopoverCallbacks, is_annotation_toggle_shortcut, render_queue_popover,
 };
+use super::annotator_surfaces::{self, SurfaceHitTester};
 use super::browser_context_menu::{MenuActions, OpenMenu, render_context_menu};
 use super::browser_inline_logins::{
     self as inline, InlineEvent, InlineLogins, KeyOutcome, PickerActions, RowAction,
@@ -219,6 +221,8 @@ enum RuntimePhase {
     Failed(String),
 }
 
+static NEXT_ANNOTATOR_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Browser right-panel surface with navigation toolbar, soft URL field, and
 /// on-demand CEF offscreen-rendered view.
 pub(crate) struct BrowserPanel {
@@ -233,6 +237,10 @@ pub(crate) struct BrowserPanel {
     phase: RuntimePhase,
     focus_handle: FocusHandle,
     view: Rc<RefCell<Option<BrowserView>>>,
+    /// Stable surface id published to Annotator while this tab's CEF page is visible.
+    annotator_id: String,
+    /// Cached CDP hit-tester for the live `BrowserView`.
+    hit_tester: Rc<RefCell<Option<Arc<dyn SurfaceHitTester>>>>,
     rendered_frame: Option<(u64, Arc<RenderImage>)>,
     wake_task: Option<Task<()>>,
     overlay_task: Option<Task<()>>,
@@ -319,6 +327,13 @@ pub(crate) struct BrowserPanel {
 
 impl EventEmitter<AnnotationAction> for BrowserPanel {}
 impl EventEmitter<BrowserTabEvent> for BrowserPanel {}
+
+impl Drop for BrowserPanel {
+    fn drop(&mut self) {
+        self.hit_tester.borrow_mut().take();
+        annotator_surfaces::remove(&self.annotator_id);
+    }
+}
 
 impl fmt::Debug for BrowserPanel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -414,6 +429,11 @@ impl BrowserPanel {
             phase: initial_phase(),
             focus_handle,
             view,
+            annotator_id: format!(
+                "browser.tab.{}",
+                NEXT_ANNOTATOR_SURFACE_ID.fetch_add(1, Ordering::Relaxed)
+            ),
+            hit_tester: Rc::new(RefCell::new(None)),
             rendered_frame: None,
             wake_task: None,
             overlay_task: None,
@@ -467,6 +487,8 @@ impl BrowserPanel {
     }
 
     fn release(&mut self, cx: &mut gpui_kit::App) {
+        self.hit_tester.borrow_mut().take();
+        annotator_surfaces::remove(&self.annotator_id);
         if let Some((_, image)) = self.rendered_frame.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -1854,6 +1876,7 @@ impl BrowserPanel {
             } else {
                 self.context_menu = None;
                 self.inline_logins.reset();
+                annotator_surfaces::remove(&self.annotator_id);
             }
             cx.notify();
         }
@@ -2103,6 +2126,7 @@ impl BrowserPanel {
         self.creating_view.set(true);
         let url = self.url.clone();
         let view_slot = self.view.clone();
+        let hit_tester_slot = self.hit_tester.clone();
         let creating_flag = self.creating_view.clone();
         let last_bounds = self.last_bounds.clone();
         let last_scale = self.last_scale.clone();
@@ -2244,6 +2268,8 @@ impl BrowserPanel {
                     browser_view.set_hidden(hidden);
                     applied_hidden.set(Some(hidden));
 
+                    *hit_tester_slot.borrow_mut() =
+                        browser_view.cdp().map(annotator_surfaces::cdp_hit_tester);
                     *view_slot.borrow_mut() = Some(browser_view);
                     if let Some(panel) = entity.upgrade() {
                         panel.update(cx, |panel, cx| {
@@ -3380,6 +3406,15 @@ impl Render for BrowserPanel {
             };
 
             let view_for_prepaint = self.view.clone();
+            let hit_tester_for_prepaint = self.hit_tester.clone();
+            let annotator_id = self.annotator_id.clone();
+            let show_cef_surface = !self.recent_page_visible()
+                && self
+                    .view
+                    .borrow()
+                    .as_ref()
+                    .and_then(BrowserView::load_error)
+                    .is_none();
             let last_bounds = self.last_bounds.clone();
             let last_scale = self.last_scale.clone();
             let should_create = matches!(self.phase, RuntimePhase::Running) && !has_view;
@@ -3399,9 +3434,9 @@ impl Render for BrowserPanel {
                         height: f32::from(bounds.size.height),
                     };
                     last_bounds.set(Some(rect));
+                    let usable = rect.width >= 1.0 && rect.height >= 1.0;
 
                     if view_for_prepaint.borrow().is_some() {
-                        let usable = rect.width >= 1.0 && rect.height >= 1.0;
                         if usable {
                             let size_key = (
                                 rect.width.round() as i32,
@@ -3422,6 +3457,23 @@ impl Render for BrowserPanel {
                         );
                     } else if should_create && let Some(panel) = entity.upgrade() {
                         panel.update(cx, |panel, cx| panel.maybe_create_view_deferred(cx));
+                    }
+
+                    if usable && visible.get() && show_cef_surface {
+                        if let Some(tester) = hit_tester_for_prepaint.borrow().as_ref()
+                            && let Some((window_id, global_frame)) =
+                                annotator_surfaces::window_surface_frame(window, bounds)
+                        {
+                            annotator_surfaces::upsert(
+                                &annotator_id,
+                                Some("Browser"),
+                                window_id,
+                                global_frame,
+                                tester,
+                            );
+                        }
+                    } else {
+                        annotator_surfaces::remove(&annotator_id);
                     }
                     bounds
                 },

@@ -900,18 +900,12 @@ mod tests {
             "{view}"
         );
 
-        let host = Arc::new(crate::host::Host {
-            mcp: std::sync::OnceLock::new(),
-            files: None,
-            vcs: crate::methods::vcs::VcsShared::default(),
-            terminals: crate::methods::terminal::manager(Some(&env)),
-            environment: env.clone(),
-            features: std::sync::OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: std::sync::OnceLock::new(),
-            worktree_cleanup: std::sync::OnceLock::new(),
-        });
+        let host = Arc::new(crate::host::Host::new(
+            env.clone(),
+            None,
+            crate::methods::vcs::VcsShared::default(),
+            crate::methods::terminal::manager(Some(&env)),
+        ));
         let provider = Arc::new(conn_engine::fake::FakeProvider::new("claudeAgent"));
         let mut engine = conn_engine::EngineConfig::new(dir.join("engine.sqlite"));
         engine.projects = vec![conn_engine::ProjectConfig {

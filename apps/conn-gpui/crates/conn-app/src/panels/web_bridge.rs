@@ -1,14 +1,21 @@
-//! Authenticated loopback HTTP bridge for web-hosted panels in `conn-app`.
+//! Authenticated loopback HTTP bridge & static asset server for web-hosted panels in `conn-app`.
 //!
-//! Lazily started on `127.0.0.1:0` only when a web panel actually mounts. Every non-`OPTIONS`
-//! request requires a per-session 256-bit hex bearer token (`Authorization: Bearer <token>`).
-//! CORS headers allow `http://localhost:*` and `http://127.0.0.1:*` so Vite HMR and standalone
-//! browser tabs can talk to the bridge seamlessly while blocking arbitrary web origins.
+//! Lazily started on `127.0.0.1:0` only when a web panel actually mounts.
+//! - Static files for registered add-on directories are served under `GET /panels/<id>/<rel_path>`
+//!   (and `GET /panels/<id>/` -> `entry`), with strict canonical path containment inside the
+//!   add-on's root directory.
+//! - Bridge API endpoints (`/health`, `/api/send`) require a per-session 256-bit hex bearer token
+//!   (`Authorization: Bearer <token>`) and enforce the panel's declared capabilities (e.g.
+//!   `"api.send"`).
+//! - CORS headers allow `http://localhost:*` and `http://127.0.0.1:*` so Vite HMR and standalone
+//!   browser tabs can talk to the bridge seamlessly while blocking arbitrary web origins.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,8 +27,37 @@ use tokio::sync::watch;
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// Cap on a `POST /api/send` JSON body (accommodates large request payloads).
 const MAX_BODY_BYTES: usize = 25 * 1024 * 1024;
+/// Cap on one served static asset file.
+const MAX_STATIC_FILE_BYTES: u64 = 50 * 1024 * 1024;
 /// Timeout for reading headers or body bytes from a local panel client.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Capability required to call `POST /api/send`.
+pub(crate) const CAPABILITY_API_SEND: &str = "api.send";
+
+/// Static directory registration for one web-panel add-on.
+#[derive(Clone, Debug)]
+pub(crate) struct StaticAddonRoot {
+    /// Canonical root directory of the add-on on disk.
+    pub(crate) root_dir: PathBuf,
+    /// Validated relative path to the add-on's HTML entrypoint (e.g. `"dist/index.html"`).
+    pub(crate) entry_rel_path: String,
+}
+
+/// Configuration for a [`WebBridge`] instance.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WebBridgeConfig {
+    /// Registered add-on static roots keyed by add-on id.
+    pub(crate) static_roots: HashMap<String, StaticAddonRoot>,
+    /// Capabilities granted to callers holding this bridge's bearer token.
+    pub(crate) capabilities: HashSet<String>,
+}
+
+struct BridgeState {
+    expected_token: Arc<str>,
+    static_roots: HashMap<String, StaticAddonRoot>,
+    capabilities: HashSet<String>,
+}
 
 /// Loopback HTTP bridge bound to `127.0.0.1:0`. Dropping it signals clean shutdown.
 pub(crate) struct WebBridge {
@@ -39,8 +75,20 @@ impl fmt::Debug for WebBridge {
 }
 
 impl WebBridge {
-    /// Binds an ephemeral loopback port and spawns the bridge accept loop on [`crate::live::RT`].
+    /// Binds an ephemeral loopback port with default `"api.send"` capability and no static roots.
+    #[cfg(all(test, feature = "panel-api"))]
     pub(crate) fn start() -> io::Result<Self> {
+        let mut capabilities = HashSet::new();
+        capabilities.insert(CAPABILITY_API_SEND.to_owned());
+        Self::start_with_config(WebBridgeConfig {
+            static_roots: HashMap::new(),
+            capabilities,
+        })
+    }
+
+    /// Binds an ephemeral loopback port with explicit static add-on roots and capabilities,
+    /// spawning the accept loop on [`crate::live::RT`].
+    pub(crate) fn start_with_config(config: WebBridgeConfig) -> io::Result<Self> {
         let token = random_token_hex()?;
         let std_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = std_listener.local_addr()?.port();
@@ -51,7 +99,11 @@ impl WebBridge {
             let _guard = crate::live::RT.enter();
             TcpListener::from_std(std_listener)?
         };
-        let shared_token: Arc<str> = Arc::from(token.as_str());
+        let state = Arc::new(BridgeState {
+            expected_token: Arc::from(token.as_str()),
+            static_roots: config.static_roots,
+            capabilities: config.capabilities,
+        });
 
         crate::live::RT.spawn(async move {
             loop {
@@ -60,8 +112,8 @@ impl WebBridge {
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, _peer)) => {
-                                let expected = Arc::clone(&shared_token);
-                                tokio::spawn(handle_connection(stream, expected));
+                                let state = Arc::clone(&state);
+                                tokio::spawn(handle_connection(stream, state));
                             }
                             Err(_) => {
                                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -187,6 +239,210 @@ fn json_error_body(message: &str) -> Vec<u8> {
         .unwrap_or_else(|_| b"{\"error\":\"internal error\"}".to_vec())
 }
 
+/// Maps a file extension to an accurate HTTP `Content-Type` header value.
+#[must_use]
+pub(crate) fn content_type_for_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs" | "cjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json" | "map") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("wasm") => "application/wasm",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Percent-decodes a URL path segment/subpath into UTF-8. Returns `None` on malformed `%` escapes
+/// or invalid UTF-8.
+fn percent_decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+enum StaticLookupError {
+    Forbidden,
+    NotFound,
+}
+
+/// Validates a decoded relative URL path for traversal and resolves it inside `root.root_dir`.
+fn resolve_static_file(
+    root: &StaticAddonRoot,
+    raw_rel: &str,
+) -> Result<PathBuf, StaticLookupError> {
+    let canonical_root =
+        fs::canonicalize(&root.root_dir).map_err(|_| StaticLookupError::NotFound)?;
+
+    let rel_str = if raw_rel.is_empty() {
+        root.entry_rel_path.clone()
+    } else {
+        let decoded = percent_decode_path(raw_rel).ok_or(StaticLookupError::Forbidden)?;
+        if decoded.contains('\0') || decoded.contains('\\') || decoded.starts_with('/') {
+            return Err(StaticLookupError::Forbidden);
+        }
+        let mut clean_segments = Vec::new();
+        for component in Path::new(&decoded).components() {
+            match component {
+                Component::Normal(seg) => {
+                    let s = seg.to_str().ok_or(StaticLookupError::Forbidden)?;
+                    clean_segments.push(s.to_owned());
+                }
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(StaticLookupError::Forbidden);
+                }
+            }
+        }
+        if clean_segments.is_empty() {
+            root.entry_rel_path.clone()
+        } else {
+            clean_segments.join("/")
+        }
+    };
+
+    let check_candidate = |candidate: PathBuf| -> Result<PathBuf, StaticLookupError> {
+        let canonical = match fs::canonicalize(&candidate) {
+            Ok(path) => path,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(StaticLookupError::NotFound);
+            }
+            Err(_) => return Err(StaticLookupError::Forbidden),
+        };
+        if !canonical.starts_with(&canonical_root) {
+            return Err(StaticLookupError::Forbidden);
+        }
+        let meta = fs::metadata(&canonical).map_err(|_| StaticLookupError::NotFound)?;
+        if !meta.is_file() {
+            return Err(StaticLookupError::NotFound);
+        }
+        if meta.len() > MAX_STATIC_FILE_BYTES {
+            return Err(StaticLookupError::Forbidden);
+        }
+        Ok(canonical)
+    };
+
+    match check_candidate(canonical_root.join(&rel_str)) {
+        Ok(path) => Ok(path),
+        Err(StaticLookupError::Forbidden) => Err(StaticLookupError::Forbidden),
+        Err(StaticLookupError::NotFound) => {
+            // Also resolve relative to the entry file's directory (e.g. `dist/`) when
+            // `GET /panels/<id>/` served `dist/index.html` and the page loads `./assets/...`.
+            if let Some(entry_parent) = Path::new(&root.entry_rel_path)
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                check_candidate(canonical_root.join(entry_parent).join(&rel_str))
+            } else {
+                Err(StaticLookupError::NotFound)
+            }
+        }
+    }
+}
+
+async fn serve_static_panel_request(
+    path: &str,
+    cors: &str,
+    static_roots: &HashMap<String, StaticAddonRoot>,
+) -> Vec<u8> {
+    let Some(rest) = path.strip_prefix("/panels/") else {
+        return build_http_response(
+            404,
+            "Not Found",
+            Some("application/json; charset=utf-8"),
+            cors,
+            &json_error_body("Not found"),
+        );
+    };
+    let (addon_id, rel_path) = match rest.split_once('/') {
+        Some((id, rel)) => (id, rel),
+        None => (rest, ""),
+    };
+    if addon_id.is_empty() {
+        return build_http_response(
+            404,
+            "Not Found",
+            Some("application/json; charset=utf-8"),
+            cors,
+            &json_error_body("Not found"),
+        );
+    }
+    let Some(root) = static_roots.get(addon_id) else {
+        return build_http_response(
+            404,
+            "Not Found",
+            Some("application/json; charset=utf-8"),
+            cors,
+            &json_error_body("Unknown panel add-on"),
+        );
+    };
+
+    let resolved = match resolve_static_file(root, rel_path) {
+        Ok(file_path) => file_path,
+        Err(StaticLookupError::Forbidden) => {
+            return build_http_response(
+                403,
+                "Forbidden",
+                Some("application/json; charset=utf-8"),
+                cors,
+                &json_error_body("Forbidden"),
+            );
+        }
+        Err(StaticLookupError::NotFound) => {
+            return build_http_response(
+                404,
+                "Not Found",
+                Some("application/json; charset=utf-8"),
+                cors,
+                &json_error_body("Not found"),
+            );
+        }
+    };
+
+    match tokio::fs::read(&resolved).await {
+        Ok(bytes) => {
+            let ct = content_type_for_path(&resolved);
+            build_http_response(200, "OK", Some(ct), cors, &bytes)
+        }
+        Err(_) => build_http_response(
+            404,
+            "Not Found",
+            Some("application/json; charset=utf-8"),
+            cors,
+            &json_error_body("Not found"),
+        ),
+    }
+}
+
 struct ParsedHead {
     method: String,
     path: String,
@@ -255,6 +511,7 @@ async fn read_request_head(stream: &mut TcpStream) -> Option<ParsedHead> {
     })
 }
 
+#[cfg(feature = "panel-api")]
 async fn read_exact_body(
     stream: &mut TcpStream,
     prefix: Vec<u8>,
@@ -285,7 +542,7 @@ async fn read_exact_body(
     Some(body)
 }
 
-async fn handle_connection(mut stream: TcpStream, expected_token: Arc<str>) {
+async fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
     let Some(head) = read_request_head(&mut stream).await else {
         return;
     };
@@ -313,12 +570,23 @@ async fn handle_connection(mut stream: TcpStream, expected_token: Arc<str>) {
         return;
     }
 
-    // Authenticate bearer token on every non-OPTIONS endpoint.
+    // Static add-on assets under `/panels/<id>/...` are loaded directly by Chromium without
+    // bearer headers; path containment is enforced strictly inside the registered add-on root.
+    if head.method == "GET" && head.path.starts_with("/panels/") {
+        let response = serve_static_panel_request(&head.path, &cors, &state.static_roots).await;
+        let _ = stream.write_all(&response).await;
+        let _ = stream.shutdown().await;
+        return;
+    }
+
+    // Authenticate bearer token on every non-static, non-OPTIONS endpoint.
     let authorized = head
         .authorization
         .as_deref()
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|provided| constant_time_eq(provided.as_bytes(), expected_token.as_bytes()));
+        .is_some_and(|provided| {
+            constant_time_eq(provided.as_bytes(), state.expected_token.as_bytes())
+        });
 
     if !authorized {
         let response = build_http_response(
@@ -349,7 +617,15 @@ async fn handle_connection(mut stream: TcpStream, expected_token: Arc<str>) {
             )
         }
         ("POST", "/api/send") => {
-            if head.content_length > MAX_BODY_BYTES {
+            if !state.capabilities.contains(CAPABILITY_API_SEND) {
+                build_http_response(
+                    403,
+                    "Forbidden",
+                    Some("application/json; charset=utf-8"),
+                    &cors,
+                    &json_error_body("Missing capability: api.send"),
+                )
+            } else if head.content_length > MAX_BODY_BYTES {
                 build_http_response(
                     413,
                     "Payload Too Large",
@@ -358,38 +634,54 @@ async fn handle_connection(mut stream: TcpStream, expected_token: Arc<str>) {
                     &json_error_body("Request payload too large"),
                 )
             } else {
-                match read_exact_body(&mut stream, head.body_prefix, head.content_length).await {
-                    None => build_http_response(
-                        400,
-                        "Bad Request",
-                        Some("application/json; charset=utf-8"),
-                        &cors,
-                        &json_error_body("Incomplete request body"),
-                    ),
-                    Some(raw_body) => {
-                        match serde_json::from_slice::<conn_api_client::ApiRequest>(&raw_body) {
-                            Err(err) => build_http_response(
-                                400,
-                                "Bad Request",
-                                Some("application/json; charset=utf-8"),
-                                &cors,
-                                &json_error_body(&format!("Invalid request payload: {err}")),
-                            ),
-                            Ok(api_request) => {
-                                let api_response = conn_api_client::send(&api_request).await;
-                                let body = serde_json::to_vec(&api_response).unwrap_or_else(|_| {
-                                    json_error_body("Failed to serialize response")
-                                });
-                                build_http_response(
-                                    200,
-                                    "OK",
+                #[cfg(feature = "panel-api")]
+                {
+                    match read_exact_body(&mut stream, head.body_prefix, head.content_length).await
+                    {
+                        None => build_http_response(
+                            400,
+                            "Bad Request",
+                            Some("application/json; charset=utf-8"),
+                            &cors,
+                            &json_error_body("Incomplete request body"),
+                        ),
+                        Some(raw_body) => {
+                            match serde_json::from_slice::<conn_api_client::ApiRequest>(&raw_body) {
+                                Err(err) => build_http_response(
+                                    400,
+                                    "Bad Request",
                                     Some("application/json; charset=utf-8"),
                                     &cors,
-                                    &body,
-                                )
+                                    &json_error_body(&format!("Invalid request payload: {err}")),
+                                ),
+                                Ok(api_request) => {
+                                    let api_response = conn_api_client::send(&api_request).await;
+                                    let body =
+                                        serde_json::to_vec(&api_response).unwrap_or_else(|_| {
+                                            json_error_body("Failed to serialize response")
+                                        });
+                                    build_http_response(
+                                        200,
+                                        "OK",
+                                        Some("application/json; charset=utf-8"),
+                                        &cors,
+                                        &body,
+                                    )
+                                }
                             }
                         }
                     }
+                }
+                #[cfg(not(feature = "panel-api"))]
+                {
+                    let _ = head.body_prefix;
+                    build_http_response(
+                        501,
+                        "Not Implemented",
+                        Some("application/json; charset=utf-8"),
+                        &cors,
+                        &json_error_body("API client is not enabled in this build"),
+                    )
                 }
             }
         }
@@ -409,6 +701,7 @@ async fn handle_connection(mut stream: TcpStream, expected_token: Arc<str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
 
     #[test]
     fn allowed_origin_matches_only_local_loopback_hosts() {
@@ -442,6 +735,200 @@ mod tests {
         );
     }
 
+    #[test]
+    fn content_types_match_common_web_assets() {
+        assert_eq!(
+            content_type_for_path(Path::new("index.html")),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            content_type_for_path(Path::new("assets/app.js")),
+            "application/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            content_type_for_path(Path::new("assets/app.css")),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(
+            content_type_for_path(Path::new("logo.svg")),
+            "image/svg+xml"
+        );
+        assert_eq!(content_type_for_path(Path::new("icon.png")), "image/png");
+        assert_eq!(
+            content_type_for_path(Path::new("manifest.json")),
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(content_type_for_path(Path::new("font.woff2")), "font/woff2");
+    }
+
+    #[test]
+    fn web_bridge_serves_static_addon_files_and_blocks_traversal() {
+        let temp = TempDir::new().expect("tempdir");
+        let outside_secret = temp.path().join("secret.txt");
+        fs::write(&outside_secret, "TOP SECRET").expect("write secret");
+
+        let addon_root = temp.path().join("my-addon");
+        fs::create_dir_all(addon_root.join("dist/assets")).expect("create dist/assets");
+        fs::write(
+            addon_root.join("dist/index.html"),
+            "<!doctype html><h1>Hello Addon</h1>",
+        )
+        .expect("write index.html");
+        fs::write(
+            addon_root.join("dist/assets/main.js"),
+            "console.log('addon');",
+        )
+        .expect("write main.js");
+        fs::write(addon_root.join("dist/assets/style.css"), "body{margin:0;}")
+            .expect("write style.css");
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_secret, addon_root.join("dist/leak.txt"))
+            .expect("create escaping symlink");
+
+        let mut static_roots = HashMap::new();
+        static_roots.insert(
+            "my-addon".to_owned(),
+            StaticAddonRoot {
+                root_dir: fs::canonicalize(&addon_root).expect("canonical root"),
+                entry_rel_path: "dist/index.html".to_owned(),
+            },
+        );
+        let bridge = WebBridge::start_with_config(WebBridgeConfig {
+            static_roots,
+            capabilities: HashSet::new(), // no api.send capability
+        })
+        .expect("start bridge");
+
+        let result: Result<(), String> = crate::live::RT.block_on(async {
+            let client = reqwest::Client::new();
+
+            // 1. GET /panels/<id>/ -> serves entry HTML
+            let root_res = client
+                .get(format!("{}/panels/my-addon/", bridge.url()))
+                .send()
+                .await
+                .map_err(|e| format!("root fetch failed: {e}"))?;
+            assert_eq!(root_res.status().as_u16(), 200);
+            assert_eq!(
+                root_res
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok()),
+                Some("text/html; charset=utf-8")
+            );
+            let html = root_res.text().await.map_err(|e| e.to_string())?;
+            assert!(html.contains("Hello Addon"));
+
+            // 2. GET /panels/<id>/dist/assets/main.js -> JS content-type
+            let js_res = client
+                .get(format!(
+                    "{}/panels/my-addon/dist/assets/main.js",
+                    bridge.url()
+                ))
+                .send()
+                .await
+                .map_err(|e| format!("js fetch failed: {e}"))?;
+            assert_eq!(js_res.status().as_u16(), 200);
+            assert_eq!(
+                js_res
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok()),
+                Some("application/javascript; charset=utf-8")
+            );
+
+            // 3. Relative-to-entry asset lookup: /panels/<id>/assets/style.css -> dist/assets/style.css
+            let css_res = client
+                .get(format!("{}/panels/my-addon/assets/style.css", bridge.url()))
+                .send()
+                .await
+                .map_err(|e| format!("css fetch failed: {e}"))?;
+            assert_eq!(css_res.status().as_u16(), 200);
+            assert_eq!(
+                css_res
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok()),
+                Some("text/css; charset=utf-8")
+            );
+
+            // 4. Raw HTTP traversal attempts (bypassing client URL normalization) -> 403
+            for bad_path in [
+                "/panels/my-addon/../../secret.txt",
+                "/panels/my-addon/%2e%2e/secret.txt",
+            ] {
+                let mut raw_stream = TcpStream::connect((Ipv4Addr::LOCALHOST, bridge.port))
+                    .await
+                    .map_err(|e| format!("raw connect failed: {e}"))?;
+                let req = format!(
+                    "GET {bad_path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                );
+                raw_stream
+                    .write_all(req.as_bytes())
+                    .await
+                    .map_err(|e| format!("raw write failed: {e}"))?;
+                let mut resp_bytes = Vec::new();
+                raw_stream
+                    .read_to_end(&mut resp_bytes)
+                    .await
+                    .map_err(|e| format!("raw read failed: {e}"))?;
+                let resp_str = String::from_utf8_lossy(&resp_bytes);
+                assert!(
+                    resp_str.starts_with("HTTP/1.1 403 "),
+                    "traversal path `{bad_path}` must return 403, got: {resp_str}"
+                );
+            }
+
+            // 5. Symlink escaping root -> 403
+            #[cfg(unix)]
+            {
+                let symlink_res = client
+                    .get(format!("{}/panels/my-addon/dist/leak.txt", bridge.url()))
+                    .send()
+                    .await
+                    .map_err(|e| format!("symlink fetch failed: {e}"))?;
+                assert_eq!(
+                    symlink_res.status().as_u16(),
+                    403,
+                    "symlink escaping add-on root must return 403"
+                );
+            }
+
+            // 6. Unknown add-on -> 404
+            let unknown_res = client
+                .get(format!("{}/panels/does-not-exist/", bridge.url()))
+                .send()
+                .await
+                .map_err(|e| format!("unknown fetch failed: {e}"))?;
+            assert_eq!(unknown_res.status().as_u16(), 404);
+
+            // 7. POST /api/send with valid bearer token but missing `api.send` capability -> 403
+            let no_cap_res = client
+                .post(format!("{}/api/send", bridge.url()))
+                .header("Authorization", format!("Bearer {}", bridge.token()))
+                .json(&serde_json::json!({
+                    "method": "GET",
+                    "url": "http://127.0.0.1:1/",
+                    "headers": [],
+                    "body": null
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("no-cap send failed: {e}"))?;
+            assert_eq!(
+                no_cap_res.status().as_u16(),
+                403,
+                "missing api.send capability must return 403"
+            );
+
+            Ok(())
+        });
+
+        assert!(result.is_ok(), "static server test failed: {result:?}");
+    }
+
+    #[cfg(feature = "panel-api")]
     #[test]
     fn web_bridge_auth_and_local_http_execution() {
         let Ok(bridge) = WebBridge::start() else {

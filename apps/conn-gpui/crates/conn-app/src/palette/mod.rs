@@ -695,7 +695,7 @@ fn action_icon(action: &PaletteAction) -> IconName {
         PaletteAction::OpenPanel(RightPanelTab::Diff) => IconName::GitPullRequest,
         PaletteAction::OpenPanel(RightPanelTab::Terminal) => IconName::Terminal,
         PaletteAction::OpenPanel(RightPanelTab::Browser) => IconName::Globe,
-        PaletteAction::OpenPanel(tab) => icons::right_panel_tab_icon(*tab),
+        PaletteAction::OpenPanel(tab) => icons::right_panel_tab_icon(tab),
         PaletteAction::SelectProject(_) => IconName::Folder,
         PaletteAction::OpenSettings => IconName::Settings,
     }

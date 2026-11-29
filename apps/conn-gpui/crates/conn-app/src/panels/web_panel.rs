@@ -1,11 +1,14 @@
-//! Lazy offscreen CEF host for web-based right-panel apps (`apps/panels/*`).
+//! Lazy offscreen CEF host for web-based right-panel apps (`apps/panels/*` and add-ons).
 //!
 //! Composes [`IsolatedSurface`] to share all offscreen CEF painting, resize/DPI, mouse/scroll,
-//! keyboard/clipboard, and `run_js` machinery without duplicating `BrowserView` wiring. Owns an
-//! authenticated [`WebBridge`] loopback server and pushes theme tokens + active thread/project
-//! context live via `window.__connPanel` without reloading the page.
+//! keyboard/clipboard, Annotator DOM hit-testing, and `run_js` machinery without duplicating
+//! `BrowserView` wiring. Owns an authenticated [`WebBridge`] loopback server (which also serves
+//! offline add-on static assets) and pushes theme tokens + active thread/project context live via
+//! `window.__connPanel` without reloading the page.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::time::Duration;
 
 use conn_theme::{Appearance, Rgba, Tokens};
 use gpui_kit::{
@@ -14,21 +17,91 @@ use gpui_kit::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use tokio::sync::oneshot;
 
-use super::web_bridge::WebBridge;
+use super::addons::PanelAddon;
+#[cfg(feature = "panel-api")]
+use super::web_bridge::CAPABILITY_API_SEND;
+use super::web_bridge::{StaticAddonRoot, WebBridge, WebBridgeConfig};
 use crate::chat::embedded_document::{IsolatedSurface, SurfaceEvent};
 
 /// Environment variable that opts the API right-panel tab into the web panel host.
 /// When unset or blank, `RightPanelTab::Api` renders native `conn-panel-api` identically to today.
+#[cfg(feature = "panel-api")]
 pub(crate) const WEB_PANEL_API_URL_ENV: &str = "CONN_WEB_PANEL_API_URL";
 
+/// Default timeout for a live `window.__connPanel.handleToolCall(tool, args)` evaluation.
+const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Returns the configured web API panel URL when `CONN_WEB_PANEL_API_URL` is set and non-empty.
+#[cfg(feature = "panel-api")]
 #[must_use]
 pub(crate) fn configured_api_panel_url() -> Option<String> {
     std::env::var(WEB_PANEL_API_URL_ENV)
         .ok()
         .map(|raw| raw.trim().to_owned())
         .filter(|trimmed| !trimmed.is_empty())
+}
+
+/// Configuration for launching a [`WebPanelHost`].
+#[derive(Clone, Debug)]
+pub(crate) struct WebPanelConfig {
+    /// Stable panel identifier (e.g. `"api"` or an add-on's `manifest.id`).
+    pub(crate) id: String,
+    /// Human-readable surface label for accessibility and Annotator surfaces.
+    pub(crate) label: String,
+    /// External URL override (`CONN_WEB_PANEL_<ID>_URL` or `manifest.devUrl`). When `None`,
+    /// `static_root` is served via this host's loopback [`WebBridge`].
+    pub(crate) external_url: Option<String>,
+    /// Optional local static directory served under `/panels/<id>/...` on [`WebBridge`].
+    pub(crate) static_root: Option<StaticAddonRoot>,
+    /// Bridge capabilities granted to this web panel (e.g. `["api.send"]`).
+    pub(crate) capabilities: Vec<String>,
+}
+
+impl WebPanelConfig {
+    /// Configuration for the opt-in web API panel (`CONN_WEB_PANEL_API_URL`).
+    #[cfg(feature = "panel-api")]
+    #[must_use]
+    pub(crate) fn for_web_api(url: String) -> Self {
+        Self {
+            id: "api".to_owned(),
+            label: "API Panel".to_owned(),
+            external_url: Some(url),
+            static_root: None,
+            capabilities: vec![CAPABILITY_API_SEND.to_owned()],
+        }
+    }
+
+    /// Configuration for a discovered `conn-panel.json` add-on.
+    #[must_use]
+    pub(crate) fn for_addon(addon: &PanelAddon) -> Self {
+        Self {
+            id: addon.manifest.id.clone(),
+            label: addon.manifest.name.clone(),
+            external_url: addon.external_url(),
+            static_root: Some(StaticAddonRoot {
+                root_dir: addon.root_dir.clone(),
+                entry_rel_path: addon.entry_rel_path.clone(),
+            }),
+            capabilities: addon.manifest.capabilities.clone(),
+        }
+    }
+
+    fn resolved_base_url(&self, bridge: Option<&WebBridge>) -> String {
+        if let Some(external) = &self.external_url {
+            return external.clone();
+        }
+        let (Some(bridge), Some(static_root)) = (bridge, self.static_root.as_ref()) else {
+            return String::new();
+        };
+        format!(
+            "{}/panels/{}/{}",
+            bridge.url(),
+            self.id,
+            static_root.entry_rel_path
+        )
+    }
 }
 
 /// Active thread/project context pushed to `window.__connPanel.setContext(...)`.
@@ -126,6 +199,9 @@ pub(crate) fn theme_payload(tokens: &Tokens) -> Value {
 /// Appends `?bridge=<url>&token=<token>` onto `base_url` when a bridge is running.
 #[must_use]
 fn build_panel_url(base_url: &str, bridge: Option<&WebBridge>) -> String {
+    if base_url.is_empty() {
+        return String::new();
+    }
     let Some(bridge) = bridge else {
         return base_url.to_owned();
     };
@@ -140,13 +216,15 @@ fn build_panel_url(base_url: &str, bridge: Option<&WebBridge>) -> String {
     parsed.into()
 }
 
+fn escape_js_json(raw: String) -> String {
+    raw.replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
 /// Builds a race-safe JS call to `window.__connPanel.<method>(payload)`, queueing onto
 /// `window.__connPanelPending` if the page's module script has not registered the global yet.
 fn build_panel_call_js(kind: &str, method: &str, payload: &Value) -> Option<String> {
-    let json = serde_json::to_string(payload).ok()?;
-    let escaped = json
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029");
+    let escaped = escape_js_json(serde_json::to_string(payload).ok()?);
     Some(format!(
         "(function(p){{\
             if(window.__connPanel&&typeof window.__connPanel.{method}===\"function\"){{\
@@ -158,8 +236,95 @@ fn build_panel_call_js(kind: &str, method: &str, payload: &Value) -> Option<Stri
     ))
 }
 
+/// Builds an async JS expression invoking `window.__connPanel.handleToolCall(tool, args)`.
+fn build_tool_call_js(tool: &str, args: &Value) -> Result<String, String> {
+    let tool_json = escape_js_json(
+        serde_json::to_string(tool)
+            .map_err(|err| format!("failed to serialize tool name: {err}"))?,
+    );
+    let args_json = escape_js_json(
+        serde_json::to_string(args)
+            .map_err(|err| format!("failed to serialize tool args: {err}"))?,
+    );
+    Ok(format!(
+        "(async function(tool, args) {{\
+            if (!window.__connPanel || typeof window.__connPanel.handleToolCall !== \"function\") {{\
+                throw new Error(\"Panel does not implement window.__connPanel.handleToolCall\");\
+            }}\
+            return await window.__connPanel.handleToolCall(tool, args);\
+        }})({tool_json}, {args_json})"
+    ))
+}
+
+/// Extracts a return value or error message from a CDP `Runtime.evaluate` reply payload.
+fn parse_cdp_eval_reply(reply: &Value) -> Result<Value, String> {
+    if let Some(details) = reply.get("exceptionDetails") {
+        let message = details
+            .pointer("/exception/description")
+            .and_then(Value::as_str)
+            .or_else(|| details.pointer("/exception/value").and_then(Value::as_str))
+            .or_else(|| details.get("text").and_then(Value::as_str))
+            .unwrap_or("Uncaught exception in panel tool handler");
+        return Err(message.to_owned());
+    }
+    Ok(reply
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+#[expect(
+    dead_code,
+    reason = "used by WebPanelHost::invoke_tool for Phase B MCP tool dispatch"
+)]
+fn evaluate_tool_call_on_cdp(
+    cdp: conn_web::CdpHandle,
+    tool: &str,
+    args: &Value,
+    timeout: Duration,
+) -> oneshot::Receiver<Result<Value, String>> {
+    let (result_tx, result_rx) = oneshot::channel();
+    let expression = match build_tool_call_js(tool, args) {
+        Ok(expr) => expr,
+        Err(err) => {
+            let _ = result_tx.send(Err(err));
+            return result_rx;
+        }
+    };
+    let tool_name = tool.to_owned();
+    crate::live::RT.spawn(async move {
+        let (cdp_tx, cdp_rx) = oneshot::channel::<Result<Value, String>>();
+        cdp.send(
+            "Runtime.evaluate",
+            json!({
+                "expression": expression,
+                "awaitPromise": true,
+                "returnByValue": true,
+            }),
+            Box::new(move |reply| {
+                let _ = cdp_tx.send(reply);
+            }),
+        );
+        let outcome = match tokio::time::timeout(timeout, cdp_rx).await {
+            Ok(Ok(Ok(reply))) => parse_cdp_eval_reply(&reply),
+            Ok(Ok(Err(err))) => Err(format!(
+                "CDP evaluation failed for tool '{tool_name}': {err}"
+            )),
+            Ok(Err(_)) => Err(format!(
+                "Panel surface closed while running tool '{tool_name}'"
+            )),
+            Err(_) => Err(format!(
+                "Tool call '{tool_name}' timed out after {}s",
+                timeout.as_secs()
+            )),
+        };
+        let _ = result_tx.send(outcome);
+    });
+    result_rx
+}
+
 /// GPUI entity hosting a mini web-app panel inside an offscreen CEF surface with live theme,
-/// context, and authenticated loopback bridge sync.
+/// context, authenticated loopback bridge, static asset serving, and Annotator surface sync.
 pub(crate) struct WebPanelHost {
     surface: Entity<IsolatedSurface>,
     _surface_sub: Subscription,
@@ -180,31 +345,45 @@ impl fmt::Debug for WebPanelHost {
 }
 
 impl WebPanelHost {
-    /// Lazily starts the loopback [`WebBridge`] and mounts the offscreen CEF surface for `base_url`.
+    /// Lazily starts the loopback [`WebBridge`] and mounts the offscreen CEF surface for `config`.
     pub(crate) fn new(
-        base_url: &str,
+        config: WebPanelConfig,
         tokens: Tokens,
         context: WebPanelContext,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let bridge = match WebBridge::start() {
+        let mut static_roots = HashMap::new();
+        if let Some(root) = config.static_root.clone() {
+            static_roots.insert(config.id.clone(), root);
+        }
+        let capabilities: HashSet<String> = config.capabilities.iter().cloned().collect();
+        let bridge = match WebBridge::start_with_config(WebBridgeConfig {
+            static_roots,
+            capabilities,
+        }) {
             Ok(bridge) => Some(bridge),
             Err(err) => {
                 log::warn!("could not start web panel loopback bridge: {err}");
                 None
             }
         };
-        let target_url = build_panel_url(base_url, bridge.as_ref());
+        let base_url = config.resolved_base_url(bridge.as_ref());
+        let target_url = build_panel_url(&base_url, bridge.as_ref());
+        let ax_id = format!("web-panel-{}", config.id);
+        let annotator_id = format!("web-panel.{}", config.id);
+        let label = config.label;
         let surface = cx.new(|cx| {
-            IsolatedSurface::new_url(
+            let mut surface = IsolatedSurface::new_url(
                 target_url,
-                "web-panel-api",
-                "API Panel",
+                ax_id,
+                label.clone(),
                 tokens.clone(),
                 window,
                 cx,
-            )
+            );
+            surface.set_annotator_surface(annotator_id, label);
+            surface
         });
         let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| {
             if matches!(event, SurfaceEvent::PageLoaded) {
@@ -247,6 +426,26 @@ impl WebPanelHost {
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<'_, Self>) {
         self.surface
             .update(cx, |surface, cx| surface.set_visible(visible, cx));
+    }
+
+    /// Invokes `window.__connPanel.handleToolCall(tool, args)` via CDP `Runtime.evaluate`
+    /// (`awaitPromise: true, returnByValue: true`) with a bounded timeout.
+    #[expect(
+        dead_code,
+        reason = "wired by Phase B MCP tool dispatch in conn-server"
+    )]
+    pub(crate) fn invoke_tool(
+        &mut self,
+        tool: &str,
+        args: Value,
+        cx: &mut Context<'_, Self>,
+    ) -> oneshot::Receiver<Result<Value, String>> {
+        let Some(cdp) = self.surface.read(cx).cdp() else {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(Err("Web panel surface is not ready yet.".to_owned()));
+            return rx;
+        };
+        evaluate_tool_call_on_cdp(cdp, tool, &args, TOOL_CALL_TIMEOUT)
     }
 
     fn push_bridge(&self, cx: &Context<'_, Self>) {
@@ -373,6 +572,41 @@ mod tests {
         assert!(
             js.contains("\"ownerKey\":\"env-1:thread-42\""),
             "embeds serialized JSON payload"
+        );
+    }
+
+    #[test]
+    fn build_tool_call_js_invokes_handle_tool_call_safely() {
+        let js = build_tool_call_js(
+            "api_request",
+            &json!({ "url": "http://127.0.0.1:8080/health", "method": "GET" }),
+        )
+        .expect("tool call JS should build");
+        assert!(js.contains("window.__connPanel.handleToolCall"));
+        assert!(js.contains("\"api_request\""));
+        assert!(js.contains("http://127.0.0.1:8080/health"));
+    }
+
+    #[test]
+    fn parse_cdp_eval_reply_handles_values_and_exceptions() {
+        let ok_reply = json!({
+            "result": { "type": "object", "value": { "status": 200, "ok": true } }
+        });
+        assert_eq!(
+            parse_cdp_eval_reply(&ok_reply),
+            Ok(json!({ "status": 200, "ok": true }))
+        );
+
+        let err_reply = json!({
+            "result": { "type": "object", "subtype": "error" },
+            "exceptionDetails": {
+                "text": "Uncaught (in promise)",
+                "exception": { "description": "Error: Unknown tool: bogus" }
+            }
+        });
+        assert_eq!(
+            parse_cdp_eval_reply(&err_reply),
+            Err("Error: Unknown tool: bogus".to_owned())
         );
     }
 }

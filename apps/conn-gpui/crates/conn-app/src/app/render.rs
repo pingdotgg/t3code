@@ -313,6 +313,7 @@ impl ConnApp {
                 panel_open: self.layout.right_panel_open,
                 add_menu_open: self.right_panel_add_menu_open,
                 available_tabs: &available_tabs,
+                addons: &self.panel_addons,
                 has_project: self.shown_thread_has_project(),
                 terminal_machine: terminal_machine.as_deref(),
                 tokens: &self.tokens,
@@ -387,6 +388,7 @@ impl ConnApp {
             card.child(crate::panels::header::render_panel_launcher(
                 &self.tokens,
                 &available_tabs,
+                &self.panel_addons,
                 self.shown_thread_has_project(),
                 Rc::new({
                     let app = cx.entity();

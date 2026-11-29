@@ -142,7 +142,7 @@ pub fn caret(expanded: bool, color: Hsla) -> Icon {
 
 /// Returns the icon for a right-panel tab.
 #[must_use]
-pub fn right_panel_tab_icon(tab: RightPanelTab) -> IconName {
+pub fn right_panel_tab_icon(tab: &RightPanelTab) -> IconName {
     match tab {
         RightPanelTab::Files => IconName::Folder,
         RightPanelTab::Diff => IconName::GitPullRequest,
@@ -156,6 +156,7 @@ pub fn right_panel_tab_icon(tab: RightPanelTab) -> IconName {
         RightPanelTab::LinkedItems => IconName::ExternalLink,
         RightPanelTab::Device => IconName::Smartphone,
         RightPanelTab::File => IconName::File,
+        RightPanelTab::Addon(_) => IconName::Plug,
     }
 }
 

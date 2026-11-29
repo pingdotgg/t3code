@@ -226,8 +226,8 @@ impl StdioTransport {
         stdin
             .write_all(line.as_bytes())
             .await
-            .map_err(|error| error.to_string())?;
-        stdin.flush().await.map_err(|error| error.to_string())
+            .map_err(write_error)?;
+        stdin.flush().await.map_err(write_error)
     }
 
     /// Closes stdin, then SIGTERM and SIGKILL to the process group if the server lingers, and
@@ -315,6 +315,15 @@ fn take_utf8(bytes: &mut Vec<u8>) -> String {
     let text = String::from_utf8_lossy(bytes).into_owned();
     *bytes = rest;
     text
+}
+
+/// A server that exited before reading its input closes the connection, as its EOF does.
+fn write_error(error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::BrokenPipe {
+        super::rpc::CONNECTION_CLOSED.to_owned()
+    } else {
+        error.to_string()
+    }
 }
 
 fn push_tail(tail: &Mutex<String>, text: &str) {

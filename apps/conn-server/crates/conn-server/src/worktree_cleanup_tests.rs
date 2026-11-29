@@ -473,18 +473,12 @@ impl Fixture {
         let environment =
             Arc::new(Environment::load(&state, None, state.clone(), Default::default()).unwrap());
         let terminals = crate::methods::terminal::manager(Some(&environment));
-        let host = Arc::new(crate::host::Host {
-            mcp: std::sync::OnceLock::new(),
-            files: None,
-            vcs: crate::methods::vcs::VcsShared::default(),
-            terminals: terminals.clone(),
-            environment: environment.clone(),
-            features: std::sync::OnceLock::new(),
-            worktree_cleanup: std::sync::OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: std::sync::OnceLock::new(),
-        });
+        let host = Arc::new(crate::host::Host::new(
+            environment.clone(),
+            None,
+            crate::methods::vcs::VcsShared::default(),
+            terminals.clone(),
+        ));
         let mut config = EngineConfig::new(state.join("engine.sqlite"));
         config.projects = vec![ProjectConfig {
             title: "Project".into(),
@@ -1049,7 +1043,12 @@ async fn a_failed_fetch_is_not_cached_for_the_sweep() {
 async fn a_released_session_wakes_a_waiting_deletion() {
     let fx = Fixture::new();
     let cleanup = fx.cleanup();
-    let _ = fx.host.worktree_cleanup.set(cleanup.clone());
+    fx.host
+        .attach(crate::host::EngineHooks {
+            worktree_cleanup: Some(cleanup.clone()),
+            ..crate::host::EngineHooks::default()
+        })
+        .unwrap();
     fx.thread("thread-1", &fx.worktree).await;
     fx.send("thread-1", "hello").await;
     while fx.shell("thread-1").await["latestRunCompletedAt"].is_null() {

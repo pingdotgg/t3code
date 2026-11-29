@@ -58,7 +58,7 @@ impl ConnApp {
                         app.toggle_right_panel(cx);
                     }
                     PaletteEvent::Action(PaletteAction::OpenPanel(tab)) => {
-                        app.select_right_panel_tab(*tab, cx);
+                        app.select_right_panel_tab(tab.clone(), cx);
                     }
                     PaletteEvent::Action(PaletteAction::SelectProject(id)) => {
                         app.select_workspace(Some(id.clone()), cx);

@@ -22,32 +22,87 @@ use serde_json::Value;
 
 use crate::{environment::Environment, methods::vcs::VcsShared};
 
+/// The engine's host. Its fields exist before the engine; the services built on the engine
+/// arrive together, once, through [`Host::attach`].
 pub struct Host {
-    /// Set once the service exists; it needs the engine, which needs this host.
-    pub mcp: OnceLock<Arc<McpService>>,
     pub files: Option<Arc<conn_files::Files>>,
     pub vcs: VcsShared,
     pub terminals: TerminalManager,
     pub environment: Arc<Environment>,
-    /// The feature services, set once they exist: some need the engine, which needs this
-    /// host. A closed thread's device sessions and a deleted thread's scheduled tasks and
-    /// preview tabs go through them (`ResourceCleanupService`).
-    pub features: OnceLock<conn_mcp::Features>,
     /// Wakes the automatic settlement sweep: a settlement can free a parent's delegates.
     pub settlement_wake: Arc<tokio::sync::Notify>,
-    /// Compacts idle Claude threads before their prompt cache expires.
-    pub idle_compaction: OnceLock<Arc<crate::idle_compaction::IdleCompaction>>,
-    /// Set once the engine exists; a deleted thread or a stopped session may free a worktree.
-    pub worktree_cleanup: OnceLock<crate::worktree_cleanup::WorktreeCleanup>,
     /// Settled-thread cleanups run one at a time, as T3's single event consumer runs them.
     pub settle_cleanups: Arc<tokio::sync::Mutex<()>>,
+    hooks: OnceLock<EngineHooks>,
+}
+
+/// The host's services that need the engine, which needs the host. `serve` builds them after
+/// the engine opens and attaches them before its held effects start
+/// ([`crate::serve::start_effects`]), so no effect finds one missing.
+#[derive(Debug, Default)]
+pub struct EngineHooks {
+    pub mcp: Option<Arc<McpService>>,
+    /// A closed thread's device sessions and a deleted thread's scheduled tasks and preview
+    /// tabs go through them (`ResourceCleanupService`).
+    pub features: conn_mcp::Features,
+    /// Compacts idle Claude threads before their prompt cache expires.
+    pub idle_compaction: Option<Arc<crate::idle_compaction::IdleCompaction>>,
+    /// A deleted thread or a stopped session may free a worktree.
+    pub worktree_cleanup: Option<crate::worktree_cleanup::WorktreeCleanup>,
 }
 
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Host")
             .field("environment", &self.environment)
+            .field("attached", &self.hooks.get().is_some())
             .finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    pub fn new(
+        environment: Arc<Environment>,
+        files: Option<Arc<conn_files::Files>>,
+        vcs: VcsShared,
+        terminals: TerminalManager,
+    ) -> Self {
+        Self {
+            files,
+            vcs,
+            terminals,
+            environment,
+            settlement_wake: Arc::default(),
+            settle_cleanups: Arc::default(),
+            hooks: OnceLock::new(),
+        }
+    }
+
+    /// Gives the host its engine-built services. Once: a second call changes nothing and
+    /// returns the hooks it was given.
+    pub fn attach(&self, hooks: EngineHooks) -> Result<(), EngineHooks> {
+        self.hooks.set(hooks)
+    }
+
+    /// The attached services; `None` before [`Self::attach`], as in tests without them.
+    pub fn hooks(&self) -> Option<&EngineHooks> {
+        self.hooks.get()
+    }
+
+    fn mcp(&self) -> Option<&Arc<McpService>> {
+        self.hooks()?.mcp.as_ref()
+    }
+
+    fn features(&self) -> Option<&conn_mcp::Features> {
+        self.hooks().map(|h| &h.features)
+    }
+
+    fn idle_compaction(&self) -> Option<&Arc<crate::idle_compaction::IdleCompaction>> {
+        self.hooks()?.idle_compaction.as_ref()
+    }
+
+    fn worktree_cleanup(&self) -> Option<&crate::worktree_cleanup::WorktreeCleanup> {
+        self.hooks()?.worktree_cleanup.as_ref()
     }
 }
 
@@ -162,7 +217,7 @@ impl Host {
         link_origin: Option<Value>,
     ) -> Option<Arc<dyn conn_vcs::setup::SetupRunner>> {
         Some(Arc::new(TerminalSetup {
-            mcp: self.mcp.get()?.clone(),
+            mcp: self.mcp()?.clone(),
             setups: self.vcs.setups.clone(),
             project_id: project_id?,
             link_origin,
@@ -288,7 +343,7 @@ impl EngineHost for Host {
     fn agent_tools(&self, session: AgentSession) -> Option<AgentTools> {
         let request = self.credential_request(session);
         let device_tools = request.device;
-        let entry = self.mcp.get()?.issue_thread_credential(request);
+        let entry = self.mcp()?.issue_thread_credential(request);
         Some(AgentTools {
             servers: vec![McpServer {
                 device_tools,
@@ -301,19 +356,19 @@ impl EngineHost for Host {
     }
 
     fn agent_tools_fit(&self, session: &AgentSession, key: &str) -> bool {
-        self.mcp.get().is_some_and(|mcp| {
+        self.mcp().is_some_and(|mcp| {
             mcp.thread_credential_fits(key, &self.credential_request(session.clone()))
         })
     }
 
     fn session_closed(&self, key: &str) {
-        if let Some(mcp) = self.mcp.get() {
+        if let Some(mcp) = self.mcp() {
             mcp.revoke_provider_session(key);
         }
     }
 
     fn session_released(&self) {
-        if let Some(cleanup) = self.worktree_cleanup.get() {
+        if let Some(cleanup) = self.worktree_cleanup() {
             cleanup.session_closed();
         }
     }
@@ -542,7 +597,7 @@ impl EngineHost for Host {
                     .and_then(|s| s.setup_script)
                     .map(|s| s.terminal_id),
             );
-            if let (Some(mcp), Some(terminal)) = (self.mcp.get(), terminal) {
+            if let (Some(mcp), Some(terminal)) = (self.mcp(), terminal) {
                 mcp.discard_launch_setup(&thread_id, &terminal);
             }
             // A refused command made no thread, so no agent ends its setup. A replay leaves
@@ -584,7 +639,7 @@ impl EngineHost for Host {
     }
 
     fn remote_task_changed(&self, thread_id: &str, task_id: &str) {
-        if let Some(mcp) = self.mcp.get() {
+        if let Some(mcp) = self.mcp() {
             mcp.follow_remote_task(thread_id, task_id);
         }
     }
@@ -613,14 +668,14 @@ impl EngineHost for Host {
             }
             ThreadClose::Archived | ThreadClose::Deleted => {
                 // A closed thread compacts nothing: its waiting timer ends now.
-                if let Some(idle) = self.idle_compaction.get() {
+                if let Some(idle) = self.idle_compaction() {
                     idle.cancel(thread_id);
                 }
             }
         }
         let deleted = reason == ThreadClose::Deleted;
         // `ThreadDeletion`'s `preview.cleanup`: a deleted thread's tabs free their slots.
-        if deleted && let Some(previews) = self.features.get().and_then(|f| f.preview.clone()) {
+        if deleted && let Some(previews) = self.features().and_then(|f| f.preview.clone()) {
             let thread_id = thread_id.to_owned();
             tokio::spawn(async move {
                 if let Err(error) = previews.close(&thread_id, None).await {
@@ -629,13 +684,13 @@ impl EngineHost for Host {
             });
         }
         if reason == ThreadClose::Deleted
-            && let Some(cleanup) = self.worktree_cleanup.get()
+            && let Some(cleanup) = self.worktree_cleanup()
         {
             cleanup.thread_deleted();
         }
         let terminals = self.terminals.clone();
         // The thread's device sessions end; the devices stay on for other threads.
-        let features = self.features.get();
+        let features = self.features();
         let devices = features.and_then(|f| f.devices.clone());
         // `ResourceCleanupService`: a deleted thread takes the tasks bound to it.
         let tasks = deleted
@@ -703,7 +758,7 @@ impl Host {
     /// Without `settled_at`, the thread's current settlement is the one. The settlement sweep
     /// wakes after it, even when the settlement is no longer current.
     fn clean_up_settled(&self, thread_id: &str, settled_at: Option<String>, first: bool) {
-        let (terminals, mcp) = (self.terminals.clone(), self.mcp.get().cloned());
+        let (terminals, mcp) = (self.terminals.clone(), self.mcp().cloned());
         let cleanups = self.settle_cleanups.clone();
         let thread_id = thread_id.to_owned();
         let wake = self.settlement_wake.clone();
@@ -738,7 +793,7 @@ impl Host {
 
 impl TurnObserver for Host {
     fn turn_started(&self, point: TurnPoint) -> BoxFuture<'_, ()> {
-        if let Some(mcp) = self.mcp.get() {
+        if let Some(mcp) = self.mcp() {
             mcp.touch_thread(&point.thread_id);
         }
         // A launch into a new worktree ends its setup when the agent starts, or when its
@@ -757,7 +812,7 @@ impl TurnObserver for Host {
     fn turn_ended(&self, point: TurnPoint, status: String) -> BoxFuture<'_, ()> {
         // `IdleCompactionService`: a completed run starts its thread's timer over.
         if status == "completed"
-            && let Some(idle) = self.idle_compaction.get()
+            && let Some(idle) = self.idle_compaction()
         {
             idle.run_completed(&point.thread_id, &point.run_id);
         }
@@ -791,18 +846,12 @@ mod tests {
             .settings
             .update(json!({"idleCompaction": "beforeCacheExpires"}), None)
             .unwrap();
-        let host = Arc::new(Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals: crate::methods::terminal::manager(Some(&environment)),
-            environment: environment.clone(),
-            features: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-            worktree_cleanup: OnceLock::new(),
-        });
+        let host = Arc::new(Host::new(
+            environment.clone(),
+            None,
+            VcsShared::default(),
+            crate::methods::terminal::manager(Some(&environment)),
+        ));
         let t0 = 1_800_000_000_000_u64;
         let clock = Arc::new(conn_engine::ManualClock::at(t0));
         let mut config = conn_engine::EngineConfig::new(dir.join("engine.sqlite"));
@@ -817,12 +866,14 @@ mod tests {
         config.turn_observer = Some(host.clone());
         config.clock = clock.clone();
         let engine = Arc::new(conn_engine::SqliteEngine::open(config).unwrap());
-        let _ = host
-            .idle_compaction
-            .set(crate::idle_compaction::IdleCompaction::new(
+        host.attach(EngineHooks {
+            idle_compaction: Some(crate::idle_compaction::IdleCompaction::new(
                 engine.clone(),
                 environment.clone(),
-            ));
+            )),
+            ..EngineHooks::default()
+        })
+        .unwrap();
         let expires = conn_support::time::iso_from_millis(i64::try_from(t0 + 10 * 60_000).unwrap());
         for command in [
             json!({"type":"thread.create","commandId":"create","threadId":"thread",
@@ -863,7 +914,7 @@ mod tests {
         run_of(format!("idle-compact:thread:{run}")).await;
 
         // An archived or deleted thread's waiting timer ends at once, long before its deadline.
-        let idle = host.idle_compaction.get().unwrap().clone();
+        let idle = host.idle_compaction().unwrap().clone();
         let expires = conn_support::time::iso_from_millis(
             i64::try_from(t0 + step.as_millis() as u64 + 10 * 60_000).unwrap(),
         );
@@ -924,18 +975,7 @@ mod tests {
             persist_delay: std::time::Duration::from_millis(10),
             ..conn_terminal::TerminalConfig::default()
         });
-        Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals,
-            environment,
-            features: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-            worktree_cleanup: OnceLock::new(),
-        }
+        Host::new(environment, None, VcsShared::default(), terminals)
     }
 
     fn attach(thread: &str, terminal: &str) -> conn_contract::TerminalAttachInput {
@@ -1102,12 +1142,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let host = cleanup_host(&dir);
         let previews = conn_preview::tabs::Preview::new(dir.clone());
-        host.features
-            .set(conn_mcp::Features {
+        host.attach(EngineHooks {
+            features: conn_mcp::Features {
                 preview: Some(previews.clone()),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+            ..EngineHooks::default()
+        })
+        .unwrap();
         let kept = previews.open_desktop("kept", &json!({})).unwrap();
         while previews.open_desktop("deleted", &json!({})).is_ok() {}
         previews
@@ -1225,18 +1267,12 @@ mod tests {
             shells: vec![project_script_shell(&dir)],
             ..Default::default()
         });
-        let host = Arc::new(Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals: terminals.clone(),
-            environment: environment.clone(),
-            features: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-            worktree_cleanup: OnceLock::new(),
-        });
+        let host = Arc::new(Host::new(
+            environment.clone(),
+            None,
+            VcsShared::default(),
+            terminals.clone(),
+        ));
         let mut config = conn_engine::EngineConfig::new(dir.join("engine.sqlite"));
         config.projects = vec![conn_engine::ProjectConfig {
             title: "Project".into(),
@@ -1257,7 +1293,11 @@ mod tests {
             "127.0.0.1:9".parse().unwrap(),
         )
         .unwrap();
-        host.mcp.set(service.clone()).unwrap();
+        host.attach(EngineHooks {
+            mcp: Some(service.clone()),
+            ..EngineHooks::default()
+        })
+        .unwrap();
         let dispatch = |command: Value| {
             let engine = engine.clone();
             async move {
@@ -1453,18 +1493,12 @@ mod tests {
             shells: vec![project_script_shell(&dir)],
             ..Default::default()
         });
-        let host = Arc::new(Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals: terminals.clone(),
-            environment: environment.clone(),
-            features: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            worktree_cleanup: OnceLock::new(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-        });
+        let host = Arc::new(Host::new(
+            environment.clone(),
+            None,
+            VcsShared::default(),
+            terminals.clone(),
+        ));
         let mut config = conn_engine::EngineConfig::new(dir.join("engine.sqlite"));
         config.projects = vec![conn_engine::ProjectConfig {
             title: "Project".into(),
@@ -1486,7 +1520,11 @@ mod tests {
             ([127, 0, 0, 1], 0).into(),
         )
         .unwrap();
-        host.mcp.set(service.clone()).unwrap();
+        host.attach(EngineHooks {
+            mcp: Some(service.clone()),
+            ..EngineHooks::default()
+        })
+        .unwrap();
         // No first message: no turn starts, so the launch itself ends the agent stage.
         let launch = |thread: &str, link_origin: Option<Value>| {
             let engine = engine.clone();
@@ -1680,19 +1718,17 @@ mod tests {
             "127.0.0.1:9".parse().unwrap(),
         )
         .unwrap();
-        let host = Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals: crate::methods::terminal::manager(Some(&environment)),
-            environment: environment.clone(),
-            features: OnceLock::new(),
-            worktree_cleanup: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-        };
-        host.mcp.set(service.clone()).unwrap();
+        let host = Host::new(
+            environment.clone(),
+            None,
+            VcsShared::default(),
+            crate::methods::terminal::manager(Some(&environment)),
+        );
+        host.attach(EngineHooks {
+            mcp: Some(service.clone()),
+            ..EngineHooks::default()
+        })
+        .unwrap();
         let issue = |project: Option<&str>| {
             let tools = host
                 .agent_tools(AgentSession {
@@ -1726,6 +1762,120 @@ mod tests {
         drop(host);
         drop(service);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The engine-built services attach once. Before, the host serves without them; a second
+    /// attach is refused and the first stays.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_engine_hooks_attach_once() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-host-attach-{}", conn_support::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = cleanup_host(&dir);
+        let engine = Arc::new(
+            conn_engine::SqliteEngine::open(conn_engine::EngineConfig::new(
+                dir.join("engine.sqlite"),
+            ))
+            .unwrap(),
+        );
+        let service = mcp::service(
+            &Deps {
+                environment: Some(host.environment.clone()),
+                engine: Some(engine.clone()),
+                ..Deps::default()
+            },
+            "127.0.0.1:9".parse().unwrap(),
+        )
+        .unwrap();
+        let session = || AgentSession {
+            thread_id: "thread".into(),
+            project_id: None,
+            provider_instance_id: "claudeAgent".into(),
+            subagent: false,
+        };
+        assert!(host.hooks().is_none());
+        assert!(host.agent_tools(session()).is_none(), "no `/mcp` yet");
+
+        host.attach(EngineHooks {
+            mcp: Some(service.clone()),
+            ..EngineHooks::default()
+        })
+        .unwrap();
+        let refused = host
+            .attach(EngineHooks::default())
+            .expect_err("a second attach");
+        assert!(refused.mcp.is_none(), "the refused hooks come back");
+        assert!(
+            host.agent_tools(session()).is_some(),
+            "the first hooks stay"
+        );
+
+        engine.shutdown().await;
+        drop(host);
+        drop(service);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `serve`'s order: an effect the engine held until `start_effects` finds every hook the
+    /// host was given there. Here a held deletion reaches the worktree cleanup.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_held_effect_finds_the_hooks_attached_at_start() {
+        let dir = std::env::temp_dir().join(format!("conn-host-held-{}", conn_support::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Arc::new(cleanup_host(&dir));
+        let root = dir.to_string_lossy().into_owned();
+        let mut config = conn_engine::EngineConfig::new(dir.join("engine.sqlite"));
+        config.projects = vec![conn_engine::ProjectConfig {
+            title: "Project".into(),
+            workspace_root: root.clone(),
+        }];
+        config.host = Some(host.clone());
+        config.hold_effects = true;
+        let engine = Arc::new(conn_engine::SqliteEngine::open(config).unwrap());
+        for command in [
+            json!({"type":"thread.create","commandId":"create","threadId":"thread",
+                "projectId":conn_engine::SqliteEngine::project_id_for(&root),"title":"Held",
+                "modelSelection":{"instanceId":"codex","model":"gpt-5"},
+                "runtimeMode":"auto","interactionMode":"default","branch":null,"worktreePath":null,
+                "createdBy":"user","creationSource":"web"}),
+            json!({"type":"thread.delete","commandId":"delete","threadId":"thread"}),
+        ] {
+            engine
+                .dispatch(conn_contract::from_json(command).unwrap())
+                .await
+                .unwrap();
+        }
+        let cleanup = crate::worktree_cleanup::WorktreeCleanup::new(
+            engine.clone(),
+            host.environment.clone(),
+            host.terminals.clone(),
+            None,
+        );
+        tokio::task::yield_now().await;
+        assert!(!cleanup.wake_pending().await, "the deletion is held");
+
+        crate::serve::start_effects(
+            &host,
+            &engine,
+            EngineHooks {
+                worktree_cleanup: Some(cleanup.clone()),
+                ..EngineHooks::default()
+            },
+        );
+        let woke = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !cleanup.wake_pending().await {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(
+            woke.is_ok(),
+            "the held deletion reached the worktree cleanup"
+        );
+
+        engine.shutdown().await;
+        host.terminals.shutdown().await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `thread`'s stream, from now on.
@@ -1801,18 +1951,12 @@ mod tests {
         drop(previous);
 
         // The next start, in `serve`'s order.
-        let host = Arc::new(Host {
-            mcp: OnceLock::new(),
-            files: None,
-            vcs: VcsShared::default(),
-            terminals: crate::methods::terminal::manager(Some(&environment)),
-            environment: environment.clone(),
-            features: OnceLock::new(),
-            settle_cleanups: Arc::default(),
-            settlement_wake: Arc::default(),
-            idle_compaction: OnceLock::new(),
-            worktree_cleanup: OnceLock::new(),
-        });
+        let host = Arc::new(Host::new(
+            environment.clone(),
+            None,
+            VcsShared::default(),
+            crate::methods::terminal::manager(Some(&environment)),
+        ));
         let provider = Arc::new(conn_engine::fake::FakeProvider::new("claudeAgent"));
         let mut config = config(&provider);
         config.host = Some(host.clone());
@@ -1821,12 +1965,19 @@ mod tests {
         let mut stream = subscribe(engine.as_ref(), thread).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mut deps = Deps {
+        let deps = Deps {
             environment: Some(environment.clone()),
             engine: Some(engine.clone()),
             ..Deps::default()
         };
-        crate::serve::start_agent_tools(&mut deps, &host, &engine, address);
+        crate::serve::start_effects(
+            &host,
+            &engine,
+            EngineHooks {
+                mcp: mcp::service(&deps, address),
+                ..EngineHooks::default()
+            },
+        );
         let opened = || provider.sessions.load(std::sync::atomic::Ordering::SeqCst) > 0;
         while !opened() {
             stream.recv().await.unwrap().unwrap();

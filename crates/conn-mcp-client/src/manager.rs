@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::events::Emitter;
-use super::rpc::{Rpc, dispatch};
+use super::rpc::{CONNECTION_CLOSED, Rpc, dispatch};
 use super::shell_env::login_shell_environment;
 use super::transport::{
     HttpTransport, SpawnError, SseTransport, StdioSpawn, StdioTransport, Transport, header_map,
@@ -185,7 +185,7 @@ impl McpSessions {
             Err(_) => CONNECT_TIMEOUT_ERROR.to_owned(),
         };
         if let Some(session) = self.inner.take(&request.session_id, serial) {
-            if session.rpc.is_closed() {
+            if session.rpc.is_closed() || message == CONNECTION_CLOSED {
                 session.rpc.transport.settle_stderr().await;
             }
             session.shutdown().await;

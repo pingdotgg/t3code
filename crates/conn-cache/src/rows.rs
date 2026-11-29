@@ -6,7 +6,8 @@
 //! the server's `ordinal` for the thread's own items, and a fractional place between them for
 //! rows the thread shows but does not own (inherited fork history, the fork marker).
 
-use serde_json::{Value, json};
+use conn_contract::{OrchestrationV2ProjectedTurnItemVisibility, OrchestrationV2ThreadHistoryPage};
+use serde_json::{Map, Value, json};
 
 /// A thread's own timeline item.
 pub(crate) const OWN: &str = "turnItems";
@@ -121,12 +122,25 @@ pub(crate) fn row(kind: &str, body: Value) -> Row {
     }
 }
 
+/// `value[key]`, moved out.
+fn take(value: &mut Value, key: &str) -> Value {
+    value.get_mut(key).map_or(Value::Null, Value::take)
+}
+
+/// `value[key]` as an array, moved out.
+fn take_array(value: &mut Value, key: &str) -> Vec<Value> {
+    match take(value, key) {
+        Value::Array(rows) => rows,
+        _ => vec![],
+    }
+}
+
 /// What a stored event (`{type, payload, ...}`) changes.
-pub(crate) fn change_of(event: &Value) -> Change {
+pub(crate) fn change_of(mut event: Value) -> Change {
+    let payload = take(&mut event, "payload");
     let event_type = event["type"].as_str().unwrap_or_default();
-    let payload = &event["payload"];
     if let Some(kind) = collection_of(event_type) {
-        return Change::Row(row(kind, payload.clone()));
+        return Change::Row(row(kind, payload));
     }
     match event_type {
         "thread.deleted" => Change::ThreadDeleted,
@@ -141,9 +155,7 @@ pub(crate) fn change_of(event: &Value) -> Change {
             kind: "providerSessions",
             id: text(&payload["providerSessionId"]).unwrap_or_default(),
         },
-        t if t.starts_with("thread.") && payload["id"].is_string() => {
-            Change::Record(payload.clone())
-        }
+        t if t.starts_with("thread.") && payload["id"].is_string() => Change::Record(payload),
         _ => Change::Nothing,
     }
 }
@@ -151,16 +163,15 @@ pub(crate) fn change_of(event: &Value) -> Change {
 /// Timeline rows of a visible-rows list (a snapshot window or a history page) in their order,
 /// with places: own rows at their ordinal, the others just after the own row before them, or
 /// below `floor` when no own row comes first.
-pub(crate) fn timeline_rows(thread: &str, rows: &[Value], floor: f64) -> Vec<Row> {
-    let mut sorted: Vec<&Value> = rows.iter().collect();
-    sorted.sort_by_key(|row| row["position"].as_i64().unwrap_or(0));
-    let leading = sorted.iter().take_while(|row| !is_own(thread, row)).count();
-    let mut out = Vec::with_capacity(sorted.len());
+pub(crate) fn timeline_rows(thread: &str, mut rows: Vec<Value>, floor: f64) -> Vec<Row> {
+    rows.sort_by_key(|row| row["position"].as_i64().unwrap_or(0));
+    let leading = rows.iter().take_while(|row| !is_own(thread, row)).count();
+    let mut out = Vec::with_capacity(rows.len());
     let mut last_own: Option<f64> = None;
     let mut after_own = 0u32;
-    for (index, visible) in sorted.into_iter().enumerate() {
-        if is_own(thread, visible) {
-            let own = row(OWN, visible["item"].clone());
+    for (index, mut visible) in rows.into_iter().enumerate() {
+        if is_own(thread, &visible) {
+            let own = row(OWN, take(&mut visible, "item"));
             last_own = own.ord;
             after_own = 0;
             out.push(own);
@@ -181,7 +192,7 @@ pub(crate) fn timeline_rows(thread: &str, rows: &[Value], floor: f64) -> Vec<Row
             ord: Some(ord),
             run: text(&visible["item"]["runId"]),
             live: false,
-            body: visible.clone(),
+            body: visible,
         });
     }
     out
@@ -193,23 +204,54 @@ fn is_own(thread: &str, visible: &Value) -> bool {
         && visible["sourceItemId"] == visible["item"]["id"]
 }
 
+/// The place [`timeline_rows`] gives the oldest row of a server page, read off the typed page
+/// so a page drawn as sent never becomes rows.
+pub(crate) fn page_floor(
+    thread: &str,
+    page: &OrchestrationV2ThreadHistoryPage,
+    floor: f64,
+) -> Option<f64> {
+    let mut sorted: Vec<_> = page.items.iter().collect();
+    sorted.sort_by_key(|row| row.position);
+    let mut leading = 0usize;
+    for visible in sorted {
+        if visible.source_thread_id == thread
+            && visible.visibility == OrchestrationV2ProjectedTurnItemVisibility::Local
+        {
+            let item = serde_json::to_value(&visible.item).unwrap_or(Value::Null);
+            if item["id"] == visible.source_item_id.as_str() {
+                return Some(if leading == 0 {
+                    item["ordinal"].as_f64().unwrap_or(0.0)
+                } else {
+                    floor - leading as f64
+                });
+            }
+        }
+        leading += 1;
+    }
+    (leading > 0).then_some(floor - leading as f64)
+}
+
 /// Every row a snapshot's projection holds, timeline and control. Bodies the server left out
 /// of timeline items (`acceptDedupedBodies`) are filled in from the same snapshot's messages
 /// and subagents, so the device stores whole rows.
-pub(crate) fn snapshot_rows(thread: &str, projection: &Value) -> Vec<Row> {
-    let visible = projection["visibleTurnItems"].as_array();
-    let mut out = match visible.filter(|rows| !rows.is_empty()) {
-        Some(rows) => timeline_rows(thread, rows, 0.0),
-        None => projection["turnItems"]
-            .as_array()
-            .map(|items| items.iter().map(|item| row(OWN, item.clone())).collect())
-            .unwrap_or_default(),
+pub(crate) fn snapshot_rows(thread: &str, mut projection: Value) -> Vec<Row> {
+    let visible = take_array(&mut projection, "visibleTurnItems");
+    let mut out = if visible.is_empty() {
+        take_array(&mut projection, OWN)
+            .into_iter()
+            .map(|item| row(OWN, item))
+            .collect()
+    } else {
+        timeline_rows(thread, visible, 0.0)
     };
-    restore_bodies(projection, &mut out);
+    restore_bodies(&projection, &mut out);
     for kind in CONTROL.iter().filter(|kind| **kind != OWN) {
-        if let Some(rows) = projection[*kind].as_array() {
-            out.extend(rows.iter().map(|body| row(kind, body.clone())));
-        }
+        out.extend(
+            take_array(&mut projection, kind)
+                .into_iter()
+                .map(|body| row(kind, body)),
+        );
     }
     out
 }
@@ -264,41 +306,50 @@ fn restore_bodies(projection: &Value, timeline: &mut [Row]) {
 }
 
 /// The window rows read back as a projection the thread reducer takes, oldest row first.
-pub(crate) fn projection(thread: &str, record: &Value, timeline: &[Row], control: &[Row]) -> Value {
-    let mut projection = serde_json::Map::new();
-    projection.insert("thread".into(), record.clone());
+pub(crate) fn projection(
+    thread: &str,
+    record: Value,
+    timeline: Vec<Row>,
+    control: Vec<Row>,
+) -> Value {
+    let mut projection = Map::new();
+    projection.insert("updatedAt".into(), record["updatedAt"].clone());
+    projection.insert("thread".into(), record);
     for kind in CONTROL {
         projection.insert(kind.into(), Value::Array(vec![]));
     }
     for row in control {
         if let Some(Value::Array(rows)) = projection.get_mut(row.kind.as_str()) {
-            rows.push(row.body.clone());
+            rows.push(row.body);
         }
     }
-    let visible: Vec<Value> = timeline
-        .iter()
-        .enumerate()
-        .map(|(position, row)| visible_row(thread, position, row))
-        .collect();
-    projection.insert("visibleTurnItems".into(), Value::Array(visible));
-    projection.insert("updatedAt".into(), record["updatedAt"].clone());
+    projection.insert("visibleTurnItems".into(), visible_rows(thread, timeline));
     Value::Object(projection)
 }
 
+/// Timeline rows as the server's visible rows, at their positions.
+pub(crate) fn visible_rows(thread: &str, timeline: Vec<Row>) -> Value {
+    timeline
+        .into_iter()
+        .enumerate()
+        .map(|(position, row)| visible_row(thread, position, row))
+        .collect()
+}
+
 /// A timeline row as the server's visible row at `position`.
-pub(crate) fn visible_row(thread: &str, position: usize, row: &Row) -> Value {
+fn visible_row(thread: &str, position: usize, row: Row) -> Value {
     if row.kind == SHOWN {
-        let mut visible = row.body.clone();
+        let mut visible = row.body;
         visible["position"] = json!(position);
         return visible;
     }
-    json!({
-        "position": position,
-        "visibility": "local",
-        "sourceThreadId": thread,
-        "sourceItemId": row.id,
-        "item": row.body,
-    })
+    let mut visible = Map::with_capacity(5);
+    visible.insert("position".into(), json!(position));
+    visible.insert("visibility".into(), json!("local"));
+    visible.insert("sourceThreadId".into(), json!(thread));
+    visible.insert("sourceItemId".into(), Value::String(row.id));
+    visible.insert("item".into(), row.body);
+    Value::Object(visible)
 }
 
 /// How many of `newest_first` rows a window takes: whole turns, so a work group, its run
@@ -346,7 +397,7 @@ mod tests {
     fn an_event_replaces_its_row_and_thread_events_replace_the_record() {
         let event =
             json!({"type": "turn-item.updated", "payload": item("a", 7, "assistant_message")});
-        let Change::Row(row) = change_of(&event) else {
+        let Change::Row(row) = change_of(event) else {
             panic!("a row")
         };
         assert_eq!(
@@ -354,27 +405,27 @@ mod tests {
             (OWN, "a", Some(7.0))
         );
         let run = json!({"type": "run.updated", "payload": {"id": "r1", "status": "running"}});
-        let Change::Row(row) = change_of(&run) else {
+        let Change::Row(row) = change_of(run) else {
             panic!("a row")
         };
         assert!(row.live && row.ord.is_none());
         let renamed =
             json!({"type": "thread.metadata-updated", "payload": {"id": "t", "title": "x"}});
         assert_eq!(
-            change_of(&renamed),
+            change_of(renamed),
             Change::Record(json!({"id": "t", "title": "x"}))
         );
         let detached =
             json!({"type": "provider-session.detached", "payload": {"providerSessionId": "s"}});
         assert_eq!(
-            change_of(&detached),
+            change_of(detached),
             Change::Delete {
                 kind: "providerSessions",
                 id: "s".into()
             }
         );
         assert_eq!(
-            change_of(&json!({"type": "thread.deleted", "payload": {}})),
+            change_of(json!({"type": "thread.deleted", "payload": {}})),
             Change::ThreadDeleted
         );
     }
@@ -391,13 +442,13 @@ mod tests {
             visible(1, "t", json!({"id": "fork", "type": "fork"}), "synthetic"),
             visible(3, "t", item("own2", 6, "assistant_message"), "local"),
         ];
-        let out = timeline_rows("t", &rows, 0.0);
+        let out = timeline_rows("t", rows, 0.0);
         let ids: Vec<_> = out
             .iter()
             .map(|r| (r.kind.as_str(), r.ord.unwrap()))
             .collect();
         assert_eq!(ids, [(SHOWN, -2.0), (SHOWN, -1.0), (OWN, 5.0), (OWN, 6.0)]);
-        let back = projection("t", &json!({"id": "t"}), &out, &[]);
+        let back = projection("t", json!({"id": "t"}), out, vec![]);
         assert_eq!(back["visibleTurnItems"][0]["sourceThreadId"], "parent");
         assert_eq!(back["visibleTurnItems"][2]["item"]["id"], "own1");
         assert_eq!(back["visibleTurnItems"][3]["position"], 3);
@@ -431,7 +482,7 @@ mod tests {
             ],
             "subagents": [{"id": "sa", "prompt": "look", "result": "found"}],
         });
-        let rows = snapshot_rows("t", &projection);
+        let rows = snapshot_rows("t", projection);
         let item = |id: &str| {
             let row = rows
                 .iter()

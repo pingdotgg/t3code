@@ -216,7 +216,7 @@ impl ConnApp {
         // panel to run a server or a call in.
         let redirected = this
             .update(cx, |app, cx| {
-                let redirected = target_tab != app.tab_for_shown_thread(target_tab);
+                let redirected = target_tab != app.tab_for_shown_thread(target_tab.clone());
                 app.select_right_panel_tab(target_tab, cx);
                 redirected
             })

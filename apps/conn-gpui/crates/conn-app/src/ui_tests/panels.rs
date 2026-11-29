@@ -165,8 +165,8 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
     ];
     cx.update(|cx| {
         let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
-        for tab in project_gated {
-            assert!(offered.contains(&tab), "a project thread offers {tab:?}");
+        for tab in &project_gated {
+            assert!(offered.contains(tab), "a project thread offers {tab:?}");
         }
     });
 
@@ -174,8 +174,8 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
     render_frames(cx, window);
     cx.update(|cx| {
         let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
-        for tab in project_gated {
-            assert!(!offered.contains(&tab), "General does not offer {tab:?}");
+        for tab in &project_gated {
+            assert!(!offered.contains(tab), "General does not offer {tab:?}");
         }
         #[cfg(feature = "panel-database")]
         assert!(offered.contains(&RightPanelTab::Database));
@@ -953,6 +953,51 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
             );
         });
     }
+
+    // Discovered add-on panels stay unmounted until their tab is opened.
+    let addon_dir = tempfile::TempDir::new().expect("tempdir for addon");
+    std::fs::create_dir_all(addon_dir.path().join("dist")).expect("dist dir");
+    std::fs::write(addon_dir.path().join("dist/index.html"), "<!doctype html>").expect("entry");
+    let addon = crate::panels::addons::PanelAddon {
+        manifest: crate::panels::addons::PanelAddonManifest {
+            id: "demo-addon".to_owned(),
+            name: "Demo Addon".to_owned(),
+            icon: Some("plug".to_owned()),
+            needs_project: false,
+            entry: "dist/index.html".to_owned(),
+            dev_url: None,
+            capabilities: vec!["api.send".to_owned()],
+            tools: Vec::new(),
+        },
+        root_dir: std::fs::canonicalize(addon_dir.path()).expect("canonical addon root"),
+        entry_rel_path: "dist/index.html".to_owned(),
+    };
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.set_panel_addons_for_test(vec![addon], cx);
+        });
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            !panel.addon_mounted_for_test("demo-addon"),
+            "addon starts unmounted before tab open"
+        );
+    });
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_right_panel_tab(RightPanelTab::Addon("demo-addon".to_owned()), cx);
+        });
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let panel = app.read(cx).right_panel_for_test().read(cx);
+        assert!(
+            panel.addon_mounted_for_test("demo-addon"),
+            "addon mounts lazily on tab open"
+        );
+    });
 }
 
 #[gpui_kit::test]

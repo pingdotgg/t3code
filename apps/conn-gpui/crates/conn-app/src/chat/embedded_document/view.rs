@@ -40,6 +40,7 @@ use super::local_page::{LocalPage, random_hex};
 use super::protocol::MAX_MESSAGE_BYTES;
 use crate::a11y::ConnA11yExt as _;
 use crate::chat::color::hsla;
+use crate::panels::annotator_surfaces::{self, SurfaceHitTester};
 use crate::runtime_warmup;
 
 const SCROLL_LINE_PX: f32 = 40.0;
@@ -96,6 +97,10 @@ pub(crate) struct IsolatedSurface {
     _page_server: Option<LocalPage>,
     focus_handle: FocusHandle,
     view: Rc<RefCell<Option<BrowserView>>>,
+    /// Optional Annotator surface identity `(id, label)` published while this surface is visible.
+    annotator_surface: Option<(String, String)>,
+    /// Cached CDP hit-tester for the live `BrowserView`.
+    hit_tester: Rc<RefCell<Option<Arc<dyn SurfaceHitTester>>>>,
     rendered_frame: Option<(u64, Arc<RenderImage>)>,
     last_bounds: Rc<Cell<Option<WebRect>>>,
     last_scale: Rc<Cell<f32>>,
@@ -115,6 +120,15 @@ impl fmt::Debug for IsolatedSurface {
             .field("ax_id", &self.ax_id)
             .field("phase", &self.phase)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for IsolatedSurface {
+    fn drop(&mut self) {
+        self.hit_tester.borrow_mut().take();
+        if let Some((surface_id, _)) = &self.annotator_surface {
+            annotator_surfaces::remove(surface_id);
+        }
     }
 }
 
@@ -197,6 +211,8 @@ impl IsolatedSurface {
             _page_server: page_server,
             focus_handle: cx.focus_handle(),
             view: Rc::new(RefCell::new(None)),
+            annotator_surface: None,
+            hit_tester: Rc::new(RefCell::new(None)),
             rendered_frame: None,
             last_bounds: Rc::new(Cell::new(None)),
             last_scale: Rc::new(Cell::new(window.scale_factor().max(1.0))),
@@ -212,6 +228,10 @@ impl IsolatedSurface {
         // Only a newer frame frees the one before, so a surface that goes (its row scrolled out
         // or its card unmounted) frees its last frame from the window atlas here.
         cx.on_release(|this: &mut Self, cx| {
+            this.hit_tester.borrow_mut().take();
+            if let Some((surface_id, _)) = &this.annotator_surface {
+                annotator_surfaces::remove(surface_id);
+            }
             if let Some((_, image)) = this.rendered_frame.take() {
                 cx.defer(move |cx| cx.drop_image(image, None));
             }
@@ -223,7 +243,6 @@ impl IsolatedSurface {
 
     /// Creates an offscreen CEF surface that loads `page_url` directly (no [`LocalPage`] server,
     /// flush square corners) for web-hosted right panels.
-    #[cfg(feature = "panel-api")]
     pub(crate) fn new_url(
         page_url: String,
         ax_id: impl Into<SharedString>,
@@ -247,6 +266,8 @@ impl IsolatedSurface {
             _page_server: None,
             focus_handle: cx.focus_handle(),
             view: Rc::new(RefCell::new(None)),
+            annotator_surface: None,
+            hit_tester: Rc::new(RefCell::new(None)),
             rendered_frame: None,
             last_bounds: Rc::new(Cell::new(None)),
             last_scale: Rc::new(Cell::new(window.scale_factor().max(1.0))),
@@ -260,6 +281,10 @@ impl IsolatedSurface {
             event_task: None,
         };
         cx.on_release(|this: &mut Self, cx| {
+            this.hit_tester.borrow_mut().take();
+            if let Some((surface_id, _)) = &this.annotator_surface {
+                annotator_surfaces::remove(surface_id);
+            }
             if let Some((_, image)) = this.rendered_frame.take() {
                 cx.defer(move |cx| cx.drop_image(image, None));
             }
@@ -267,6 +292,27 @@ impl IsolatedSurface {
         .detach();
         surface.start_runtime(cx);
         surface
+    }
+
+    /// Publishes this surface's live CEF viewport to Annotator under `(id, label)` while visible.
+    pub(crate) fn set_annotator_surface(
+        &mut self,
+        id: impl Into<String>,
+        label: impl Into<String>,
+    ) {
+        let next_id = id.into();
+        if let Some((prev_id, _)) = &self.annotator_surface
+            && *prev_id != next_id
+        {
+            annotator_surfaces::remove(prev_id);
+        }
+        self.annotator_surface = Some((next_id, label.into()));
+    }
+
+    /// Returns a clone of the live CEF CDP handle once the offscreen view has been created.
+    #[must_use]
+    pub(crate) fn cdp(&self) -> Option<conn_web::CdpHandle> {
+        self.view.borrow().as_ref().and_then(BrowserView::cdp)
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
@@ -284,6 +330,9 @@ impl IsolatedSurface {
             self.start_runtime(cx);
         } else {
             apply_hidden(&self.view, &self.applied_hidden, true);
+            if let Some((surface_id, _)) = &self.annotator_surface {
+                annotator_surfaces::remove(surface_id);
+            }
         }
         cx.notify();
     }
@@ -400,6 +449,7 @@ impl IsolatedSurface {
         let page_url = self.page_url.clone();
         let prefix = self.prefix.clone();
         let view_slot = self.view.clone();
+        let hit_tester_slot = self.hit_tester.clone();
         let creating_flag = self.creating_view.clone();
         let last_bounds = self.last_bounds.clone();
         let last_scale = self.last_scale.clone();
@@ -447,6 +497,8 @@ impl IsolatedSurface {
                     let hidden = !visible.get();
                     browser_view.set_hidden(hidden);
                     applied_hidden.set(Some(hidden));
+                    *hit_tester_slot.borrow_mut() =
+                        browser_view.cdp().map(annotator_surfaces::cdp_hit_tester);
                     *view_slot.borrow_mut() = Some(browser_view);
 
                     if let Some(surface) = entity.upgrade() {
@@ -735,6 +787,8 @@ impl Render for IsolatedSurface {
         .filter(|_| !has_view);
 
         let view_for_prepaint = self.view.clone();
+        let hit_tester_for_prepaint = self.hit_tester.clone();
+        let annotator_surface = self.annotator_surface.clone();
         let last_bounds = self.last_bounds.clone();
         let last_scale = self.last_scale.clone();
         let should_create = matches!(self.phase, SurfacePhase::Running) && !has_view;
@@ -755,9 +809,9 @@ impl Render for IsolatedSurface {
                     height: f32::from(bounds.size.height),
                 };
                 last_bounds.set(Some(rect));
+                let usable = rect.width >= 1.0 && rect.height >= 1.0;
 
                 if view_for_prepaint.borrow().is_some() {
-                    let usable = rect.width >= 1.0 && rect.height >= 1.0;
                     if usable {
                         let size_key = (
                             rect.width.round() as i32,
@@ -778,6 +832,25 @@ impl Render for IsolatedSurface {
                     );
                 } else if should_create && let Some(surface) = entity.upgrade() {
                     surface.update(cx, |surface, cx| surface.maybe_create_view_deferred(cx));
+                }
+
+                if let Some((surface_id, surface_label)) = annotator_surface.as_ref() {
+                    if usable && visible.get() {
+                        if let Some(tester) = hit_tester_for_prepaint.borrow().as_ref()
+                            && let Some((window_id, global_frame)) =
+                                annotator_surfaces::window_surface_frame(window, bounds)
+                        {
+                            annotator_surfaces::upsert(
+                                surface_id,
+                                Some(surface_label.as_str()),
+                                window_id,
+                                global_frame,
+                                tester,
+                            );
+                        }
+                    } else {
+                        annotator_surfaces::remove(surface_id);
+                    }
                 }
                 bounds
             },

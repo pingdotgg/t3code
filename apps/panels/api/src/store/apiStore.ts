@@ -5,6 +5,7 @@ import type {
   ApiRequestDraft,
   ApiResult,
   AuthConfig,
+  BodyMode,
   ConnPanelBridgeConfig,
   ConnPanelContext,
   KeyValueRow,
@@ -74,6 +75,13 @@ interface ApiPanelState {
   readonly updateUrl: (ownerKey: string, tabId: string, url: string) => void;
   readonly updateParams: (ownerKey: string, tabId: string, params: readonly KeyValueRow[]) => void;
   readonly setResult: (tabId: string, result: ApiResult) => void;
+  readonly applyAgentRequest: (input: {
+    readonly method: string;
+    readonly url: string;
+    readonly headers?: readonly KeyValueRow[];
+    readonly bodyMode?: BodyMode;
+    readonly body?: string;
+  }) => { readonly ownerKey: string; readonly tabId: string; readonly draft: ApiRequestDraft };
 }
 
 function getBucket(byOwner: Readonly<Record<string, OwnerBucket>>, ownerKey: string): OwnerBucket {
@@ -227,4 +235,44 @@ export const useApiPanelStore = create<ApiPanelState>()((set) => ({
     set((state) => ({
       results: { ...state.results, [tabId]: result },
     })),
+
+  applyAgentRequest: (input) => {
+    let appliedOwnerKey = DEFAULT_OWNER_KEY;
+    let appliedDraft: ApiRequestDraft | null = null;
+    set((state) => {
+      const ownerKey = state.activeOwnerKey.trim() || DEFAULT_OWNER_KEY;
+      appliedOwnerKey = ownerKey;
+      const bucket = getBucket(state.byOwner, ownerKey);
+      const existing =
+        bucket.tabs.find((tab) => tab.id === bucket.activeTabId) ?? bucket.tabs[0] ?? null;
+      const base = existing ?? createDraft(input.url);
+      const updated: ApiRequestDraft = {
+        ...base,
+        method: input.method,
+        url: input.url,
+        params: parseQueryParamsFromUrl(input.url),
+        headers: input.headers ?? base.headers,
+        bodyMode: input.bodyMode ?? base.bodyMode,
+        body: input.body ?? base.body,
+      };
+      appliedDraft = updated;
+      const nextTabs = existing
+        ? bucket.tabs.map((tab) => (tab.id === updated.id ? updated : tab))
+        : [...bucket.tabs, updated];
+      return {
+        byOwner: {
+          ...state.byOwner,
+          [ownerKey]: {
+            tabs: nextTabs,
+            activeTabId: updated.id,
+          },
+        },
+      };
+    });
+    if (!appliedDraft) {
+      throw new Error("Failed to populate API request draft");
+    }
+    const finalDraft: ApiRequestDraft = appliedDraft;
+    return { ownerKey: appliedOwnerKey, tabId: finalDraft.id, draft: finalDraft };
+  },
 }));

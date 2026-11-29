@@ -1,0 +1,49 @@
+{
+  "id": "api-addon",
+  "name": "API Client",
+  "icon": "plug",
+  "needsProject": false,
+  "entry": "dist/index.html",
+  "capabilities": ["api.send"],
+  "tools": [
+    {
+      "name": "api_request",
+      "description": "Populate and optionally send an HTTP request in the API Client panel.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+            "default": "GET",
+            "description": "HTTP method to use."
+          },
+          "url": {
+            "type": "string",
+            "description": "Target request URL."
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Optional HTTP request headers as key-value pairs."
+          },
+          "body": {
+            "type": "string",
+            "description": "Optional request body string."
+          },
+          "bodyMode": {
+            "type": "string",
+            "enum": ["none", "json", "raw", "form"],
+            "description": "Request body encoding mode."
+          },
+          "send": {
+            "type": "boolean",
+            "default": true,
+            "description": "When false, only populates the request editor without sending."
+          }
+        },
+        "required": ["url"]
+      }
+    }
+  ]
+}

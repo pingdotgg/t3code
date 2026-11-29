@@ -1029,7 +1029,7 @@ the thread branch's PR. Before, the engine refused `thread.pull-request-link.syn
 `thread.pull-request.sync`, so rows kept "Waiting for host state".
 
 - **Served:** both commands, with T3's deciders and guards (`conn-engine/src/pull_requests.rs`,
-  `commands.rs`): a link sync replaces the link's snapshot and stack and keeps `updatedAt`; a
+  `commands/pull_requests.rs`): a link sync replaces the link's snapshot and stack and keeps `updatedAt`; a
   branch sync is refused with T3's text when the thread, its project or its pull requests
   changed after the lookup. The shell row carries `branchPullRequest` and `linkedPullRequest`
   when the thread has them, as T3's does. A host sync (link, branch, watch read) no longer
@@ -1986,7 +1986,7 @@ this server with ours, each with a stub `codex` and T3's recorded transcripts: 3
 same stdout, stderr and exit code, except `itemCount` (one less here): T3's launch starts
 its first message deferred and records a "Workspace ready" item
 (`ThreadLaunchService.ts:1209`, `Orchestrator.ts:8000-8025`); this engine starts at once and
-refuses `prepared-run.*` (`commands.rs:160-163`). Orbit reads neither `itemCount` nor
+refuses `prepared-run.*` (`commands/mod.rs`, `fn handler`). Orbit reads neither `itemCount` nor
 `branch` (its result step, `task-copy-turn/mod.ts:77-80` at Orbit `aa33299`). It covers a turn that completes, fails and asks, a
 send, unknown thread, model and provider, usage errors, no server, and `t3_copy_rpc.mjs`'s
 ticket, `/ws`, `getThreadProjection`, `run.interrupt` and revoke. `model-manifest-diff`: our
