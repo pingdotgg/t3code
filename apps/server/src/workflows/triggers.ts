@@ -134,7 +134,13 @@ export const checkTriggers = (
 ) => {
   const seen = new Set<string>();
   for (const trigger of triggers) {
-    const id = trigger.kind === "webhook" ? `webhook:${trigger.name}` : trigger.id;
+    // Labels are all-of, so repeats match the same issues; saved ids keep them to keep cursors.
+    const id =
+      trigger.kind === "webhook"
+        ? `webhook:${trigger.name}`
+        : trigger.kind === "issues"
+          ? openedId("issues", { ...trigger, labels: [...new Set(trigger.labels)] })
+          : trigger.id;
     if (seen.has(id)) {
       throw new Error(
         trigger.kind === "webhook"
@@ -148,11 +154,7 @@ export const checkTriggers = (
 
 const openedId = (
   kind: OpenedTrigger["kind"],
-  options: {
-    readonly project: string;
-    readonly labels?: ReadonlyArray<string>;
-    readonly query?: string;
-  },
+  options: Pick<OpenedTrigger, "project" | "labels" | "query">,
 ) =>
   // A tuple, so no label or query can be read as part of another.
   JSON.stringify([kind, options.project, options.labels?.toSorted() ?? [], options.query ?? ""]);
