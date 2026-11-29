@@ -14,6 +14,8 @@ export interface SidebarThreadFilter {
   /** `${providerInstanceId}:${model}`; a provider with none selected matches all its models. */
   readonly models: ReadonlySet<string>;
   readonly statuses: ReadonlySet<SidebarThreadStatusFilter>;
+  /** Environment ids, the hosts the threads run on. */
+  readonly hosts: ReadonlySet<string>;
   /** Inclusive dollars; null matches every cost. */
   readonly costRange: readonly [number, number] | null;
 }
@@ -22,6 +24,7 @@ export const EMPTY_SIDEBAR_THREAD_FILTER: SidebarThreadFilter = {
   providers: new Set(),
   models: new Set(),
   statuses: new Set(),
+  hosts: new Set(),
   costRange: null,
 };
 
@@ -32,10 +35,15 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: SidebarThreadStatusFilter; label: s
 ];
 
 type SidebarFilterThread = Parameters<typeof isThreadWorking>[0] &
-  Pick<EnvironmentThreadShell, "modelSelection">;
+  Pick<EnvironmentThreadShell, "modelSelection" | "environmentId">;
 
 export function isSidebarThreadFilterActive(filter: SidebarThreadFilter): boolean {
-  return filter.providers.size > 0 || filter.statuses.size > 0 || filter.costRange !== null;
+  return (
+    filter.providers.size > 0 ||
+    filter.statuses.size > 0 ||
+    filter.hosts.size > 0 ||
+    filter.costRange !== null
+  );
 }
 
 function threadProvider(thread: SidebarFilterThread): string {
@@ -59,6 +67,7 @@ export function matchesSidebarThreadFilter(
   /** A thread with no recorded usage has cost nothing. */
   cost = 0,
 ): boolean {
+  if (filter.hosts.size > 0 && !filter.hosts.has(thread.environmentId)) return false;
   if (filter.costRange !== null) {
     const [min, max] = filter.costRange;
     if (cost < min || cost > max) return false;
@@ -163,6 +172,7 @@ export function SidebarThreadFilterSection(props: {
   threads: readonly EnvironmentThreadShell[];
   providerEntriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>;
   threadCosts: ThreadCosts;
+  environmentLabelById: ReadonlyMap<string, string>;
   filter: SidebarThreadFilter;
   onFilterChange: (filter: SidebarThreadFilter) => void;
 }) {
@@ -191,6 +201,14 @@ export function SidebarThreadFilterSection(props: {
       );
     }
   }
+  const hosts = new Map<string, string>();
+  for (const thread of props.threads) {
+    hosts.set(
+      thread.environmentId,
+      props.environmentLabelById.get(thread.environmentId) ?? thread.environmentId,
+    );
+  }
+  const sortedHosts = [...hosts].toSorted((left, right) => left[1].localeCompare(right[1]));
   const sortedProviders = [...providers].toSorted((left, right) =>
     left[1].label.localeCompare(right[1].label),
   );
@@ -270,6 +288,24 @@ export function SidebarThreadFilterSection(props: {
           </FilterChip>
         ))}
       </div>
+      {sortedHosts.length > 1 || filter.hosts.size > 0 ? (
+        <>
+          <span className="text-xs font-medium text-muted-foreground">Host</span>
+          <div className="flex flex-wrap gap-1">
+            {sortedHosts.map(([environmentId, label]) => (
+              <FilterChip
+                key={environmentId}
+                selected={filter.hosts.has(environmentId)}
+                onClick={() =>
+                  onFilterChange({ ...filter, hosts: toggled(filter.hosts, environmentId) })
+                }
+              >
+                {label}
+              </FilterChip>
+            ))}
+          </div>
+        </>
+      ) : null}
       {maxCost > 0 || filter.costRange !== null ? (
         <CostRangeFilter
           max={Math.max(maxCost, filter.costRange?.[1] ?? 0)}

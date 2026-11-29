@@ -3513,6 +3513,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <SidebarThreadFilterSection
                       threads={threads}
                       threadCosts={threadCosts}
+                      environmentLabelById={environmentLabelById}
                       providerEntriesByEnvironment={providerEntriesByEnvironment}
                       filter={threadFilter}
                       onFilterChange={setThreadFilter}

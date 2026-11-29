@@ -12,8 +12,10 @@ function thread(input: {
   model: string;
   runStatus: "completed" | "failed" | "interrupted";
   running?: boolean;
+  environmentId?: string;
 }) {
   return {
+    environmentId: (input.environmentId ?? "m5") as never,
     hasActionableProposedPlan: false,
     hasPendingApprovals: false,
     hasPendingUserInput: false,
@@ -54,7 +56,12 @@ describe("matchesSidebarThreadFilter", () => {
     runStatus: "completed",
     running: true,
   });
-  const claudeStopped = thread({ provider: "claude", model: "opus", runStatus: "interrupted" });
+  const claudeStopped = thread({
+    provider: "claude",
+    model: "opus",
+    runStatus: "interrupted",
+    environmentId: "r",
+  });
   const all = [codexDone, codexMini, claudeWorking, claudeStopped];
   // claudeWorking has no recorded usage.
   const costs = new Map([
@@ -79,6 +86,12 @@ describe("matchesSidebarThreadFilter", () => {
       "statuses combine with providers",
       filter({ providers: new Set(["codex"]), statuses: new Set(["failed", "working"]) }),
       [codexMini],
+    ],
+    ["a host", filter({ hosts: new Set(["r"]) }), [claudeStopped]],
+    [
+      "hosts combine with providers",
+      filter({ hosts: new Set(["m5"]), providers: new Set(["claude"]) }),
+      [claudeWorking],
     ],
     ["a price range is inclusive", filter({ costRange: [0.5, 3] }), [codexDone, codexMini]],
     ["no recorded usage costs nothing", filter({ costRange: [0, 0] }), [claudeWorking]],
