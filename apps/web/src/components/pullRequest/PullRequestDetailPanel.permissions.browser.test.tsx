@@ -8,6 +8,7 @@ import {
   type PullRequestDetailView,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { Option } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { page, userEvent } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
@@ -227,6 +228,30 @@ it("keeps worktree checkout disabled when the branch read fails and retries on r
   await userEvent.keyboard("{Escape}");
   await userEvent.click(checkout);
   await expect.element(worktree).toBeEnabled();
+});
+
+it("disables worktree checkout when a branch read fails with a previous result", async () => {
+  setup();
+  shown.detail = { ...detail, headRepositoryNameWithOwner: detail.repository };
+  const success = AsyncResult.success({ refName: "main" });
+  const branch = Atom.make<AsyncResult.AsyncResult<{ refName: string }, Error>>(success);
+  createCheckoutBranch.mockReturnValue(() => branch);
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Check out", exact: true }));
+  const worktree = page.getByRole("menuitem", { name: /In a separate worktree/ });
+  await expect.element(worktree).toBeEnabled();
+  await act(() =>
+    appAtomRegistry.set(
+      branch,
+      AsyncResult.fail(new Error("Could not read the branch"), {
+        previousSuccess: Option.some(success),
+      }),
+    ),
+  );
+  await expect.element(worktree).toBeDisabled();
+  await expect
+    .element(worktree.getByText("Couldn't check the branch. Reopen the menu to retry."))
+    .toBeVisible();
 });
 
 it("waits for the local branch only after the checkout menu opens", async () => {

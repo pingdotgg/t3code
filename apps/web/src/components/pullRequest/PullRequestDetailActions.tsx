@@ -110,7 +110,7 @@ export function PullRequestCheckoutMenu({
         null)
       : null;
   const branch = useEnvironmentQuery(branchAtom);
-  const branchReadFailed = branchAtom !== null && branch.data === null && branch.error !== null;
+  const branchReadFailed = branchAtom !== null && branch.error !== null;
   const checkingBranch = branchAtom !== null && branch.data === null && !branchReadFailed;
   const worktreeBranchAlreadyCheckedOut =
     sameRepositoryHead !== null && branch.data?.refName === sameRepositoryHead;
