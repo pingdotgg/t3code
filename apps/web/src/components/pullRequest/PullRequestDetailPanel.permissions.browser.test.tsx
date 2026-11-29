@@ -236,7 +236,9 @@ it("disables worktree checkout when a branch read fails with a previous result",
   const success = AsyncResult.success({ refName: "main" });
   const branch = Atom.make<AsyncResult.AsyncResult<{ refName: string }, Error>>(success);
   createCheckoutBranch.mockReturnValue(() => branch);
-  await using screen = await render(panel());
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>{panel()}</RegistryContext.Provider>,
+  );
   await userEvent.click(screen.getByRole("button", { name: "Check out", exact: true }));
   const worktree = page.getByRole("menuitem", { name: /In a separate worktree/ });
   await expect.element(worktree).toBeEnabled();
