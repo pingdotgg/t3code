@@ -2970,6 +2970,44 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a list by tag shows a run once when it turns skipped between the two reads", () =>
+  Effect.gen(function* () {
+    const skipAfterRead = yield* Ref.make<string | undefined>(undefined);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          runsWhere: (where) =>
+            Effect.tap(real.runsWhere(where), () =>
+              where.skippedTopLevel === false
+                ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
+                    runId === undefined
+                      ? Effect.void
+                      : real.runEnded(runId, "skipped", "not applicable", null),
+                  )
+                : Effect.void,
+            ),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["triage"] }, { idempotencyKey: "r" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Ref.set(skipAfterRead, run.runId);
+        assert.deepStrictEqual(
+          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          [[run.runId, "skipped"]],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it("tags refuses a list with a gap in it", () => {
   // The same list `tags([, "pr"])` makes: a first entry that was never set.
   const gapped = new Array<string>(2);
