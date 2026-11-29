@@ -65,9 +65,8 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
-  buildProviderUpdateRequiredGroups,
   buildModelOptions,
-  groupModelOptionsWithProviderNotices,
+  groupByProvider,
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
@@ -376,20 +375,18 @@ function ThreadSettingsSessionProvider(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
   );
   const [pendingHiddenKeys, setPendingHiddenKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const modelOptions =
+  const providerGroups =
     manageHidden && config
-      ? buildModelOptions(
-          serverConfigForCwd(config, props.cwd),
-          props.selectedModel,
-          props.lockedProviderInstanceId,
-          props.projectId,
-          true,
+      ? groupByProvider(
+          buildModelOptions(
+            serverConfigForCwd(config, props.cwd),
+            props.selectedModel,
+            props.lockedProviderInstanceId,
+            props.projectId,
+            true,
+          ),
         )
-      : props.providerGroups.flatMap((group) => group.models);
-  const providerGroups = groupModelOptionsWithProviderNotices(
-    modelOptions,
-    buildProviderUpdateRequiredGroups(config, props.lockedProviderInstanceId, props.projectId),
-  );
+      : props.providerGroups;
   const legacyFavorites = AsyncResult.isSuccess(preferences)
     ? (preferences.value.modelFavorites ?? EMPTY_MODEL_FAVORITES)
     : EMPTY_MODEL_FAVORITES;
@@ -912,8 +909,7 @@ function buildThreadSettingsCatalogItems(
     if (session.providerFilter !== null && group.providerKey !== session.providerFilter) {
       return [];
     }
-    const driver =
-      group.models[0]?.providerDriver ?? group.updateRequired?.driver ?? group.providerKey;
+    const driver = group.models[0]?.providerDriver ?? group.providerKey;
     const visibleModels = visibleCatalogModels({
       models: group.models,
       providerLabel: group.providerLabel,
@@ -943,10 +939,7 @@ function buildThreadSettingsCatalogItems(
       session.searchQuery.trim().length > 0;
     const collapsible = !isNarrowed;
     const collapsed = providerSectionIsCollapsed({
-      defaultExpanded:
-        isPrimary ||
-        containsAppliedSelection ||
-        (visibleModels.length === 0 && updateRequiredNotice !== null),
+      defaultExpanded: isPrimary || containsAppliedSelection,
       hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),
       isNarrowed,
     });
@@ -1580,14 +1573,7 @@ export function ExistingThreadSettingsRouteScreen({
       cwd={selectedThreadCwd}
       providerInstanceId={modelSelection.instanceId}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
-      providerGroups={groupModelOptionsWithProviderNotices(
-        modelOptions,
-        buildProviderUpdateRequiredGroups(
-          serverConfig,
-          lockedProviderInstanceId,
-          selectedThread.projectId,
-        ),
-      )}
+      providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
