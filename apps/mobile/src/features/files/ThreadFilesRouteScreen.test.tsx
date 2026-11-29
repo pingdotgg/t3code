@@ -107,6 +107,7 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: stub }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: stub, FilePreviewNotice: stub }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: stub }));
 vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: stub }));
+vi.mock("./FileCodeRelationships", () => ({ FileCodeRelationships: stub }));
 vi.mock("./preload-workspace-file", () => ({ preloadWorkspaceFileContents: () => {} }));
 vi.mock("./SourceFileSurface", () => ({ SourceFileSurface: stub }));
 vi.mock("./WorkspaceFileImagePreview", () => ({ WorkspaceFileImagePreview: stub }));
