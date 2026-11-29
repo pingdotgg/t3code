@@ -73,10 +73,9 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
 function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
-  const output = value.replace(
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN,
-    "",
-  );
+  const trailingPunctuation =
+    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
+  const output = value.replace(trailingPunctuation, "");
   if (output.length === 0) return output;
   let end = output.length;
 
@@ -86,6 +85,9 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
     while (excess > 0 && output[end - 1] === close) {
       end -= 1;
       excess -= 1;
+      while (end > 0 && trailingPunctuation.test(output.charAt(end - 1))) {
+        end -= 1;
+      }
     }
   };
 
