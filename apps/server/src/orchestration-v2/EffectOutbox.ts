@@ -373,14 +373,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 }
               )
             )
-            -- A Codey trust reply completes the exact startup that is waiting for it.
+            -- A Codey trust reply must bypass its waiting startup and work queued behind it.
             AND NOT (
               candidate.effect_type = 'runtime-request.respond'
-              AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
-              AND active.status = 'running'
-              AND COALESCE(
-                json_extract(candidate.payload_json, '$.worktreeTrustRunId') =
-                json_extract(active.payload_json, '$.runId'), 0
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS startup
+                WHERE startup.thread_id = candidate.thread_id
+                  AND startup.status = 'running'
+                  AND startup.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                  AND json_extract(startup.payload_json, '$.runId') =
+                    json_extract(candidate.payload_json, '$.worktreeTrustRunId')
+                  AND (
+                    active.rowid = startup.rowid
+                    OR (active.status = 'pending' AND active.rowid > startup.rowid)
+                  )
               )
             )
             AND (

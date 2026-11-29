@@ -2739,7 +2739,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
-  it.effect("delivers only the matching worktree trust reply during provider startup", () =>
+  it.effect("delivers the matching worktree trust reply ahead of work blocked by startup", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandId = CommandId.make("command:worktree-trust-lane");
@@ -2758,11 +2758,16 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           threadId,
           request: { type: "provider-turn.start", runId },
         },
+      ]);
+      const start = Option.getOrThrow(yield* outbox.claimNext({ workerId: "starter" }));
+      assert.equal(start.id, "start-worktree");
+
+      yield* outbox.enqueue([
         {
-          id: "worktree-reply",
+          id: "rename-thread",
           commandId,
           threadId,
-          request: { ...request, worktreeTrustRunId: runId },
+          request: { type: "provider-session.apply-thread-title", title: "Renamed worktree" },
         },
         {
           id: "other-run-reply",
@@ -2774,18 +2779,23 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           },
         },
         { id: "normal-reply", commandId, threadId, request },
+        {
+          id: "worktree-reply",
+          commandId,
+          threadId,
+          request: { ...request, worktreeTrustRunId: runId },
+        },
       ]);
-      const start = Option.getOrThrow(yield* outbox.claimNext({ workerId: "starter" }));
-      assert.equal(start.id, "start-worktree");
       const answer = Option.getOrThrow(yield* outbox.claimNext({ workerId: "answerer" }));
       assert.equal(answer.id, "worktree-reply");
       yield* outbox.succeed({ effectId: answer.id, workerId: "answerer" });
       assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "answerer" })));
       yield* outbox.succeed({ effectId: start.id, workerId: "starter" });
-      assert.equal(
-        Option.getOrThrow(yield* outbox.claimNext({ workerId: "answerer" })).id,
-        "other-run-reply",
-      );
+      for (const expectedId of ["rename-thread", "other-run-reply", "normal-reply"]) {
+        const effect = Option.getOrThrow(yield* outbox.claimNext({ workerId: "answerer" }));
+        assert.equal(effect.id, expectedId);
+        yield* outbox.succeed({ effectId: effect.id, workerId: "answerer" });
+      }
     }),
   );
 
