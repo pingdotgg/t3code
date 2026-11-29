@@ -8190,11 +8190,6 @@
   "3420908229acba15": "Die Instanz-ID darf höchstens 64 Zeichen lang sein.",
   "ff486e0f7aa61bc5": "Die Instanz-ID muss mit einem Buchstaben beginnen und darf nur Buchstaben, Ziffern, '-' oder '_' enthalten.",
   "c3cf8ee8fcb7d8a1": "Eine Instanz namens ''{id}'' existiert bereits.",
-  "918c5e8f603ae596": "Vorhandene Codex CLI verwenden",
-  "34cbecac1e423727": "Verwende das CLI-Konto und die Einstellungen dieser Umgebung.",
-  "28a6c7da5d3ed8e7": "ChatGPT-Freigabe verwenden",
-  "8eb0593a44042116": "Verwende dein ChatGPT-Abo. Einige Codex-Funktionen sind nicht verfügbar.",
-  "466e4a379db94815": "Vorhandene Claude-Code-Installation verwenden",
   "9f2a9c1ecf2b3f8e": "{provider}-Workspace",
   "cd26865546ebd847": "Programmdatei ist erforderlich.",
   "910aa6598e17c4d7": "Wähle einen ACP oder konfiguriere einen manuell.",
@@ -8204,7 +8199,6 @@
   "c63e407a9c88752b": "Die Aktualisierung der Einstellungen ist fehlgeschlagen.",
   "51b46e7723ed52d4": "Anbieterinstanz hinzugefügt",
   "aa8f5750220309d2": "{provider}-Instanz ''{instanceId}'' wurde hinzugefügt.",
-  "e76f6e3eece6c512": "{provider} verbinden",
   "6f7bec643199dcf9": "Anbieter hinzufügen",
   "fab845f54ae10809": "Mehr anzeigen",
   "2d01359dca42e2ef": "Weitere Anbieter",
@@ -8218,25 +8212,9 @@
   "b6e84e80afae2a88": "z. B. Arbeit",
   "2c7040dd87f80764": "Akzentfarbe",
   "e23251f693e5f48e": "Optionale Markierung, die in der Auswahl angezeigt wird.",
-  "7f8cb8174c6d288f": "Weiter",
   "96b7f4f09517ff8c": "Wird hinzugefügt...",
   "8379f1ca72bf8859": "Weiter zur Anmeldung",
   "3cfe596e1f02e49f": "Instanz hinzufügen",
-  "c88222ab0e991241": [
-    "Wähle, wie ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " eine Verbindung zu ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    " herstellt."
-  ],
   "764aae21fbbf37aa": [
     "Füge ein Konto hinzu oder konfiguriere einen Anbieter auf ",
     {
@@ -8246,7 +8224,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Verbindungsmethode",
   "87885e38700e366f": "Oder aus der ACP Registry wählen",
   "2b69552f9e747c4e": "Registry durchsuchen",
   "9588289bb956e0d6": "Doku",
@@ -8254,6 +8231,7 @@
   "e628a0c1626b11b1": "Instanz-ID",
   "dc87902396b8ade4": "Buchstaben, Ziffern, '-' oder '_'.",
   "251dfec07b7c3612": "Dieser Treiber erfordert keine Konfiguration. Du kannst die Instanz jetzt hinzufügen.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Bearer-Token (optional)",
   "84eb2878dc17d3eb": "Verwaltungsschlüssel",
   "7ac196c1e8175928": "Standardmäßig der Hostname des Hubs",
@@ -8781,7 +8759,6 @@
   "43408fca62ee5d64": "Version {version} ist verfügbar.",
   "3bbc7a9e90591aeb": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "aafd7696040124b4": "Programmpfad",
-  "b1d47ef9c16d39e6": "Von dieser Anbieterinstanz ausgewählt.",
   "f2313e33cf0bfd4e": "Von T3 Code ausgewählt.",
   "29684e6bf1c6fde6": "Codex-Programmpfad",
   "1b74ad96abe073dd": "Laufzeitpfad konnte nicht gelesen werden",
@@ -10085,7 +10062,6 @@
   "10b231df80936899": "Der Anbieter-Link konnte nicht geöffnet werden.",
   "e1fc1080e7443320": "Das Anmeldeterminal konnte nicht geladen werden. Brich ab und versuche die Anmeldung erneut.",
   "a67036b21929fcd5": "Anmeldeterminal des Anbieters",
-  "a1dc34b489a5ad95": "Die Anmeldeseite konnte nicht geöffnet werden. Wähle „Browser öffnen“ oder kopiere den Link.",
   "63c6168de0f91708": "Die Zwischenablage-API ist beim Kopieren des Anmeldelinks des Anbieters nicht verfügbar.",
   "9fa1629bdda6155a": "Der Anmeldelink des Anbieters konnte nicht in die Zwischenablage kopiert werden.",
   "ef3ca166a4943626": "Anmeldung wird gestartet…",
@@ -10161,7 +10137,6 @@
     "in deinem Browser ein."
   ],
   "a11d2816a2b3106c": "Anmeldeterminal wird geladen…",
-  "d9e70c05019fc009": "Code von Claude einfügen",
   "b2f7638eb3def111": "Falls die abschließende localhost-Seite nicht lädt, füge hier ihre vollständige URL ein.",
   "6be86a17d8d0a4d7": "Wird aktualisiert",
   "a9e6030663c96f18": "{version} installieren",

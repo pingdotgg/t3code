@@ -8191,11 +8191,6 @@
   "3420908229acba15": "El ID de instancia debe tener 64 caracteres o menos.",
   "ff486e0f7aa61bc5": "El ID de instancia debe empezar por una letra y usar solo letras, dígitos, '-' o '_'.",
   "c3cf8ee8fcb7d8a1": "Ya existe una instancia llamada ''{id}''.",
-  "918c5e8f603ae596": "Usar la instalación existente de Codex CLI",
-  "34cbecac1e423727": "Usa la cuenta y los ajustes de la CLI de este entorno.",
-  "28a6c7da5d3ed8e7": "Usar el acceso compartido de ChatGPT",
-  "8eb0593a44042116": "Usa tu plan de ChatGPT. Algunas funciones de Codex no están disponibles.",
-  "466e4a379db94815": "Usar la instalación existente de Claude Code",
   "9f2a9c1ecf2b3f8e": "Espacio de trabajo de {provider}",
   "cd26865546ebd847": "El ejecutable es obligatorio.",
   "910aa6598e17c4d7": "Selecciona un ACP o configura uno manualmente.",
@@ -8205,7 +8200,6 @@
   "c63e407a9c88752b": "Falló la actualización de los ajustes.",
   "51b46e7723ed52d4": "Instancia del proveedor añadida",
   "aa8f5750220309d2": "Se añadió la instancia ''{instanceId}'' de {provider}.",
-  "e76f6e3eece6c512": "Conectar {provider}",
   "6f7bec643199dcf9": "Añadir proveedor",
   "fab845f54ae10809": "Mostrar más",
   "2d01359dca42e2ef": "Más proveedores",
@@ -8219,25 +8213,9 @@
   "b6e84e80afae2a88": "p. ej., Trabajo",
   "2c7040dd87f80764": "Color de acento",
   "e23251f693e5f48e": "Marcador opcional que se muestra en el selector.",
-  "7f8cb8174c6d288f": "Siguiente",
   "96b7f4f09517ff8c": "Añadiendo...",
   "8379f1ca72bf8859": "Continuar al inicio de sesión",
   "3cfe596e1f02e49f": "Añadir instancia",
-  "c88222ab0e991241": [
-    "Elige cómo se conecta ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " a ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "."
-  ],
   "764aae21fbbf37aa": [
     "Añade una cuenta o configura un proveedor en ",
     {
@@ -8247,7 +8225,6 @@
     },
     "."
   ],
-  "1898196fefddf643": "Método de conexión",
   "87885e38700e366f": "O elige del ACP Registry",
   "2b69552f9e747c4e": "Buscar en el registro",
   "9588289bb956e0d6": "Documentación",
@@ -8255,6 +8232,7 @@
   "e628a0c1626b11b1": "ID de instancia",
   "dc87902396b8ade4": "Letras, dígitos, '-' o '_'.",
   "251dfec07b7c3612": "Este driver no tiene configuración obligatoria. Puedes añadir la instancia ahora.",
+  "08fe32f007e788f1": "Configure manually",
   "65300794c1edb929": "Token de portador (opcional)",
   "84eb2878dc17d3eb": "Clave de gestión",
   "7ac196c1e8175928": "Por defecto, el nombre de host del hub",
@@ -8780,7 +8758,6 @@
   "43408fca62ee5d64": "La versión {version} está disponible.",
   "3bbc7a9e90591aeb": "No se pudo leer el estado de la configuración de Codex. Vuelve a conectar e inténtalo de nuevo.",
   "aafd7696040124b4": "Ruta del binario",
-  "b1d47ef9c16d39e6": "Seleccionada por esta instancia del proveedor.",
   "f2313e33cf0bfd4e": "Seleccionado por T3 Code.",
   "29684e6bf1c6fde6": "Ruta del binario de Codex",
   "1b74ad96abe073dd": "No se pudo leer la ruta del runtime",
@@ -10083,7 +10060,6 @@
   "10b231df80936899": "No se pudo abrir el enlace del proveedor.",
   "e1fc1080e7443320": "No se pudo cargar la terminal de inicio de sesión. Cancela y vuelve a intentar iniciar sesión.",
   "a67036b21929fcd5": "Terminal de inicio de sesión del proveedor",
-  "a1dc34b489a5ad95": "No se pudo abrir la página de inicio de sesión. Selecciona «Abrir navegador» o copia el enlace.",
   "63c6168de0f91708": "La API del portapapeles no está disponible al copiar el enlace de inicio de sesión del proveedor.",
   "9fa1629bdda6155a": "No se pudo copiar el enlace de inicio de sesión del proveedor al portapapeles.",
   "ef3ca166a4943626": "Iniciando sesión…",
@@ -10159,7 +10135,6 @@
     "en tu navegador."
   ],
   "a11d2816a2b3106c": "Cargando la terminal de inicio de sesión…",
-  "d9e70c05019fc009": "Pega el código de Claude",
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
   "6be86a17d8d0a4d7": "Actualizando",
   "a9e6030663c96f18": "Instalar {version}",
