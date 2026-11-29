@@ -12349,6 +12349,8 @@
   "b01bf98dd90ee819": "API-uppskattning",
   "bab34b28e9ee8e88": "Detaljer om användning utan pris",
   "61571f4542da9903": "{count, plural, one {{formatted} session} other {{formatted} sessioner}}",
+  "afd3452af312d9b2": "Det finns inga kända priser för denna användning.",
+  "fa8c94215417c702": "Inget känt pris · {tokens} token",
   "2a57181a9d128463": "{share} av kostnaden · {tokens} token",
   "d8a6a99fbdda0d3e": "{share} av token · {cost}",
   "ae86762909d453d2": "Bearbetade token per timme",

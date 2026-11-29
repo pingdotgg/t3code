@@ -47,6 +47,12 @@ export const PROVIDER_PRESENTATION = {
     color: "var(--usage-pi, #4d9f8a)",
     driverKind: ProviderDriverKind.make("pi"),
   },
+  codey: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- provider name
+    label: "Codey",
+    color: "var(--usage-codey, #bd892c)",
+    driverKind: ProviderDriverKind.make("codey"),
+  },
   muse: {
     label: "Muse Code",
     color: "var(--usage-muse, #0866ff)",

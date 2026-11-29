@@ -12341,6 +12341,8 @@
   "b01bf98dd90ee819": "Estimativa da API",
   "bab34b28e9ee8e88": "Detalhes do uso sem preço",
   "61571f4542da9903": "{count, plural, one {{formatted} sessão} other {{formatted} sessões}}",
+  "afd3452af312d9b2": "Não há tarifas conhecidas para este uso.",
+  "fa8c94215417c702": "Sem tarifas conhecidas · {tokens} tokens",
   "2a57181a9d128463": "{share} do custo · {tokens} tokens",
   "d8a6a99fbdda0d3e": "{share} dos tokens · {cost}",
   "ae86762909d453d2": "Tokens processados por hora",

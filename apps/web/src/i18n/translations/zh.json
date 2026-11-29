@@ -12366,6 +12366,8 @@
   "b01bf98dd90ee819": "API 估算",
   "bab34b28e9ee8e88": "未定价用量的详情",
   "61571f4542da9903": "{count, plural, other {{formatted} 个会话}}",
+  "afd3452af312d9b2": "这部分用量没有已知费率。",
+  "fa8c94215417c702": "无已知费率 · {tokens} 个 token",
   "2a57181a9d128463": "占费用的 {share} · {tokens} token",
   "d8a6a99fbdda0d3e": "占 token 的 {share} · {cost}",
   "ae86762909d453d2": "每小时处理的 token",

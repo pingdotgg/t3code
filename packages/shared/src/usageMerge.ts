@@ -15,11 +15,15 @@ export interface EnvironmentUsage {
   readonly summary: UsageSummary;
 }
 
-export interface ProviderTotals {
-  readonly provider: UsageProviderKind;
+interface UsageCostTotals {
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly records: number;
+  readonly unpricedRecords: number;
+}
+
+export interface ProviderTotals extends UsageCostTotals {
+  readonly provider: UsageProviderKind;
   readonly sessions: number;
   readonly costShare: number;
   readonly tokenShare: number;
@@ -39,23 +43,19 @@ export interface ModelTotals {
 }
 
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
-export function isModelCostUnknown(model: ModelTotals): boolean {
-  return model.records > 0 && model.unpricedRecords >= model.records;
+export function isUsageCostUnknown(
+  totals: Pick<UsageCostTotals, "records" | "unpricedRecords">,
+): boolean {
+  return totals.records > 0 && totals.unpricedRecords >= totals.records;
 }
 
-export interface DailyTotals {
+export interface DailyTotals extends UsageCostTotals {
   readonly day: string;
-  readonly costUsd: number;
-  readonly totalTokens: number;
-  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  readonly byProvider: ReadonlyMap<UsageProviderKind, UsageCostTotals>;
 }
 
-export interface HourlyTotals {
-  readonly day: string;
+export interface HourlyTotals extends DailyTotals {
   readonly hourStart: string;
-  readonly costUsd: number;
-  readonly totalTokens: number;
-  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
 }
 
 export interface CostQuality {
@@ -95,6 +95,7 @@ export interface MergedUsage {
   readonly reasoningTokens: number;
   readonly totalTokens: number;
   readonly records: number;
+  readonly unpricedRecords: number;
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
   readonly models: readonly ModelTotals[];
@@ -308,6 +309,7 @@ const EMPTY_MERGED: MergedUsage = {
   reasoningTokens: 0,
   totalTokens: 0,
   records: 0,
+  unpricedRecords: 0,
   sessions: 0,
   providers: [],
   models: [],
@@ -325,6 +327,36 @@ const EMPTY_MERGED: MergedUsage = {
   contributingEnvironments: [],
   contractMismatches: [],
 };
+
+const emptyCostTotals = () => ({ costUsd: 0, totalTokens: 0, records: 0, unpricedRecords: 0 });
+
+const emptyPeriod = (day: string) => ({
+  day,
+  ...emptyCostTotals(),
+  byProvider: new Map<UsageProviderKind, ReturnType<typeof emptyCostTotals>>(),
+});
+
+function addCostTotals(
+  totals: ReturnType<typeof emptyCostTotals>,
+  bucket: UsageBucket,
+  tokens: number,
+) {
+  totals.costUsd += bucket.costUsd;
+  totals.totalTokens += tokens;
+  totals.records += bucket.records;
+  totals.unpricedRecords += bucket.unpricedRecords;
+}
+
+function addPeriodBucket(
+  period: ReturnType<typeof emptyPeriod>,
+  bucket: UsageBucket,
+  tokens: number,
+) {
+  addCostTotals(period, bucket, tokens);
+  const provider = period.byProvider.get(bucket.provider) ?? emptyCostTotals();
+  addCostTotals(provider, bucket, tokens);
+  period.byProvider.set(bucket.provider, provider);
+}
 
 export function mergeUsage(
   environments: readonly EnvironmentUsage[],
@@ -379,7 +411,7 @@ export function mergeUsage(
 
   const providerAccumulator = new Map<
     UsageProviderKind,
-    { costUsd: number; totalTokens: number; records: number; sessions: number }
+    ReturnType<typeof emptyCostTotals> & { sessions: number }
   >();
   const modelAccumulator = new Map<
     string,
@@ -393,23 +425,10 @@ export function mergeUsage(
       unpricedTokens: number;
     }
   >();
-  const dailyAccumulator = new Map<
-    string,
-    {
-      costUsd: number;
-      totalTokens: number;
-      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
-    }
-  >();
+  const dailyAccumulator = new Map<string, ReturnType<typeof emptyPeriod>>();
   const hourlyAccumulator = new Map<
     string,
-    {
-      day: string;
-      hourStart: string;
-      costUsd: number;
-      totalTokens: number;
-      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
-    }
+    ReturnType<typeof emptyPeriod> & { hourStart: string }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
 
@@ -427,9 +446,7 @@ export function mergeUsage(
       sessions += providerSessions;
       if (providerSessions === 0) continue;
       const provider = providerAccumulator.get(providerKind) ?? {
-        costUsd: 0,
-        totalTokens: 0,
-        records: 0,
+        ...emptyCostTotals(),
         sessions: 0,
       };
       provider.sessions += providerSessions;
@@ -460,14 +477,10 @@ export function mergeUsage(
       speedCost.premium += bucket.speedPremiumUsd ?? 0;
 
       const provider = providerAccumulator.get(bucket.provider) ?? {
-        costUsd: 0,
-        totalTokens: 0,
-        records: 0,
+        ...emptyCostTotals(),
         sessions: 0,
       };
-      provider.costUsd += bucket.costUsd;
-      provider.totalTokens += tokens;
-      provider.records += bucket.records;
+      addCostTotals(provider, bucket, tokens);
       providerAccumulator.set(bucket.provider, provider);
 
       const modelKey = `${bucket.provider} ${bucket.model}`;
@@ -504,36 +517,16 @@ export function mergeUsage(
       }
       modelAccumulator.set(modelKey, model);
 
-      const day = dailyAccumulator.get(bucket.day) ?? {
-        costUsd: 0,
-        totalTokens: 0,
-        byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
-      };
-      day.costUsd += bucket.costUsd;
-      day.totalTokens += tokens;
-      const dayProvider = day.byProvider.get(bucket.provider) ?? { costUsd: 0, totalTokens: 0 };
-      dayProvider.costUsd += bucket.costUsd;
-      dayProvider.totalTokens += tokens;
-      day.byProvider.set(bucket.provider, dayProvider);
+      const day = dailyAccumulator.get(bucket.day) ?? emptyPeriod(bucket.day);
+      addPeriodBucket(day, bucket, tokens);
       dailyAccumulator.set(bucket.day, day);
 
       if (bucket.hourStart !== undefined) {
         const hour = hourlyAccumulator.get(bucket.hourStart) ?? {
-          day: bucket.day,
+          ...emptyPeriod(bucket.day),
           hourStart: bucket.hourStart,
-          costUsd: 0,
-          totalTokens: 0,
-          byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
         };
-        hour.costUsd += bucket.costUsd;
-        hour.totalTokens += tokens;
-        const hourProvider = hour.byProvider.get(bucket.provider) ?? {
-          costUsd: 0,
-          totalTokens: 0,
-        };
-        hourProvider.costUsd += bucket.costUsd;
-        hourProvider.totalTokens += tokens;
-        hour.byProvider.set(bucket.provider, hourProvider);
+        addPeriodBucket(hour, bucket, tokens);
         hourlyAccumulator.set(bucket.hourStart, hour);
       }
     }
@@ -547,6 +540,7 @@ export function mergeUsage(
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       records: totals.records,
+      unpricedRecords: totals.unpricedRecords,
       sessions: totals.sessions,
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
       tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,
@@ -568,14 +562,9 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
-  const daily: DailyTotals[] = [...dailyAccumulator.entries()]
-    .map(([day, totals]) => ({
-      day,
-      costUsd: totals.costUsd,
-      totalTokens: totals.totalTokens,
-      byProvider: totals.byProvider,
-    }))
-    .sort((a, b) => a.day.localeCompare(b.day));
+  const daily: DailyTotals[] = [...dailyAccumulator.values()].sort((a, b) =>
+    a.day.localeCompare(b.day),
+  );
 
   const hourly: HourlyTotals[] = [...hourlyAccumulator.values()].sort((a, b) =>
     a.hourStart.localeCompare(b.hourStart),
@@ -590,6 +579,7 @@ export function mergeUsage(
     reasoningTokens,
     totalTokens,
     records,
+    unpricedRecords,
     sessions,
     providers,
     models,

@@ -9,6 +9,7 @@ export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKi
     opencode: "#5b9bbd",
     antigravity: "#8c7bd1",
     pi: "#4d9f8a",
+    codey: scheme === "dark" ? "#e8b95f" : "#bd892c",
     muse: "#0866ff",
   };
 }
