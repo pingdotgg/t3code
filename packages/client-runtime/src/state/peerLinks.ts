@@ -241,12 +241,18 @@ export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined)
  * else the only one that can. Several with no preference leave the choice blank.
  */
 export const defaultHandoffTarget = <
-  Option extends { readonly environmentId: EnvironmentId; readonly reason: string | null },
+  Option extends {
+    readonly environmentId: EnvironmentId;
+    readonly reason: string | null;
+    readonly projectSelectionRequired?: boolean;
+  },
 >(
   options: ReadonlyArray<Option>,
   preferred: EnvironmentId | null | undefined,
 ): Option | undefined => {
-  const movable = options.filter((option) => option.reason === null);
+  const movable = options.filter(
+    (option) => option.reason === null || option.projectSelectionRequired,
+  );
   return (
     movable.find((option) => option.environmentId === preferred) ??
     (movable.length === 1 ? movable[0] : undefined)

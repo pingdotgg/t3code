@@ -13280,5 +13280,7 @@
   "4a791f69eb18bcd7": "Den här tråden flyttades hit via en begränsad länk",
   "50f243621ea03356": "Agenten kan bara ändra det som {origin} startade här och kan inte använda den här maskinens länkar förrän du gör den till en vanlig tråd.",
   "c9df28d0ed60a48e": "Det gick inte att göra den till en vanlig tråd",
-  "028a5f6cf861a4da": "Gör till vanlig tråd"
+  "028a5f6cf861a4da": "Gör till vanlig tråd",
+  "ebf7cdb4da8f6c59": "Det finns inget tillgängligt projekt på den här maskinen.",
+  "38785e57e9d383b9": "Lägg till projekt och flytta"
 }

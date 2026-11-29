@@ -5855,5 +5855,9 @@
   "4a791f69eb18bcd7": "Este hilo se movió aquí a través de un vínculo limitado",
   "50f243621ea03356": "Su agente solo puede cambiar lo que {origin} inició aquí y no puede usar los vínculos de esta máquina hasta que lo conviertas en un hilo normal.",
   "c9df28d0ed60a48e": "No se pudo convertir en un hilo normal",
-  "028a5f6cf861a4da": "Convertir en hilo normal"
+  "028a5f6cf861a4da": "Convertir en hilo normal",
+  "5aa50c97d1573919": "No se pudo iniciar la clonación.",
+  "38785e57e9d383b9": "Añadir proyecto y mover",
+  "ebf7cdb4da8f6c59": "No hay ningún proyecto disponible en esta máquina.",
+  "a0e0e2640219f1b0": "Elige un proyecto"
 }

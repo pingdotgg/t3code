@@ -13281,5 +13281,7 @@
   "4a791f69eb18bcd7": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
   "50f243621ea03356": "Jego agent może zmieniać tylko to, co {origin} tutaj uruchomił, i nie może używać powiązań tego komputera, dopóki nie zmienisz go w zwykły wątek.",
   "c9df28d0ed60a48e": "Nie udało się zmienić go w zwykły wątek",
-  "028a5f6cf861a4da": "Zmień w zwykły wątek"
+  "028a5f6cf861a4da": "Zmień w zwykły wątek",
+  "ebf7cdb4da8f6c59": "Na tej maszynie nie ma dostępnego projektu.",
+  "38785e57e9d383b9": "Dodaj projekt i przenieś"
 }

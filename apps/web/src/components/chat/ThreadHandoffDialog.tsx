@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
@@ -27,6 +27,7 @@ import {
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
+import { useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
@@ -60,14 +61,20 @@ function ThreadHandoffDialog({
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
+  const needsProject = chosen?.projectSelectionRequired === true;
+  const project = useHandoffProject(threadRef, chosen?.environmentId, needsProject, false);
 
   // The move outlasts the dialog: the thread's own notice shows how it goes.
-  const move = () => {
+  const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
     onClose();
     void start({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, environmentId: chosen.environmentId },
+      input: {
+        threadId: threadRef.threadId,
+        environmentId: chosen.environmentId,
+        ...(projectId === undefined ? {} : { projectId }),
+      },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
@@ -131,7 +138,7 @@ function ThreadHandoffDialog({
                   <Radio
                     className="mt-0.5"
                     value={option.environmentId}
-                    disabled={option.reason !== null}
+                    disabled={option.reason !== null && !option.projectSelectionRequired}
                   />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center gap-1.5 font-medium">
@@ -151,15 +158,27 @@ function ThreadHandoffDialog({
               ))}
             </RadioGroup>
           )}
+          {project.picker}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
             <T>Cancel</T>
           </Button>
-          <Button size="sm" onClick={move} disabled={chosen === undefined}>
-            {chosen === undefined
-              ? gt("Move thread")
-              : gt("Move to {machine}", { machine: chosen.label })}
+          <Button
+            size="sm"
+            onClick={() => {
+              if (project.clone) project.clone(move);
+              else move(project.projectId);
+            }}
+            disabled={
+              chosen === undefined || (needsProject && !project.projectId && !project.clone)
+            }
+          >
+            {project.clone
+              ? gt("Add project and move")
+              : chosen === undefined
+                ? gt("Move thread")
+                : gt("Move to {machine}", { machine: chosen.label })}
           </Button>
         </DialogFooter>
       </DialogPopup>

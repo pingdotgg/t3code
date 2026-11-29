@@ -5855,5 +5855,9 @@
   "4a791f69eb18bcd7": "Esta conversa foi movida para cá por um vínculo limitado",
   "50f243621ea03356": "O agente só pode alterar o que {origin} iniciou aqui e não pode usar os vínculos desta máquina até que você a torne uma conversa normal.",
   "c9df28d0ed60a48e": "Não foi possível torná-la uma conversa normal",
-  "028a5f6cf861a4da": "Tornar uma conversa normal"
+  "028a5f6cf861a4da": "Tornar uma conversa normal",
+  "5aa50c97d1573919": "Não foi possível iniciar a clonagem.",
+  "38785e57e9d383b9": "Adicionar projeto e mover",
+  "ebf7cdb4da8f6c59": "Não há projetos disponíveis nesta máquina.",
+  "a0e0e2640219f1b0": "Escolha um projeto"
 }

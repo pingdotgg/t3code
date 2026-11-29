@@ -5855,5 +5855,9 @@
   "4a791f69eb18bcd7": "Ce fil a été déplacé ici via un lien limité",
   "50f243621ea03356": "Son agent ne peut modifier que ce que {origin} a lancé ici et ne peut pas utiliser les liens de cette machine tant que vous n’en faites pas un fil normal.",
   "c9df28d0ed60a48e": "Impossible d’en faire un fil normal",
-  "028a5f6cf861a4da": "En faire un fil normal"
+  "028a5f6cf861a4da": "En faire un fil normal",
+  "5aa50c97d1573919": "Impossible de lancer le clonage.",
+  "38785e57e9d383b9": "Ajouter le projet et déplacer",
+  "ebf7cdb4da8f6c59": "Aucun projet n’est disponible sur cette machine.",
+  "a0e0e2640219f1b0": "Choisir un projet"
 }

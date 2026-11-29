@@ -5863,5 +5863,9 @@
   "4a791f69eb18bcd7": "This thread was moved here over a limited link",
   "50f243621ea03356": "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
   "c9df28d0ed60a48e": "Could not make it a normal thread",
-  "028a5f6cf861a4da": "Make it a normal thread"
+  "028a5f6cf861a4da": "Make it a normal thread",
+  "5aa50c97d1573919": "Could not start the clone.",
+  "38785e57e9d383b9": "Add project and move",
+  "ebf7cdb4da8f6c59": "No project is available on this machine.",
+  "a0e0e2640219f1b0": "Choose a project"
 }

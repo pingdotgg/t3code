@@ -5861,5 +5861,9 @@
   "4a791f69eb18bcd7": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
   "50f243621ea03356": "Sein Agent kann nur ändern, was {origin} hier gestartet hat, und die Verknüpfungen dieses Rechners nicht nutzen, bis du ihn zu einem normalen Thread machst.",
   "c9df28d0ed60a48e": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
-  "028a5f6cf861a4da": "Zu normalem Thread machen"
+  "028a5f6cf861a4da": "Zu normalem Thread machen",
+  "5aa50c97d1573919": "Das Klonen konnte nicht gestartet werden.",
+  "38785e57e9d383b9": "Projekt hinzufügen und verschieben",
+  "ebf7cdb4da8f6c59": "Auf diesem Rechner ist kein Projekt verfügbar.",
+  "a0e0e2640219f1b0": "Projekt auswählen"
 }
