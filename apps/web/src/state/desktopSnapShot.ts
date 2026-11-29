@@ -25,8 +25,10 @@ export interface DesktopSnapShotLoad {
 const EMPTY_LOAD: DesktopSnapShotLoad = { state: null, refreshError: null };
 
 // Only the newest read lands, so a slow answer cannot regress the state. Dropping the atom bumps
-// it too, so a read that was in flight when the page closed does not seed the next visit.
+// both counters, so a read that was in flight when the page closed does not seed the next visit.
 let stateRequestId = 0;
+let mountGeneration = 0;
+let latestRefresh: Promise<DesktopSnapShotState | undefined> | undefined;
 
 /**
  * The desktop capture state. Reading it starts a load, then re-reads on window focus (the user
@@ -36,6 +38,8 @@ export const desktopSnapShotAtom = Atom.writable(
   (get): DesktopSnapShotLoad => {
     get.addFinalizer(() => {
       stateRequestId++;
+      mountGeneration++;
+      latestRefresh = undefined;
     });
     const bridge = getDesktopSnapShotBridge();
     if (!bridge) return EMPTY_LOAD;
@@ -60,24 +64,31 @@ export const desktopSnapShotAtom = Atom.writable(
 ).pipe(Atom.withLabel("desktop:snap-shot:state"));
 
 /**
- * Reads the capture state now and stores it. `onError` hears only a failure of the newest read;
- * the result is `undefined` whenever this read did not produce the current state.
+ * Reads the capture state now and stores it. `onError` hears only a failure of the newest read; a
+ * superseded read resolves to the newest read's result, or `undefined` once its mount has ended.
  */
-export async function refreshDesktopSnapShotState(
+export function refreshDesktopSnapShotState(
   registry: AtomRegistry.AtomRegistry,
   onError: (error: unknown) => void,
 ): Promise<DesktopSnapShotState | undefined> {
   const bridge = getDesktopSnapShotBridge();
-  if (!bridge) return undefined;
+  if (!bridge) return Promise.resolve(undefined);
   const requestId = ++stateRequestId;
-  try {
-    const next = await bridge.getSnapShotState();
-    if (requestId === stateRequestId) {
+  const generation = mountGeneration;
+  const run = (async (): Promise<DesktopSnapShotState | undefined> => {
+    try {
+      const next = await bridge.getSnapShotState();
+      if (requestId !== stateRequestId)
+        return generation === mountGeneration ? latestRefresh : undefined;
       registry.set(desktopSnapShotAtom, { state: next, refreshError: null });
+      return next;
+    } catch (error) {
+      if (requestId !== stateRequestId)
+        return generation === mountGeneration ? latestRefresh : undefined;
+      onError(error);
+      return undefined;
     }
-    return next;
-  } catch (error) {
-    if (requestId === stateRequestId) onError(error);
-    return undefined;
-  }
+  })();
+  if (requestId === stateRequestId) latestRefresh = run;
+  return run;
 }
