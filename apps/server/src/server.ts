@@ -222,6 +222,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ClusterNode from "./cluster/ClusterNode.ts";
+import * as EnvironmentHealth from "./cluster/EnvironmentHealth.ts";
 import * as ClusterRegistry from "./cluster/ClusterRegistry.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -968,7 +969,13 @@ const layerMakeRoutes = Layer.mergeAll(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  // The host registry's verdict lets it fail a task on a host that went down within minutes.
+  Layer.provide(
+    RemoteDelegation.layer.pipe(
+      Layer.provide(ProjectionStoreV2.layer),
+      Layer.provide(EnvironmentHealth.layer.pipe(Layer.provide(ClusterRegistry.layer))),
+    ),
+  ),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.

@@ -70,6 +70,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import * as EnvironmentHealth from "../cluster/EnvironmentHealth.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 
@@ -2831,6 +2832,81 @@ it.effect(
         expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "failed" });
         expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
         expect(yield* Ref.get(thread.interrupted)).toBe(0);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  { case: "resumed elsewhere", resumed: true },
+  { case: "not resumed", resumed: false },
+] as const)(
+  "a task whose box the host registry reports down fails as lost at once ($case)",
+  ({ resumed }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const boxDown = yield* Ref.make(false);
+        const asked = yield* Ref.make<ReadonlyArray<string>>([]);
+        const health: EnvironmentHealth.EnvironmentHealthShape = {
+          down: (environmentId) =>
+            Ref.get(boxDown).pipe(
+              Effect.map((down) =>
+                down && environmentId === box.environmentId ? { lastSeen: 0 } : null,
+              ),
+            ),
+          resumedAs: (threadId) =>
+            Ref.update(asked, (ids) => [...ids, threadId]).pipe(
+              Effect.as(
+                resumed
+                  ? {
+                      environmentId: "environment-survivor",
+                      threadId: "thread:resumed",
+                      label: "Survivor",
+                    }
+                  : null,
+              ),
+            ),
+        };
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+          Effect.provideService(EnvironmentHealth.EnvironmentHealth, health),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        yield* Ref.set(
+          thread.afterLaunch,
+          Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere")),
+        );
+        const delegated = yield* delegateToBox(a);
+        // Silent, but the registry still hears the box: a sleeping route, the task stays open.
+        yield* Queue.take(retries.failed);
+        expect(
+          (yield* a.projections.getThreadRecords(parentThreadId, ["subagents"])).subagents[0]
+            ?.result,
+        ).toBeNull();
+
+        // The registry missed its heartbeat too: the next failed call ends the task, no 30 minutes.
+        yield* Ref.set(boxDown, true);
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* Queue.offer(retries.retry, undefined);
+        const lost = yield* taskResult(a, delegated.taskId);
+        expect(lost).toMatchObject({ status: "failed", remoteChild: { lost: true } });
+        expect(lost?.result).toMatch(/^Lost: Box is down: the host registry has not heard from it/);
+        expect(yield* Ref.get(asked)).toEqual([lost?.remoteChild?.threadId]);
+        if (resumed) {
+          expect(lost?.result).toContain("resumed its thread on Survivor");
+          expect(lost?.result).toContain("t3-thread://v2/environment-survivor/thread:resumed");
+        } else {
+          expect(lost?.result).toContain("Its thread there may still run.");
+        }
+        // It is still followed, so the box's return is still reported.
+        expect(yield* a.projections.getOpenRemoteDelegatedTasks).toHaveLength(1);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
