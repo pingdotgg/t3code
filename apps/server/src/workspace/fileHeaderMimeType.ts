@@ -16,11 +16,19 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
   const executable = command.slice(command.lastIndexOf("/") + 1);
   let interpreter = executable;
   if (executable === "env") {
-    // env runs its first operand; options (with their separate values) and NAME=value come before it.
-    const words = args.split(/[ \t]+/).filter(Boolean);
+    // env runs its first operand; options (some with a separate value) and NAME=value come before it.
+    // `-S`/`--split-string=` values hold more words, split at unquoted whitespace.
+    const words = (args.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((word) =>
+      word.replace(/["']/g, ""),
+    );
     let index = 0;
-    while (index < words.length && (words[index]!.startsWith("-") || words[index]!.includes("="))) {
-      index += /^(?:-[uCP]|--unset|--chdir)$/.test(words[index]!) ? 2 : 1;
+    while (index < words.length) {
+      const word = words[index]!;
+      const splitString = /^(?:-S|--split-string=)(.+)$/.exec(word)?.[1];
+      if (splitString) words[index] = splitString;
+      else if (word.startsWith("-") || word.includes("="))
+        index += /^(?:-[uCP]|--unset|--chdir)$/.test(word) ? 2 : 1;
+      else break;
     }
     interpreter = words[index] ?? "";
   }

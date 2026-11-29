@@ -151,8 +151,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const nodeScript =
           "#!/opt/python-tools/bin/node --conditions=python\nconsole.log('hello')\n";
         yield* writeTextFile(cwd, "run-node", nodeScript);
-        const envNodeScript = "#!/usr/bin/env -S node --conditions=python\nconsole.log('hello')\n";
+        const envNodeScript =
+          "#!/usr/bin/env -S LABEL='python script' node --conditions=python\nconsole.log('hello')\n";
         yield* writeTextFile(cwd, "run-env-node", envNodeScript);
+        const envSplitStringScript = "#!/usr/bin/env --split-string=node\nconsole.log('hello')\n";
+        yield* writeTextFile(cwd, "run-env-split-string", envSplitStringScript);
         const envUnsetScript = "#!/usr/bin/env -u FOO node\nconsole.log('hello')\n";
         yield* writeTextFile(cwd, "run-env-unset", envUnsetScript);
         const image = path.join(cwd, "image");
@@ -170,6 +173,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               path.join(cwd, "run"),
               path.join(cwd, "run-node"),
               path.join(cwd, "run-env-node"),
+              path.join(cwd, "run-env-split-string"),
               path.join(cwd, "run-env-unset"),
               image,
               archive,
@@ -179,6 +183,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           { kind: "file", byteLength: script.length, mimeType: "text/x-python" },
           { kind: "file", byteLength: nodeScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envNodeScript.length, mimeType: "text/javascript" },
+          { kind: "file", byteLength: envSplitStringScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: envUnsetScript.length, mimeType: "text/javascript" },
           { kind: "file", byteLength: 8, mimeType: "image/png" },
           { kind: "file", byteLength: 22, mimeType: "application/zip" },
