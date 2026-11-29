@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - Node's errno names define the spawn diagnostic allowlist.
+import * as NodeOS from "node:os";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -265,6 +267,13 @@ function finalizeRunProcess<R>(
 
 const commandName = (command: string) => command.replace(/^.*[\\/]/, "");
 
+const spawnDiagnosticCodes = new Set([
+  ...Object.keys(NodeOS.constants.errno),
+  "ERR_INVALID_ARG_TYPE",
+  "ERR_INVALID_ARG_VALUE",
+  "ERR_OUT_OF_RANGE",
+]);
+
 // The spawner puts the full command line, arguments included, in pathOrDescriptor and the
 // nested Node error's spawnargs. Keep the reason fields callers match NotFound on.
 const withoutSpawnArguments = (
@@ -272,52 +281,61 @@ const withoutSpawnArguments = (
   executableName: string,
   args: ReadonlyArray<string>,
 ): unknown => {
-  if (!PlatformError.isPlatformError(cause)) {
+  const unavailable = () => new Error("Spawn diagnostics unavailable.");
+  try {
+    if (PlatformError.isPlatformError(cause)) {
+      const reason = cause.reason;
+      if (reason._tag === "BadArgument" || reason.module !== "ChildProcess") return cause;
+      return PlatformError.systemError({
+        _tag: reason._tag,
+        module: reason.module,
+        method: reason.method,
+        syscall: reason.syscall,
+        description: reason.description,
+        pathOrDescriptor: executableName,
+      });
+    }
     const argumentsToRedact = [...new Set(args)].filter((arg) => arg.length > 0);
     argumentsToRedact.sort((left, right) => right.length - left.length);
-    const seen = new WeakMap<object, object>();
-    const sanitize = (value: unknown): unknown => {
-      if (typeof value === "string") {
-        return argumentsToRedact.reduce((text, arg) => text.replaceAll(arg, "[REDACTED]"), value);
+    const redact = (value: string) =>
+      argumentsToRedact.reduce((text, arg) => text.replaceAll(arg, "[REDACTED]"), value);
+    const seen = new WeakSet<object>();
+    const sanitize = (value: unknown, depth = 0): unknown => {
+      if (typeof value === "string") return redact(value);
+      if (typeof value !== "object" || value === null || depth >= 8 || seen.has(value)) {
+        return unavailable();
       }
-      if (typeof value === "function") return undefined;
-      if (typeof value !== "object" || value === null) return value;
-      const previous = seen.get(value);
-      if (previous !== undefined) return previous;
-      const sanitized = value instanceof Error ? new Error() : Array.isArray(value) ? [] : {};
-      seen.set(value, sanitized);
-      if (value instanceof Error) {
-        for (const key of ["name", "message", "stack"] as const) {
-          Object.defineProperty(sanitized, key, {
-            value: sanitize(value[key]),
-            configurable: true,
-            writable: true,
-          });
-        }
-      }
-      // Copy data properties only: accessors and custom serializers can expose the original arguments.
-      for (const key of Reflect.ownKeys(value)) {
+      seen.add(value);
+      const data = (key: string): unknown => {
         const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        if (descriptor === undefined || !("value" in descriptor)) continue;
-        Object.defineProperty(sanitized, key, {
-          ...descriptor,
-          value: key === "spawnargs" ? [] : sanitize(descriptor.value),
-        });
+        return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+      };
+      const message = data("message");
+      const stack = data("stack");
+      const code = data("code");
+      const errno = data("errno");
+      const syscall = data("syscall");
+      const nested = data("cause");
+      const sanitized = Object.assign(
+        new Error(typeof message === "string" ? redact(message) : "Spawn diagnostics unavailable."),
+        {
+          ...(typeof code === "string" && spawnDiagnosticCodes.has(code) ? { code } : {}),
+          ...(typeof errno === "number" && Number.isSafeInteger(errno) ? { errno } : {}),
+          ...(syscall === "spawn" || syscall === `spawn ${executableName}` ? { syscall } : {}),
+          spawnargs: [],
+          ...(nested === undefined ? {} : { cause: sanitize(nested, depth + 1) }),
+        },
+      );
+      if (typeof stack === "string") {
+        Object.defineProperty(sanitized, "stack", { value: redact(stack), configurable: true });
       }
       return sanitized;
     };
     return sanitize(cause);
+  } catch {
+    // Even descriptor access can throw for a Proxy received from an external spawner.
+    return unavailable();
   }
-  const reason = cause.reason;
-  if (reason._tag === "BadArgument" || reason.module !== "ChildProcess") return cause;
-  return PlatformError.systemError({
-    _tag: reason._tag,
-    module: reason.module,
-    method: reason.method,
-    syscall: reason.syscall,
-    description: reason.description,
-    pathOrDescriptor: executableName,
-  });
 };
 
 const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (

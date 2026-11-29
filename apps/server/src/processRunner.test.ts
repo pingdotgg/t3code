@@ -161,8 +161,9 @@ describe("runProcess", () => {
         cause: { message, code: "ENOTDIR" },
       };
       const defects = [
-        Object.assign(new Error(message), diagnostics, {
-          stack: `Error: ${message}\n    at spawnFixture (/fixture.ts:1:1)`,
+        Object.defineProperty(Object.assign(new Error(message), diagnostics), "stack", {
+          value: `Error: ${message}\n    at spawnFixture (/fixture.ts:1:1)`,
+          configurable: true,
         }),
         { message, ...diagnostics },
         message,
@@ -201,6 +202,38 @@ describe("runProcess", () => {
           expect(defect.spawnargs).toEqual(["--token", secret]);
           expect(defect.message).toBe(message);
         }
+      }
+
+      const getterReads: string[] = [];
+      const unreadable = new Error(message);
+      Object.defineProperty(unreadable, "stack", {
+        get() {
+          getterReads.push("stack");
+          throw new Error(secret);
+        },
+      });
+      const shortArgumentDefect = Object.assign(new Error(message), {
+        code: "ENOENT",
+        errno: -2,
+        syscall: "spawn jj",
+      });
+      const outcomes = yield* Effect.forEach([shortArgumentDefect, unreadable], (defect) =>
+        runWith(makeSpawner(() => Effect.die(defect)))({
+          command: "jj",
+          args: ["N", secret],
+        }).pipe(Effect.exit),
+      );
+      const errors = outcomes.map((outcome) =>
+        Exit.isFailure(outcome) ? Cause.squash(outcome.cause) : undefined,
+      );
+      expect(errors).toMatchObject([
+        { _tag: "ProcessSpawnError", cause: { code: "ENOENT", errno: -2, syscall: "spawn jj" } },
+        { _tag: "ProcessSpawnError" },
+      ]);
+      expect(getterReads).toEqual([]);
+      for (const error of errors) {
+        expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
+        expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
       }
     }),
   );
