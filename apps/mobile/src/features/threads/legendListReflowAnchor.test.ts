@@ -113,7 +113,7 @@ interface ListInternals {
     layout: { x: number; y: number; width: number; height: number },
     setCanRender: (canRender: boolean) => void,
   ) => void;
-  readonly stopIgnoringScrollFromMVCP: (state: FeedState) => void;
+  readonly handleScrollBeginDrag: (ctx: FeedCtx, event: object) => void;
   readonly advanceReflowKey: (
     previousRef: ReflowKeyRef,
     reflowKey: unknown,
@@ -130,7 +130,7 @@ const internalNames = [
   "updateScroll",
   "setHeaderSize",
   "handleLayout",
-  "stopIgnoringScrollFromMVCP",
+  "handleScrollBeginDrag",
   "advanceReflowKey",
 ] as const;
 const android = loadPatchedListInternals<ListInternals>(internalNames, "android");
@@ -546,27 +546,29 @@ describe("patched LegendList reflow anchor", () => {
     expect(feed.ctx.state.scroll).toBe(held + 3);
   });
 
-  it("lets the first events of a drag through right after a reflow adjustment", () => {
-    const feed = createFeed({ width: "full" });
-    scrollToContent(feed, "assistant-7", 0.6);
-    capture(feed);
-    // An adjustment from outside the reflow (no item-size source) still filters MVCP echoes.
-    const adjust = feed.internals.prepareMVCP(feed.ctx, false);
-    feed.width = "split";
-    relayout(feed.ctx, "split");
-    adjust?.();
-    const { lt, gt } = feed.ctx.state.ignoreScrollFromMVCP ?? {};
-    expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(true);
-    const dragged = lt !== undefined ? lt - 40 : gt! + 40;
+  it.each(["android", "ios"] as const)(
+    "lets the first events of a drag through right after a reflow adjustment (%s)",
+    (os) => {
+      const feed = createFeed({ os, width: "full" });
+      scrollToContent(feed, "assistant-7", 0.6);
+      capture(feed);
+      // An adjustment from outside the reflow (no item-size source) still filters MVCP echoes.
+      const adjust = feed.internals.prepareMVCP(feed.ctx, false);
+      feed.width = "split";
+      relayout(feed.ctx, "split");
+      adjust?.();
+      const { lt, gt } = feed.ctx.state.ignoreScrollFromMVCP ?? {};
+      expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(true);
+      const dragged = lt !== undefined ? lt - 40 : gt! + 40;
 
-    feed.ctx.state.isDragging = true;
-    feed.internals.stopIgnoringScrollFromMVCP(feed.ctx.state);
-    nativeScroll(feed, dragged);
+      feed.internals.handleScrollBeginDrag(feed.ctx, {});
+      nativeScroll(feed, dragged);
 
-    expect(feed.ctx.state.scroll).toBe(dragged);
-    expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(false);
-    expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
-  });
+      expect(feed.ctx.state.scroll).toBe(dragged);
+      expect(feed.timers.has("ignoreScrollFromMVCP")).toBe(false);
+      expect(feed.ctx.state.visibleContentAnchor).toBeUndefined();
+    },
+  );
 
   it("holds the place in dp while the anchored message streams below the line being read", () => {
     const feed = createFeed({ width: "full" });

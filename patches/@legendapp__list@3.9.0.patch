@@ -22,7 +22,7 @@ index 4c3bc016daca018a1334bf42996254249bb66b15..053b8b53a54579a3e4855b8bd5dcbbee
       * If true, aligns items at the end of the list.
       * @default false
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d138985658c 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..109ac1e151b4e6428c473cd424711118954a0874 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -366,7 +366,27 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d13
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8723,6 +8933,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8641,6 +8851,19 @@ var LegendList = typedMemo(
+     return /* @__PURE__ */ React2__namespace.createElement(StateProvider, null, /* @__PURE__ */ React2__namespace.createElement(LegendListInner, { ...processedProps, ref: forwardedRef }));
+   })
+ );
++function handleScrollBeginDrag(ctx, event) {
++  var _a4, _b2, _c2, _d2;
++  const { state } = ctx;
++  state.isMomentumScrolling = false;
++  state.userScrollContentSize = void 0;
++  state.scheduledWork.cancel("endFollowRearm");
++  state.isDragging = true;
++  stopIgnoringScrollFromMVCP(state);
++  interruptUserScroll(ctx);
++  (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
++  prepareReachedEdgeForNextUserScroll(ctx);
++  (_d2 = (_c2 = state.props).onScrollBeginDrag) == null ? void 0 : _d2.call(_c2, event);
++}
+ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwardedRef) {
+   var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
+   React2.useEffect(subscribeScreenReader, []);
+@@ -8723,6 +8946,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -377,7 +397,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d13
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9280,6 +9494,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9280,6 +9507,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -410,7 +430,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d13
    const previousGetFixedItemSize = React2.useRef(getFixedItemSize);
    React2.useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9290,7 +9530,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9290,7 +9543,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -423,16 +443,27 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..39820acff1d3f3a7200d4674e33a4d13
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9378,6 +9622,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
-         state.userScrollContentSize = void 0;
-         state.scheduledWork.cancel("endFollowRearm");
-         state.isDragging = true;
-+        stopIgnoringScrollFromMVCP(state);
-         interruptUserScroll(ctx);
-         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
-         prepareReachedEdgeForNextUserScroll(ctx);
+@@ -9372,17 +9629,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         (_b2 = (_a4 = state.props).onMomentumScrollEnd) == null ? void 0 : _b2.call(_a4, event);
+       },
+       onScroll: (event) => onScroll(ctx, event),
+-      onScrollBeginDrag: (event) => {
+-        var _a4, _b2, _c2, _d2;
+-        state.isMomentumScrolling = false;
+-        state.userScrollContentSize = void 0;
+-        state.scheduledWork.cancel("endFollowRearm");
+-        state.isDragging = true;
+-        interruptUserScroll(ctx);
+-        (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+-        prepareReachedEdgeForNextUserScroll(ctx);
+-        (_d2 = (_c2 = state.props).onScrollBeginDrag) == null ? void 0 : _d2.call(_c2, event);
+-      },
++      onScrollBeginDrag: (event) => handleScrollBeginDrag(ctx, event),
+       onScrollEnd: () => prepareReachedEdgeForNextUserScroll(ctx),
+       onScrollEndDrag: (event) => {
+         var _a4, _b2;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d7bed1795 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..e79fb725ab6e4e54e489c1b69b592f872de5f033 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -776,7 +807,27 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d
        if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
        if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
          updateViewableItems(
-@@ -8702,6 +8912,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8620,6 +8830,19 @@ var LegendList = typedMemo(
+     return /* @__PURE__ */ React2.createElement(StateProvider, null, /* @__PURE__ */ React2.createElement(LegendListInner, { ...processedProps, ref: forwardedRef }));
+   })
+ );
++function handleScrollBeginDrag(ctx, event) {
++  var _a4, _b2, _c2, _d2;
++  const { state } = ctx;
++  state.isMomentumScrolling = false;
++  state.userScrollContentSize = void 0;
++  state.scheduledWork.cancel("endFollowRearm");
++  state.isDragging = true;
++  stopIgnoringScrollFromMVCP(state);
++  interruptUserScroll(ctx);
++  (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
++  prepareReachedEdgeForNextUserScroll(ctx);
++  (_d2 = (_c2 = state.props).onScrollBeginDrag) == null ? void 0 : _d2.call(_c2, event);
++}
+ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwardedRef) {
+   var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
+   useEffect(subscribeScreenReader, []);
+@@ -8702,6 +8925,10 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      scrollElement,
      viewabilityConfig,
      viewabilityConfigCallbackPairs,
@@ -787,7 +838,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d
      ...rest
    } = props;
    const animatedPropsInternal = props.animatedPropsInternal;
-@@ -9259,6 +9473,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9259,6 +9486,32 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      state.didDataChange = false;
      state.isFirst = false;
    }, [dataProp, dataKey, dataVersion, numColumnsProp, nextScrollAxisGap, alwaysRenderIndices.arr.join(",")]);
@@ -820,7 +871,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d
    const previousGetFixedItemSize = useRef(getFixedItemSize);
    useLayoutEffect(() => {
      var _a4, _b2;
-@@ -9269,7 +9509,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9269,7 +9522,11 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
        state.positionsAreCurrent = false;
        state.positionRecalculationStartIndex = 0;
        state.scrollForNextCalculateItemsInView = void 0;
@@ -833,14 +884,25 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..99e7e5f40b7c2bfe6704ebfcd687d54d
        if ((_b2 = state.props.maintainScrollAtEnd) == null ? void 0 : _b2.onItemLayout) doMaintainScrollAtEnd(ctx);
      }
    }, [!!getFixedItemSize, extraData]);
-@@ -9357,6 +9601,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
-         state.userScrollContentSize = void 0;
-         state.scheduledWork.cancel("endFollowRearm");
-         state.isDragging = true;
-+        stopIgnoringScrollFromMVCP(state);
-         interruptUserScroll(ctx);
-         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
-         prepareReachedEdgeForNextUserScroll(ctx);
+@@ -9351,17 +9608,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         (_b2 = (_a4 = state.props).onMomentumScrollEnd) == null ? void 0 : _b2.call(_a4, event);
+       },
+       onScroll: (event) => onScroll(ctx, event),
+-      onScrollBeginDrag: (event) => {
+-        var _a4, _b2, _c2, _d2;
+-        state.isMomentumScrolling = false;
+-        state.userScrollContentSize = void 0;
+-        state.scheduledWork.cancel("endFollowRearm");
+-        state.isDragging = true;
+-        interruptUserScroll(ctx);
+-        (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+-        prepareReachedEdgeForNextUserScroll(ctx);
+-        (_d2 = (_c2 = state.props).onScrollBeginDrag) == null ? void 0 : _d2.call(_c2, event);
+-      },
++      onScrollBeginDrag: (event) => handleScrollBeginDrag(ctx, event),
+       onScrollEnd: () => prepareReachedEdgeForNextUserScroll(ctx),
+       onScrollEndDrag: (event) => {
+         var _a4, _b2;
 diff --git a/react-native.web.js b/react-native.web.js
 index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
 --- a/react-native.web.js
