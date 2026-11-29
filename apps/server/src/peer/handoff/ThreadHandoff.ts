@@ -330,7 +330,7 @@ const make = Effect.gen(function* () {
   });
 
   /** The move itself, from `departing`: package, send, import, then mark departed. */
-  const depart = Effect.fn("ThreadHandoff.depart")(function* (threadId: ThreadId) {
+  const departOnce = Effect.fn("ThreadHandoff.depart")(function* (threadId: ThreadId) {
     const records = yield* threads
       .getThreadRecords(threadId, [])
       .pipe(
@@ -435,6 +435,17 @@ const make = Effect.gen(function* () {
     yield* setHandoff(threadId, "departing", departed, "departed");
     return departed;
   });
+
+  // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
+  const departing = new Set<ThreadId>();
+  const depart = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      if (departing.has(threadId)) return Effect.undefined;
+      departing.add(threadId);
+      return departOnce(threadId).pipe(
+        Effect.ensuring(Effect.sync(() => departing.delete(threadId))),
+      );
+    });
 
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
   const subagentsStillWork = (threadId: ThreadId) =>
@@ -696,6 +707,17 @@ const make = Effect.gen(function* () {
         thread.projectId,
         projectHint,
       );
+      // Asking the other machine took a while; the card may have been declined meanwhile.
+      if (
+        request !== undefined &&
+        (yield* requestCards(input.threadId)).find((card) => card.id === request.id)
+          ?.handoffStatus !== "pending"
+      ) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This request to move the thread was already answered.",
+        });
+      }
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
