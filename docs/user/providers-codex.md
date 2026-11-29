@@ -13,9 +13,7 @@ Connect during onboarding or in **Settings → Providers** (select your target e
 
 ## Use an existing Codex login
 
-Choose **Use existing Codex CLI** when adding the provider to use the CLI's current
-login and settings. Run `codex login` on the environment's machine to sign in.
-[Provider setup](./install.md#providers) covers installation and custom configuration.
+Run `codex login` on the environment's machine, then add a Codex instance in **Settings → Providers** via **Configure manually**. See [provider setup](./install.md#providers) for installation details.
 
 ## Allow more time for provider checks
 

@@ -16,12 +16,6 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - Existing threads can only switch between Claude instances sharing the same config directory.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 
-To reuse an installed CLI account, choose **Use existing Claude Code**. Leave
-**CLAUDE_CONFIG_DIR path** empty to use the CLI's default configuration. For a
-custom directory, sign in with `CLAUDE_CONFIG_DIR=/path/to/config claude auth login`
-and enter that directory in the provider settings. Keep `HOME` unchanged so Claude
-can find the system keychain.
-
 File paths in the `--settings` and `--append-system-prompt-file` launch arguments
 can start with `~` for the home directory of the machine running T3 Code. Any
 other relative path is read from the thread's project folder, or its worktree.
