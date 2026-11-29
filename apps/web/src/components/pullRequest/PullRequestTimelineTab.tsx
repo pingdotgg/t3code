@@ -745,11 +745,24 @@ function ReviewVerdictEvent({
   const gt = useGT();
   const resolve = useMessages();
   const canReact = reactions.canReact(event);
+  const isTarget =
+    reactions.revealAnchor != null &&
+    pullRequestAnchorMatchesUrl(reactions.revealAnchor, event.url);
   return (
-    <div className="group relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
+    <div
+      data-pr-link-target={isTarget ? "true" : undefined}
+      tabIndex={isTarget ? -1 : undefined}
+      className={cn(
+        "group relative mb-5",
+        isTarget
+          ? "ml-12 rounded-lg px-2 ring-1 ring-inset ring-primary/40 outline-none"
+          : "pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]",
+        isTarget && event.body && "pb-2",
+      )}
+    >
       <ActorTimelineMarker
         actors={event.actor ? [event.actor] : []}
-        className="top-6"
+        className={cn("top-6", isTarget && "-left-12")}
         fallback={<PullRequestReviewOutcomeIcon outcome={outcome} />}
       />
       <div className="flex min-w-0 flex-wrap items-center gap-2 py-1.5">
