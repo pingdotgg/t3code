@@ -1,6 +1,7 @@
 import {
   BOT_AVATAR_COLORS,
   botAvatarOrDefault,
+  ThreadId,
   type Bot,
   type BotApprovalMode,
   type BotAvatar,
@@ -213,6 +214,19 @@ const shellActivityAt = (shell: BotShell): number =>
     DateTime.toEpochMillis(shell.updatedAt),
     shell.latestUserMessageAt === null ? 0 : DateTime.toEpochMillis(shell.latestUserMessageAt),
   );
+
+/** Which bot conversation the page shows: the explicitly requested one, its latest one, or a new draft. */
+export function resolveActiveBotConversationId(input: {
+  readonly requestedThreadId: string | undefined;
+  readonly newChat: boolean;
+  readonly conversations: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>;
+}): ThreadId | null {
+  if (input.newChat) return null;
+  if (input.requestedThreadId !== undefined && input.requestedThreadId !== "") {
+    return ThreadId.make(input.requestedThreadId);
+  }
+  return input.conversations[0]?.id ?? null;
+}
 
 /** Aggregates a bot's live thread shells into last-activity and running state. */
 export function botActivity(

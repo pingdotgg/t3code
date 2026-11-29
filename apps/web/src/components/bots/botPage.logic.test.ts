@@ -1,4 +1,4 @@
-import { botAvatarOrDefault, type Bot, type ScheduledTask } from "@t3tools/contracts";
+import { botAvatarOrDefault, ThreadId, type Bot, type ScheduledTask } from "@t3tools/contracts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,6 +11,7 @@ import {
   filterBots,
   importMemoryLabel,
   importModelLine,
+  resolveActiveBotConversationId,
   sortBotsForSidebar,
   soulByteLength,
   type BotActivity,
@@ -181,6 +182,50 @@ describe("botActivity", () => {
       }),
     ]);
     expect(activity.lastAt).toBe(7_000);
+  });
+});
+
+describe("resolveActiveBotConversationId", () => {
+  const conversations = [
+    { id: ThreadId.make("thread-newest") },
+    { id: ThreadId.make("thread-older") },
+  ];
+
+  it("returns null for a new conversation draft", () => {
+    expect(
+      resolveActiveBotConversationId({
+        requestedThreadId: "thread-requested",
+        newChat: true,
+        conversations,
+      }),
+    ).toBeNull();
+  });
+
+  it("prefers the requested conversation", () => {
+    expect(
+      resolveActiveBotConversationId({
+        requestedThreadId: "thread-requested",
+        newChat: false,
+        conversations,
+      }),
+    ).toBe(ThreadId.make("thread-requested"));
+  });
+
+  it("uses the newest conversation by default and null when there are none", () => {
+    expect(
+      resolveActiveBotConversationId({
+        requestedThreadId: undefined,
+        newChat: false,
+        conversations,
+      }),
+    ).toBe(ThreadId.make("thread-newest"));
+    expect(
+      resolveActiveBotConversationId({
+        requestedThreadId: undefined,
+        newChat: false,
+        conversations: [],
+      }),
+    ).toBeNull();
   });
 });
 

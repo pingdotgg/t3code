@@ -7,11 +7,13 @@ import {
   type Bot,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
+  type ThreadId,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DateTime } from "effect";
 import { Atom } from "effect/reactivity";
@@ -19,22 +21,29 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import {
   BotIcon,
+  ChevronDownIcon,
   DownloadIcon,
   EllipsisIcon,
   PencilIcon,
   PlusIcon,
   SendHorizonalIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { ComposerHandleContext } from "../../composerHandleContext";
+import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
+import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { cn, randomUUID } from "../../lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { m } from "../../i18n/messages";
 import { readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
+import { useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -58,11 +67,18 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import ChatView from "../ChatView";
+import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { BotAvatar } from "./BotAvatar";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { exportBotsToFile } from "./BotImportDialog";
 import { BotProfileForm } from "./BotProfileForm";
-import { APPROVAL_MODE_RUNTIME_LABELS, botActivity, botAutomationCount } from "./botPage.logic";
+import {
+  APPROVAL_MODE_RUNTIME_LABELS,
+  botActivity,
+  botAutomationCount,
+  resolveActiveBotConversationId,
+} from "./botPage.logic";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { TeamsPipelinesPage } from "./TeamsPipelinesPage";
 import { useBotsEnvironment } from "./useBotsEnvironment";
@@ -283,13 +299,36 @@ function BotDetail(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly conversations: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly activeThreadId: ThreadId | null;
   readonly tasks: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
   readonly canOperate: boolean;
+  readonly profileOpen: boolean;
   readonly onEdit: () => void;
+  readonly onOpenProfile: () => void;
+  readonly onToggleProfile: () => void;
+  readonly onSelectConversation: (threadId: ThreadId) => void;
+  readonly onStartNewConversation: () => void;
   readonly onDeleted: () => void;
 }) {
-  const { environmentId, bot, shells, tasks, timeZone, canOperate, onEdit, onDeleted } = props;
+  const {
+    environmentId,
+    bot,
+    shells,
+    conversations,
+    activeThreadId,
+    tasks,
+    timeZone,
+    canOperate,
+    profileOpen,
+    onEdit,
+    onOpenProfile,
+    onToggleProfile,
+    onSelectConversation,
+    onStartNewConversation,
+    onDeleted,
+  } = props;
   const gt = useGT();
   const navigate = useNavigate();
   const { busy, busyTaskId, toggle, remove, run, toggleTask, exportOne } = useBotActions(
@@ -297,30 +336,51 @@ function BotDetail(props: {
     canOperate,
   );
   const [prompt, setPrompt] = useState("");
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const [pendingThreadId, setPendingThreadId] = useState<ThreadId | null>(null);
   const automations = tasks.filter((task) => task.botId === bot.id);
   const automationCount = botAutomationCount(tasks, bot.id);
   const activity = botActivity(bot, shells);
-  const conversations = shells
-    .filter(
-      (shell) =>
-        shell.archivedAt === null &&
-        shell.deletedAt === null &&
-        (shell.tags ?? []).includes(bot.threadTag),
-    )
-    .toSorted((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt));
+  const activeThreadRef =
+    activeThreadId === null ? null : scopeThreadRef(environmentId, activeThreadId);
+  const activeShell = useQuietThreadShell(activeThreadRef);
+  const snapshotLoaded = useEnvironmentShellHasSnapshot(environmentId);
+  const activeConversation =
+    activeThreadId === null
+      ? null
+      : (conversations.find((shell) => shell.id === activeThreadId) ?? null);
+  const waitingForCreatedShell = pendingThreadId === activeThreadId && activeShell === null;
+
+  const openFullConversation = () => {
+    if (activeThreadRef === null) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(activeThreadRef),
+    });
+  };
+  const panel: SideChatParentPanel | null =
+    activeThreadRef === null
+      ? null
+      : {
+          hostRef: activeThreadRef,
+          openToolDiff: openFullConversation,
+          runShellCommand: openFullConversation,
+        };
 
   const send = async () => {
     const threadId = await run(bot, prompt);
     if (threadId === null) return;
     setPrompt("");
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams({ environmentId, threadId }),
-    });
+    setPendingThreadId(threadId);
+    onSelectConversation(threadId);
   };
 
+  const conversationLabel =
+    activeConversation?.title ??
+    (activeThreadId === null ? gt("New conversation") : gt("Loading conversation…"));
+
   return (
-    <div className="flex min-h-full flex-col">
+    <div className={cn("flex flex-col", activeThreadId === null ? "min-h-full" : "min-h-0 flex-1")}>
       <div className="flex items-center gap-2.5 border-b border-border/50 pb-3">
         <BotAvatar
           bot={bot}
@@ -348,6 +408,15 @@ function BotDetail(props: {
         <span className="flex-1" />
         {canOperate ? (
           <>
+            <Button
+              size="sm"
+              variant={profileOpen ? "secondary" : "outline"}
+              aria-pressed={profileOpen}
+              className="hidden lg:inline-flex"
+              onClick={onToggleProfile}
+            >
+              <T>Profile</T>
+            </Button>
             <Button size="sm" variant="outline" className="lg:hidden" onClick={onEdit}>
               <T>Profile</T>
             </Button>
@@ -371,7 +440,7 @@ function BotDetail(props: {
                 <EllipsisIcon className="size-3.5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent>
-                <DropdownMenuItem onClick={onEdit}>
+                <DropdownMenuItem onClick={onOpenProfile}>
                   <PencilIcon className="size-3.5" />
                   <T>Edit profile</T>
                 </DropdownMenuItem>
@@ -395,47 +464,154 @@ function BotDetail(props: {
         ) : null}
       </div>
 
-      <div className="flex-1 py-3">
-        <p className="mb-1.5 text-2xs font-semibold text-muted-foreground">
-          <T>Conversations</T>
-        </p>
-        {conversations.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border/60 px-3 py-6 text-center text-2xs text-muted-foreground">
-            <T>No conversations yet. Send a message to start one.</T>
-          </p>
-        ) : (
-          <ul className="space-y-px">
-            {conversations.map((shell) => (
-              <li key={shell.id}>
-                <Link
-                  to="/$environmentId/$threadId"
-                  params={buildThreadRouteParams({ environmentId, threadId: shell.id })}
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border/50 py-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="compact"
+                variant="outline"
+                className="max-w-72"
+                aria-label={gt("Choose bot conversation")}
+              />
+            }
+          >
+            <span className="truncate">{conversationLabel}</span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+              {conversations.length}
+            </span>
+            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" width="content" className="w-80">
+            {conversations.length === 0 ? (
+              <DropdownMenuItem disabled>
+                <T>No conversations yet</T>
+              </DropdownMenuItem>
+            ) : (
+              conversations.map((shell) => (
+                <DropdownMenuItem
+                  key={shell.id}
+                  className="items-start"
+                  onClick={() => onSelectConversation(shell.id)}
                 >
-                  <span className="min-w-0 flex-1 truncate text-xs">{shell.title}</span>
-                  <span className="shrink-0 text-2xs text-muted-foreground">{shell.status}</span>
-                  <span className="shrink-0 text-2xs text-muted-foreground">
-                    {formatRelativeTimeLabel(
-                      new Date(DateTime.toEpochMillis(shell.updatedAt)).toISOString(),
-                    )}
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-xs font-medium">{shell.title}</span>
+                    <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                      <span>{shell.status}</span>
+                      <span aria-hidden>·</span>
+                      <span>
+                        {formatRelativeTimeLabel(
+                          new Date(DateTime.toEpochMillis(shell.updatedAt)).toISOString(),
+                        )}
+                      </span>
+                    </span>
                   </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        <BotAutomations
-          environmentId={environmentId}
-          botId={bot.id}
-          tasks={automations}
-          timeZone={timeZone}
-          canOperate={canOperate}
-          busyTaskId={busyTaskId}
-          toggleTask={toggleTask}
-        />
+                </DropdownMenuItem>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button size="compact" variant="outline" onClick={onStartNewConversation}>
+          <PlusIcon className="size-3.5" />
+          <T>New conversation</T>
+        </Button>
+        {activeThreadId !== null && (automations.length > 0 || canOperate) ? (
+          <Button
+            size="compact"
+            variant={automationsOpen ? "secondary" : "ghost"}
+            aria-expanded={automationsOpen}
+            onClick={() => setAutomationsOpen((open) => !open)}
+          >
+            <T>Automations</T>
+          </Button>
+        ) : null}
       </div>
 
-      {canOperate ? (
+      {activeThreadId !== null && automationsOpen ? (
+        <div className="border-b border-border/50 px-1 pb-2">
+          <BotAutomations
+            environmentId={environmentId}
+            botId={bot.id}
+            tasks={automations}
+            timeZone={timeZone}
+            canOperate={canOperate}
+            busyTaskId={busyTaskId}
+            toggleTask={toggleTask}
+          />
+        </div>
+      ) : null}
+
+      {activeThreadId !== null ? (
+        activeShell === null ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
+            <p className="text-xs text-muted-foreground" role="status">
+              {snapshotLoaded && !waitingForCreatedShell
+                ? gt("This conversation is no longer there.")
+                : gt("Loading conversation…")}
+            </p>
+            {snapshotLoaded && !waitingForCreatedShell ? (
+              <Button size="compact" variant="outline" onClick={onStartNewConversation}>
+                <T>Start a new conversation</T>
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <BackgroundThreadContext value={false}>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  environmentId={environmentId}
+                  threadId={activeThreadId}
+                  routeKind="server"
+                  {...(panel === null ? {} : { embedded: panel })}
+                />
+              </ComposerHandleContext>
+            </BackgroundThreadContext>
+          </div>
+        )
+      ) : (
+        <div className="flex-1 py-3">
+          <p className="mb-1.5 text-2xs font-semibold text-muted-foreground">
+            <T>Conversations</T>
+          </p>
+          {conversations.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border/60 px-3 py-6 text-center text-2xs text-muted-foreground">
+              <T>No conversations yet. Send a message to start one.</T>
+            </p>
+          ) : (
+            <ul className="space-y-px">
+              {conversations.map((shell) => (
+                <li key={shell.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectConversation(shell.id)}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-xs">{shell.title}</span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">{shell.status}</span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">
+                      {formatRelativeTimeLabel(
+                        new Date(DateTime.toEpochMillis(shell.updatedAt)).toISOString(),
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <BotAutomations
+            environmentId={environmentId}
+            botId={bot.id}
+            tasks={automations}
+            timeZone={timeZone}
+            canOperate={canOperate}
+            busyTaskId={busyTaskId}
+            toggleTask={toggleTask}
+          />
+        </div>
+      )}
+
+      {canOperate && activeThreadId === null ? (
         <div className="sticky bottom-0 border-t border-border/50 bg-background pb-3 pt-2">
           {!bot.enabled ? (
             <p className="pb-1.5 text-2xs text-muted-foreground">
@@ -499,28 +675,76 @@ export function BotsPage() {
       : serverEnvironment.upsertBot.permissionAtom(environmentId),
   );
   const [editProfile, setEditProfile] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const tasks = tasksQuery.data?.tasks ?? [];
   const bots = botsQuery.data?.bots ?? [];
   const selected =
     search.bot === undefined ? null : (bots.find((bot) => bot.id === search.bot) ?? null);
+  const selectedConversations =
+    selected === null
+      ? []
+      : shells
+          .filter(
+            (shell) =>
+              shell.archivedAt === null &&
+              shell.deletedAt === null &&
+              (shell.tags ?? []).includes(selected.threadTag),
+          )
+          .toSorted(
+            (a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt),
+          );
+  const activeThreadId = resolveActiveBotConversationId({
+    requestedThreadId: search.thread,
+    newChat: search.newChat === true,
+    conversations: selectedConversations,
+  });
+  const showProfileAside = selected !== null && environmentId !== null && profileOpen;
   const createOpen = search.create === true;
 
   if (search.teams === true) {
     return <TeamsPipelinesPage connected={connected} environmentId={environmentId} />;
   }
 
+  const environmentSearch = search.env === undefined ? {} : { env: search.env };
   const navigateSearch = (patch: { bot?: string; create?: true }) =>
     void navigate({
       to: "/bots",
-      search: { ...(search.env === undefined ? {} : { env: search.env }), ...patch },
+      search: { ...environmentSearch, ...patch },
       replace: true,
     });
+  const selectConversation = (botId: Bot["id"], threadId: ThreadId) =>
+    void navigate({
+      to: "/bots",
+      search: { ...environmentSearch, bot: botId, thread: threadId },
+      replace: true,
+    });
+  const startNewConversation = (botId: Bot["id"]) =>
+    void navigate({
+      to: "/bots",
+      search: { ...environmentSearch, bot: botId, newChat: true },
+      replace: true,
+    });
+  const openProfile = () => {
+    if (window.matchMedia("(min-width: 1024px)").matches) setProfileOpen(true);
+    else setEditProfile(true);
+  };
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="scrollbar-gutter-both flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-          <WorkspacePageHeader>
+        <div
+          className={cn(
+            "scrollbar-gutter-both flex min-h-0 min-w-0 flex-1 flex-col",
+            selected !== null && activeThreadId !== null ? "overflow-hidden" : "overflow-y-auto",
+          )}
+        >
+          <WorkspacePageHeader
+            electron={isElectron}
+            reserveNativeControls={isElectron && !showProfileAside}
+            className={cn(
+              isElectron && showProfileAside && "wco:max-lg:pr-(--workspace-native-controls-inset)",
+            )}
+          >
             <WorkspaceBreadcrumb ariaLabel={gt("Bots breadcrumb")}>
               <WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbText>
@@ -536,7 +760,13 @@ export function BotsPage() {
               </Button>
             ) : null}
           </WorkspacePageHeader>
-          <div className={cn("w-full flex-1 px-4 pb-4", selected === null && "mx-auto max-w-4xl")}>
+          <div
+            className={cn(
+              "w-full flex-1 px-4 pb-4",
+              selected === null && "mx-auto max-w-4xl",
+              selected !== null && "flex min-h-0 flex-col",
+            )}
+          >
             <div className="mb-4 flex items-center justify-between gap-3">
               {connected.length > 1 && environmentId !== null ? (
                 <Select
@@ -595,13 +825,21 @@ export function BotsPage() {
 
             {selected !== null && environmentId !== null ? (
               <BotDetail
+                key={selected.id}
                 environmentId={environmentId}
                 bot={selected}
                 shells={shells}
+                conversations={selectedConversations}
+                activeThreadId={activeThreadId}
                 tasks={tasks}
                 timeZone={tasksQuery.data?.timeZone}
                 canOperate={canOperate}
+                profileOpen={profileOpen}
                 onEdit={() => setEditProfile(true)}
+                onOpenProfile={openProfile}
+                onToggleProfile={() => setProfileOpen((open) => !open)}
+                onSelectConversation={(threadId) => selectConversation(selected.id, threadId)}
+                onStartNewConversation={() => startNewConversation(selected.id)}
                 onDeleted={() => navigateSearch({})}
               />
             ) : (
@@ -649,12 +887,25 @@ export function BotsPage() {
           </div>
         </div>
 
-        {selected !== null && environmentId !== null ? (
+        {showProfileAside ? (
           <aside className="hidden w-[340px] shrink-0 flex-col border-l border-border/60 lg:flex">
-            <div className="flex items-center justify-between border-b border-border/50 px-4 py-2.5">
+            <div
+              className={cn(
+                "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] items-center justify-between border-b border-border/50 pl-4 pr-2",
+                isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+              )}
+            >
               <span className="text-xs font-semibold">
                 <T>Bot profile</T>
               </span>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Close bot profile")}
+                onClick={() => setProfileOpen(false)}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               <BotProfileForm

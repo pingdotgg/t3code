@@ -12,6 +12,7 @@ import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
+  filterSidebarV2VisibleThreads,
   getFallbackThreadIdAfterDelete,
   hasUnseenCompletion,
   orderItemsByPreferredIds,
@@ -784,6 +785,45 @@ describe("getFallbackThreadIdAfterDelete", () => {
     });
 
     expect(fallbackThreadId).toBe(ThreadId.make("thread-visible"));
+  });
+});
+
+describe("filterSidebarV2VisibleThreads", () => {
+  const visibleThread = (
+    id: string,
+    tags?: ReadonlyArray<string>,
+  ): {
+    readonly archivedAt: null;
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly lineage: {
+      readonly parentThreadId: null;
+      readonly relationshipToParent: null;
+      readonly rootThreadId: ThreadId;
+    };
+    readonly source?: { readonly tags: ReadonlyArray<string> };
+  } => ({
+    archivedAt: null,
+    environmentId: localEnvironmentId,
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("project-1"),
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make(id),
+    },
+    ...(tags === undefined ? {} : { source: { tags } }),
+  });
+
+  it("excludes bot conversations while keeping normal threads", () => {
+    const untagged = visibleThread("thread-untagged");
+    const nonBotTag = visibleThread("thread-non-bot", ["frontend"]);
+    const botConversation = visibleThread("thread-bot", ["bot:chief"]);
+
+    expect(
+      filterSidebarV2VisibleThreads([untagged, nonBotTag, botConversation], null, new Set()),
+    ).toEqual([untagged, nonBotTag]);
   });
 });
 

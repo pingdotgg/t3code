@@ -244,6 +244,11 @@ const SCOPED_TEXT_RULES: ReadonlyArray<{
     ],
   },
   {
+    // Production icons are SimplyCode's black set, never upstream's T3 copies.
+    prefixes: ["apps/desktop/", "apps/web/src/", "scripts/"],
+    rules: [["t3-black-", "black-"]],
+  },
+  {
     // Quoted bare `t3code` / `t3.cmd` where they name a scheme, binary, shim,
     // or desktop-entry asset. Excludes packages/* (storage keys, manifest
     // fields, user-agents keep `t3code`).

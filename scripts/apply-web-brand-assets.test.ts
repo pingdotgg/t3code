@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
+import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
 
 const WEB_ICON_FILENAMES = [
   "apple-touch-icon.png",
@@ -16,6 +17,18 @@ const WEB_ICON_FILENAMES = [
 ];
 
 it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
+  it.effect("uses only SimplyCode black production icon assets", () =>
+    Effect.sync(() => {
+      assert.strictEqual(
+        BRAND_ASSET_PATHS.productionWindowsIconIco,
+        "assets/prod/black-windows.ico",
+      );
+      for (const value of Object.values(BRAND_ASSET_PATHS)) {
+        assert.notInclude(value, "t3-black-");
+      }
+    }),
+  );
+
   it.effect("copies the icons into an absolute target directory as given", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

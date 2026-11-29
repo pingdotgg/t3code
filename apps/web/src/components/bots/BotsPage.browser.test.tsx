@@ -1,0 +1,41 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { BotsPage } from "./BotsPage";
+
+vi.mock("../../env", () => ({
+  isElectron: true,
+}));
+vi.mock("./useBotsEnvironment", () => ({
+  useBotsEnvironment: () => ({ connected: [], environmentId: null }),
+}));
+vi.mock("../../state/query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/query")>()),
+  useEnvironmentQuery: () => ({ data: undefined, isPending: false, error: null }),
+}));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  useSearch: () => ({}),
+  useNavigate: () => () => Promise.resolve(),
+}));
+
+describe("BotsPage", () => {
+  it("reserves the native window-control inset in the header on Electron", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      const header = document.querySelector("header");
+      expect(header).not.toBeNull();
+      expect(header?.className).toContain("drag-region");
+      expect(header?.className).toContain("wco:pr-(--workspace-native-controls-inset)");
+    });
+  });
+
+  it("does not render the bot profile panel by default", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.body.textContent).not.toContain("Bot profile");
+  });
+});

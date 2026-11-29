@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { isElectron } from "../../env";
 import { cn, randomUUID } from "../../lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { m } from "../../i18n/messages";
@@ -400,7 +401,7 @@ export function TeamsPipelinesPage(props: {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="scrollbar-gutter-both flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-        <WorkspacePageHeader>
+        <WorkspacePageHeader electron={isElectron}>
           <WorkspaceBreadcrumb ariaLabel={gt("Teams and pipelines breadcrumb")}>
             <WorkspaceBreadcrumbItem>
               <button
