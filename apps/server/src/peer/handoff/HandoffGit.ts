@@ -286,6 +286,14 @@ const make = Effect.gen(function* () {
           detail: "The bundle does not hold the snapshot it was sent with.",
         });
       }
+      // The snapshot is the working tree on top of the tip, and of nothing else.
+      const lineage = yield* out(input.repoRoot, ["rev-list", "--parents", "-n", "1", fetched]);
+      if (lineage !== `${input.snapshot} ${input.tip}`) {
+        return yield* new HandoffGitStepError({
+          step: "fetch",
+          detail: "The snapshot was not made on the commit it was sent with.",
+        });
+      }
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;
@@ -334,10 +342,12 @@ const make = Effect.gen(function* () {
       // The working tree as it was, untracked files included, then the
       // index back on the tip so the changes show as uncommitted.
       yield* git(input.worktreePath, ["checkout", "--no-overlay", input.snapshot, "--", "."]);
-      yield* git(input.worktreePath, ["reset", "--quiet", input.tip]);
+      // By path, so the index is reset without writing the branch someone may have moved since.
+      yield* git(input.worktreePath, ["reset", "--quiet", input.tip, "--", "."]);
       yield* git(input.repoRoot, ["update-ref", "-d", fetched]).pipe(Effect.ignore);
       return { branch, undo: rollback };
-    }).pipe(Effect.tapError(() => rollback));
+      // An interrupted apply is taken back like a failed one.
+    }).pipe(Effect.onError(() => rollback));
   });
 
   return HandoffGit.of({ pack, apply });

@@ -787,7 +787,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "feedback_request":
       return item.preview.subject;
     case "handoff_request":
-      return item.label ?? null;
+      return item.acceptedLabel ?? item.label ?? null;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":

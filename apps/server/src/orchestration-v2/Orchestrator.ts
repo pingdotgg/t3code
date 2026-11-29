@@ -16617,7 +16617,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
-        if (continuation !== undefined) yield* refuseNativeSubagentMessage(command);
+        if (continuation !== undefined) {
+          const thread = yield* refuseNativeSubagentMessage(command);
+          // As for a message: a thread moving away, or gone, takes no new turns here.
+          if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") {
+            return yield* new OrchestratorThreadMovedError({
+              commandId: command.commandId,
+              threadId: command.threadId,
+              label: thread.handoff.label,
+              state: thread.handoff.state,
+            });
+          }
+        }
         yield* dispatchThreadMutation(command, events, effects);
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);

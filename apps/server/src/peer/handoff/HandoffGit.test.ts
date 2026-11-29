@@ -339,6 +339,20 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
 
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h6", outDir });
         const worktree = path.join(root, "box-worktree");
+        // A snapshot sent with a tip it was not made on is refused before any branch moves.
+        const mismatched = yield* handoff
+          .apply({
+            repoRoot: box,
+            worktreePath: worktree,
+            handoffId: "h6",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: yield* sh(box, ["rev-parse", "main"]),
+            snapshot: packed.snapshot,
+          })
+          .pipe(Effect.flip);
+        assert.equal(mismatched._tag, "HandoffGitStepError");
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/heads/fix/login"]), "");
         const applied = yield* handoff.apply({
           repoRoot: box,
           worktreePath: worktree,

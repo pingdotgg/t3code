@@ -731,10 +731,13 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({ reason: "refused", message: SUBAGENTS_STILL_WORK });
       }
       yield* setHandoff(input.threadId, current, { state: "departing", ...base }, "departing");
-      // A move by other means answers any request still open.
-      yield* request === undefined
-        ? closeOpenRequests(input.threadId)
-        : recordRequest(request, "accepted", accepted);
+      // A move by other means answers any request still open. The thread is already
+      // departing, so a card that cannot be written must not strand it there.
+      yield* (
+        request === undefined
+          ? closeOpenRequests(input.threadId)
+          : recordRequest(request, "accepted", accepted)
+      ).pipe(Effect.ignoreCause({ log: true }));
       return (yield* depart(input.threadId)) ?? { state: "departing", ...base };
     },
   );

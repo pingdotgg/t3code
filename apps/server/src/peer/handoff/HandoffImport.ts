@@ -82,7 +82,13 @@ const make = Effect.gen(function* () {
       });
     }
     const name = (input.bundle.branch ?? `handoff-${input.handoffId}`).replace(/\//g, "-");
-    const worktreePath = path.join(parent, path.basename(input.repoRoot), name);
+    const preferred = path.join(parent, path.basename(input.repoRoot), name);
+    // An earlier move of the same branch may still have its checkout there.
+    const worktreePath = (yield* fileSystem
+      .exists(preferred)
+      .pipe(Effect.orElseSucceed(() => true)))
+      ? `${preferred}-${input.handoffId.slice(0, 8)}`
+      : preferred;
     const applied = yield* git
       .apply({
         repoRoot: input.repoRoot,
