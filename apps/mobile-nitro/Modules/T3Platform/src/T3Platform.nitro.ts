@@ -8,6 +8,16 @@ export interface NetworkPath {
   readonly kind: string;
 }
 
+/** What the relay needs to know about this build to reach it with pushes. */
+export interface AppBuild {
+  readonly bundleId: string;
+  readonly version: string;
+  readonly systemVersion: string;
+  readonly deviceName: string;
+  /** `sandbox` for Debug builds, `production` for Release (TestFlight and the App Store). */
+  readonly apsEnvironment: string;
+}
+
 /** Platform services Hermes lacks under React Nitro: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
@@ -90,4 +100,30 @@ export declare class T3Platform extends HybridObject {
 
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
+
+  getAppBuild(): AppBuild;
+
+  /**
+   * Calls `listener` with each URL that opens the app, starting with any that arrived before it
+   * was set (the cold-start link); `undefined` removes it.
+   */
+  setOpenURLListener(listener: ((url: string) => void) | undefined): void;
+
+  /** `granted`, `denied` or `undetermined`. */
+  getNotificationPermission(): Promise<string>;
+
+  /** Asks for alerts, badges and sounds when undetermined; resolves the resulting permission. */
+  requestNotificationPermission(): Promise<string>;
+
+  /** Registers with APNs; resolves the device token as hex, or rejects with APNs' error. */
+  registerForPushNotifications(): Promise<string>;
+
+  /**
+   * Calls `listener` with the JSON of each opened notification's `body` (the relay's
+   * `{ environmentId, threadId, deepLink }`), starting with the tap that launched the app.
+   */
+  setNotificationResponseListener(listener: ((body: string) => void) | undefined): void;
+
+  /** A notification whose `deepLink` is this path is not shown while the app is in front. */
+  setForegroundSuppressedDeepLink(deepLink: string | undefined): void;
 }

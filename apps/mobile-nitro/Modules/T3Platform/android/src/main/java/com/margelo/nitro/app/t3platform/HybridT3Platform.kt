@@ -113,6 +113,22 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun copyText(text: String) = Unit
 
+  // Deep links and FCM pushes come with the Android build of the trial.
+  override fun getAppBuild(): AppBuild = AppBuild("", "", "", "Android device", "")
+
+  override fun setOpenURLListener(listener: Callback<(url: String) -> Unit>?) = Unit
+
+  override fun getNotificationPermission(): Promise<String> = Promise.resolved("denied")
+
+  override fun requestNotificationPermission(): Promise<String> = Promise.resolved("denied")
+
+  override fun registerForPushNotifications(): Promise<String> =
+    Promise.rejected(UnsupportedOperationException("Push notifications are not implemented on Android yet"))
+
+  override fun setNotificationResponseListener(listener: Callback<(body: String) -> Unit>?) = Unit
+
+  override fun setForegroundSuppressedDeepLink(deepLink: String?) = Unit
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 

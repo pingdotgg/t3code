@@ -31,6 +31,12 @@ import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import {
+  attachRootNavigation,
+  flushRootNavigation,
+  installAppLinks,
+  recordRootNavigationState,
+} from "./navigation/rootNavigation.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { startCloudAccount } from "./state/cloud.ts";
 import { loadPreferences } from "./state/preferences.ts";
@@ -198,17 +204,21 @@ export function App() {
   useEffect(() => {
     startCloudAccount().catch(() => undefined);
     void loadPreferences();
+    installAppLinks();
   }, []);
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <NavigationContainer
+        ref={attachRootNavigation}
+        onReady={flushRootNavigation}
         // Like apps/mobile on a phone, a screen pushed in the selected tab covers the floating
         // tab bar. Screens nested this deep don't re-render the tab root, so read the whole state.
         onStateChange={(state) => {
           const tabs = state?.routes[0]?.state;
           const selected = tabs?.routes[tabs.index ?? 0];
           setComposeTabHidden((selected?.state?.routes.length ?? 1) > 1);
+          recordRootNavigationState();
         }}
       >
         <RootStack.Navigator initialRouteName="Tabs">

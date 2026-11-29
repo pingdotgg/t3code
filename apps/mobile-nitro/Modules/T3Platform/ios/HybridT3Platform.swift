@@ -4,6 +4,7 @@ internal import Network
 internal import NitroModules
 internal import Security
 internal import UIKit
+internal import UserNotifications
 
 final class HybridT3Platform: HybridT3PlatformSpec {
   func getAppState() throws -> String { DeviceSignals.shared.appState }
@@ -195,6 +196,63 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DispatchQueue.main.async {
       UIPasteboard.general.string = text
       UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+  }
+
+  func getAppBuild() throws -> AppBuild {
+    let info = Bundle.main.infoDictionary ?? [:]
+    #if DEBUG
+    let apsEnvironment = "sandbox"
+    #else
+    let apsEnvironment = "production"
+    #endif
+    return MainActor.assumeIsolated {
+      AppBuild(
+        bundleId: Bundle.main.bundleIdentifier ?? "",
+        version: info["CFBundleShortVersionString"] as? String ?? "",
+        systemVersion: UIDevice.current.systemVersion,
+        deviceName: UIDevice.current.name,
+        apsEnvironment: apsEnvironment)
+    }
+  }
+
+  func setOpenURLListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setOpenURLListener(listener)
+  }
+
+  func getNotificationPermission() throws -> any Promise<String> {
+    return .async {
+      Self.describe(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
+    }
+  }
+
+  func requestNotificationPermission() throws -> any Promise<String> {
+    return .async {
+      let center = UNUserNotificationCenter.current()
+      if await center.notificationSettings().authorizationStatus == .notDetermined {
+        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
+      }
+      return Self.describe(await center.notificationSettings().authorizationStatus)
+    }
+  }
+
+  func registerForPushNotifications() throws -> any Promise<String> {
+    return .async { try await T3AppEvents.shared.registerForPushNotifications() }
+  }
+
+  func setNotificationResponseListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setNotificationResponseListener(listener)
+  }
+
+  func setForegroundSuppressedDeepLink(deepLink: String?) throws {
+    T3AppEvents.shared.setForegroundSuppressedDeepLink(deepLink)
+  }
+
+  private static func describe(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .authorized, .provisional, .ephemeral: return "granted"
+    case .denied: return "denied"
+    default: return "undetermined"
     }
   }
 

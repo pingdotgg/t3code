@@ -7,7 +7,12 @@ export type RootRoutes = {
   Tabs:
     | {
         readonly screen: keyof TabRoutes;
-        readonly params?: { readonly screen: keyof TabStackRoutes | keyof SettingsRoutes };
+        readonly params?: {
+          readonly screen: keyof TabStackRoutes | keyof SettingsRoutes;
+          readonly params?: object;
+          /** `false` keeps the tab's root screen under `screen` when the tab first mounts. */
+          readonly initial?: boolean;
+        };
       }
     | undefined;
 };
@@ -102,7 +107,9 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  AddEnvironment: undefined;
+  /** `pairingUrl` (from a pairing link) fills in the address and code. */
+  AddEnvironment: { readonly pairingUrl?: string } | undefined;
+  Notifications: undefined;
   General: undefined;
   Appearance: undefined;
   Chat: undefined;

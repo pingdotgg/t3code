@@ -3,7 +3,7 @@ import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
-import { useNavigation } from "react-nitro-navigation";
+import { useNavigation, useRoute } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
 import { Text, TextInput, View } from "react-nitro-renderer";
 
@@ -38,8 +38,12 @@ function firstError(cause: Cause.Cause<unknown>): string {
 export function AddEnvironmentScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const [host, setHost] = useState("");
-  const [code, setCode] = useState("");
+  // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
+  const linkedPairingUrl =
+    (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
+  const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
+  const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
+  const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -54,6 +58,14 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
+  // A second link over the open form replaces its params; refill from it.
+  if (linkedPairingUrl !== prefilledFrom) {
+    setPrefilledFrom(linkedPairingUrl);
+    if (linkedPairingUrl !== "") {
+      fill(parsePairingUrl(linkedPairingUrl));
+      setError(null);
+    }
+  }
 
   const onHostChange = (value: string) => {
     // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.

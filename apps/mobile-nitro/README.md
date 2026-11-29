@@ -8,14 +8,20 @@ Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app
 Scope: pair by link or sign in to T3 Connect; a cross-environment thread list; a thread view with
 markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
 send a message; pull requests and issues across environments, with merge, approve, state actions and
-comments; usage (cost, tokens and limits); and the RN app's Settings list, minus pages that need native
-work (notifications, keyboard, language). Layout follows `apps/mobile`, and the colors come from its
-generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
+comments; usage (cost, tokens and limits); agent notifications through T3 Connect; `t3nitro://` links
+(`t3nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
+list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
+colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
 cache directory, since the RN app keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 
-- `T3Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, and cache files.
+- `T3Platform`: random bytes, digests, P-256 DPoP keys, Keychain storage, cache files, and the app
+  delegate's opened URLs, APNs token and notification taps (`ios/T3AppEvents.swift`, held until
+  JavaScript listens so a cold-start link or tap still lands). The relay uses the bundle id this app
+  registers as the APNs topic, so pushes need the Push Notifications capability on the
+  `com.t3tools.nitrotrial` App IDs and a relay APNs key from the same team. Universal links are not
+  set up, since they need the `app.t3.codes` association file.
   `src/connection/cache.ts` keeps client-runtime's shell, thread and server-config records as files
   under `Library/Caches` (the RN app keeps them in SQLite), so a thread opened after a relaunch
   paints from its cached snapshot during the push. Android stubs the files as empty.
