@@ -615,6 +615,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
   let quote: ShellQuote | null = null;
   let powerShellHereStringQuote: '"' | "'" | null = null;
   let escaping = false;
+  let lastEscapedCharacterIndex = -1;
   let inBackticks = false;
   let inComment = false;
   let substitutionDepth = 0;
@@ -644,6 +645,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (escaping) {
       escaping = false;
+      if (character !== "\n") lastEscapedCharacterIndex = index;
       continue;
     }
     if (character === "\\" && quote !== "'") {
@@ -682,7 +684,9 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (
       character === "#" &&
-      (index === 0 || /\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
+      (index === 0 ||
+        (lastEscapedCharacterIndex !== index - 1 &&
+          (/\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))))
     ) {
       inComment = true;
       commentStart = index;
