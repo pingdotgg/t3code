@@ -144,11 +144,10 @@ const make = Effect.gen(function* () {
   // Runs inside the NonBlockingSpawner.spawn span.
   const prepareStandard = Effect.fnUntraced(function* (input: ChildProcess.StandardCommand) {
     const { cwd: givenCwd, shell, ...options } = input.options;
-    // Let Effect validate shell arguments and reject NULs before checking the executable.
+    // Effect rejects a shell command with arguments, and a NUL, itself.
     if (
       (shell && input.args.length > 0) ||
-      input.command.includes("\0") ||
-      input.args.some((arg) =>
+      [input.command, ...input.args].some((arg) =>
         (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("\0"),
       )
     ) {
