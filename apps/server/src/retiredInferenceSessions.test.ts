@@ -127,19 +127,28 @@ it.layer(
   ).pipe(Layer.provideMerge(NodeServices.layer)),
 )("retired routed Claude sessions", (it) => {
   it.effect(
-    "moves only direct session transcripts, updates keyed and keyless rows and retained events, and reruns without changes",
+    "moves direct session transcripts, resumes an interrupted publication, and reruns without changes",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { seed, adopt, destination, stored } = yield* fixture;
+        const { seed, adopt, key, stored } = yield* fixture;
         const keyed = yield* seed(1);
         const keyless = yield* seed(2, { storedKey: false });
         const route = yield* seed(3, { instanceId: retiredInferenceInstance });
+        yield* fs.makeDirectory(path.dirname(route.to), { recursive: true });
+        yield* fs.link(route.file, route.to);
+        assert.deepEqual(
+          yield* stored(3),
+          Array.from({ length: 2 }, () => ({
+            instance: retiredInferenceInstance,
+            key: route.oldKey,
+            bytes: 1,
+          })),
+        );
         const config = path.join(path.dirname(keyed.file), "settings.json");
         yield* fs.writeFileString(config, "{}");
         yield* adopt;
-        const key = yield* makeClaudeContinuationGroupKey({ homePath: destination });
         for (const [i, candidate] of [keyed, keyless, route].entries()) {
           assert.isFalse(yield* fs.exists(candidate.file));
           assert.equal(yield* fs.readFileString(candidate.to), `transcript ${i + 1}`);
@@ -149,12 +158,13 @@ it.layer(
           );
         }
         assert.isTrue(yield* fs.exists(config));
-        const before = yield* fs.stat(keyed.to);
+        const before = yield* fs.stat(route.to);
+        const records = yield* stored(3);
         yield* adopt;
-        assert.deepEqual(
-          yield* fs.stat(keyed.to).pipe(Effect.map((stat) => stat.mtime)),
-          before.mtime,
-        );
+        assert.isFalse(yield* fs.exists(route.file));
+        assert.equal(yield* fs.readFileString(route.to), "transcript 3");
+        assert.deepEqual((yield* fs.stat(route.to)).mtime, before.mtime);
+        assert.deepEqual(yield* stored(3), records);
       }),
   );
 
@@ -182,8 +192,12 @@ it.layer(
         ] as const) {
           assert.equal(yield* fs.readFileString(candidate.file), `transcript ${n}`);
           assert.deepEqual(
-            (yield* stored(n)).map((row) => row.key),
-            [candidate.oldKey, candidate.oldKey],
+            yield* stored(n),
+            Array.from({ length: 2 }, () => ({
+              instance: claude,
+              key: candidate.oldKey,
+              bytes: 1,
+            })),
           );
         }
         assert.isFalse(yield* fs.exists(adoptable.file));
