@@ -4,6 +4,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -45,6 +46,7 @@ import {
 } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
+const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
@@ -372,6 +374,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const activeRoute = lease.activeRoute;
     if (activeRoute === undefined) return;
     let handled: string | undefined;
+    let pendingRetry: { cancel: Deferred.Deferred<void>; fiber: Fiber.Fiber<void> } | undefined;
+    const save = Effect.fnUntraced(function* (
+      reported: ReadonlyArray<ReportedEndpoint>,
+      fingerprint: string,
+    ) {
+      const updated = yield* learn({ activeRoute, reported }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      handled = updated === undefined ? undefined : fingerprint;
+      if (updated === undefined) return false;
+      if (Option.isSome(updated)) {
+        yield* Ref.set(currentEntry, updated.value);
+        yield* requestBetterRouteCheck(lease);
+      }
+      return true;
+    });
     yield* lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
@@ -379,16 +397,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.map((reported) => ({ reported, fingerprint: JSON.stringify(reported) })),
       Stream.runForEach(({ reported, fingerprint }) =>
         Effect.gen(function* () {
-          if (fingerprint === handled) return;
-          const updated = yield* learn({ activeRoute, reported }).pipe(
-            Effect.orElseSucceed(() => undefined),
-          );
-          handled = updated === undefined ? undefined : fingerprint;
-          if (updated === undefined) return;
-          if (Option.isSome(updated)) {
-            yield* Ref.set(currentEntry, updated.value);
-            yield* requestBetterRouteCheck(lease);
+          if (pendingRetry !== undefined) {
+            // Cancel the delay, or let an in-flight save finish before applying the newer report.
+            yield* Deferred.succeed(pendingRetry.cancel, undefined);
+            yield* Fiber.join(pendingRetry.fiber);
+            pendingRetry = undefined;
           }
+          if (fingerprint === handled) return;
+          if (yield* save(reported, fingerprint)) return;
+          const cancel = yield* Deferred.make<void>();
+          const fiber = yield* Effect.gen(function* () {
+            const canceled = yield* Deferred.await(cancel).pipe(
+              Effect.timeoutOption(LEARNED_ROUTE_SAVE_RETRY_DELAY_MS),
+            );
+            if (Option.isNone(canceled)) yield* save(reported, fingerprint);
+          }).pipe(Effect.forkChild);
+          pendingRetry = { cancel, fiber };
         }),
       ),
       Effect.ignoreCause({ log: true }),
