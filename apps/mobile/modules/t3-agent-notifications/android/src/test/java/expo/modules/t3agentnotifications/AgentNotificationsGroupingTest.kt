@@ -83,7 +83,7 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
   }
 
   @Test
-  fun mixedSingleAndRepeatedThreadAlertsStayUnderOneSummary() {
+  fun replacingOneThreadsAlertKeepsOtherThreadsUnderTheSameSummary() {
     AgentNotifications.receive(
       context,
       update("single-a", false) + mapOf(
@@ -117,6 +117,8 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
       )
     )
 
+    val children = alertChildren()
+    assertEquals(3, children.size)
     assertEquals(1, alertSummaries().size)
     assertEquals(
       setOf("t3-agent-alert"),
@@ -128,7 +130,7 @@ class AgentNotificationsGroupingTest : AgentNotificationsFixture() {
         "t3code-dev://threads/env/b",
         "t3code-dev://threads/env/c",
       ),
-      alertChildren()
+      children
         .map { shadowOf(it.notification.contentIntent).savedIntent.dataString }
         .toSet()
     )
