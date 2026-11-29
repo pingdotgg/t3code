@@ -91,6 +91,8 @@ export function ThreadDetailsBlocks(props: {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const listRef = useRef<HTMLDivElement>(null);
+  // dnd-kit reports the picked-up block over its own place first; only a return there is news.
+  const leftPlace = useRef(false);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
   const shown = props.order
@@ -154,7 +156,9 @@ export function ThreadDetailsBlocks(props: {
             over === null
               ? undefined
               : over.id === active.id
-                ? gt("{item} is back in its place.", { item: blockName(active.id) })
+                ? leftPlace.current
+                  ? gt("{item} is back in its place.", { item: blockName(active.id) })
+                  : undefined
                 : gt("{item} is over {target}.", {
                     item: blockName(active.id),
                     target: blockName(over.id),
@@ -173,10 +177,14 @@ export function ThreadDetailsBlocks(props: {
       collisionDetection={closestCenter}
       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
+        leftPlace.current = false;
         syncHiddenBlocks();
         setDragged(THREAD_DETAILS_BLOCKS.find((block) => block.id === event.active.id) ?? null);
       }}
       onDragMove={syncHiddenBlocks}
+      onDragOver={({ active, over }) => {
+        if (over !== null && over.id !== active.id) leftPlace.current = true;
+      }}
       onDragEnd={handleDragEnd}
       onDragCancel={() => {
         setHiddenWhileDragging(new Set());
@@ -330,7 +338,9 @@ const BlockGrip = memo(function BlockGrip(props: {
         style={{ position: "absolute" }}
         className={cn(
           "z-10 opacity-0 group-hover/block:opacity-100 has-focus-visible:opacity-100 pointer-coarse:hidden",
-          props.inset === "section" ? "start-0.5 top-1" : "-start-2.5 top-1",
+          // Inside the card, clear of the row's icon with room for the focus ring, beside the first row:
+          // a card's heading, or wherever a row block's content starts (meters pad below a hairline).
+          props.inset === "section" ? "start-1 top-1.25" : "-start-0.75",
           isDragging && "opacity-100",
         )}
       >
@@ -347,7 +357,7 @@ const BlockGrip = memo(function BlockGrip(props: {
           {...attributes}
           {...listeners}
           aria-label={gt("Move {name}", { name: m(props.block.label) })}
-          className="cursor-grab touch-none active:cursor-grabbing"
+          className="h-7 w-2.5 cursor-grab touch-none active:cursor-grabbing"
         >
           <GripVerticalIcon aria-hidden />
         </Button>

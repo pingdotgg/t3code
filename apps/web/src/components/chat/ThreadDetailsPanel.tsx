@@ -283,6 +283,7 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
             <GitActionsControl
               keybindings={props.keybindings}
               displayMode="panel"
+              ownRow={!gitBesideBranch}
               showActions={visible.gitActions}
               showChanges={visible.changes}
               gitCwd={props.gitCwd}

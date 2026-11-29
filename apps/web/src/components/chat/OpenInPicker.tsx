@@ -1,5 +1,9 @@
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
+} from "./threadDetailsPanelStyles";
 import { useLayoutPane } from "../../layout/layoutPaneContext";
 import {
   AuthOrchestrationOperateScope,
@@ -24,7 +28,7 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { AppWindowIcon, CheckIcon, ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
 import { Kbd } from "../ui/kbd";
@@ -284,37 +288,33 @@ export const OpenInPicker = memo(function OpenInPicker({
   if (isPanel) {
     return (
       <div
-        className="flex shrink-0 items-center pe-1"
+        className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}
         role="group"
         aria-label={gt("Open in editor")}
       >
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <ThreadDetailsControl
-                part="icon"
-                aria-label={primaryLabel}
-                disabled={
-                  !preferredEditor ||
-                  !openInCwd ||
-                  !canOpenEditor ||
-                  isEditorUnavailable(preferredEditor)
-                }
-                {...(enableShortcut && (focused || related) && !backgroundThread
-                  ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }
-                  : {})}
-                onClick={handleOpenPreferredEditor}
-              />
-            }
-          >
-            {primaryOption ? (
-              <primaryOption.Icon className={getOpenInIconClass(primaryOption.kind)} />
-            ) : (
-              <AppWindowIcon />
-            )}
-          </TooltipTrigger>
-          <TooltipPopup>{primaryLabel}</TooltipPopup>
-        </Tooltip>
+        <ThreadDetailsControl
+          className="flex-1"
+          disabled={
+            !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
+          }
+          {...(enableShortcut && (focused || related) && !backgroundThread
+            ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" }
+            : {})}
+          onClick={handleOpenPreferredEditor}
+        >
+          {primaryOption ? (
+            <primaryOption.Icon
+              aria-hidden
+              className={cn(
+                THREAD_DETAILS_PANEL_ICON_CLASS,
+                getOpenInIconClass(primaryOption.kind),
+              )}
+            />
+          ) : (
+            <SquareArrowOutUpRightIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          )}
+          <MenuItemLabel>{primaryLabel}</MenuItemLabel>
+        </ThreadDetailsControl>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip>
             <TooltipTrigger

@@ -131,7 +131,10 @@ import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state
 import { randomUUID } from "~/lib/utils";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { THREAD_DETAILS_PANEL_LABEL_CLASS } from "./chat/threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
+} from "./chat/threadDetailsPanelStyles";
 import { getSourceControlPresentation } from "~/sourceControlPresentation";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
@@ -157,6 +160,8 @@ interface GitActionsViewProps {
   /** "shortcut" keeps the commit and push shortcut and its dialogs live. */
   presentation?: "shortcut" | "toolbar";
   displayMode?: "panel";
+  /** In the panel, a row of its own instead of the branch row's end, so it leads with its quick action. */
+  ownRow?: boolean;
   compact?: boolean;
   listenForShortcuts?: boolean;
   /**
@@ -418,6 +423,7 @@ function CheckoutGitActionsControl({
   listenForShortcuts = true,
   onShortcutHostChange,
   displayMode,
+  ownRow = false,
   target,
   threadRef: activeThreadRef,
   owner,
@@ -1208,14 +1214,45 @@ function CheckoutGitActionsControl({
         SourceControlIcon={SourceControlIcon}
       />
       <MenuItemLabel>{quickAction.label}</MenuItemLabel>
-      {showChanges ? changesSummary : null}
+      {/* A panel row of its own keeps the Changes row under it. */}
+      {showChanges && displayMode !== "panel" ? changesSummary : null}
     </ThreadDetailsControl>
+  );
+  const panelQuickActionRow = gitActionProgress ? (
+    <ThreadDetailsControl className="flex-1" multiline disabled aria-labelledby={progressLabelId}>
+      <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
+    </ThreadDetailsControl>
+  ) : visibleInlineSuccess ? (
+    <ThreadDetailsControl multiline disabled>
+      <GitActionSuccessButtonContent success={visibleInlineSuccess} />
+    </ThreadDetailsControl>
+  ) : quickActionDisabledReason ? (
+    <Popover>
+      <PopoverTrigger openOnHover render={panelQuickAction} />
+      <PopoverPopup tooltipStyle side="bottom" align="start">
+        {quickActionDisabledReason}
+      </PopoverPopup>
+    </Popover>
+  ) : (
+    panelQuickAction
   );
 
   if (!gitCwd) return null;
 
   return (
     <>
+      {presentation !== "shortcut" && displayMode === "panel" && ownRow && isRepo && showActions ? (
+        quietEmptyDraft ? (
+          <div className={THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS}>
+            <SourceControlIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <MenuItemLabel>
+              <T>Git actions</T>
+            </MenuItemLabel>
+          </div>
+        ) : (
+          panelQuickActionRow
+        )
+      ) : null}
       {presentation === "shortcut" ? null : displayMode === "panel" &&
         (isRepo || compactNonRepo) ? (
         showActions || menuFooter ? (
@@ -1372,29 +1409,7 @@ function CheckoutGitActionsControl({
           onPointerEnter={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
           onFocus={hasGitMenuContent ? undefined : refreshStatusForEmptyMenu}
         >
-          {!showActions || quietEmptyDraft ? null : gitActionProgress ? (
-            <ThreadDetailsControl
-              className="flex-1"
-              multiline
-              disabled
-              aria-labelledby={progressLabelId}
-            >
-              <GitActionProgressButtonContent id={progressLabelId} progress={gitActionProgress} />
-            </ThreadDetailsControl>
-          ) : visibleInlineSuccess ? (
-            <ThreadDetailsControl multiline disabled>
-              <GitActionSuccessButtonContent success={visibleInlineSuccess} />
-            </ThreadDetailsControl>
-          ) : quickActionDisabledReason ? (
-            <Popover>
-              <PopoverTrigger openOnHover render={panelQuickAction} />
-              <PopoverPopup tooltipStyle side="bottom" align="start">
-                {quickActionDisabledReason}
-              </PopoverPopup>
-            </Popover>
-          ) : (
-            panelQuickAction
-          )}
+          {!showActions || quietEmptyDraft ? null : panelQuickActionRow}
           {showActions ? (
             <Menu
               onOpenChange={(open) => {
