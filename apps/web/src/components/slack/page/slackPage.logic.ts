@@ -1,0 +1,70 @@
+import {
+  SlackChannelId,
+  SlackListTab,
+  SlackTs,
+  type SlackConversationRef,
+  type SlackRow,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+export type SlackPageTab = "activity" | SlackListTab;
+
+export interface SlackPageSearch {
+  readonly tab?: SlackPageTab | undefined;
+  readonly q?: string | undefined;
+  readonly channel?: SlackChannelId | undefined;
+  readonly thread?: SlackTs | undefined;
+}
+
+export const SLACK_SEARCH_QUERY_MAX_CHARS = 500;
+
+const isListTab = Schema.is(SlackListTab);
+const isChannelId = Schema.is(SlackChannelId);
+const isSlackTs = Schema.is(SlackTs);
+
+// Own keys with undefined values replace raw parameters in the router's search merge.
+export function slackPageSearchFromUrl(raw: Record<string, unknown>): SlackPageSearch {
+  const { tab, q, channel, thread } = raw;
+  const channelId = isChannelId(channel) ? channel : undefined;
+  const threadTs = typeof thread === "number" ? String(thread) : thread;
+
+  return {
+    tab: tab === "activity" || isListTab(tab) ? tab : undefined,
+    q:
+      typeof q === "string" || typeof q === "number"
+        ? (slackSearchQuery(String(q)) ?? undefined)
+        : undefined,
+    channel: channelId,
+    thread: channelId !== undefined && isSlackTs(threadTs) ? threadTs : undefined,
+  };
+}
+
+export function slackPageConversation(search: SlackPageSearch): SlackConversationRef | null {
+  const { channel: channelId, thread: threadTs } = search;
+  if (channelId === undefined) return null;
+  return threadTs === undefined ? { channelId } : { channelId, threadTs };
+}
+
+export function slackSearchQuery(input: string): string | null {
+  return input.trim().slice(0, SLACK_SEARCH_QUERY_MAX_CHARS).trim() || null;
+}
+
+export function slackUnreadRowCount(rows: ReadonlyArray<SlackRow>): number {
+  return rows.reduce((count, row) => count + Number(row.unread), 0);
+}
+
+export function groupSlackSearchRows(
+  rows: ReadonlyArray<SlackRow>,
+  now: Date,
+): { readonly recent: ReadonlyArray<SlackRow>; readonly older: ReadonlyArray<SlackRow> } {
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const boundarySeconds = yesterday.setHours(0, 0, 0, 0) / 1000;
+  const recent: SlackRow[] = [];
+  const older: SlackRow[] = [];
+  for (const row of rows) {
+    const group = Number.parseInt(row.ts, 10) >= boundarySeconds ? recent : older;
+    group.push(row);
+  }
+  return { recent, older };
+}

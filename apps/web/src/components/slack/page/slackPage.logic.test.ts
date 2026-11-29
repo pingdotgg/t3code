@@ -1,0 +1,248 @@
+import { SlackChannelId, SlackTs, SlackUserId, type SlackRow } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  SLACK_SEARCH_QUERY_MAX_CHARS,
+  groupSlackSearchRows,
+  slackPageConversation,
+  slackPageSearchFromUrl,
+  slackSearchQuery,
+  slackUnreadRowCount,
+} from "./slackPage.logic";
+
+const channelId = SlackChannelId.make("C0000000001");
+const threadTs = SlackTs.make("1700000000.000100");
+const permalink = "https://example.slack.com/archives/C0000000001";
+const maxQuery = "x".repeat(500);
+const emptySearch = { tab: undefined, q: undefined, channel: undefined, thread: undefined };
+
+function row(
+  key: string,
+  ts: SlackTs,
+  unread = false,
+  unreadCount: number | null = null,
+): SlackRow {
+  return {
+    key,
+    ts,
+    unread,
+    unreadCount,
+    ref: { channelId },
+    conversation: { id: channelId, kind: "channel", name: "test" },
+    author: { id: SlackUserId.make("U0000000002"), name: null, isBot: false },
+    preview: key,
+    readable: true,
+    permalink,
+  };
+}
+
+describe("slackPageSearchFromUrl", () => {
+  it("supplies every optional key when the URL has no parameters", () => {
+    expect(slackPageSearchFromUrl({})).toStrictEqual(emptySearch);
+  });
+
+  it.each(["activity", "dms", "threads", "channels"])(
+    "keeps the %s tab and valid filters",
+    (tab) => {
+      expect(
+        slackPageSearchFromUrl({
+          tab,
+          q: "  release notes  ",
+          channel: channelId,
+          thread: threadTs,
+        }),
+      ).toStrictEqual({ tab, q: "release notes", channel: channelId, thread: threadTs });
+    },
+  );
+
+  it.each([["mentions"], ["DMs"], [""], [["dms"]]])(
+    "drops unknown tab %j and keeps valid filters",
+    (tab) => {
+      expect(
+        slackPageSearchFromUrl({ tab, q: "release", channel: channelId, thread: threadTs }),
+      ).toStrictEqual({ ...emptySearch, q: "release", channel: channelId, thread: threadTs });
+    },
+  );
+
+  it.each(["U0000000002", "C0", "C00lowercase", "", 123, null])(
+    "drops invalid channel %j and its thread",
+    (channel) => {
+      expect(
+        slackPageSearchFromUrl({ tab: "threads", q: "release", channel, thread: threadTs }),
+      ).toStrictEqual({ ...emptySearch, tab: "threads", q: "release" });
+    },
+  );
+
+  it.each(["C00", "D0000000001", "G0000000001"])("keeps valid channel %s by itself", (channel) => {
+    expect(slackPageSearchFromUrl({ channel })).toStrictEqual({ ...emptySearch, channel });
+  });
+
+  it("drops a valid thread when the channel parameter is missing", () => {
+    expect(slackPageSearchFromUrl({ tab: "threads", thread: threadTs })).toStrictEqual({
+      ...emptySearch,
+      tab: "threads",
+    });
+  });
+
+  it.each([[""], [" \t\n"], [null], [true], [["release"]], [{ query: "release" }]])(
+    "drops blank or malformed query %j",
+    (q) => {
+      expect(slackPageSearchFromUrl({ q, channel: channelId })).toStrictEqual({
+        ...emptySearch,
+        channel: channelId,
+      });
+    },
+  );
+
+  it.each([
+    [42, "42"],
+    [0, "0"],
+    [-7, "-7"],
+    [` ${maxQuery}x `, maxQuery],
+  ])("normalizes query %j to %s", (q, expected) => {
+    expect(slackPageSearchFromUrl({ q })).toStrictEqual({ ...emptySearch, q: expected });
+  });
+
+  it("keeps a numeric thread whose string form has six fractional digits", () => {
+    expect(slackPageSearchFromUrl({ channel: channelId, thread: 1700000000.123456 })).toStrictEqual(
+      {
+        ...emptySearch,
+        channel: channelId,
+        thread: "1700000000.123456",
+      },
+    );
+  });
+
+  it.each([
+    [""],
+    ["1700000000.1234567"],
+    [1700000000.0001],
+    [0],
+    [-1.123456],
+    [true],
+    [[threadTs]],
+  ])("drops malformed thread %j and keeps its channel", (thread) => {
+    expect(slackPageSearchFromUrl({ channel: channelId, thread })).toStrictEqual({
+      ...emptySearch,
+      channel: channelId,
+    });
+  });
+});
+
+describe("slackPageConversation", () => {
+  it("returns null without a channel even when a thread is supplied directly", () => {
+    expect(slackPageConversation({})).toBeNull();
+    expect(slackPageConversation({ thread: threadTs })).toBeNull();
+  });
+
+  it("returns the channel reference without a thread field for a channel-only selection", () => {
+    expect(slackPageConversation({ tab: "channels", channel: channelId })).toStrictEqual({
+      channelId,
+    });
+  });
+
+  it("returns both IDs for a thread selection", () => {
+    expect(slackPageConversation({ channel: channelId, thread: threadTs })).toStrictEqual({
+      channelId,
+      threadTs,
+    });
+  });
+});
+
+describe("slackSearchQuery", () => {
+  it.each(["", " \t\n"])("returns null for blank query %j", (input) => {
+    expect(slackSearchQuery(input)).toBeNull();
+  });
+
+  it("trims both ends and preserves interior whitespace", () => {
+    expect(slackSearchQuery("\t release  notes \n")).toBe("release  notes");
+  });
+
+  it("keeps all 500 characters after trimming the input", () => {
+    expect(SLACK_SEARCH_QUERY_MAX_CHARS).toBe(500);
+    expect(slackSearchQuery(`  ${maxQuery}  `)).toBe(maxQuery);
+  });
+
+  it("discards the 501st character", () => {
+    expect(slackSearchQuery(`${maxQuery}y`)).toBe(maxQuery);
+  });
+
+  it("trims whitespace exposed at the end by truncation", () => {
+    const prefix = "x".repeat(499);
+    expect(slackSearchQuery(` ${prefix}\ty `)).toBe(prefix);
+  });
+});
+
+describe("slackUnreadRowCount", () => {
+  const read = row("read", threadTs, false, 9);
+  const unread = row("unread", threadTs, true, 0);
+  const unreadWithoutSlackCount = row("unread without count", threadTs, true);
+
+  it("returns zero for empty and all-read lists regardless of Slack's message count", () => {
+    expect(slackUnreadRowCount([])).toBe(0);
+    expect(slackUnreadRowCount([read])).toBe(0);
+  });
+
+  it("counts every unread row even when Slack's message count is zero or missing", () => {
+    expect(slackUnreadRowCount([unread])).toBe(1);
+    expect(slackUnreadRowCount([unread, unreadWithoutSlackCount])).toBe(2);
+  });
+
+  it("counts duplicate unread rows and skips read rows in a mixed list", () => {
+    expect(slackUnreadRowCount([unread, read, unread])).toBe(2);
+  });
+});
+
+describe("groupSlackSearchRows", () => {
+  const now = new Date(2025, 5, 1, 15, 30);
+  const yesterdayMidnight = new Date(2025, 4, 31).getTime() / 1000;
+  const todayMidnight = new Date(2025, 5, 1).getTime() / 1000;
+  const tomorrowMidnight = new Date(2025, 5, 2).getTime() / 1000;
+
+  it("returns two empty groups for an empty result", () => {
+    expect(groupSlackSearchRows([], now)).toStrictEqual({ recent: [], older: [] });
+  });
+
+  it("splits at local midnight yesterday, including the exact boundary in recent", () => {
+    const before = row("before", SlackTs.make(`${yesterdayMidnight - 1}.999999`));
+    const at = row("at", SlackTs.make(`${yesterdayMidnight}.000000`));
+    const after = row("after", SlackTs.make(`${yesterdayMidnight}.000001`));
+    expect(groupSlackSearchRows([before, at, after], now)).toStrictEqual({
+      recent: [at, after],
+      older: [before],
+    });
+  });
+
+  it("uses yesterday's local midnight across a daylight-saving change", () => {
+    const afterClockChange = new Date(2025, 2, 10, 14);
+    const yesterday = new Date(2025, 2, 9).getTime() / 1000;
+    const before = row("before", SlackTs.make(`${yesterday - 1}.999999`));
+    const at = row("at", SlackTs.make(`${yesterday}.000000`));
+    expect(groupSlackSearchRows([before, at], afterClockChange)).toStrictEqual({
+      recent: [at],
+      older: [before],
+    });
+  });
+
+  it("keeps input order and duplicates in each group, including timestamps after now", () => {
+    const future = row("future", SlackTs.make(`${tomorrowMidnight}.000000`));
+    const today = row("today", SlackTs.make(`${todayMidnight}.000000`));
+    const yesterday = row("yesterday", SlackTs.make(`${yesterdayMidnight + 1}.000000`));
+    const older = row("older", SlackTs.make(`${yesterdayMidnight - 60}.000000`));
+    const oldest = row("oldest", SlackTs.make("0.000000"));
+    expect(
+      groupSlackSearchRows([today, older, yesterday, oldest, future, older], now),
+    ).toStrictEqual({
+      recent: [today, yesterday, future],
+      older: [older, oldest, older],
+    });
+    expect(now.getTime()).toBe(new Date(2025, 5, 1, 15, 30).getTime());
+  });
+
+  it("returns an empty group when every row lies on the same side of the boundary", () => {
+    const recent = row("recent", SlackTs.make(`${yesterdayMidnight}.000000`));
+    const older = row("older", SlackTs.make(`${yesterdayMidnight - 1}.000000`));
+    expect(groupSlackSearchRows([recent], now)).toStrictEqual({ recent: [recent], older: [] });
+    expect(groupSlackSearchRows([older], now)).toStrictEqual({ recent: [], older: [older] });
+  });
+});
