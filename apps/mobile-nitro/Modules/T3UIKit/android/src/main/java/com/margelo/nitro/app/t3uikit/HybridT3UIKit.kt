@@ -49,6 +49,13 @@ class HybridT3UIKit : HybridT3UIKitSpec() {
   override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
     Promise.resolved(null)
 
+  override fun promptSecrets(
+    title: String,
+    message: String,
+    fields: Array<SecretPromptField>,
+    confirmTitle: String,
+  ): Promise<Array<String>?> = Promise.resolved(null)
+
   override fun pickDate(
     title: String,
     confirmTitle: String,

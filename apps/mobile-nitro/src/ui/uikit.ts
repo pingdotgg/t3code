@@ -94,6 +94,24 @@ export function prompt(input: {
   return native.prompt(input.title, input.initialValue, input.confirmText);
 }
 
+/**
+ * See T3UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
+ * values in field order, or undefined when cancelled. Send them on and drop them; never store them.
+ */
+export async function promptSecrets(input: {
+  readonly title: string;
+  readonly message: string;
+  readonly fields: ReadonlyArray<{
+    readonly label: string;
+    readonly placeholder: string;
+    readonly secure: boolean;
+  }>;
+  readonly confirmText: string;
+}): Promise<ReadonlyArray<string> | undefined> {
+  native ??= new T3UIKit();
+  return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
+}
+
 /** A date and time picker sheet; resolves the chosen ISO time, or undefined when cancelled. */
 export function pickDate(input: {
   readonly title: string;

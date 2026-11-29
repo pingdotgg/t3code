@@ -198,6 +198,71 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func promptSecrets(
+    title: String, message: String, fields: [SecretPromptField], confirmTitle: String
+  ) throws -> any Promise<[String]?> {
+    return .async { @MainActor in
+      guard let presenter = topViewController() else { return nil }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<[String]?, Never>) in
+        let alert = UIAlertController(
+          title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
+        // Emptied before the alert leaves, so iOS never offers to save a masked value as a password.
+        let take = { [weak alert] () -> [String] in
+          let textFields = alert?.textFields ?? []
+          let values = textFields.map { $0.text ?? "" }
+          textFields.forEach { $0.text = "" }
+          return values
+        }
+        let confirm = UIAlertAction(title: confirmTitle, style: .default) { _ in
+          continuation.resume(returning: take())
+        }
+        confirm.isEnabled = false
+        let validate = UIAction { [weak alert, weak confirm] _ in
+          confirm?.isEnabled =
+            alert?.textFields?.allSatisfy {
+              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            } ?? false
+        }
+        for field in fields {
+          alert.addTextField { textField in
+            textField.placeholder = field.placeholder
+            textField.accessibilityLabel = field.label
+            textField.isSecureTextEntry = field.secure
+            textField.autocorrectionType = .no
+            textField.autocapitalizationType = .none
+            textField.spellCheckingType = .no
+            textField.smartQuotesType = .no
+            textField.smartDashesType = .no
+            textField.smartInsertDeleteType = .no
+            textField.textContentType = UITextContentType(rawValue: "")
+            textField.addAction(validate, for: .editingChanged)
+            guard field.secure else { return }
+            let reveal = UIButton(type: .system)
+            reveal.setImage(UIImage(systemName: "eye"), for: .normal)
+            reveal.accessibilityLabel = "Show"
+            reveal.addAction(
+              UIAction { [weak textField, weak reveal] _ in
+                guard let textField else { return }
+                textField.isSecureTextEntry.toggle()
+                let masked = textField.isSecureTextEntry
+                reveal?.setImage(UIImage(systemName: masked ? "eye" : "eye.slash"), for: .normal)
+                reveal?.accessibilityLabel = masked ? "Show" : "Hide"
+              }, for: .primaryActionTriggered)
+            textField.rightView = reveal
+            textField.rightViewMode = .always
+          }
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+          _ = take()
+          continuation.resume(returning: nil)
+        })
+        alert.addAction(confirm)
+        alert.preferredAction = confirm
+        presenter.present(alert, animated: true)
+      }
+    }
+  }
+
   func pickDate(title: String, confirmTitle: String, initialIso: String, minimumIso: String) throws
     -> any Promise<String?>
   {

@@ -52,6 +52,15 @@ export interface PickedAttachment {
   readonly thumbnailPath: string;
 }
 
+/** One field of {@linkcode T3UIKit.promptSecrets}. */
+export interface SecretPromptField {
+  /** Read by VoiceOver. */
+  readonly label: string;
+  readonly placeholder: string;
+  /** Masked, with a button to show it. */
+  readonly secure: boolean;
+}
+
 /** What a picker returns: the copied picks and the names of those it could not read. */
 export interface AttachmentPickResult {
   readonly attachments: PickedAttachment[];
@@ -137,6 +146,18 @@ export declare class T3UIKit extends HybridObject {
 
   /** An alert with a text field; resolves the text, or undefined when cancelled. */
   prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+
+  /**
+   * An alert of secret fields that stay out of autofill, suggestions and password saving; its
+   * action is enabled once every field has a value. Resolves the values in field order, or
+   * undefined when cancelled. The fields are emptied before the alert closes.
+   */
+  promptSecrets(
+    title: string,
+    message: string,
+    fields: SecretPromptField[],
+    confirmTitle: string,
+  ): Promise<string[] | undefined>;
 
   /**
    * A sheet with an inline date and time picker starting at `initialIso`, no earlier than

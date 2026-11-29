@@ -47,6 +47,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
@@ -876,10 +877,19 @@ function ActivityGroup(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
 }) {
   const { entry } = props;
+  const { threadRef } = useActions();
   const first = entry.activities[0];
   if (first === undefined) return null;
   const expanded = new Set(props.row.expandedRowIds);
   const item = first.projectedItem.item;
+  if (isAgentRequestActivityGroup(entry)) {
+    return (
+      <AgentRequestCard
+        environmentId={threadRef.environmentId}
+        projectedItem={first.projectedItem}
+      />
+    );
+  }
   if (item.type === "proposed_plan") return <ProposedPlan markdown={item.markdown} />;
   if (item.type === "subagent") {
     return (

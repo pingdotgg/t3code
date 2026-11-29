@@ -34,7 +34,7 @@ import { Markdown } from "../markdown/Markdown.tsx";
 const NO_LONGER_AVAILABLE =
   "The provider process for this request is no longer available. Interrupt or restart the run to continue.";
 
-function Card(props: { readonly children: React.ReactNode }) {
+export function Card(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   return (
     <View
@@ -46,12 +46,102 @@ function Card(props: { readonly children: React.ReactNode }) {
   );
 }
 
-function Eyebrow(props: { readonly children: string }) {
+export function Eyebrow(props: { readonly children: string }) {
   const theme = useTheme();
   return (
     <Text fontSize={11} fontWeight="bold" color={theme.secondary}>
       {props.children.toUpperCase()}
     </Text>
+  );
+}
+
+/** An answered request: a glyph and its one-line outcome. */
+export function RequestOutcome(props: {
+  readonly icon: string;
+  readonly label: string;
+  readonly onPress?: () => void;
+}) {
+  const theme = useTheme();
+  const row = (
+    <View
+      layout={{
+        minHeight: 36,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 4,
+        paddingRight: 4,
+      }}
+    >
+      <Icon name={props.icon} size={13} color={theme.iconSubtle} />
+      <Text fontSize={14} color={theme.muted} numberOfLines={2} layout={{ flex: 1 }}>
+        {props.label}
+      </Text>
+    </View>
+  );
+  return props.onPress === undefined ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
+}
+
+export function RequestTitle(props: { readonly title: string; readonly detail?: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ gap: 4 }}>
+      <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
+        {props.title}
+      </Text>
+      {props.detail?.trim() ? (
+        <Text fontSize={14} lineHeight={20} color={theme.muted}>
+          {props.detail}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+export function RequestError(props: { readonly message: string | null }) {
+  const theme = useTheme();
+  return props.message === null ? null : (
+    <Text fontSize={14} color={theme.danger}>
+      {props.message}
+    </Text>
+  );
+}
+
+export function RequestNote(props: { readonly children: string }) {
+  const theme = useTheme();
+  return (
+    <Text fontSize={12} lineHeight={17} color={theme.muted}>
+      {props.children}
+    </Text>
+  );
+}
+
+/** A single-line field in a request card or sheet. Its text is the caller's to keep. */
+export function RequestField(props: {
+  readonly placeholder: string;
+  readonly defaultValue?: string;
+  readonly editable: boolean;
+  readonly onChange: (text: string) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <TextInput
+      placeholder={props.placeholder}
+      defaultValue={props.defaultValue ?? ""}
+      onTextChanged={(change) => props.onChange(change.text)}
+      onBeforeTextChange={(edit) => (props.editable ? edit.proposedText : edit.text)}
+      layout={{
+        height: 48,
+        paddingLeft: 14,
+        paddingRight: 14,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.inputBackground,
+        cornerRadius: 16,
+        borderColor: theme.inputBorder,
+      }}
+    />
   );
 }
 
