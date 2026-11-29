@@ -267,6 +267,16 @@ describe("pull request body segmentation", () => {
     ["long CRLF description", `${"Release notes.\r\n\r\n".repeat(1000)} \t- \`\`\``, "   "],
     ["a single long paragraph", `${"a".repeat(17_000)}\n\n\t~~~`, ""],
     ["a large closed fence", `\`\`\`\n${"a".repeat(17_000)}\n\`\`\`\n\n\t~~~`, ""],
+    [
+      "an example immediately after a large fence",
+      `\`\`\`\n${"a".repeat(17_000)}\n\`\`\`\n\t~~~`,
+      "",
+    ],
+    [
+      "two large examples",
+      [1, 2].map(() => `\t~~~\n\t${"a".repeat(8500)}`).join("\n\nIntro\n\n"),
+      "",
+    ],
     ["a long list with a dedented example", `${"100. Item\n".repeat(1700)}\n\t~~~`, ""],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
     const segments = splitPullRequestBody(
