@@ -1,0 +1,327 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "@t3tools/client-runtime/pull-request-link-input";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  canStartThreadPullRequestWatch,
+  planThreadPullRequestMutation,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import {
+  type PullRequestListLine,
+  pullRequestListLines,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeyOf,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import { useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
+import { Text, View } from "react-nitro-renderer";
+
+import { openUrl } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { copyText, prompt, showAlert } from "../../ui/uikit.ts";
+import { PullRequestAvatar } from "../pull-requests/PullRequestListRow.tsx";
+import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
+
+const isOpenLink = (link: ThreadPullRequestLink) =>
+  link.snapshot === null || link.snapshot.state === "open";
+
+async function report(title: string, pending: Promise<AtomCommandResult<unknown, unknown>>) {
+  const result = await pending;
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  const error = squashAtomCommandFailure(result);
+  void showAlert(title, errorDisplayMessage(error) ?? "Try again.");
+}
+
+function LinkedPullRequestRow(props: {
+  readonly line: PullRequestListLine;
+  readonly menu: ReadonlyArray<MenuEntry>;
+  readonly onOpen: (link: ThreadPullRequestLink) => void;
+  readonly onMenu: (link: ThreadPullRequestLink, id: string) => void;
+}) {
+  const theme = useTheme();
+  const { link, depth, stack } = props.line;
+  const snapshot = link.snapshot;
+  const status = snapshot === null ? null : pullRequestStatus(snapshot);
+  const row = (
+    <Pressable
+      onPress={() => props.onOpen(link)}
+      layout={{ flexDirection: "row", gap: 12, paddingLeft: 16 + Math.min(depth, 3) * 16 }}
+    >
+      <View layout={{ paddingTop: 12 }}>
+        <Icon
+          name={status?.icon ?? "arrow.triangle.pull"}
+          size={18}
+          color={status === null ? theme.iconMuted : toneColor(theme, status.tone)}
+        />
+      </View>
+      <View layout={{ flex: 1, gap: 4, paddingTop: 10, paddingBottom: 10 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {snapshot?.author ? <PullRequestAvatar actor={snapshot.author} size={16} /> : null}
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+            {link.repository}
+          </Text>
+          <Text fontSize={12} color={theme.tertiary}>
+            {`#${link.number}`}
+          </Text>
+          <View layout={{ flex: 1 }} />
+          {stack ? (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name="square.3.layers.3d" size={12} color={theme.muted} />
+              <Text fontSize={11} color={theme.muted}>
+                {String(stack.size)}
+              </Text>
+            </View>
+          ) : null}
+          {isOpenLink(link) && link.watch !== undefined ? (
+            <Icon name="eye" size={13} color={theme.muted} />
+          ) : null}
+        </View>
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+          {snapshot?.title ?? "Waiting for host state"}
+        </Text>
+        <View layout={{ height: 1, marginTop: 6 }} style={{ background: theme.borderSubtle }} />
+      </View>
+    </Pressable>
+  );
+  return (
+    <ContextMenu
+      title={`#${link.number} · ${link.repository}`}
+      items={props.menu}
+      onSelect={(id) => props.onMenu(link, id)}
+    >
+      {row}
+    </ContextMenu>
+  );
+}
+
+/** apps/mobile's ThreadPullRequestsSheet: the thread's linked pull requests, open ones first. */
+export function ThreadPullRequestsScreen() {
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const params = useRoute().params as DetailRoutes["ThreadPullRequests"];
+  const [threadRef] = useState<ScopedThreadRef>(() => ({
+    environmentId: params.environmentId,
+    threadId: params.threadId,
+  }));
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const project = useAtomValue(
+    environmentProjects.projectAtom({
+      environmentId: threadRef.environmentId,
+      projectId: thread?.projectId ?? ("" as never),
+    }),
+  );
+  const capabilities = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(threadRef.environmentId)?.environment.capabilities,
+  );
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const canEdit = canOperate && capabilities !== undefined;
+  const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
+  const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
+
+  const chains = resolveThreadPullRequestChains(
+    capabilities === undefined ? [] : (thread?.pullRequests ?? []),
+  );
+  const lines = [
+    ...pullRequestListLines(chains.filter((chain) => chain.layers.some(isOpenLink))),
+    ...pullRequestListLines(chains.filter((chain) => !chain.layers.some(isOpenLink))),
+  ];
+  const openCount = lines.filter((line) => isOpenLink(line.link)).length;
+
+  const setLinked = (
+    reference: { host: string; repository: string; number: number; url: string },
+    linked: boolean,
+  ) => {
+    if (thread === null) return;
+    const mutation = planThreadPullRequestMutation({
+      capabilities,
+      threadId: thread.id,
+      reference,
+      linked,
+    });
+    if (mutation === null) return;
+    const { environmentId } = thread;
+    void report(
+      `Couldn't ${linked ? "link" : "unlink"} this ${terminology.singular}`,
+      mutation.type === "thread.pull-request.link"
+        ? runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.linkPullRequest,
+            { environmentId, input: mutation.input },
+            { reportFailure: false },
+          )
+        : runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.unlinkPullRequest,
+            { environmentId, input: mutation.input },
+            { reportFailure: false },
+          ),
+    );
+  };
+
+  const promptLink = async () => {
+    const reference = await prompt({
+      title: `Link ${terminology.singular} (URL or #123)`,
+      initialValue: "",
+      confirmText: "Link",
+    });
+    if (reference === undefined || reference.trim() === "") return;
+    const resolved = resolveLinkPullRequestInput({
+      reference,
+      project: pullRequestLinkProject(project?.repositoryIdentity),
+      hasProject: () => true,
+    });
+    const failure = `Couldn't link this ${terminology.singular}`;
+    if (resolved === null) {
+      void showAlert(failure, `Use a ${terminology.singular} URL, 123, or #123.`);
+      return;
+    }
+    if ("error" in resolved) {
+      void showAlert(failure, resolved.error);
+      return;
+    }
+    setLinked(resolved.link, true);
+  };
+
+  const menu = (link: ThreadPullRequestLink): MenuEntry[] => {
+    const watching = link.watch !== undefined;
+    return [
+      { id: "copy", title: "Copy link", systemImage: "link" },
+      { id: "browser", title: "Open in browser", systemImage: "safari" },
+      ...((watching ? canWatch : canStartWatch) && isOpenLink(link)
+        ? [
+            {
+              id: "watch",
+              title: watching ? "Stop watching" : "Watch for changes",
+              systemImage: watching ? "eye.slash" : "eye",
+            },
+          ]
+        : []),
+      ...(canEdit
+        ? [
+            {
+              id: "unlink",
+              title: link.source === "stack" ? "Dismiss from thread" : "Unlink from thread",
+              systemImage: "xmark",
+              destructive: true,
+            },
+          ]
+        : []),
+    ];
+  };
+
+  const onMenu = (link: ThreadPullRequestLink, id: string) => {
+    if (id === "copy") copyText(link.url);
+    else if (id === "browser") openUrl(link.url);
+    else if (id === "unlink") setLinked(link, false);
+    else if (id === "watch" && thread !== null)
+      void report(
+        "Couldn't change watching",
+        runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.watchPullRequest,
+          {
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              host: link.host,
+              repository: link.repository,
+              number: link.number,
+              watching: link.watch === undefined,
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
+  };
+
+  const open = (link: ThreadPullRequestLink) => {
+    if (thread === null) return;
+    navigation.push("PullRequest", {
+      environmentId: thread.environmentId,
+      projectId: thread.projectId,
+      host: link.host,
+      repository: link.repository,
+      number: link.number,
+      title: link.snapshot?.title ?? `#${link.number}`,
+    });
+  };
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        title={{ text: `Linked ${terminology.plural}` }}
+        {...(canEdit
+          ? {
+              actions: {
+                items: [{ id: "link", title: `Link ${terminology.singular}`, systemImage: "plus" }],
+                onSelect: () => void promptLink(),
+              },
+            }
+          : {})}
+      />
+      <ScrollPage paddingHorizontal={8} paddingBottom={24}>
+        {lines.length === 0 ? (
+          <Text
+            key="empty"
+            fontSize={14}
+            color={theme.muted}
+            textAlign="center"
+            layout={{ paddingTop: 24 }}
+          >
+            {`No linked ${terminology.plural}.`}
+          </Text>
+        ) : (
+          <>
+            <Text
+              key="summary"
+              fontSize={12}
+              color={theme.muted}
+              layout={{ paddingLeft: 16, paddingTop: 8, paddingBottom: 4 }}
+            >
+              {`${openCount} open · ${lines.length} linked`}
+            </Text>
+            {lines.map((line) => (
+              <LinkedPullRequestRow
+                key={threadPullRequestKeyOf(line.link)}
+                line={line}
+                menu={menu(line.link)}
+                onOpen={open}
+                onMenu={onMenu}
+              />
+            ))}
+          </>
+        )}
+      </ScrollPage>
+    </View>
+  );
+}

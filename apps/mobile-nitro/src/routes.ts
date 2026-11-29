@@ -95,6 +95,19 @@ export type DetailRoutes = {
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** apps/mobile's thread sheets, pushed: this turn's agents, background work, linked PRs, guest link. */
+  ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */
+  LinkedThread: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly label: string;
+    readonly title?: string;
+  };
   Issue: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

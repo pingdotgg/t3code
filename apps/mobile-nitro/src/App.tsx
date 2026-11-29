@@ -31,6 +31,11 @@ import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { HtmlRenderScreen } from "./features/thread/HtmlRender.tsx";
 import { McpAppScreen } from "./features/thread/McpApp.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
+import { LinkedThreadScreen } from "./features/thread/LinkedThreadScreen.tsx";
+import { ThreadAgentsScreen } from "./features/thread/ThreadAgentsScreen.tsx";
+import { ThreadBackgroundWorkScreen } from "./features/thread/ThreadBackgroundWorkScreen.tsx";
+import { ThreadGuestShareScreen } from "./features/thread/ThreadGuestShareScreen.tsx";
+import { ThreadPullRequestsScreen } from "./features/thread/ThreadPullRequestsScreen.tsx";
 import { GitBranchesScreen } from "./features/thread/git/GitBranchesScreen.tsx";
 import { GitCommitScreen } from "./features/thread/git/GitCommitScreen.tsx";
 import { GitOverviewScreen } from "./features/thread/git/GitOverviewScreen.tsx";
@@ -147,6 +152,33 @@ function detailScreens() {
         name="GitBranches"
         component={GitBranchesScreen}
         options={{ title: "Branches & worktrees" }}
+      />
+      <TabStack.Screen
+        name="ThreadAgents"
+        component={ThreadAgentsScreen}
+        options={{ title: "Agents" }}
+      />
+      <TabStack.Screen
+        name="ThreadBackgroundWork"
+        component={ThreadBackgroundWorkScreen}
+        options={{ title: "Background work" }}
+      />
+      <TabStack.Screen
+        name="ThreadPullRequests"
+        component={ThreadPullRequestsScreen}
+        options={{ title: "Linked pull requests" }}
+      />
+      <TabStack.Screen
+        name="ThreadGuestShare"
+        component={ThreadGuestShareScreen}
+        options={{ title: "Share with guest" }}
+      />
+      <TabStack.Screen
+        name="LinkedThread"
+        component={LinkedThreadScreen}
+        options={({ route }) => ({
+          title: route.params.title ?? `Thread on ${route.params.label}`,
+        })}
       />
       <TabStack.Screen
         name="Issue"

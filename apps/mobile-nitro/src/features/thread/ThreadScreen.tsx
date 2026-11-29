@@ -50,7 +50,9 @@ import { hideFlippedScrollEdgeEffects } from "../../ui/uikit.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Composer } from "./Composer.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
-import { QueuedPill } from "./QueueSheet.tsx";
+import { ThreadStatusPills } from "./ThreadAgentsScreen.tsx";
+import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
@@ -199,6 +201,32 @@ export function ThreadScreen() {
 
   const projection = thread?.projection ?? null;
   const gitMenu = useThreadGitMenu({ threadRef, projection, navigation });
+  const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const linkedPullRequests = shell?.pullRequests?.length ?? 0;
+  // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
+  const threadMenuItems = [
+    ...(linkedPullRequests > 0
+      ? [
+          {
+            id: "thread-pull-requests",
+            title: "Linked pull requests",
+            icon: "arrow.triangle.pull",
+            subtitle: `${linkedPullRequests} linked`,
+            onPress: () => navigation.push("ThreadPullRequests", threadRef),
+          },
+        ]
+      : []),
+    ...(canShareWithGuest
+      ? [
+          {
+            id: "thread-share-guest",
+            title: "Share with guest",
+            icon: "person.badge.plus",
+            onPress: () => navigation.push("ThreadGuestShare", threadRef),
+          },
+        ]
+      : []),
+  ];
   const latestRun = projection === null ? null : deriveThreadActivityRun(projection);
   const runtime = projection === null ? null : deriveThreadRuntime(projection);
   const runlessWorkStartedAt = projection === null ? null : deriveRunlessWorkStartedAt(projection);
@@ -324,7 +352,7 @@ export function ThreadScreen() {
             subtitle:
               gitMenu.busy ?? (target ? `${params.subtitle} · ${target.label}` : params.subtitle),
           }}
-          menu={gitMenu}
+          menu={{ title: gitMenu.title, items: [...gitMenu.items, ...threadMenuItems] }}
         />
         <List
           dataSource={rows}
@@ -371,7 +399,8 @@ export function ThreadScreen() {
                   environmentId={environmentId}
                 />
               ) : null}
-              <QueuedPill target={threadRef} count={runControls.queuedCount} />
+              <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+              <ThreadStatusPills threadRef={threadRef} queuedCount={runControls.queuedCount} />
               {approval ? (
                 <PendingApprovalCard
                   key={approval.requestId}
