@@ -62,6 +62,11 @@ import {
   type CodexResetCreditsSummary,
 } from "./codexUsageLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  CODEX_COMPUTER_USE_SKILL,
+  isCodexComputerUseSkillName,
+  resolveCodexComputerUse,
+} from "./CodexComputerUse.ts";
 import packageJson from "../../package.json" with { type: "json" };
 const isCodexAppServerSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 
@@ -519,6 +524,34 @@ function parseCodexSkillsListResponse(
   });
 }
 
+const readCodexProviderSkills = Effect.fn("CodexProvider.readSkills")(function* (
+  client: CodexClient.CodexAppServerClient["Service"],
+  cwd: string,
+  forceReload = false,
+) {
+  const catalog = yield* client.request("skills/list", {
+    cwds: [cwd],
+    ...(forceReload ? { forceReload: true } : {}),
+  });
+  const skills = parseCodexSkillsListResponse(catalog, cwd);
+  if (skills.some((skill) => isCodexComputerUseSkillName(skill.name))) return skills;
+  const native = yield* resolveCodexComputerUse({ cwd, catalog }).pipe(
+    Effect.provideService(CodexClient.CodexAppServerClient, client),
+  );
+  if (native.status !== "available") return skills;
+  // Keep the verified entry in the Agent Tools inventory, but do not offer a $mention
+  // that Codex cannot expand from its own catalog.
+  return [
+    ...skills,
+    {
+      name: CODEX_COMPUTER_USE_SKILL,
+      path: native.skillPath,
+      enabled: true,
+      userInvocable: false,
+    },
+  ];
+});
+
 const requestAllCodexModels = Effect.fn("requestAllCodexModels")(function* (
   client: CodexClient.CodexAppServerClient["Service"],
 ) {
@@ -772,9 +805,9 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [skills, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
+      withCodexDiscoveryDeadline(readCodexProviderSkills(client, input.cwd), deadlineMs),
       accountResponse.account?.type === "chatgpt"
         ? requestCodexChatGptModels({
             client,
@@ -826,7 +859,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     cyberAccessProgramsUnavailable:
       accountResponse.account?.type === "apiKey" &&
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
-    skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
+    skills: skills ?? [],
   } satisfies CodexAppServerProviderSnapshot;
 });
 
@@ -892,8 +925,7 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  return yield* readCodexProviderSkills(client, input.cwd);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -918,14 +950,14 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
     const keys = Array.from(yield* RcMap.keys(helpers));
     yield* Effect.forEach(keys, (key) => RcMap.invalidate(helpers, key), { discard: true });
   });
-  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E>(
+  const withClient = Effect.fn("CodexAppServerHelper.withClient")(function* <A, E, R>(
     input: {
       readonly binaryPath: string;
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
     },
-    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
+    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E, R>,
   ) {
     const launch = {
       binaryPath: input.binaryPath,
@@ -962,10 +994,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly environment?: NodeJS.ProcessEnv;
   }) {
     const { cwd, ...rest } = input;
-    const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
-    );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
+    return yield* helper.withClient(rest, (client) => readCodexProviderSkills(client, cwd, true));
   });
 });
 

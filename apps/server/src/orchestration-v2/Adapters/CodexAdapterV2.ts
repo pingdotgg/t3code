@@ -131,6 +131,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
+  isCodexComputerUseSkillName,
   resolveCodexComputerUse,
   type CodexComputerUseAvailability,
 } from "../../provider/CodexComputerUse.ts";
@@ -8412,11 +8413,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const computerUse =
               adapterOptions.enableComputerUse === true &&
               (yield* HostProcess.Platform) === "darwin"
-                ? yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
-                    Effect.provideService(CodexClient.CodexAppServerClient, client),
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                    Effect.provideService(Path.Path, pathService),
-                  )
+                ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
+                  mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
+                  ? ({ status: "unavailable" } as const)
+                  : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
+                      Effect.provideService(CodexClient.CodexAppServerClient, client),
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, pathService),
+                    )
                 : undefined;
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client

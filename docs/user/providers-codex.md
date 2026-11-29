@@ -83,6 +83,8 @@ To go back to OpenAI, turn off **Use CLI proxy**.
 
 If native Computer Use is configured in `~/.codex` on the server Mac, ask Codex to work in a Mac app such as Calculator. When a provider starts with its own Codex home, T3 adds the native tool to that home's `config.toml` if it is not already configured. No setup command is needed. T3 leaves existing plugin and `node_repl` settings alone and does not copy account credentials.
 
+Ask in plain language. When Codex does not list the installed Computer Use skill in its catalog, T3 can still point Codex to the instructions. The native `node_repl` server is configured in Codex, not in T3’s MCP server settings.
+
 Computer Use controls the server Mac, even from a remote client. macOS permissions, project restrictions and confirmations still apply. To opt a provider out, set `enabled = false` in its `[plugins."computer-use@openai-bundled"]` and `[mcp_servers.node_repl]` tables.
 
 ## OpenAI Chrome extension

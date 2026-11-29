@@ -5360,138 +5360,173 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each([false, true])(
-    "rechecks Computer Use after unload and resume with discovery failure=%s",
-    (computerUseFailure) =>
-      Effect.gen(function* () {
-        const nativeThreadId = "cua-resume-thread";
-        const options = { ...computerUseReplayOptions(), computerUseFailure };
-        const contextFor = (status: "available" | "unavailable") =>
-          CodexAdapterV2.buildCodexTurnStartParams({
-            nativeThreadId,
-            codexInput: [{ type: "text", text: "work" }],
-            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-            modelSelection: CODEX_TEST_MODEL_SELECTION,
-            computerUse:
-              status === "available" ? { status, skillPath: computerUseReplaySkill } : { status },
-          });
-        const first = yield* contextFor(computerUseFailure ? "unavailable" : "available");
-        const second = yield* contextFor("unavailable");
-        const preamble = codexReplayPreamble({
+  it.effect.each([
+    "plugin disabled",
+    "discovery failure",
+    "T3 skill disabled",
+    "T3 MCP shadow",
+  ] as const)("withdraws the Computer Use locator after unload and resume: %s", (reason) =>
+    Effect.gen(function* () {
+      const nativeThreadId = "cua-resume-thread";
+      const options = {
+        ...computerUseReplayOptions(),
+        computerUseFailure: reason === "discovery failure",
+      };
+      const sessionTools =
+        reason === "T3 skill disabled"
+          ? { disabledSkills: ["Computer-Use"], servers: [] }
+          : reason === "T3 MCP shadow"
+            ? {
+                disabledSkills: [],
+                servers: [
+                  {
+                    name: "node_repl",
+                    transport: { type: "http" as const, url: "http://localhost:1", headers: [] },
+                  },
+                ],
+              }
+            : undefined;
+      const contextFor = (status: "available" | "unavailable", hasT3Mcp = false) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
           nativeThreadId,
-          nativeTurnId: "cua-first",
-          prompt: "work",
+          codexInput: [{ type: "text", text: "work" }],
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          hasT3Mcp,
+          computerUse:
+            status === "available" ? { status, skillPath: computerUseReplaySkill } : { status },
         });
-        const completed = (id: string): CodexReplay.CodexAppServerReplayEntry => ({
-          type: "emit_inbound",
-          label: id,
-          frame: {
-            method: "turn/completed",
-            params: {
-              threadId: nativeThreadId,
-              turn: makeCodexReplayTurn({ id, status: "completed" }),
+      const first = yield* contextFor(options.computerUseFailure ? "unavailable" : "available");
+      const second = yield* contextFor("unavailable", sessionTools !== undefined);
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: "cua-first",
+        prompt: "work",
+      });
+      const completed = (id: string): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        label: id,
+        frame: {
+          method: "turn/completed",
+          params: {
+            threadId: nativeThreadId,
+            turn: makeCodexReplayTurn({ id, status: "completed" }),
+          },
+        },
+      });
+      const transcript = makeCodexReplayTranscript({
+        scenario: "cua-resume",
+        entries: [
+          ...preamble.slice(0, 5),
+          {
+            type: "expect_outbound",
+            label: "first locator",
+            frame: { id: 3, method: "turn/start", params: first },
+          },
+          ...preamble.slice(6),
+          completed("cua-first"),
+          {
+            type: "expect_outbound",
+            label: "unload",
+            frame: { id: 4, method: "thread/unsubscribe", params: { threadId: nativeThreadId } },
+          },
+          {
+            type: "emit_inbound",
+            label: "unloaded",
+            frame: { id: 4, result: { status: "unsubscribed" } },
+          },
+          {
+            type: "expect_outbound",
+            label: "resume",
+            frame: {
+              id: 5,
+              method: "thread/resume",
+              params: {
+                threadId: nativeThreadId,
+                model: "gpt-5.4",
+                cwd: "/workspace",
+                excludeTurns: true,
+                config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+              },
             },
           },
+          {
+            type: "emit_inbound",
+            label: "resumed",
+            frame: { id: 5, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
+          },
+          {
+            type: "expect_outbound",
+            label: "withdrawn locator",
+            frame: { id: 6, method: "turn/start", params: second },
+          },
+          {
+            type: "emit_inbound",
+            label: "second started",
+            frame: {
+              id: 6,
+              result: { turn: makeCodexReplayTurn({ id: "cua-second", status: "inProgress" }) },
+            },
+          },
+          completed("cua-second"),
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        options,
+      );
+      const turn = (attempt: string, providerThread = harness.providerThread) =>
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread,
+          now: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+          attemptId: RunAttemptId.make(attempt),
+          text: "work",
         });
-        const transcript = makeCodexReplayTranscript({
-          scenario: "cua-resume",
-          entries: [
-            ...preamble.slice(0, 5),
-            {
-              type: "expect_outbound",
-              label: "first locator",
-              frame: { id: 3, method: "turn/start", params: first },
-            },
-            ...preamble.slice(6),
-            completed("cua-first"),
-            {
-              type: "expect_outbound",
-              label: "unload",
-              frame: { id: 4, method: "thread/unsubscribe", params: { threadId: nativeThreadId } },
-            },
-            {
-              type: "emit_inbound",
-              label: "unloaded",
-              frame: { id: 4, result: { status: "unsubscribed" } },
-            },
-            {
-              type: "expect_outbound",
-              label: "resume",
-              frame: {
-                id: 5,
-                method: "thread/resume",
-                params: {
-                  threadId: nativeThreadId,
-                  model: "gpt-5.4",
-                  cwd: "/workspace",
-                  excludeTurns: true,
-                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "resumed",
-              frame: { id: 5, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
-            },
-            {
-              type: "expect_outbound",
-              label: "withdrawn locator",
-              frame: { id: 6, method: "turn/start", params: second },
-            },
-            {
-              type: "emit_inbound",
-              label: "second started",
-              frame: {
-                id: 6,
-                result: { turn: makeCodexReplayTurn({ id: "cua-second", status: "inProgress" }) },
-              },
-            },
-            completed("cua-second"),
-          ],
-        });
-        const harness = yield* makeCodexReplayHarness(
-          transcript,
-          undefined,
-          undefined,
-          undefined,
-          options,
-        );
-        const turn = (attempt: string, providerThread = harness.providerThread) =>
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread,
-            now: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
-            attemptId: RunAttemptId.make(attempt),
-            text: "work",
-          });
-        yield* harness.runtime.startTurn(turn("cua-first"));
-        yield* harness.firstTerminal;
+      yield* harness.runtime.startTurn(turn("cua-first"));
+      yield* harness.firstTerminal;
+      if (reason === "plugin disabled") {
         options.computerUseConfig.plugins["computer-use@openai-bundled"].enabled = false;
-        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
-        const resumed = yield* harness.runtime.resumeThread({
-          providerThread: harness.providerThread,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      }
+      yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      const resumed = yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      if (sessionTools) {
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: harness.threadId,
+          providerSessionId: "provider-session-cua-resume",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture",
+          browserToolsAvailable: true,
+          tools: { ...sessionTools, fingerprint: "changed" },
         });
-        yield* harness.runtime.startTurn(turn("cua-second", resumed));
-        yield* harness.awaitTerminal(2);
-        assert.deepEqual(
-          harness.terminalEvents().map((event) => event.status),
-          ["completed", "completed"],
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
+      }
+      yield* harness.runtime.startTurn(turn("cua-second", resumed));
+      yield* harness.awaitTerminal(2);
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        ["completed", "completed"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
   it.effect.each([false, true])(

@@ -11,7 +11,8 @@ export type CodexComputerUseAvailability =
 
 const unavailable = { status: "unavailable" } as const;
 const pluginId = "computer-use@openai-bundled";
-const skillNames = new Set(["computer-use", "computer-use:computer-use"]);
+export const CODEX_COMPUTER_USE_SKILL = "computer-use";
+const skillNames = new Set([CODEX_COMPUTER_USE_SKILL, "computer-use:computer-use"]);
 const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 const encodePath = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
@@ -24,27 +25,28 @@ const decodeRequirements = Schema.decodeUnknownEffect(
     requirements: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
   }),
 );
-const decodeSkills = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    data: Schema.Array(
-      Schema.Struct({
-        cwd: Schema.String,
-        errors: Schema.Array(Schema.Struct({ path: Schema.String })),
-        skills: Schema.Array(
-          Schema.Struct({
-            name: Schema.String,
-            path: Schema.String,
-            enabled: Schema.Boolean,
-            pluginId: Schema.optionalKey(Schema.NullOr(Schema.String)),
-          }),
-        ),
-      }),
-    ),
-  }),
-);
+const SkillCatalog = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({
+      cwd: Schema.String,
+      errors: Schema.Array(Schema.Struct({ path: Schema.String })),
+      skills: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          path: Schema.String,
+          enabled: Schema.Boolean,
+          pluginId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    }),
+  ),
+});
+const decodeSkills = Schema.decodeUnknownEffect(SkillCatalog);
+
+export const isCodexComputerUseSkillName = (name: string) => skillNames.has(name.toLowerCase());
 
 const relevantSkill = (value: { name?: unknown; path?: unknown }) =>
-  (typeof value.name === "string" && skillNames.has(value.name)) ||
+  (typeof value.name === "string" && isCodexComputerUseSkillName(value.name)) ||
   (typeof value.path === "string" && /(?:^|[/\\])computer-use[/\\]SKILL\.md$/.test(value.path));
 
 export function computerUseSkillDisabled(config: Record<string, unknown>) {
@@ -58,6 +60,7 @@ export function computerUseSkillDisabled(config: Record<string, unknown>) {
 export const resolveCodexComputerUse = Effect.fn("CodexComputerUse.resolve")(function* (input: {
   readonly cwd: string | null;
   readonly candidateConfig?: Readonly<Record<string, unknown>>;
+  readonly catalog?: typeof SkillCatalog.Type;
 }): Effect.fn.Return<
   CodexComputerUseAvailability,
   never,
@@ -122,9 +125,11 @@ export const resolveCodexComputerUse = Effect.fn("CodexComputerUse.resolve")(fun
       return unavailable;
     if (computerUseSkillDisabled(config)) return unavailable;
 
-    const catalog = yield* client.raw
-      .request("skills/list", { cwds: [cwd] })
-      .pipe(Effect.flatMap(decodeSkills));
+    const catalog =
+      input.catalog ??
+      (yield* client.raw
+        .request("skills/list", { cwds: [cwd] })
+        .pipe(Effect.flatMap(decodeSkills)));
     const rows = catalog.data.filter((row) => row.cwd === cwd);
     if (rows.length !== 1 || rows.some((row) => row.errors.some(relevantSkill))) return unavailable;
     const skills = rows.flatMap((row) => row.skills).filter(relevantSkill);
