@@ -21,7 +21,7 @@ const resources = (overrides: Partial<HostResourcesSnapshot> = {}): HostResource
   availableMemoryBytes: 12 * GiB,
   totalMemoryBytes: 16 * GiB,
   diskTotalBytes: 500 * GiB,
-  diskAvailableBytes: 125 * GiB,
+  diskFreeBytes: 125 * GiB,
   ...overrides,
 });
 
@@ -47,7 +47,7 @@ describe("toMachineRow", () => {
   });
 
   it("hides disk when an older server does not report it", () => {
-    const { diskTotalBytes: _total, diskAvailableBytes: _available, ...older } = resources();
+    const { diskTotalBytes: _total, diskFreeBytes: _free, ...older } = resources();
 
     expect(toMachineRow(sample({ resources: older }), now).disk).toBeNull();
   });

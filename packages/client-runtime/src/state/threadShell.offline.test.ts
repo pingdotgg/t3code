@@ -50,6 +50,7 @@ describe("v2 thread shell lists with lifecycle overlays", () => {
     const overlays = Atom.make<ReadonlyMap<string, ThreadLifecycleOverlay>>(new Map());
     const threads = createEnvironmentThreadShellAtoms({
       catalogValueAtom,
+      connectionPhaseAtom: () => Atom.make("connected" as const),
       snapshotAtom: withThreadLifecycleOverlays(snapshotAtom, overlays),
       hiddenThreadTagsAtom: () => Atom.make(null),
     });
