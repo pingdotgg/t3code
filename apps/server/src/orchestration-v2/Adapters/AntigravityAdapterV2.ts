@@ -159,6 +159,7 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
+  const resetReads = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], () => void>();
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
@@ -183,7 +184,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      const wrapped = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -232,7 +233,6 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             profileMcpChecked = true;
           }
-          reads.reset();
           return yield* runtime.prompt(payload, promptOptions);
         }),
         cancel: Effect.suspend(() =>
@@ -259,6 +259,8 @@ export function makeAntigravityAcpAdapterFlavor(
             ),
           ),
       } satisfies typeof runtime;
+      resetReads.set(wrapped, reads.reset);
+      return wrapped;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
@@ -279,6 +281,8 @@ export function makeAntigravityAcpAdapterFlavor(
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
+    // Each new turn settles earlier rows; a steer keeps the turn's open reads.
+    onTurnPrompt: (runtime) => resetReads.get(runtime)?.(),
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
         input: text,
