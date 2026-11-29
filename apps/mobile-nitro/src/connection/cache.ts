@@ -47,6 +47,12 @@ const paths = {
     `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
 };
 
+/** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
+export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
+  t3Platform()
+    .cacheFilesSize(paths.environment(environmentId))
+    .catch(() => 0);
+
 const read = (path: string, operation: Operation) =>
   Effect.tryPromise({
     try: () => t3Platform().readCacheFile(path),

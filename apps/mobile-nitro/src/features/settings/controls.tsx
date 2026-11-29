@@ -174,6 +174,7 @@ export function ConfirmRow(props: {
   readonly icon: string;
   readonly title: string;
   readonly confirmTitle: string;
+  readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly onConfirm: () => void;
@@ -203,7 +204,11 @@ export function ConfirmRow(props: {
             Cancel
           </Text>
         </Pressable>
-      ) : null}
+      ) : props.detail === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary}>
+          {props.detail}
+        </Text>
+      )}
     </View>
   );
   if (props.disabled === true) return content;

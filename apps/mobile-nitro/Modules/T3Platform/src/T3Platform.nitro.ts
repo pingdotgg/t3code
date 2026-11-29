@@ -61,6 +61,12 @@ export declare class T3Platform extends HybridObject {
   /** Aborts the upload started with `id`; its promise rejects. Unknown ids are fine. */
   cancelUpload(id: string): void;
 
+  /** The total size in bytes of the cache file or directory at `path`; 0 when absent. */
+  cacheFilesSize(path: string): Promise<number>;
+
+  /** The installed binary's version and build, e.g. `1.0 (4)`. */
+  appVersion(): string;
+
   /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
   removeCacheFiles(path: string): Promise<void>;
 

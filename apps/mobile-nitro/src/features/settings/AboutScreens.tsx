@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { formatBytes } from "@t3tools/shared/formatBytes";
+import { useEffect, useState } from "react";
 import { useNavigation } from "react-nitro-navigation";
 import type { StackNavigationProp } from "react-nitro-navigation";
 import { View } from "react-nitro-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
+import { environmentCacheSize } from "../../connection/cache.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -23,9 +27,9 @@ export function AboutScreen() {
     <SettingsPage>
       <GroupedSection
         title="App"
-        footer="A trial port of the mobile app to React Nitro. It shares @t3tools/client-runtime with the other clients."
+        footer="T3 Code for iOS, built on React Nitro. It shares @t3tools/client-runtime with the other clients."
       >
-        <GroupedRow icon="info.circle" title="Version" detail="Trial build" />
+        <GroupedRow icon="info.circle" title="Version" detail={t3Platform().appVersion()} />
         <GroupedRow icon="atom" title="Renderer" detail="React Nitro alpha.17" />
         <GroupedRow icon="cpu" title="JavaScript engine" detail="Hermes" />
         <GroupedRow
@@ -74,6 +78,34 @@ export function AboutScreen() {
   );
 }
 
+/** Each environment's cache size on disk, re-measured after a clear finishes. */
+function useCacheSizes(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  busy: boolean,
+): ReadonlyMap<EnvironmentId, number> | null {
+  const [sizes, setSizes] = useState<ReadonlyMap<EnvironmentId, number> | null>(null);
+  const key = environmentIds.join("\n");
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    void Promise.all(
+      key
+        .split("\n")
+        .filter(Boolean)
+        .map(async (id) => {
+          const environmentId = id as EnvironmentId;
+          return [environmentId, await environmentCacheSize(environmentId)] as const;
+        }),
+    ).then((entries) => {
+      if (!cancelled) setSizes(new Map(entries));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, busy]);
+  return sizes;
+}
+
 export function ClientStorageScreen() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const [state, setState] = useState<{ readonly busy: boolean; readonly message: string | null }>({
@@ -81,6 +113,10 @@ export function ClientStorageScreen() {
     message: null,
   });
   const entries = [...catalog.entries.entries()];
+  const sizes = useCacheSizes(
+    entries.map(([environmentId]) => environmentId),
+    state.busy,
+  );
   const clear = (environmentIds: ReadonlyArray<(typeof entries)[number][0]>) => {
     setState({ busy: true, message: null });
     void runAtomCommand(appAtomRegistry, clearEnvironmentCaches, environmentIds).then((result) =>
@@ -98,16 +134,16 @@ export function ClientStorageScreen() {
         environments, sign-ins and settings; the cache refills as you use the app. iOS may also
         clear it when storage runs low.
       </Note>
-      <GroupedSection
-        title="Cached environments"
-        footer="The trial cannot measure cache sizes yet; that needs a native directory size call."
-      >
+      <GroupedSection title="Cached environments">
         {entries.length === 0 ? <TextBlock lines={["No environments are cached."]} /> : null}
         {entries.map(([environmentId, entry]) => (
           <ConfirmRow
             key={environmentId}
             icon="internaldrive"
             title={`Clear ${entry.target.label}`}
+            {...(sizes?.has(environmentId)
+              ? { detail: formatBytes(sizes.get(environmentId) ?? 0) }
+              : {})}
             confirmTitle={`Tap again to clear ${entry.target.label}'s cache`}
             destructive
             disabled={state.busy}

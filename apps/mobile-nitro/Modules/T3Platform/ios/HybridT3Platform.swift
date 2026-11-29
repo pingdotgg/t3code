@@ -145,6 +145,30 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     Uploads.shared.cancel(id)
   }
 
+  func cacheFilesSize(path: String) throws -> any Promise<Double> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+      guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else {
+        let values = try? url.resourceValues(forKeys: keys)
+        return Double(values?.totalFileAllocatedSize ?? 0)
+      }
+      var total = 0
+      for case let file as URL in files {
+        let values = try? file.resourceValues(forKeys: keys)
+        if values?.isRegularFile == true { total += values?.totalFileAllocatedSize ?? 0 }
+      }
+      return Double(total)
+    }
+  }
+
+  func appVersion() throws -> String {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    guard let build = info?["CFBundleVersion"] as? String else { return version }
+    return "\(version) (\(build))"
+  }
+
   func removeCacheFiles(path: String) throws -> any Promise<Void> {
     return .async {
       let url = try Self.cacheURL(path)
