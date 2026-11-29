@@ -38,6 +38,7 @@ export function invalidate(kind: string, threadKey: string) {
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }
+  | { readonly action: "settle"; readonly settledAt?: string }
   | { readonly action: "pin"; readonly orderKey?: string }
   | { readonly action: "reorderActive"; readonly orderKey: string }
   | { readonly action: "snooze"; readonly snoozedUntil: string };
@@ -52,9 +53,22 @@ export function planThreadUndo(
     readonly activeOrderKey?: string | null;
     readonly unsettledAt?: string | null;
     readonly snoozedUntil?: string | null;
+    readonly settledOverride?: "settled" | "active" | null;
+    readonly settledAt?: string | null;
   } | null,
 ): ThreadUndoPlan {
-  if (action === "snooze") return [{ action: "unsnooze" }];
+  if (action === "snooze") {
+    // Snoozing un-settles a settled thread on the server, so Undo settles it again.
+    return thread?.settledOverride === "settled"
+      ? [
+          { action: "unsnooze" },
+          {
+            action: "settle",
+            ...(thread.settledAt != null ? { settledAt: thread.settledAt } : {}),
+          },
+        ]
+      : [{ action: "unsnooze" }];
+  }
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread?.pinOrderKey != null ? { orderKey: thread.pinOrderKey } : {}),

@@ -992,7 +992,7 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
+      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze", resolved?.thread)),
       failureTitle: m(msg("Failed to wake thread")),
     });
     return result;
@@ -1018,6 +1018,14 @@ export function useThreadActions() {
           }
           case "unsnooze":
             return unsnoozeThread(target);
+          case "settle":
+            return settleThreadMutation({
+              environmentId: target.environmentId,
+              input: {
+                threadId: target.threadId,
+                ...(step.settledAt === undefined ? {} : { settledAt: step.settledAt }),
+              },
+            });
           case "pin":
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":

@@ -266,6 +266,7 @@ export function useThreadListActions(): {
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
   const executeAction = useThreadActionExecutor();
+  const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
@@ -319,6 +320,26 @@ export function useThreadListActions(): {
                   });
                 case "unsnooze":
                   return unsnoozeThread(thread);
+                case "settle": {
+                  if (
+                    !checkThreadOperationPermission(
+                      thread,
+                      m(msg("Could not undo thread action")),
+                      true,
+                    )
+                  ) {
+                    return false;
+                  }
+                  const result = await settleMutation({
+                    environmentId: thread.environmentId,
+                    input: {
+                      threadId: thread.id,
+                      ...(step.settledAt === undefined ? {} : { settledAt: step.settledAt }),
+                    },
+                  });
+                  if (result._tag === "Failure") throw Cause.squash(result.cause);
+                  return true;
+                }
                 case "pin":
                   return pinThread(thread, step.orderKey);
                 case "reorderActive": {
@@ -440,7 +461,7 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze", thread));
       return true;
     })();
     snoozeInFlightThreadKeys.current.delete(key);

@@ -83,6 +83,7 @@ function applySettle(
   thread: OrchestrationV2ThreadShell,
   now: DateTime.Utc,
   accepted: boolean,
+  restoredSettledAt?: string,
 ): OrchestrationV2ThreadShell {
   return !accepted &&
     (thread.pendingRuntimeRequest !== null ||
@@ -92,7 +93,12 @@ function applySettle(
         ...thread,
         pendingRuntimeRequest: null,
         settledOverride: "settled",
-        settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
+        settledAt:
+          thread.settledOverride === "settled"
+            ? (thread.settledAt ?? now)
+            : restoredSettledAt === undefined
+              ? now
+              : DateTime.makeUnsafe(restoredSettledAt),
         unsettledAt: null,
         activeOrderKey: null,
         pinnedAt: null,
@@ -570,8 +576,8 @@ export function createThreadEnvironmentAtoms<R, E>(
           }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
-  const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
-    applySettle(thread, now, accepted),
+  const settle = optimistic.wrap(commands.settle, (thread, input, now, accepted) =>
+    applySettle(thread, now, accepted, input.settledAt),
   );
   const snooze = optimistic.wrap(commands.snooze, (thread, input, now, accepted) =>
     applySnooze(thread, input.snoozedUntil, now, accepted),
@@ -615,7 +621,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
-      (thread, _input, now, accepted) => applySettle(thread, now, accepted),
+      (thread, input, now, accepted) => applySettle(thread, now, accepted, input.settledAt),
     ),
     unsettle: triage.cancelQueued(
       optimistic.wrap(commands.unsettle, (thread, input, now) => ({
