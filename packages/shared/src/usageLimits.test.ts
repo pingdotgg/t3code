@@ -2121,7 +2121,7 @@ describe("ChatGPT sharing presentation", () => {
   });
 });
 
-it("uses the window observation time for the weekly comparison and leaves gaps between readings", () => {
+it("uses the window observation time for the weekly comparison and joins readings in the same weekly cycle", () => {
   const weekly = {
     ...window,
     kind: "weekly" as const,
@@ -2145,8 +2145,17 @@ it("uses the window observation time for the weekly comparison and leaves gaps b
     { observedAt: "2026-08-01T12:00:00.000Z", usedPercent: 11 },
     { observedAt: "2026-09-03T04:00:00.000Z", usedPercent: 15 },
     { observedAt: "2026-09-03T12:30:00.000Z", usedPercent: 80 },
+    { observedAt: "2026-09-01T04:00:00.000Z", usedPercent: 5 },
+    { observedAt: weekly.observedAt, usedPercent: 35 },
   ]);
   expect(plot).toMatchObject({ used: 40, expected: 99 });
-  expect(plot.segments.map((points) => points.map(({ y }) => y))).toEqual([[0.15], [0.4]]);
+  expect(plot.points.map(({ at, y }) => [at, y])).toEqual([
+    [Date.parse("2026-09-01T04:00:00.000Z"), 0.05],
+    [Date.parse("2026-09-03T04:00:00.000Z"), 0.15],
+    [cycle.at, 0.4],
+  ]);
+  expect(weeklyLimitPlot({ account, window: weekly, cycle, refillPercent: 0 }, []).points).toEqual([
+    plot.points.at(-1),
+  ]);
   expect(weeklyLimitCycle({ ...weekly, kind: "monthly" }, weekly.observedAt)).toBeNull();
 });

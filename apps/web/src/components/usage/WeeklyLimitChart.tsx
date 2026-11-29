@@ -89,6 +89,13 @@ function WeeklyLimitPlot({
   const plot = weeklyLimitPlot(member, reads.data ?? []);
   const x = (share: number) => INSET + share * (WIDTH - 2 * INSET);
   const y = (share: number) => INSET + (1 - share) * (HEIGHT - 2 * INSET);
+  const linePoints = plot.points.map((point) => `${x(point.x)},${y(point.y)}`).join(" ");
+  const first = plot.points[0];
+  const last = plot.points.at(-1);
+  const areaPoints =
+    first && last && plot.points.length > 1
+      ? `${x(first.x)},${y(0)} ${linePoints} ${x(last.x)},${y(0)}`
+      : null;
   const stamp = (time: number) =>
     formatDateTimeShort(new Date(time).toISOString(), undefined, hour12, locale);
   const summary = gt("{used}% used · {expected}% expected", {
@@ -119,6 +126,7 @@ function WeeklyLimitPlot({
           role="img"
           aria-label={summary}
         >
+          {areaPoints && <polygon points={areaPoints} fill={color} fillOpacity={0.12} />}
           {GRID.map((value) => (
             <line
               key={value}
@@ -141,17 +149,16 @@ function WeeklyLimitPlot({
             strokeDasharray="4 4"
             vectorEffect="non-scaling-stroke"
           />
-          {plot.segments.map((segment) => (
+          {areaPoints && (
             <polyline
-              key={segment[0]?.at}
-              points={segment.map((point) => `${x(point.x)},${y(point.y)}`).join(" ")}
+              points={linePoints}
               stroke={color}
               strokeWidth="2"
               fill="none"
               vectorEffect="non-scaling-stroke"
             />
-          ))}
-          {plot.segments.flat().map((point) => (
+          )}
+          {plot.points.map((point) => (
             <circle
               key={point.at}
               cx={x(point.x)}
