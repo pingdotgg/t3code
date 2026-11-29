@@ -229,6 +229,8 @@ export class DeviceService extends Context.Service<
       context?: DeviceHost.DeviceOpenContext,
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
+    /** Releases every device session for a thread without shutting the devices down. */
+    readonly releaseThread: (threadId: ThreadId) => Effect.Effect<void, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
@@ -991,6 +993,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
+  const releaseThread: DeviceService["Service"]["releaseThread"] = Effect.fn(
+    "DeviceService.releaseThread",
+  )(function* (threadId) {
+    // One close per session, so a reconnecting host does not keep the other hosts' claims.
+    const sessions = yield* sessionsForThread(threadId);
+    const [, failures] = yield* Effect.partition(
+      sessions,
+      (session) => close({ threadId, hostId: session.hostId, deviceId: session.deviceId }),
+      { concurrency: 1 },
+    );
+    const [failure] = failures;
+    if (failure !== undefined) return yield* failure;
+  });
+
   // Sessions retire before the power-off, while their agent-device sessions can still close the app;
   // agent-device keeps a claim whose app close fails.
   const shutdown: DeviceService["Service"]["shutdown"] = Effect.fn("DeviceService.shutdown")(
@@ -1249,6 +1265,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       list,
       open,
       close,
+      releaseThread,
       shutdown,
       detail,
       action,

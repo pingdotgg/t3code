@@ -2470,4 +2470,24 @@ describe("locating a device id across hosts", () => {
       }),
     ),
   );
+
+  it.effect(
+    "releaseThread drops only the thread's sessions across hosts without shutting devices down",
+    () =>
+      withTwoHosts((service) =>
+        Effect.gen(function* () {
+          const otherThread = ThreadId.make("thread-other");
+          yield* open(service, LOCAL_DEVICE_HOST_ID, "Pixel_10", threadId);
+          yield* open(service, "mac-mini", "MAC-UDID", threadId);
+          yield* open(service, LOCAL_DEVICE_HOST_ID, "Pixel_10", otherThread);
+          const otherSessions = yield* service.sessionsForThread(otherThread);
+
+          yield* service.releaseThread(threadId);
+
+          expect(yield* service.sessionsForThread(threadId)).toEqual([]);
+          expect(yield* service.sessionsForThread(otherThread)).toEqual(otherSessions);
+          expect((yield* service.state).devices.every((device) => device.booted)).toBe(true);
+        }),
+      ),
+  );
 });

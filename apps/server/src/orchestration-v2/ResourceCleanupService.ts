@@ -86,20 +86,16 @@ export const layer = Layer.effect(
             ),
           );
       }),
-      cleanupDevices: Effect.fn("ResourceCleanupService.cleanupDevices")(function* (
+      cleanupDevices: Effect.fn("ResourceCleanupService.cleanupDevices")(function (
         threadId: ThreadId,
       ) {
-        // One close per session, so a reconnecting host does not keep the other hosts' claims.
-        const sessions = yield* devices.sessionsForThread(threadId);
-        const [, failures] = yield* Effect.partition(
-          sessions,
-          (session) =>
-            devices.close({ threadId, hostId: session.hostId, deviceId: session.deviceId }),
-          { concurrency: 1 },
-        );
-        const [failure] = failures;
-        if (failure !== undefined)
-          return yield* new ResourceCleanupError({ operation: "device", threadId, cause: failure });
+        return devices
+          .releaseThread(threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new ResourceCleanupError({ operation: "device", threadId, cause }),
+            ),
+          );
       }),
       cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
         attachmentIds: ReadonlyArray<string>,
