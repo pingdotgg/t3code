@@ -41,7 +41,7 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
   return ScrollEdgeBleed ? <ScrollEdgeBleed style={props.style}>{marker}</ScrollEdgeBleed> : marker;
 }
 
-export function NativeScrollView(props: Omit<ComponentProps<typeof ScrollView>, "ref">) {
+export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
   const scrollView = <ScrollView {...useSheetScrollRange(props)} />;
   return Platform.OS === "ios" ? (
     <NativeScrollViewMarker style={{ flex: 1 }}>{scrollView}</NativeScrollViewMarker>
