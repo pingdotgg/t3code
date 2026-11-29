@@ -165,7 +165,8 @@ un-settle any of its threads to bring the folder back. To stop an initiative, ch
 **Drop initiative…** from its menu and give a reason. RuCode can’t reopen a dropped initiative.
 
 A dispatch run shows as one group with a **Run** row and one **Driver** and one **Supervisor**
-row. Each row opens that role’s current session in the Run view.
+row. Each row opens that role’s current session in the Run view. See [Dispatch runs](dispatch-runs.md)
+for what the status means and how to steer a run.
 
 ## Settle finished work
 
