@@ -785,9 +785,10 @@ teammates don't.
 
 Your agents follow saved rules from their next turn. If the rules changed since you opened them,
 from another device or in the repository, Kin keeps your text and shows the current rules with
-it, so nothing is overwritten until you save again. Rules can be up to 256 KiB and can't contain
-passwords or keys. If rules changed outside Kin grow past that, Kin can't show them: write shorter
-ones in their place, or shorten them in the repository. Saving them empty withdraws every rule. Where your memory repository takes
+it; nothing is overwritten until you save again and confirm. Rules can be up to 256 KiB and can't
+contain passwords or keys. If rules changed outside Kin grow past that, Kin can't show them and
+your agents can't work until they're replaced: write shorter ones in their place, or shorten them in
+the repository. Saving them empty withdraws every rule. Where your memory repository takes
 changes by pull request, closing that pull request doesn't withdraw a rule: to withdraw one, change
 it here.
 

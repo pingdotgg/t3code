@@ -154,11 +154,35 @@ describe("createKinRulesEditor", () => {
       text: THEIRS.text,
       who: expect.stringMatching(/^Oren Vale changed them today /),
     });
-    // The owner's second Save is on purpose, over the rules it was shown.
+    // The owner's next Save asks first: it replaces rules someone else just wrote.
+    expect(view.ask).toEqual({
+      title: KIN_RULES_COPY.stale.replace.title,
+      detail: KIN_RULES_COPY.stale.replace.detail(view.changed?.who ?? ""),
+      action: KIN_RULES_COPY.stale.replace.action,
+    });
+    expect(await h.save()).toBe("ask");
+    // Cancelling is not answering: the draft and the current rules both stay, and nothing went.
+    expect(h.sent).toHaveLength(1);
+    expect(h.view()).toMatchObject({
+      text: "Invented rule: mine.\n",
+      changed: { text: THEIRS.text },
+    });
     h.answer((input) => rules(input.text, "e".repeat(40)));
-    await h.save();
+    expect(await h.save(true)).toBe("sent");
     expect(h.sent[1]).toEqual({ orgId, text: "Invented rule: mine.\n", revision: THEIRS.revision });
-    expect(h.view().changed).toBeNull();
+    expect(h.view()).toMatchObject({ changed: null, ask: null });
+  });
+
+  it("lets the owner put the opened text back over rules that changed meanwhile", async () => {
+    const h = harness(OPENED);
+    h.type("Invented rule: mine.\n");
+    h.answer(() => new KinMemoryRulesChanged({ message: "Changed.", current: THEIRS }));
+    await h.save();
+    h.type(OPENED.text);
+    expect(h.view()).toMatchObject({ dirty: true, canSave: true });
+    // Typed to match the current rules, there is nothing to save over them.
+    h.type(THEIRS.text);
+    expect(h.view()).toMatchObject({ dirty: false, canSave: false });
   });
 
   it("takes the current rules in place of the draft when the owner chooses them", async () => {

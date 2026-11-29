@@ -56,6 +56,12 @@ export const KIN_RULES_COPY = {
     current: "Current rules",
     copy: "Copy current rules",
     copied: "Copied",
+    /** Save, once the current rules show: it replaces rules someone else just wrote. */
+    replace: {
+      title: "Replace the current rules with your text?",
+      detail: (who: string) => `${who}. Your text takes their place.`,
+      action: "Replace rules",
+    },
     discard: "Use current rules",
     discardDetail: "Your text is replaced with the current rules.",
     emptyCurrent: "There are no standing rules now.",
@@ -69,7 +75,7 @@ export const KIN_RULES_COPY = {
   replace: {
     title: "These rules are too large to show",
     detail: (over: string, limit: string) =>
-      `The standing rules in your memory repository are ${over} over the ${limit} limit, so Kin can't show them. Write shorter rules below to replace them, or shorten them in the repository.`,
+      `The standing rules in your memory repository are ${over} over the ${limit} limit, so Kin can't show them. Your agents can't work until they're replaced. Write shorter rules below to replace them, or shorten them in the repository.`,
     editor: "Replacement rules",
     action: "Replace rules",
     confirmTitle: "Replace rules you can't see?",
@@ -248,7 +254,7 @@ export interface KinRulesView {
   /** Set while the text is above the limit; Save waits. */
   readonly tooLarge: string | null;
   readonly canSave: boolean;
-  /** The question Save asks first: withdrawing every rule, or replacing rules the owner can't see. */
+  /** The question Save asks first: replacing rules the owner can't see, withdrawing every rule, or replacing rules someone just changed. */
   readonly ask: { readonly title: string; readonly detail: string; readonly action: string } | null;
   /** The rules are too large to show: the editor writes their replacement. */
   readonly replacing: { readonly title: string; readonly detail: string } | null;
@@ -290,8 +296,11 @@ export function kinRulesView(
   const held = isTooLarge(latest) ? unseen(latest) : latest;
   const { draft } = edits;
   const text = draft?.text ?? held.text;
+  const changed = edits.changed;
+  // Against what a save would replace: after a stale answer, the owner may put the opened text back.
   const dirty =
-    draft !== null && (replacing === null ? draft.text !== draft.from.text : draft.text !== "");
+    draft !== null &&
+    (replacing !== null ? draft.text !== "" : draft.text !== (changed ?? draft.from).text);
   const max = replacing?.maxBytes ?? KIN_RULES_MAX_BYTES;
   const over = dirty ? kinRulesBytesOver(text, max) : 0;
   const synced = parsed(held.lastSyncedAt);
@@ -299,12 +308,17 @@ export function kinRulesView(
     changedLine(held, now),
     synced === null ? null : KIN_RULES_COPY.checked(kinAgo(synced.getTime(), now.getTime())),
   ].filter((line) => line !== null);
-  const changed = edits.changed;
   const changedAt = changed === null ? null : parsed(changed.changedAt);
   const changedBy = changed?.changedBy?.trim() || null;
   const canSave = dirty && !edits.saving && over === 0;
   // Measured against the rules a save would replace: the current ones once a save found them changed.
   const withdraws = dirty && isBlank(text) && !isBlank((changed ?? draft?.from ?? held).text);
+  const who =
+    changedAt === null
+      ? changedBy === null
+        ? "Someone changed them"
+        : `${changedBy} changed them`
+      : `${changedBy ?? "Someone"} changed them ${changedWhen(changedAt, now)}`;
   return {
     held,
     text,
@@ -330,7 +344,13 @@ export function kinRulesView(
           }
         : withdraws
           ? KIN_RULES_COPY.withdraw
-          : null,
+          : changed !== null
+            ? {
+                title: KIN_RULES_COPY.stale.replace.title,
+                detail: KIN_RULES_COPY.stale.replace.detail(who),
+                action: KIN_RULES_COPY.stale.replace.action,
+              }
+            : null,
     replacing:
       replacing === null
         ? null
@@ -342,18 +362,7 @@ export function kinRulesView(
           ? KIN_RULES_COPY.stale.yours
           : KIN_RULES_COPY.title,
     saveLabel: replacing !== null ? KIN_RULES_COPY.replace.action : KIN_RULES_COPY.save,
-    changed:
-      changed === null
-        ? null
-        : {
-            text: changed.text,
-            who:
-              changedAt === null
-                ? changedBy === null
-                  ? "Someone changed them"
-                  : `${changedBy} changed them`
-                : `${changedBy ?? "Someone"} changed them ${changedWhen(changedAt, now)}`,
-          },
+    changed: changed === null ? null : { text: changed.text, who },
     problem: edits.problem,
   };
 }

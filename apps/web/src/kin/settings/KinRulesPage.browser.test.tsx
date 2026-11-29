@@ -140,7 +140,20 @@ describe("Settings → Standing rules", () => {
         }),
       );
     expect(host.saves).toHaveLength(1);
+    // Save over rules someone else just wrote asks first, and Cancel sends nothing.
     await userEvent.click(saveButton());
+    await expect.element(page.getByText(KIN_RULES_COPY.stale.replace.title)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    expect(host.saves).toHaveLength(1);
+    await expect
+      .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.yours }))
+      .toHaveValue("Invented rule: mine.\n");
+    await userEvent.click(saveButton());
+    await userEvent.click(
+      page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: KIN_RULES_COPY.stale.replace.action }),
+    );
     await expect.element(page.getByText(KIN_RULES_COPY.saved)).toBeVisible();
     expect(host.saves.map((save) => save.revision)).toEqual([OPENED.revision, THEIRS.revision]);
     await expect.element(page.getByText(KIN_RULES_COPY.stale.title)).not.toBeInTheDocument();

@@ -109,7 +109,8 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
   // What was last read stays up while it is read again, and the draft stays over it.
   const read = kinRulesRead(result);
   const view = read === null ? null : kinRulesView(read, edits);
-  const guarded = view !== null && view.dirty && !view.saving;
+  // Kept while saving too: a save that fails or finds the rules changed leaves the draft here.
+  const guarded = view !== null && view.dirty;
   useKinAskBeforeDiscard(guarded);
 
   const save = async (confirmed = false) => {
