@@ -405,7 +405,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
+      const item = get(visibleTurnItemsAtomFamily(thread)).findLast(
         (visibleItem) => visibleItem.item.id === itemId,
       )?.item;
       return item?.type === "assistant_message" ? item.text : null;
@@ -442,10 +442,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
   });
   const runStopAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems"> | null = null;
+    let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
     let stop: RunStopPresentation | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         stop = null;
@@ -555,11 +555,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-worktree:${key}`)),
   );
   const pendingRequestsAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
-      null;
+    let previous: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null = null;
     let value: PendingThreadRequests | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
+      const projection = get(quietThreadAtomFamily(key))?.projection ?? null;
       if (projection === null) {
         previous = null;
         value = null;

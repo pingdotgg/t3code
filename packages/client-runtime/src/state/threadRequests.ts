@@ -14,7 +14,10 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
@@ -604,16 +607,24 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
-    // Nothing was overlaid and requests are unchanged, so only an exactly replaced row can differ.
+    // Requests are unchanged, so only an exactly replaced row can project differently.
     const replacedIndex =
-      sameRequests && previousRows !== undefined && previousResult === previousRows
+      sameRequests && previousRows !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
-    const unchanged =
-      replacedIndex !== undefined && projectRow(rows[replacedIndex]!) === rows[replacedIndex];
+    if (replacedIndex === undefined || previousResult === undefined) {
+      previousResult = projectRows(rows);
+    } else {
+      const row = rows[replacedIndex]!;
+      const projected = projectRow(row);
+      // Keep the reducer's rows when nothing is overlaid, so readers keep its replacement hint.
+      previousResult =
+        previousResult === previousRows && projected === row
+          ? rows
+          : replaceProjectionArrayItem(previousResult, replacedIndex, projected);
+    }
     previousRows = rows;
     previousRequests = requests;
-    previousResult = unchanged ? rows : projectRows(rows);
     return previousResult;
   };
 }

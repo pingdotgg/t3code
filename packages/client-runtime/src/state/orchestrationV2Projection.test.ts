@@ -18,7 +18,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -721,6 +724,46 @@ it("does not scan ordering or positions for a streamed replacement", () => {
   expect(next?.visibleTurnItems[0]).toBe(rows[0]);
   expect(items.at(-1)).toMatchObject({ output: "before" });
   expect(rows.at(-1)?.item).toBe(items.at(-1));
+});
+
+it("replaces a streamed message from the end and marks the replaced index", () => {
+  const size = 100;
+  let idReads = 0;
+  const message = () =>
+    ({
+      threadId,
+      runId,
+      nodeId: null,
+      role: "assistant",
+      text: "Hel",
+      attachments: [],
+      streaming: true,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: now,
+      updatedAt: now,
+    }) as Omit<OrchestrationV2ThreadProjection["messages"][number], "id">;
+  const messages = Array.from({ length: size }, (_, index) => ({
+    ...message(),
+    get id() {
+      idReads++;
+      return MessageId.make(`message-${index}`);
+    },
+  }));
+  const before = { ...emptyProjection, messages } as OrchestrationV2ThreadProjection;
+  const payload = { ...message(), id: MessageId.make(`message-${size - 1}`), text: "Hi" };
+  const next = applyOrchestrationV2ProjectionEvent(before, {
+    id: "streamed-message",
+    type: "message.updated",
+    threadId,
+    occurredAt: now,
+    payload,
+  } as OrchestrationV2DomainEvent)!;
+
+  expect(idReads).toBeLessThanOrEqual(1);
+  expect(next.messages.at(-1)).toBe(payload);
+  expect(next.messages[0]).toBe(messages[0]);
+  expect(getProjectionArrayReplacementIndex(before.messages, next.messages)).toBe(size - 1);
 });
 
 it("rechecks visibility when an existing item changes runs without changing ordinal", () => {

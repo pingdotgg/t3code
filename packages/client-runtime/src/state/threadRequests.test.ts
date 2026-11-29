@@ -15,7 +15,10 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   createQuestionHistoryProjector,
@@ -548,6 +551,49 @@ describe("question history through exact row replacements", () => {
     const fallback = scan(skipped);
     expect(fallback.result).toBe(skipped.visibleTurnItems);
     expect(fallback).toMatchObject({ items: size - 1, requestIds: 0 });
+  });
+
+  it("reads only the replaced row while an answered question is overlaid", () => {
+    const size = 1_000;
+    let itemReads = 0;
+    const question = projection.turnItems[0] as QuestionItem;
+    const items = [
+      question,
+      ...Array.from({ length: size }, (_, index) => assistantItem(index + 1)),
+    ];
+    const countedRows = items.map((item, index) =>
+      Object.defineProperty(localRow(item, index), "item", {
+        enumerable: true,
+        get: () => {
+          itemReads += 1;
+          return item;
+        },
+      }),
+    );
+    const initial: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: items,
+      visibleTurnItems: countedRows,
+      runtimeRequests: [
+        {
+          ...projection.runtimeRequests[0]!,
+          status: "resolved" as const,
+          answers: { next: "Continue" },
+        },
+      ],
+    };
+    const project = createQuestionHistoryProjector();
+    const first = project(initial);
+    expect(first).not.toBe(initial.visibleTurnItems);
+
+    const streamed = updated(initial, assistantItem(size, "Hello"));
+    itemReads = 0;
+    const next = project(streamed);
+    expect(itemReads).toBe(0);
+    expect(next[0]).toBe(first[0]);
+    expect(next[size]).toBe(streamed.visibleTurnItems[size]);
+    expect(getProjectionArrayReplacementIndex(first, next)).toBe(size);
+    expect(next).toEqual(createQuestionHistoryProjector()(streamed));
   });
 
   it("matches a full projection through streamed rows, request changes and answers", () => {

@@ -1,6 +1,9 @@
-import type { OrchestrationV2ThreadProjection, TurnItemId } from "@t3tools/contracts";
+import type { TurnItemId } from "@t3tools/contracts";
 
-type Projection = OrchestrationV2ThreadProjection;
+import type { ThreadStructure } from "./models.ts";
+
+// Structure only, so item support holds while a reply streams into its item.
+type Projection = ThreadStructure;
 
 export interface V2ItemSupport {
   readonly item: Projection["turnItems"][number] | null;
