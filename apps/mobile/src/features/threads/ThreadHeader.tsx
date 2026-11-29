@@ -23,6 +23,13 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  // BEGIN LILBOT-HOOK: bot-thread
+  readonly extraMenus?: ReadonlyArray<AppBarMenu>;
+  /** A bot chat: no files, git, terminal or new-task controls. */
+  readonly botMode?: boolean;
+  /** Back to the Bots list where split view would otherwise hide Back. */
+  readonly onBackToBots?: () => void;
+  // END LILBOT-HOOK
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -44,14 +51,19 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  // LILBOT-HOOK: bot-thread
+  const menus = [
+    ...(props.extraMenus ?? []),
+    ...(props.botMode ? [] : [gitMenu, terminalMenu]),
+  ].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
       onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
+      // LILBOT-HOOK: bot-thread
+      onCompose={props.draft || props.botMode ? undefined : startNewTask}
       backInSplitView={
         props.onReturnToThread
           ? {
@@ -59,9 +71,17 @@ export function ThreadHeader(props: {
               icon: "chevron.left",
               onPress: props.onReturnToThread,
             }
-          : undefined
+          : // LILBOT-HOOK: bot-thread
+            props.onBackToBots
+            ? {
+                accessibilityLabel: gt("Back to Bots"),
+                icon: "chevron.left",
+                onPress: props.onBackToBots,
+              }
+            : undefined
       }
-      actions={actions}
+      // LILBOT-HOOK: bot-thread
+      actions={props.botMode ? [] : actions}
       menus={menus}
       hideBottomBorder
     />

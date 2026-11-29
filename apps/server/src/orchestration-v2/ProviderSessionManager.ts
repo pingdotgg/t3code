@@ -77,6 +77,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { BotPlatformHooks } from "@t3tools/bot-core/server/BotPlatformShared";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
@@ -489,6 +490,9 @@ export const layerWithOptions = (
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentScope = yield* AgentScope;
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      // BEGIN LILBOT-HOOK: provider-session-isolation
+      const botPlatformHooksOption = yield* Effect.serviceOption(BotPlatformHooks);
+      // END LILBOT-HOOK
       // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
@@ -624,6 +628,52 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                // BEGIN LILBOT-HOOK: provider-session-isolation
+                if (Option.isSome(botPlatformHooksOption)) {
+                  const adapter = yield* registry.get(providerInstanceId).pipe(Effect.option);
+                  const engine = Option.match(adapter, {
+                    onNone: () => null,
+                    onSome: (providerAdapter) =>
+                      providerAdapter.driver === "claudeAgent"
+                        ? ("claude" as const)
+                        : providerAdapter.driver === "antigravity"
+                          ? ("antigravity" as const)
+                          : null,
+                  });
+                  if (engine !== null) {
+                    const isolation = yield* botPlatformHooksOption.value
+                      .isolationForThread({ threadId, engine })
+                      .pipe(Effect.orElseSucceed(() => null));
+                    if (isolation !== null) {
+                      const subagent = yield* projectionStore.getThread(threadId).pipe(
+                        Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
+                        Effect.orElseSucceed(() => false),
+                      );
+                      yield* mcpSessionRegistry.revokeThread(threadId);
+                      const credential = yield* mcpSessionRegistry.issue({
+                        threadId,
+                        providerInstanceId,
+                        browserToolsAvailable: false,
+                        capabilities: new Set(),
+                        subagent,
+                      });
+                      yield* mcpSessions.set({
+                        ...credential.config,
+                        endpoint: isolation.mcpServer.url,
+                        authorizationHeader: isolation.mcpServer.headers.authorization ?? "",
+                        capabilities: new Set(),
+                        agentDeviceEnvironment: {
+                          ...isolation.environment,
+                          T3_BOT_SYSTEM_PROMPT_APPEND: isolation.systemPromptAppend,
+                          ...(isolation.strictMcpConfig ? { T3_BOT_STRICT_MCP_CONFIG: "1" } : {}),
+                        },
+                      });
+                      reserveMcpCredential(threadId, credential.config.providerSessionId);
+                      return { mcpCredentialId: credential.config.providerSessionId, issued: true };
+                    }
+                  }
+                }
+                // END LILBOT-HOOK
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
                 const { browser: browserToolsAvailable, device: deviceToolsAvailable } =
                   yield* agentAccessSettings(threadId);

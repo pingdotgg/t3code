@@ -5,11 +5,7 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
-import {
-  type ClientGuardedRpcTag,
-  EnvironmentId,
-  type EnvironmentId as EnvironmentIdType,
-} from "@t3tools/contracts";
+import { EnvironmentId, type EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,7 +29,6 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
-  request,
   requestGuarded,
   RpcPermissionGuard,
   subscribe,
@@ -1011,11 +1006,10 @@ export function createEnvironmentCommand<R, ER, Input, A, E>(
   });
 }
 
-export function createEnvironmentRpcQueryAtomFamily<
-  R,
-  ER,
-  TTag extends Exclude<EnvironmentUnaryRpcTag, ClientGuardedRpcTag>,
->(
+// BEGIN LILBOT-HOOK: bot-platform-guarded-queries — guarded reads authorize through the
+// command permission boundary, mirroring `createEnvironmentRpcCommand`; the widened tag
+// constraint matches the command family's.
+export function createEnvironmentRpcQueryAtomFamily<R, ER, TTag extends EnvironmentUnaryRpcTag>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: {
     readonly label: string;
@@ -1056,9 +1050,18 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
-    ) => options.execute?.(input, emit, previous) ?? request(options.tag, input),
+    ) =>
+      Effect.flatMap(AtomRegistry.AtomRegistry, (registry) =>
+        (options.execute?.(input, emit, previous) ?? requestGuarded(options.tag, input)).pipe(
+          Effect.provideService(RpcPermissionGuard, {
+            authorize: (id, method, payload) =>
+              createCommandPermissions(runtime, method).authorize(registry, id, payload),
+          }),
+        ),
+      ),
   });
 }
+// END LILBOT-HOOK
 
 export function createEnvironmentRpcSubscriptionAtomFamily<
   R,

@@ -346,7 +346,11 @@ function WorkspaceColumns(
       }
       primaryBackgroundStyle={deviceType === "pad" ? "none" : "default"}
       topColumnForCollapsing={compactColumn}
-      onCollapse={onCollapse}
+      onCollapse={() => {
+        onCollapse();
+        // LILBOT-HOOK: bot-inspector-sheet -- close an open split inspector column on fold so UIKit doesn't leave an empty collapsed sheet
+        hideInspector();
+      }}
       onExpand={() => {
         onExpand();
         // Native callbacks can outlive the render that created them, so decide from the live
@@ -655,8 +659,9 @@ function WorkspaceStackNavigator({
   );
   return (
     <NativeWorkspaceModeContext value={usesNativeWorkspaceColumns}>
-      <NavigationContent>
-        <WorkspaceTabsProvider settingsOpen={settingsOpen}>
+      {/* LILBOT-HOOK: bot-inspector-sheet -- keep workspace tab state above AdaptiveWorkspaceLayout */}
+      <WorkspaceTabsProvider settingsOpen={settingsOpen}>
+        <NavigationContent>
           <WorkspaceStackView
             nativeColumns={usesNativeWorkspaceColumns}
             {...rest}
@@ -665,8 +670,8 @@ function WorkspaceStackNavigator({
             descriptors={descriptors}
             navigation={navigation}
           />
-        </WorkspaceTabsProvider>
-      </NavigationContent>
+        </NavigationContent>
+      </WorkspaceTabsProvider>
     </NativeWorkspaceModeContext>
   );
 }

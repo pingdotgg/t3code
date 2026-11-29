@@ -110,6 +110,8 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  BOT_PLATFORM_WS_METHODS,
+  BotPlatformError,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -139,6 +141,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as BotPlatformServer from "./botPlatform/BotPlatformServer.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   bufferShellLiveStream,
@@ -2040,6 +2043,20 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      // BEGIN LILBOT-HOOK: rpc-handlers
+      const botPlatformOption = yield* Effect.serviceOption(BotPlatformServer.BotPlatformServer);
+      const botPlatformUnavailable = new BotPlatformError({
+        detail: "Bot platform is unavailable.",
+      });
+      const unavailableBotPlatform = new Proxy(
+        { subscribe: Stream.empty },
+        {
+          get: (target, property) =>
+            property === "subscribe" ? Stream.empty : () => Effect.fail(botPlatformUnavailable),
+        },
+      ) as unknown as BotPlatformServer.BotPlatformServer["Service"];
+      const botPlatform = Option.getOrElse(botPlatformOption, () => unavailableBotPlatform);
+      // END LILBOT-HOOK
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -3786,6 +3803,54 @@ export const layerWsRpc = (
               );
             }),
           ),
+        // BEGIN LILBOT-HOOK: rpc-handlers
+        [BOT_PLATFORM_WS_METHODS.botsList]: (input) => botPlatform.botsList(input),
+        [BOT_PLATFORM_WS_METHODS.botsCreate]: (input) => botPlatform.botsCreate(input),
+        [BOT_PLATFORM_WS_METHODS.botsUpdate]: (input) => botPlatform.botsUpdate(input),
+        [BOT_PLATFORM_WS_METHODS.botsDelete]: (input) => botPlatform.botsDelete(input),
+        [BOT_PLATFORM_WS_METHODS.botsSetRosterPrefs]: (input) =>
+          botPlatform.botsSetRosterPrefs(input),
+        [BOT_PLATFORM_WS_METHODS.botsSetPrimary]: (input) => botPlatform.botsSetPrimary(input),
+        [BOT_PLATFORM_WS_METHODS.sectionsList]: (input) => botPlatform.sectionsList(input),
+        [BOT_PLATFORM_WS_METHODS.sectionsCreate]: (input) => botPlatform.sectionsCreate(input),
+        [BOT_PLATFORM_WS_METHODS.sectionsUpdate]: (input) => botPlatform.sectionsUpdate(input),
+        [BOT_PLATFORM_WS_METHODS.sectionsDelete]: (input) => botPlatform.sectionsDelete(input),
+        [BOT_PLATFORM_WS_METHODS.projectBindingsSet]: (input) =>
+          botPlatform.projectBindingsSet(input),
+        [BOT_PLATFORM_WS_METHODS.projectBindingsList]: (input) =>
+          botPlatform.projectBindingsList(input),
+        [BOT_PLATFORM_WS_METHODS.sessionsGetMainConversation]: (input) =>
+          botPlatform.sessionsGetMainConversation(input),
+        [BOT_PLATFORM_WS_METHODS.sessionsStartNewSession]: (input) =>
+          botPlatform.sessionsStartNewSession(input),
+        [BOT_PLATFORM_WS_METHODS.sessionsList]: (input) => botPlatform.sessionsList(input),
+        [BOT_PLATFORM_WS_METHODS.sessionsSearchHistory]: (input) =>
+          botPlatform.sessionsSearchHistory(input),
+        [BOT_PLATFORM_WS_METHODS.memoryList]: (input) => botPlatform.memoryList(input),
+        [BOT_PLATFORM_WS_METHODS.memoryCreate]: (input) => botPlatform.memoryCreate(input),
+        [BOT_PLATFORM_WS_METHODS.memoryUpdate]: (input) => botPlatform.memoryUpdate(input),
+        [BOT_PLATFORM_WS_METHODS.memoryPause]: (input) => botPlatform.memoryPause(input),
+        [BOT_PLATFORM_WS_METHODS.memoryRestore]: (input) => botPlatform.memoryRestore(input),
+        [BOT_PLATFORM_WS_METHODS.memoryForget]: (input) => botPlatform.memoryForget(input),
+        [BOT_PLATFORM_WS_METHODS.memoryRecall]: (input) => botPlatform.memoryRecall(input),
+        [BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings]: (input) =>
+          botPlatform.memoryGetReviewSettings(input),
+        [BOT_PLATFORM_WS_METHODS.memorySetReviewSettings]: (input) =>
+          botPlatform.memorySetReviewSettings(input),
+        [BOT_PLATFORM_WS_METHODS.connectionsList]: (input) => botPlatform.connectionsList(input),
+        [BOT_PLATFORM_WS_METHODS.connectionsAdd]: (input) => botPlatform.connectionsAdd(input),
+        [BOT_PLATFORM_WS_METHODS.connectionsRemove]: (input) =>
+          botPlatform.connectionsRemove(input),
+        [BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch]: (input) =>
+          botPlatform.connectionsSetBotSwitch(input),
+        [BOT_PLATFORM_WS_METHODS.signInStart]: (input) => botPlatform.signInStart(input),
+        [BOT_PLATFORM_WS_METHODS.signInOpen]: (input) => botPlatform.signInOpen(input),
+        [BOT_PLATFORM_WS_METHODS.signInFinish]: (input) => botPlatform.signInFinish(input),
+        [BOT_PLATFORM_WS_METHODS.signInCancel]: (input) => botPlatform.signInCancel(input),
+        [BOT_PLATFORM_WS_METHODS.signInRestart]: (input) => botPlatform.signInRestart(input),
+        [BOT_PLATFORM_WS_METHODS.signInList]: (input) => botPlatform.signInList(input),
+        [BOT_PLATFORM_WS_METHODS.subscribe]: () => botPlatform.subscribe,
+        // END LILBOT-HOOK
         [WS_METHODS.subscribeResourceTelemetry]: (_input) =>
           Stream.unwrap(
             Effect.map(resourceTelemetry.subscribe, ({ latest, changes }) =>

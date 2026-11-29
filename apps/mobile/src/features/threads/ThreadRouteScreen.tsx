@@ -134,6 +134,9 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+// BEGIN LILBOT-HOOK: bot-thread
+import { useBotThreadChrome } from "../bots/use-bot-thread-chrome";
+// END LILBOT-HOOK
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -506,6 +509,17 @@ function ThreadRouteContent(
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  // BEGIN LILBOT-HOOK: bot-thread
+  const botChrome = useBotThreadChrome({
+    environmentId,
+    threadId,
+    onOpenInspector: () => {
+      navigation.setParams({ inspector: undefined });
+      setChosenInspectorMode("bot");
+      showInspector();
+    },
+  });
+  // END LILBOT-HOOK
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -517,6 +531,8 @@ function ThreadRouteContent(
         : chosenInspectorMode === null || chosenInspectorMode === "route"
           ? "route"
           : chosenInspectorMode;
+    // LILBOT-HOOK: bot-thread
+    if (mode === "bot" && botChrome === null) return null;
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
   const revealPreview = useEffectEvent(() => showInspector());
@@ -681,6 +697,8 @@ function ThreadRouteContent(
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
+            // LILBOT-HOOK: bot-thread
+            ...(botChrome ? [{ key: "bot", render: botChrome.renderInspector }] : []),
           ],
         };
 
@@ -1052,13 +1070,19 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader
-              title={selectedThread.title}
-              subtitle={threadStatusLabel ?? headerSubtitle}
+              // LILBOT-HOOK: bot-thread
+              title={botChrome?.title ?? selectedThread.title}
+              subtitle={threadStatusLabel ?? botChrome?.subtitle ?? headerSubtitle}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              // BEGIN LILBOT-HOOK: bot-thread
+              extraMenus={botChrome ? [botChrome.headerMenu] : undefined}
+              botMode={botChrome !== null}
+              onBackToBots={botChrome?.backToBots}
+              // END LILBOT-HOOK
             />
           )
         }

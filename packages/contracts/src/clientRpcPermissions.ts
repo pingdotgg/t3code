@@ -16,6 +16,7 @@ import {
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
+import { BOT_PLATFORM_WS_METHODS } from "./botPlatform.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -105,6 +106,42 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.botsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.sectionsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.projectBindingsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.sessionsGetMainConversation]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.sessionsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.sessionsSearchHistory]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.memoryList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.memoryRecall]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.connectionsList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.signInList]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
+  [BOT_PLATFORM_WS_METHODS.botsCreate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.botsUpdate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.botsSetRosterPrefs]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.botsSetPrimary]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.sectionsCreate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.sectionsUpdate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.sectionsDelete]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.projectBindingsSet]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.sessionsStartNewSession]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memoryCreate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memoryUpdate]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memoryPause]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memoryRestore]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memoryForget]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.memorySetReviewSettings]: AuthOrchestrationOperateScope,
+  [BOT_PLATFORM_WS_METHODS.connectionsAdd]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.connectionsRemove]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.signInStart]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.signInOpen]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.signInFinish]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.signInCancel]: AuthProvidersManageScope,
+  [BOT_PLATFORM_WS_METHODS.signInRestart]: AuthProvidersManageScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

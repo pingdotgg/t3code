@@ -259,6 +259,9 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
+// BEGIN LILBOT-HOOK: bots-sidebar
+import { BotsSidebarSection } from "./bots/BotsSidebarSection";
+// END LILBOT-HOOK
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
@@ -1105,7 +1108,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  // BEGIN LILBOT-HOOK: hide-bot-execution-threads
+  const scopeGroups = pickableProjectGroups(projectGroups).filter(
+    (group) => !group.memberProjectRefs.every((ref) => ref.projectId.startsWith("project:bot:")),
+  );
+  // END LILBOT-HOOK
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -1128,7 +1135,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const threads = useQuietThreadShells();
+  // BEGIN LILBOT-HOOK: hide-bot-execution-threads
+  const threads = useQuietThreadShells().filter(
+    (thread) => !thread.projectId.startsWith("project:bot:"),
+  );
+  // END LILBOT-HOOK
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3355,6 +3366,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {/* BEGIN LILBOT-HOOK: bots-sidebar */}
+        {primaryEnvironmentId ? <BotsSidebarSection environmentId={primaryEnvironmentId} /> : null}
+        {/* END LILBOT-HOOK */}
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (

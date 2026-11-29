@@ -6,6 +6,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type { Dispatch, SetStateAction } from "react";
+// BEGIN LILBOT-HOOK: bot-sign-in-stack
+import { BotChatSignInStack } from "../bots/BotChatSignInStack";
+// END LILBOT-HOOK
 import {
   dismissProviderStatusBannerForSession,
   ProviderStatusBanner,
@@ -59,6 +62,9 @@ export function ChatBannerLane(props: {
           setThreadErrorBannerDismissTick((tick) => tick + 1);
         }}
       />
+      {/* BEGIN LILBOT-HOOK: bot-sign-in-stack */}
+      <BotChatSignInStack environmentId={props.environmentId} threadId={threadId} />
+      {/* END LILBOT-HOOK */}
     </div>
   );
 }

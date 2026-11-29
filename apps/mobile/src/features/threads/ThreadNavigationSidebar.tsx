@@ -81,6 +81,8 @@ import {
 } from "./threadListV2";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+// LILBOT-HOOK: hide-bot-projects
+import { excludeBotProjects, excludeBotThreads } from "../bots/bot-thread-filter";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -129,8 +131,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
-  const projects = useProjects();
-  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  // BEGIN LILBOT-HOOK: hide-bot-projects
+  const allProjects = useProjects();
+  const projects = useMemo(() => excludeBotProjects(allProjects), [allProjects]);
+  const allThreads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const threads = useMemo(() => excludeBotThreads(allThreads), [allThreads]);
+  // END LILBOT-HOOK
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();

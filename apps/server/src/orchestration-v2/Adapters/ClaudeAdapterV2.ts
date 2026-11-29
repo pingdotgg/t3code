@@ -2633,6 +2633,15 @@ export function makeClaudeQueryOptions(input: {
     input.appendSystemPromptFileText?.replace(/\r?\n$/, ""),
     launchArgAppendSystemPrompt,
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
+  // BEGIN LILBOT-HOOK: claude-session-isolation
+  const botSystemPromptAppend = input.environment?.T3_BOT_SYSTEM_PROMPT_APPEND;
+  const systemPromptAppends = [
+    ...launchAppendSystemPrompt,
+    ...(botSystemPromptAppend === undefined || botSystemPromptAppend.length === 0
+      ? []
+      : [botSystemPromptAppend]),
+  ];
+  // END LILBOT-HOOK
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
@@ -2749,6 +2758,11 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    // BEGIN LILBOT-HOOK: claude-session-isolation
+    ...(input.environment?.T3_BOT_STRICT_MCP_CONFIG === "1"
+      ? { strictMcpConfig: true, settingSources: [] }
+      : {}),
+    // END LILBOT-HOOK
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -2758,7 +2772,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
-          (input.mcpServers === undefined
+          (input.mcpServers === undefined || input.environment?.T3_BOT_STRICT_MCP_CONFIG === "1"
             ? ""
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
@@ -2766,7 +2780,7 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
-        ...launchAppendSystemPrompt,
+        ...systemPromptAppends,
       ].join("\n\n"),
     },
     ...(deviceInstructions || input.onStop !== undefined
@@ -14250,14 +14264,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(launchArgSettings === undefined
               ? {}
               : { sdkSettings: claudeSdkLaunchArgSettings(launchArgSettings) }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
+            // BEGIN LILBOT-HOOK: claude-session-isolation
+            environment: McpProviderSession.withAgentDeviceEnvironment(
+              claudeQueryEnvironment(
+                adapterOptions.environment,
+                turnInput.appThread,
+                turnInput.appThread.lineage.relationshipToParent === "subagent"
+                  ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                  : undefined,
+                shouldResume,
+              ),
+              mcpSession,
             ),
+            // END LILBOT-HOOK
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}

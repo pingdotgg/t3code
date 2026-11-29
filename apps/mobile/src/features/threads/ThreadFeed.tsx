@@ -344,6 +344,14 @@ import {
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+// BEGIN LILBOT-HOOK: bot-thread
+import {
+  BotFeedPlaceholder,
+  BotSessionBanner,
+  BotThreadSignInCards,
+} from "../bots/BotSessionBanner";
+import { useBotThread } from "../bots/use-bot-platform";
+// END LILBOT-HOOK
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
@@ -3781,6 +3789,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onHeaderMaterialVisibilityChange?.(visible);
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
+  // LILBOT-HOOK: bot-thread
+  const botThread = useBotThread(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
@@ -3799,7 +3809,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    // LILBOT-HOOK: bot-thread -- an empty feed has no end to scroll to.
+    onIsAtEndChange?.(settling || props.feed.length === 0 || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -4389,6 +4400,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListHeaderComponent={
               <>
                 {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {/* LILBOT-HOOK: bot-thread -- an empty session shows it in BotFeedPlaceholder */}
+                {presentedFeed.length === 0 ? null : (
+                  <BotSessionBanner environmentId={props.environmentId} threadId={props.threadId} />
+                )}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}
@@ -4407,6 +4422,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListFooterComponent={
               props.pendingHandoff || props.statusLines?.length ? (
                 <>
+                  {/* LILBOT-HOOK: bot-thread */}
+                  <BotThreadSignInCards
+                    environmentId={props.environmentId}
+                    threadId={props.threadId}
+                  />
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}
@@ -4420,7 +4440,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}
                 </>
-              ) : null
+              ) : (
+                // LILBOT-HOOK: bot-thread
+                <BotThreadSignInCards
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              )
             }
             contentContainerStyle={{
               ...(props.fitShortFeedToViewport ? { minHeight: "100%" } : {}),
@@ -4430,7 +4456,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
-        {presentedFeed.length === 0 &&
+        {/* BEGIN LILBOT-HOOK: bot-thread */}
+        {botThread !== null &&
+        presentedFeed.length === 0 &&
+        props.activeWorkStartedAt === null &&
+        props.contentPresentation.kind === "ready" ? (
+          <BotFeedPlaceholder
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            insets={{
+              top: topContentInset,
+              bottom: bottomContentInset,
+              left: contentLeftInset,
+              right: contentRightInset,
+              horizontal: horizontalPadding,
+            }}
+          />
+        ) : null}
+        {/* END LILBOT-HOOK */}
+        {/* LILBOT-HOOK: bot-thread */}
+        {botThread === null &&
+        presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (

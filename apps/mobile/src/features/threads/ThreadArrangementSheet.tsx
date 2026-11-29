@@ -43,6 +43,8 @@ import {
 import { useThreadListNow } from "./use-thread-list-now";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+// LILBOT-HOOK: hide-bot-projects
+import { excludeBotThreads } from "../bots/bot-thread-filter";
 
 const keyOf = (thread: EnvironmentThreadShell) => scopedThreadKey(thread.environmentId, thread.id);
 type Section = "pinned" | "active" | "snoozed" | "settled";
@@ -183,7 +185,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     baseFontSize: appearance.baseFontSize,
     fontScale,
   });
-  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  // BEGIN LILBOT-HOOK: hide-bot-projects
+  const allThreads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const threads = useMemo(() => excludeBotThreads(allThreads), [allThreads]);
+  // END LILBOT-HOOK
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);

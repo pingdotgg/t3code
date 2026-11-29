@@ -1244,6 +1244,9 @@ function acpMcpContext(
       T3_ACP_MCP_NODE: self.command,
       ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
       ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+      // BEGIN LILBOT-HOOK: acp-session-isolation
+      ...session.agentDeviceEnvironment,
+      // END LILBOT-HOOK
     },
   };
 }

@@ -1,0 +1,263 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  BOT_PLATFORM_WS_METHODS,
+  CLIENT_GUARDED_RPC_SCOPES,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+
+import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
+import * as BotMcpCredentialStore from "@t3tools/bot-core/mcp/credential-store";
+import * as BotMcpHttp from "@t3tools/bot-core/mcp/http";
+import { handleBotMcpRequest, mintBotMcpToken } from "@t3tools/bot-core/mcp/system";
+import * as BotMemoryService from "@t3tools/bot-core/memory/BotMemoryService";
+import * as BotRegistryService from "@t3tools/bot-core/registry/BotRegistryService";
+import * as BotSessionService from "@t3tools/bot-core/sessions/BotSessionService";
+import {
+  buildBotSessionIsolationConfig,
+  makeBotSystemMcpRuntime,
+} from "@t3tools/bot-core/server/BotPlatformShared";
+import { requiredScopeForRpcMethod } from "../auth/RpcAuthorization.ts";
+
+const servicesLayer = (rootDir: string) => {
+  const platform = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layerSecureRandom,
+    NodeSqliteClient.layer({ filename: ":memory:" }),
+    BotRegistryService.layerWorkspacesConfig(`${rootDir}/workspaces`),
+    Layer.succeed(BotMcpHttp.BotMcpHttpTransport, {
+      execute: () =>
+        Effect.succeed({
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [] } }),
+        }),
+    }),
+    Layer.succeed(BotMcpHttp.BotMcpDnsResolver, {
+      lookup: () => Effect.succeed(["127.0.0.1"]),
+    }),
+  );
+  const base = BotMcpCredentialStore.layer({ stateDir: rootDir }).pipe(
+    Layer.provideMerge(platform),
+  );
+  return Layer.mergeAll(
+    BotRegistryService.layer,
+    BotSessionService.layer,
+    BotMemoryService.layer,
+    BotMcpConnectionsService.layer({ redirectUri: "http://127.0.0.1:13773/bot/oauth/callback" }),
+  ).pipe(Layer.provideMerge(base));
+};
+
+type TestServices =
+  | BotRegistryService.BotRegistryService
+  | BotSessionService.BotSessionService
+  | BotMemoryService.BotMemoryService
+  | BotMcpConnectionsService.BotMcpConnectionsService
+  | FileSystem.FileSystem;
+
+const withServices = <A, E>(effect: Effect.Effect<A, E, TestServices | Scope.Scope>) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const rootDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-bot-platform-test-",
+    });
+    return yield* effect.pipe(Effect.provide(servicesLayer(rootDir)));
+  }).pipe(Effect.provide(NodeServices.layer));
+
+describe("BotPlatform server integration", () => {
+  it.effect("creates isolated bot workspaces and indexes searchable session history", () =>
+    withServices(
+      Effect.gen(function* () {
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const sessions = yield* BotSessionService.BotSessionService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const bot = (yield* registry.createBot({ name: "Integration" })).bot;
+        const threadId = ThreadId.make("thread:bot-integration");
+        const started = yield* sessions.startNewSession({ botId: bot.id, threadId, title: "Main" });
+        const occurredAt = DateTime.formatIso(yield* DateTime.now);
+        yield* sessions.indexHistoryTurn({
+          sessionId: started.session.id,
+          botId: bot.id,
+          role: "user",
+          text: "remember the blue deployment key",
+          occurredAt,
+        });
+        const hits = yield* sessions.searchHistory({ botId: bot.id, query: "deployment" });
+        assert.strictEqual(hits.hits.length, 1);
+        const conversation = yield* sessions.getMainConversation({ botId: bot.id });
+        assert.strictEqual(conversation.activeSessionId, started.session.id);
+        const stat = yield* fileSystem.stat(bot.workspacePath);
+        assert.strictEqual(stat.mode & 0o777, 0o700);
+      }),
+    ),
+  );
+
+  it.effect("injects memory once, resends after reset, and builds strict engine isolation", () =>
+    withServices(
+      Effect.gen(function* () {
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const bot = (yield* registry.createBot({
+          name: "Isolated",
+          instructions: "Follow the bot contract.",
+        })).bot;
+        const threadId = ThreadId.make("thread:memory-injection");
+        yield* memory.createFact(
+          {
+            kind: "profile",
+            scope: "shared",
+            tier: "essential",
+            text: "The user prefers concise updates",
+          },
+          { author: "user", via: "app" },
+        );
+        const first = yield* memory.buildTurnMemoryContext({ threadId, botId: bot.id });
+        assert.include(first?.text ?? "", "<bot_memory>");
+        assert.isNull(yield* memory.buildTurnMemoryContext({ threadId, botId: bot.id }));
+        yield* memory.markContextReset(threadId);
+        assert.strictEqual(
+          (yield* memory.buildTurnMemoryContext({ threadId, botId: bot.id }))?.kind,
+          "full",
+        );
+
+        for (const engine of ["claude", "antigravity"] as const) {
+          const isolation = buildBotSessionIsolationConfig({
+            bot,
+            threadId,
+            engine,
+            stateDir: "/tmp/t3-state",
+            loopbackPort: 13773,
+            masterSecret: "secret",
+          });
+          assert.strictEqual(isolation.mcpServer.url, "http://127.0.0.1:13773/bot/mcp");
+          assert.match(isolation.mcpServer.headers.authorization ?? "", /^Bearer /);
+          assert.include(isolation.systemPromptAppend, "Follow the bot contract.");
+          if (engine === "claude") {
+            assert.strictEqual(isolation.environment.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+            assert.isUndefined(isolation.environment.CLAUDE_CONFIG_DIR);
+            assert.strictEqual(isolation.strictMcpConfig, true);
+            assert.deepStrictEqual(isolation.settingSources, []);
+          } else {
+            assert.isUndefined(isolation.environment.GEMINI_HOME);
+            assert.strictEqual(isolation.strictMcpConfig, false);
+          }
+        }
+      }),
+    ),
+  );
+
+  it.effect("authenticates /bot/mcp per bot, exposes 8 lean tools, and refuses deleted bots", () =>
+    withServices(
+      Effect.gen(function* () {
+        const registry = yield* BotRegistryService.BotRegistryService;
+        const sessions = yield* BotSessionService.BotSessionService;
+        const memory = yield* BotMemoryService.BotMemoryService;
+        const connections = yield* BotMcpConnectionsService.BotMcpConnectionsService;
+        const bot = (yield* registry.createBot({ name: "McpBot" })).bot;
+        const runtime = makeBotSystemMcpRuntime({ memory, sessions, registry, connections });
+        const masterSecret = "a".repeat(64);
+        const token = mintBotMcpToken(masterSecret, bot.id);
+
+        const listReply = yield* handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${token}`,
+          knownBotIds: [bot.id],
+          body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+          runtime,
+          connections,
+        });
+        assert.strictEqual(listReply.status, 200);
+        const tools = (listReply.body as { result: { tools: Array<{ name: string }> } }).result
+          .tools;
+        assert.strictEqual(tools.length, 8);
+        assert.include(
+          tools.map((tool) => tool.name),
+          "bot_service_search",
+        );
+
+        const saveReply = yield* handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${token}`,
+          knownBotIds: [bot.id],
+          body: {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+              name: "bot_memory_save",
+              arguments: {
+                text: "Deployments target Adelaide timezone",
+                kind: "profile",
+                scope: "bot",
+              },
+            },
+          },
+          runtime,
+          connections,
+        });
+        assert.strictEqual(saveReply.status, 200);
+        const listed = yield* memory.listFacts({ botId: bot.id });
+        assert.strictEqual(listed.facts.length, 1);
+
+        const refusedReply = yield* handleBotMcpRequest({
+          masterSecret,
+          authorization: `Bearer ${token}`,
+          knownBotIds: [],
+          body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
+          runtime,
+          connections,
+        });
+        assert.strictEqual(refusedReply.status, 401);
+      }),
+    ),
+  );
+
+  it("assigns bot RPC methods to the intended client and server scopes", () => {
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.botsCreate],
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.memoryCreate],
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.connectionsAdd],
+      AuthProvidersManageScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.signInStart],
+      AuthProvidersManageScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.botsList),
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.botsCreate),
+      AuthOrchestrationOperateScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.connectionsAdd),
+      AuthProvidersManageScope,
+    );
+    assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.signInList],
+      AuthOrchestrationReadScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.signInList),
+      AuthOrchestrationReadScope,
+    );
+  });
+});

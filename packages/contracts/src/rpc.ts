@@ -1,3 +1,4 @@
+import { BOT_PLATFORM_WS_METHODS, BotPlatformError, BotPlatformRpcSchemas } from "./botPlatform.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -748,6 +749,8 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  ...BOT_PLATFORM_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2491,6 +2494,241 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsBotPlatformBotsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsList, {
+  payload: BotPlatformRpcSchemas.botsList.input,
+  success: BotPlatformRpcSchemas.botsList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformBotsCreateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsCreate, {
+  payload: BotPlatformRpcSchemas.botsCreate.input,
+  success: BotPlatformRpcSchemas.botsCreate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformBotsUpdateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsUpdate, {
+  payload: BotPlatformRpcSchemas.botsUpdate.input,
+  success: BotPlatformRpcSchemas.botsUpdate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformBotsDeleteRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsDelete, {
+  payload: BotPlatformRpcSchemas.botsDelete.input,
+  success: BotPlatformRpcSchemas.botsDelete.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformBotsSetRosterPrefsRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsSetRosterPrefs, {
+  payload: BotPlatformRpcSchemas.botsSetRosterPrefs.input,
+  success: BotPlatformRpcSchemas.botsSetRosterPrefs.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformBotsSetPrimaryRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.botsSetPrimary, {
+  payload: BotPlatformRpcSchemas.botsSetPrimary.input,
+  success: BotPlatformRpcSchemas.botsSetPrimary.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSectionsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.sectionsList, {
+  payload: BotPlatformRpcSchemas.sectionsList.input,
+  success: BotPlatformRpcSchemas.sectionsList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSectionsCreateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.sectionsCreate, {
+  payload: BotPlatformRpcSchemas.sectionsCreate.input,
+  success: BotPlatformRpcSchemas.sectionsCreate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSectionsUpdateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.sectionsUpdate, {
+  payload: BotPlatformRpcSchemas.sectionsUpdate.input,
+  success: BotPlatformRpcSchemas.sectionsUpdate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSectionsDeleteRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.sectionsDelete, {
+  payload: BotPlatformRpcSchemas.sectionsDelete.input,
+  success: BotPlatformRpcSchemas.sectionsDelete.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformProjectBindingsSetRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.projectBindingsSet, {
+  payload: BotPlatformRpcSchemas.projectBindingsSet.input,
+  success: BotPlatformRpcSchemas.projectBindingsSet.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformProjectBindingsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.projectBindingsList, {
+  payload: BotPlatformRpcSchemas.projectBindingsList.input,
+  success: BotPlatformRpcSchemas.projectBindingsList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSessionsGetMainConversationRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.sessionsGetMainConversation,
+  {
+    payload: BotPlatformRpcSchemas.sessionsGetMainConversation.input,
+    success: BotPlatformRpcSchemas.sessionsGetMainConversation.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformSessionsStartNewSessionRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.sessionsStartNewSession,
+  {
+    payload: BotPlatformRpcSchemas.sessionsStartNewSession.input,
+    success: BotPlatformRpcSchemas.sessionsStartNewSession.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformSessionsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.sessionsList, {
+  payload: BotPlatformRpcSchemas.sessionsList.input,
+  success: BotPlatformRpcSchemas.sessionsList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSessionsSearchHistoryRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.sessionsSearchHistory,
+  {
+    payload: BotPlatformRpcSchemas.sessionsSearchHistory.input,
+    success: BotPlatformRpcSchemas.sessionsSearchHistory.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformMemoryListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryList, {
+  payload: BotPlatformRpcSchemas.memoryList.input,
+  success: BotPlatformRpcSchemas.memoryList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryCreateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryCreate, {
+  payload: BotPlatformRpcSchemas.memoryCreate.input,
+  success: BotPlatformRpcSchemas.memoryCreate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryUpdateRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryUpdate, {
+  payload: BotPlatformRpcSchemas.memoryUpdate.input,
+  success: BotPlatformRpcSchemas.memoryUpdate.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryPauseRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryPause, {
+  payload: BotPlatformRpcSchemas.memoryPause.input,
+  success: BotPlatformRpcSchemas.memoryPause.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryRestoreRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryRestore, {
+  payload: BotPlatformRpcSchemas.memoryRestore.input,
+  success: BotPlatformRpcSchemas.memoryRestore.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryForgetRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryForget, {
+  payload: BotPlatformRpcSchemas.memoryForget.input,
+  success: BotPlatformRpcSchemas.memoryForget.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryRecallRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.memoryRecall, {
+  payload: BotPlatformRpcSchemas.memoryRecall.input,
+  success: BotPlatformRpcSchemas.memoryRecall.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformMemoryGetReviewSettingsRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings,
+  {
+    payload: BotPlatformRpcSchemas.memoryGetReviewSettings.input,
+    success: BotPlatformRpcSchemas.memoryGetReviewSettings.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformMemorySetReviewSettingsRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.memorySetReviewSettings,
+  {
+    payload: BotPlatformRpcSchemas.memorySetReviewSettings.input,
+    success: BotPlatformRpcSchemas.memorySetReviewSettings.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformConnectionsListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connectionsList, {
+  payload: BotPlatformRpcSchemas.connectionsList.input,
+  success: BotPlatformRpcSchemas.connectionsList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformConnectionsAddRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connectionsAdd, {
+  payload: BotPlatformRpcSchemas.connectionsAdd.input,
+  success: BotPlatformRpcSchemas.connectionsAdd.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformConnectionsRemoveRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.connectionsRemove, {
+  payload: BotPlatformRpcSchemas.connectionsRemove.input,
+  success: BotPlatformRpcSchemas.connectionsRemove.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformConnectionsSetBotSwitchRpc = Rpc.make(
+  BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch,
+  {
+    payload: BotPlatformRpcSchemas.connectionsSetBotSwitch.input,
+    success: BotPlatformRpcSchemas.connectionsSetBotSwitch.output,
+    error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsBotPlatformSignInStartRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInStart, {
+  payload: BotPlatformRpcSchemas.signInStart.input,
+  success: BotPlatformRpcSchemas.signInStart.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSignInOpenRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInOpen, {
+  payload: BotPlatformRpcSchemas.signInOpen.input,
+  success: BotPlatformRpcSchemas.signInOpen.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSignInFinishRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInFinish, {
+  payload: BotPlatformRpcSchemas.signInFinish.input,
+  success: BotPlatformRpcSchemas.signInFinish.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSignInCancelRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInCancel, {
+  payload: BotPlatformRpcSchemas.signInCancel.input,
+  success: BotPlatformRpcSchemas.signInCancel.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSignInRestartRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInRestart, {
+  payload: BotPlatformRpcSchemas.signInRestart.input,
+  success: BotPlatformRpcSchemas.signInRestart.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSignInListRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.signInList, {
+  payload: BotPlatformRpcSchemas.signInList.input,
+  success: BotPlatformRpcSchemas.signInList.output,
+  error: Schema.Union([BotPlatformError, EnvironmentAuthorizationError]),
+});
+
+const WsBotPlatformSubscribeRpc = Rpc.make(BOT_PLATFORM_WS_METHODS.subscribe, {
+  payload: BotPlatformRpcSchemas.subscribe.input,
+  success: BotPlatformRpcSchemas.subscribe.output,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2758,4 +2996,40 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsBotPlatformBotsListRpc,
+  WsBotPlatformBotsCreateRpc,
+  WsBotPlatformBotsUpdateRpc,
+  WsBotPlatformBotsDeleteRpc,
+  WsBotPlatformBotsSetRosterPrefsRpc,
+  WsBotPlatformBotsSetPrimaryRpc,
+  WsBotPlatformSectionsListRpc,
+  WsBotPlatformSectionsCreateRpc,
+  WsBotPlatformSectionsUpdateRpc,
+  WsBotPlatformSectionsDeleteRpc,
+  WsBotPlatformProjectBindingsSetRpc,
+  WsBotPlatformProjectBindingsListRpc,
+  WsBotPlatformSessionsGetMainConversationRpc,
+  WsBotPlatformSessionsStartNewSessionRpc,
+  WsBotPlatformSessionsListRpc,
+  WsBotPlatformSessionsSearchHistoryRpc,
+  WsBotPlatformMemoryListRpc,
+  WsBotPlatformMemoryCreateRpc,
+  WsBotPlatformMemoryUpdateRpc,
+  WsBotPlatformMemoryPauseRpc,
+  WsBotPlatformMemoryRestoreRpc,
+  WsBotPlatformMemoryForgetRpc,
+  WsBotPlatformMemoryRecallRpc,
+  WsBotPlatformMemoryGetReviewSettingsRpc,
+  WsBotPlatformMemorySetReviewSettingsRpc,
+  WsBotPlatformConnectionsListRpc,
+  WsBotPlatformConnectionsAddRpc,
+  WsBotPlatformConnectionsRemoveRpc,
+  WsBotPlatformConnectionsSetBotSwitchRpc,
+  WsBotPlatformSignInStartRpc,
+  WsBotPlatformSignInOpenRpc,
+  WsBotPlatformSignInFinishRpc,
+  WsBotPlatformSignInCancelRpc,
+  WsBotPlatformSignInRestartRpc,
+  WsBotPlatformSignInListRpc,
+  WsBotPlatformSubscribeRpc,
 ).middleware(RpcScopeAuthorization);

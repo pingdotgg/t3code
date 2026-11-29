@@ -110,6 +110,10 @@ import {
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
+// BEGIN LILBOT-HOOK: bot-settings
+import { SettingsMemoryRouteScreen } from "./features/bots/SettingsMemoryRouteScreen";
+import { SettingsBotServicesRouteScreen } from "./features/bots/SettingsBotServicesRouteScreen";
+// END LILBOT-HOOK
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
@@ -194,6 +198,10 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
+  // BEGIN LILBOT-HOOK: bot-settings
+  SettingsMemory: msg("Memory", { $context: "settings page, what bots remember" }),
+  SettingsBotServices: msg("Bot services"),
+  // END LILBOT-HOOK
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -369,6 +377,18 @@ const SETTINGS_SCREENS = {
     linking: "settings/follow-ups",
     options: settingsPage(),
   }),
+  // BEGIN LILBOT-HOOK: bot-settings
+  SettingsMemory: createNativeStackScreen({
+    screen: SettingsMemoryRouteScreen,
+    linking: "settings/memory",
+    options: settingsPage(),
+  }),
+  SettingsBotServices: createNativeStackScreen({
+    screen: SettingsBotServicesRouteScreen,
+    linking: "settings/bot-services",
+    options: settingsPage(),
+  }),
+  // END LILBOT-HOOK
   SettingsScheduledTasks: createNativeStackScreen({
     screen: SettingsScheduledTasksRouteScreen,
     linking: "settings/scheduled-tasks",

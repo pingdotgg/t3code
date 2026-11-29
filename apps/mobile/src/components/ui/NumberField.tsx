@@ -41,7 +41,7 @@ export function NumberField(props: NumberFieldProps) {
             }}
             modifiers={[
               buttonStyle("bordered"),
-              disabled(props.disabled),
+              disabled(Boolean(props.disabled)),
               accessibilityLabel(
                 `${props.label}: ${props.formatValue?.(props.value) ?? props.value}`,
               ),

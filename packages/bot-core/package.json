@@ -1,0 +1,86 @@
+{
+  "name": "@t3tools/bot-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./constants": {
+      "types": "./src/constants.ts",
+      "import": "./src/constants.ts"
+    },
+    "./credentials": {
+      "types": "./src/credentials.ts",
+      "import": "./src/credentials.ts"
+    },
+    "./mcp/schema": {
+      "types": "./src/mcp/schema.ts",
+      "import": "./src/mcp/schema.ts"
+    },
+    "./mcp/ssrf-guard": {
+      "types": "./src/mcp/BotMcpSsrfGuard.ts",
+      "import": "./src/mcp/BotMcpSsrfGuard.ts"
+    },
+    "./mcp/http": {
+      "types": "./src/mcp/BotMcpHttp.ts",
+      "import": "./src/mcp/BotMcpHttp.ts"
+    },
+    "./mcp/credential-store": {
+      "types": "./src/mcp/BotMcpCredentialStore.ts",
+      "import": "./src/mcp/BotMcpCredentialStore.ts"
+    },
+    "./mcp/connections": {
+      "types": "./src/mcp/BotMcpConnectionsService.ts",
+      "import": "./src/mcp/BotMcpConnectionsService.ts"
+    },
+    "./mcp/system": {
+      "types": "./src/mcp/BotSystemMcp.ts",
+      "import": "./src/mcp/BotSystemMcp.ts"
+    },
+    "./memory/schema": {
+      "types": "./src/memory/schema.ts",
+      "import": "./src/memory/schema.ts"
+    },
+    "./memory/BotMemorySafety": {
+      "types": "./src/memory/BotMemorySafety.ts",
+      "import": "./src/memory/BotMemorySafety.ts"
+    },
+    "./memory/BotMemoryService": {
+      "types": "./src/memory/BotMemoryService.ts",
+      "import": "./src/memory/BotMemoryService.ts"
+    },
+    "./memory/BotMemoryReviewer": {
+      "types": "./src/memory/BotMemoryReviewer.ts",
+      "import": "./src/memory/BotMemoryReviewer.ts"
+    },
+    "./registry/schema": {
+      "types": "./src/registry/schema.ts",
+      "import": "./src/registry/schema.ts"
+    },
+    "./registry/BotRegistryService": {
+      "types": "./src/registry/BotRegistryService.ts",
+      "import": "./src/registry/BotRegistryService.ts"
+    },
+    "./sessions/BotSessionService": {
+      "types": "./src/sessions/BotSessionService.ts",
+      "import": "./src/sessions/BotSessionService.ts"
+    },
+    "./server/BotPlatformShared": {
+      "types": "./src/server/BotPlatformShared.ts",
+      "import": "./src/server/BotPlatformShared.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

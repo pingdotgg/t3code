@@ -41,6 +41,8 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+// LILBOT-HOOK: hide-bot-projects
+import { excludeBotProjects, excludeBotThreads } from "../bots/bot-thread-filter";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -49,12 +51,14 @@ export function HomeRouteScreen() {
   const { layout, setPrimarySidebarSearchQuery, startNewTask } = useAdaptiveWorkspaceLayout();
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
-  const projects = useProjects();
+  // BEGIN LILBOT-HOOK: hide-bot-projects
+  const projects = excludeBotProjects(useProjects());
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
   const threads = useLaunchingThreads(
-    useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible),
+    excludeBotThreads(useAtomValueWhileVisible(steadyNavigationThreadShellsAtom, visible)),
   );
+  // END LILBOT-HOOK
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();

@@ -307,6 +307,9 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       agentFeedback: true,
+      // BEGIN LILBOT-HOOK: bot-platform-capability
+      botPlatform: true,
+      // END LILBOT-HOOK
     },
   };
 

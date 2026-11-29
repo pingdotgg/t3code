@@ -1,6 +1,6 @@
 # Agent Maintenance & CI Guide for `LieuGroup/t3code`
 
-This guide defines the engineering rules every coding agent (Claude Code, Antigravity, Devin, or future Pi agents) must follow when building our bot platform on `LieuGroup/t3code` so we never break upstream T3 Code or block upstream merges.
+This guide defines the engineering rules every coding agent (Claude Code, Antigravity, Devin, or future Pi agents) must follow when building the v1 Bot Platform on `LieuGroup/t3code` so we never break upstream T3 Code or block upstream merges.
 
 ---
 
@@ -12,25 +12,67 @@ This guide defines the engineering rules every coding agent (Claude Code, Antigr
 
 ---
 
-## 2. How Agents Maintain the Codebase Without Breaking Upstream
+## 2. Bot Platform Architecture and Upstream-Safety Rules
 
-Upstream `pingdotgg/t3code` is ~3.8M lines of TypeScript across 5 apps and 34 packages and moves fast. Every agent working in `LieuGroup/t3code` must follow seven non-negotiable rules.
+Upstream `pingdotgg/t3code` moves fast. Every agent working in `LieuGroup/t3code` must follow these non-negotiable rules.
 
-### Rule 1: Isolate All New Code in New Packages
+### Rule 1: Build an Independent Fork Platform in `packages/bot-*`
 
-- Put all bot, memory, org-graph, assignment, and approval logic in new workspace packages:
-  - `packages/bot-core` (domain schemas, SQLite migrations, memory compiler, assignment state machine, org policy, MCP tools)
-  - `packages/bot-ui` (optional shared React components for the bot roster, memory editor, and approval queue)
+- Put bot platform logic in new workspace packages:
+  - `packages/bot-core` (domain logic, SQLite migrations, memory compiler and review worker, workspace management, MCP gateway, OAuth credential handling)
+  - `packages/bot-ui` (optional shared React components for bot roster, memory, sessions, and sign-in UX)
 - Never scatter bot helpers across `apps/server/src/orchestration-v2/` or `apps/web/src/`.
+- Keep the platform independent and capable of coexisting with upstream T3 Code, including any future upstream `bots` feature. In `packages/contracts`, use `botPlatform` naming (`botPlatform.ts`, `botPlatform.*` RPC methods) so our wire contracts never collide with a future upstream `bots.ts` or `bots.*` namespace.
 
-### Rule 2: Stay Inside the 4-File Upstream Hook Budget
+### Rule 2: Engines Are Execution Only
+
+The Bot Platform owns memory, service access, session policy, and workspace policy. Claude Code and Antigravity are execution engines, not memory or MCP control planes.
+
+- Claude Code runs with engine-native memory disabled (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) and an isolated `CLAUDE_CONFIG_DIR` owned by the platform.
+- Antigravity runs with an isolated profile directory owned by the platform.
+- Engine MCP configuration is strictly isolated and points only to the app's `/bot/mcp` gateway. Do not expose arbitrary user MCP configuration directly to an engine.
+- Pass platform memory and tool restrictions through existing adapter prompt/config/env inputs (`antigravityAppendsSystemPrompt`, Claude CLI flags / isolated settings) rather than rewriting provider internals.
+- Treat `ClaudeProvider.ts`, `AntigravityAdapterV2.ts`, `AntigravityProvider.ts`, and `packages/provider-acp` as upstream-owned unless a thin hook is strictly required.
+
+### Rule 3: Preserve the 3-Layer Session Model
+
+1. **Bot identity** — the durable Bot the user talks to.
+2. **Bot conversation/session projection** — one continuous main conversation per Bot, with explicit "New session" reset dividers, plus optional side/project threads.
+3. **Underlying execution threads** — T3 Code `OrchestrationV2` threads that execute turns for the projected bot sessions.
+
+Do not leak execution-thread details into user-facing bot concepts except where the platform intentionally exposes history or debugging.
+
+### Rule 4: Keep Workspaces Bot-Owned
+
+- Each Bot gets a dedicated workspace at `<userdata>/bot-workspaces/<botId>` with mode `0700`.
+- Bots may additionally bind to T3 Projects through `bot_project_bindings`.
+- Never use the developer's live T3 user data as test data or mutation scratch space.
+
+### Rule 5: Memory Is Platform-Owned and Cache-Safe
+
+- Memory lives in `bot_memory_facts` with FTS5 search.
+- Fact dimensions: `profile` | `journal`; `shared` | `bot` | `project` scope; `essential` | `searchable` prompt tier; `active` | `paused` | `forgotten` soft-delete state; `user_locked` protection.
+- Memory injection must include a linear-time safety guard.
+- Prompt injection is prefix-cache-safe: send the stable turn-1 memory packet, then deltas; after compaction or session reset, resend the full packet.
+- Memory review is a durable after-chat worker and must use the cheapest available Claude Code or Antigravity model that can perform the review.
+
+### Rule 6: MCP Access Goes Through the App-Owned Lazy Gateway
+
+- The app owns a shared MCP service catalog, per-bot service switches, OAuth 2.1 PKCE flow state, and a credential store written with mode `0600`.
+- OAuth sign-in appears to users as in-chat Sign-in Cards.
+- Engines see only the lazy gateway at `/bot/mcp`, through `bot_service_search` and `bot_service_call`.
+- The lazy gateway should cost roughly 100 tokens per turn and must not bust the prompt cache when service catalog entries or credentials change.
+- Never put OAuth access tokens, refresh tokens, PKCE verifiers, or other secrets into wire contracts, logs, prompts, or client-visible connection/card payloads.
+
+### Rule 7: Stay Inside Thin, Marked Upstream Hook Points
 
 Agents may only touch upstream files at thin, explicit hook points that call into `packages/bot-core`:
 
-1. `apps/server/src/orchestration-v2/ProviderTurnStartService.ts` — inject compiled bot + project memory packet before a turn starts.
-2. `apps/server/src/orchestration-v2/ProviderSessionManager.ts` — scope MCP servers per `bot_project_bindings` and disable engine-native memory for Claude Code and Antigravity.
+1. `apps/server/src/orchestration-v2/ProviderTurnStartService.ts` — inject the compiled bot + project memory packet before a turn starts.
+2. `apps/server/src/orchestration-v2/ProviderSessionManager.ts` — configure engine memory isolation, isolated profiles/config, and the `/bot/mcp` gateway for Claude Code and Antigravity.
 3. `apps/server/src/orchestration-v2/Orchestrator.ts` — register `bot-core` event handlers and outbox effects.
-4. `apps/web` / `apps/mobile` — mount the Bots sidebar and Needs-You approval queue behind the feature flag.
+4. `apps/server/src/mcp/McpHttpServer.ts` (or the upstream file that owns the MCP HTTP listener) — mount the app-owned `/bot/mcp` gateway without disturbing upstream MCP routes.
+5. `apps/web` / `apps/mobile` — mount bot roster, memory, session, service, and Sign-in Card UI at narrow composition points.
 
 If a task appears to require editing more than 10 lines in an upstream file, extract the logic into `packages/bot-core` and leave a 1–3 line call site in the upstream file. Every upstream edit must be wrapped in clearly marked comments:
 
@@ -42,18 +84,7 @@ If a task appears to require editing more than 10 lines in an upstream file, ext
 
 This makes `git merge upstream/main` conflict resolution mechanical and fast.
 
-### Rule 3: Feature-Flag Everything (`T3_BOTS_ENABLED`)
-
-- All bot behavior must be gated behind `T3_BOTS_ENABLED=true` (off by default).
-- When `T3_BOTS_ENABLED` is unset or `false`, T3 Code must behave identically to upstream, and every upstream unit test must pass unchanged.
-- Never alter existing upstream SQLite tables (`ADD COLUMN` only if unavoidable; prefer separate `bot_*` tables linked by `thread_id` / `project_id`).
-
-### Rule 4: Never Edit Upstream Provider Internals Unless Strictly Required
-
-- Treat `ClaudeProvider.ts`, `AntigravityAdapterV2.ts`, `AntigravityProvider.ts`, and `packages/provider-acp` as upstream-owned.
-- Pass bot memory and tool restrictions through the adapter's existing prompt/config/env inputs (`antigravityAppendsSystemPrompt`, Claude CLI flags / isolated settings) rather than rewriting provider internals.
-
-### Rule 5: Keep Upstream Merges Small and Frequent
+### Rule 8: Keep Upstream Merges Small and Frequent
 
 - Never rebase `main` onto upstream (it rewrites history for all agents). Always use a merge commit:
   ```bash
@@ -61,68 +92,47 @@ This makes `git merge upstream/main` conflict resolution mechanical and fast.
   git checkout -b sync/upstream-YYYY-MM-DD
   git merge upstream/main
   ```
-- Resolve conflicts strictly in favor of upstream outside `LILBOT-HOOK` blocks and `packages/bot-*`.
+- Resolve conflicts strictly in favor of upstream outside `LILBOT-HOOK` blocks, `packages/bot-*`, and fork-owned CI/docs.
 - Run lint, typecheck, and `packages/bot-core` + affected server tests before merging the sync PR.
 
-### Rule 6: Required Verification Before Any Agent Opens a PR
+### Rule 9: Required Verification Before Any Agent Opens a PR
 
 Before opening a PR, the agent must run and pass:
 
-1. Typecheck on touched packages and `apps/server`.
+1. Typecheck on touched packages, `apps/server`, and any touched client app.
 2. Unit tests for `packages/bot-core` and any touched `apps/server/src/orchestration-v2/` tests.
-3. Both flag states tested: `T3_BOTS_ENABLED=false` (no upstream regression) and `T3_BOTS_ENABLED=true` (new bot behavior).
-4. Diff hygiene check: `git diff --stat` must confirm no accidental formatting churn or edits outside `packages/bot-*` and the approved hook points.
+3. The fork's lean CI-equivalent changed-path checks (`vp run check:changed` locally).
+4. Diff hygiene check: `git diff --stat` must confirm no accidental formatting churn or edits outside `packages/bot-*`, `packages/contracts/src/botPlatform*`, fork-owned CI/tooling/docs, and the approved hook points.
 
-### Rule 7: Put These Rules in `AGENTS.md` at Repo Root
+### Rule 10: Put These Rules in `AGENTS.md` at Repo Root
 
-- Add a dedicated `## LieuGroup Fork Rules` section at the top of `AGENTS.md` in `LieuGroup/t3code` (or a `LILBOT_AGENTS.md` imported by `AGENTS.md`) so Claude Code, Antigravity, and Devin automatically load these rules on every session start.
-
----
-
-## 3. T3 Code CI Audit: What to Remove First
-
-`LieuGroup/t3code/.github/workflows/` currently inherits **29 workflow files** from `pingdotgg/t3code`. Almost all of them are built for pingdotgg's public open-source repo, paid Blacksmith runners, Vercel/Cloudflare relay deploys, and Apple/Google store pipelines.
-
-### Problem Right Now
-
-- `ci.yml` targets **`blacksmith-2vcpu-ubuntu-2404` / `blacksmith-4vcpu-ubuntu-2404` / `blacksmith-8vcpu-ubuntu-2404`** — paid third-party runners that will hang or fail on a personal fork without a Blacksmith subscription.
-- `release.yml` runs on a **cron every 30 minutes** (`cron: "8,38 * * * *"`)!
-- Several other workflows (`pr-limits.yml`, `relay-preview-cleanup.yml`, `stale-needs-more-info.yml`) also run daily crons or `pull_request_target` checks that fail or spam PRs on a private/personal fork.
-
-### Delete All 28 Upstream Noise Workflows Immediately
-
-| Category                                 | Workflows to Remove (28 files)                                                                                                                                                                                                                                                                                | Why                                                                                 |
-| :--------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------- |
-| **OSS Contributor Governance (6)**       | `pr-vouch.yml`, `issue-vouch.yml`, `pr-limits.yml`, `pr-size.yml`, `issue-labels.yml`, `stale-needs-more-info.yml`                                                                                                                                                                                            | Built for public OSS PR triage on `pingdotgg/t3code`.                               |
-| **Upstream Releases & Packaging (5)**    | `release.yml`, `release-desktop.yml`, `publish-aur.yml`, `desktop-macos-preview.yml`, `desktop-macos-preview-publish.yml`                                                                                                                                                                                     | Runs 30-min cron, signs Electron/AUR releases with pingdotgg certs.                 |
-| **Mobile EAS / Android / Showcase (10)** | `mobile-android-apk.yml`, `mobile-dev-client.yml`, `mobile-eas-preview.yml`, `mobile-eas-preview-build.yml`, `mobile-eas-preview-fork.yml`, `mobile-eas-production.yml`, `mobile-eas-production-build.yml`, `mobile-fingerprint-check.yml`, `mobile-fingerprint-label.yml`, `mobile-showcase-screenshots.yml` | Upstream Expo EAS pipelines and Android APKs; we build iOS on your Mac when needed. |
-| **Upstream Cloud Previews & Relay (4)**  | `deploy-relay.yml`, `relay-preview.yml`, `relay-preview-cleanup.yml`, `web-preview.yml`                                                                                                                                                                                                                       | Deploys to pingdotgg's Cloudflare Alchemy relay and Vercel.                         |
-| **Upstream Niche Checks (3)**            | `agent-context-budget.yml`, `thread-transfer-report.yml`, `windows-tests.yml`                                                                                                                                                                                                                                 | Upstream telemetry/budgets and broken Windows lane.                                 |
-
-_(Total removed: 28 of 29 files.)_
-
-### Keep & Slim Down 1 Workflow: `ci.yml`
-
-Replace the heavy upstream `ci.yml` (30 KB, Blacksmith runners, Electron desktop boot, Playwright Chromium shards, macOS native lint) with a **single lean `ci.yml`** running on standard GitHub `ubuntu-24.04` runners:
-
-1. **Changed-paths filter** (`dorny/paths-filter` or `.github/scripts/ci-changes.cjs`) so PRs only test what changed.
-2. **Job 1: `bot-core` (always runs when `packages/bot-*` changes)** — lint, typecheck, and unit tests for our bot layer (fast, <2 min).
-3. **Job 2: `server-check` (runs when `apps/server` or `packages/bot-*` changes)** — typecheck + targeted `orchestration-v2` tests with `T3_BOTS_ENABLED=false` and `T3_BOTS_ENABLED=true`.
-4. **Job 3: `web-typecheck` (runs only when `apps/web` changes)** — lint + typecheck (skip full Playwright Chromium shard matrix until we actually ship web UI changes).
-
-### How to Prevent Upstream Merges From Restoring Deleted Workflows
-
-When merging `upstream/main`, Git may try to re-add or conflict on `.github/workflows/`.
-
-- Keep a tiny `.github/workflows/README.md` or a 10-line check script in `ci.yml` that fails if any workflow other than `ci.yml` exists in `.github/workflows/`.
-- During upstream syncs, run `git checkout --ours .github/workflows/` (or delete any re-added upstream workflow files) before committing the merge.
+- Keep a dedicated `## LieuGroup Fork Rules` section at the top of `AGENTS.md` in `LieuGroup/t3code` so Claude Code, Antigravity, and Devin automatically load these rules on every session start.
 
 ---
 
-## 4. Recommended First PR on `LieuGroup/t3code`
+## 3. Fork CI Baseline (Post-PR #1)
 
-Before writing any bot code, open one clean **chore PR** on `LieuGroup/t3code` that:
+PR #1 already removed the 28 upstream-only workflow files. `.github/workflows/` now intentionally contains only `ci.yml`; do not recreate the removed upstream release, mobile EAS, relay deploy, OSS governance, or niche telemetry workflows during ordinary feature work.
 
-1. Deletes the 28 upstream-only workflows in `.github/workflows/`.
-2. Replaces `ci.yml` with the lean `ubuntu-24.04` workflow above.
-3. Adds `docs/BOT_FORK_GUIDE.md` (this guide) and links it from `AGENTS.md`.
+The remaining `ci.yml` is fork-owned and lean:
+
+- `workflow-guard` fails if any workflow other than `ci.yml` reappears.
+- `changes` uses inline `git diff --name-only` path detection in the workflow itself. It does not use `dorny/paths-filter` or `.github/scripts/ci-changes.cjs`.
+- `bot-core` runs when `packages/bot-*` changes, and also when shared workspace/toolchain/CI dependency changes affect bot packages.
+- `server-check` is a single job that runs the server typecheck plus targeted `orchestration-v2` tests. There is no feature-flag matrix.
+- `web-typecheck` runs only for web-affecting changes.
+- Jobs run on standard GitHub `ubuntu-24.04` runners, not Blacksmith runners.
+
+When merging `upstream/main`, Git may try to re-add or conflict on `.github/workflows/`. During upstream syncs, delete any re-added upstream workflow files (or `git checkout --ours .github/workflows/` when appropriate) before committing the merge. The `workflow-guard` job is the backstop, not the primary cleanup mechanism.
+
+---
+
+## 4. Delivery Waves After PR #1
+
+PR #1 is complete: the upstream workflow noise is gone, the lean inline-diff CI exists, and this guide is linked from `AGENTS.md`.
+
+Later bot-platform work should proceed in narrow waves:
+
+1. Wave 0: fork rules/CI alignment, `packages/bot-core` scaffolding, and `botPlatform` wire contracts.
+2. Later waves: SQLite persistence, bot/session services, memory compiler and review worker, lazy MCP gateway + OAuth credential store, thin upstream hooks, then web/mobile UI.
+3. Every wave keeps the architecture boundaries in section 2 and verifies both upstream regression surfaces and new bot behavior before review.

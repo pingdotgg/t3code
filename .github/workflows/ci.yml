@@ -99,6 +99,9 @@ jobs:
           if grep -Eq '^\.github/(workflows/ci\.yml|actions/setup-ci-deps/)' <<<"$files"; then
             server=true
             web=true
+            if [[ "$bot_packages_exist" == true ]]; then
+              bot=true
+            fi
           fi
 
           {
@@ -125,6 +128,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: false
 
       - name: Lint
         run: vp lint --report-unused-disable-directives packages/bot-*
@@ -136,15 +141,11 @@ jobs:
         run: vp run --filter=./packages/bot-* test
 
   server-check:
-    name: Server check (T3_BOTS_ENABLED=${{ matrix.bots_enabled }})
+    name: Server check
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.server == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        bots_enabled: ["false", "true"]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -164,8 +165,6 @@ jobs:
 
       - name: Test orchestration
         working-directory: apps/server
-        env:
-          T3_BOTS_ENABLED: ${{ matrix.bots_enabled }}
         run: vp test run --passWithNoTests src/orchestration-v2
 
   web-typecheck:
@@ -186,6 +185,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: false
 
       - name: Lint web files
         run: vp lint --report-unused-disable-directives apps/web

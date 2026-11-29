@@ -1,4 +1,9 @@
-import { ORCHESTRATION_V2_WS_METHODS, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
+import {
+  BOT_PLATFORM_WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
+  type WsRpcGroup,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -273,6 +278,42 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [BOT_PLATFORM_WS_METHODS.botsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.botsCreate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.botsUpdate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.botsDelete]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.botsSetRosterPrefs]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.botsSetPrimary]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sectionsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sectionsCreate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sectionsUpdate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sectionsDelete]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.projectBindingsSet]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.projectBindingsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sessionsGetMainConversation]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sessionsStartNewSession]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sessionsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.sessionsSearchHistory]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryCreate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryUpdate]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryPause]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryRestore]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryForget]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryRecall]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memoryGetReviewSettings]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.memorySetReviewSettings]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.connectionsList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.connectionsAdd]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.connectionsRemove]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInStart]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInOpen]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInFinish]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInCancel]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInRestart]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.signInList]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.subscribe]: "botPlatform",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

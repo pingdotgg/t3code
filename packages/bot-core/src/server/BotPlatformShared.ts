@@ -1,0 +1,398 @@
+import {
+  BOT_PLATFORM_PUSH_CHANNELS,
+  type BotId,
+  type BotPlatformPushEvent,
+  type BotProfile,
+  type BotSession,
+  type ThreadId,
+  type TurnId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Stream from "effect/Stream";
+
+import { writeBotCredentialFile } from "../credentials.ts";
+import { BOT_MCP_ENDPOINT_PATH, BOT_WORKSPACE_DIR_MODE } from "../constants.ts";
+import {
+  mintBotMcpToken,
+  verifyBotMcpToken,
+  type BotSystemMcpRuntime,
+} from "../mcp/BotSystemMcp.ts";
+import { buildBotSystemNote as buildStaticBotSystemNote } from "../registry/BotRegistryService.ts";
+import * as BotMemoryServiceModule from "../memory/BotMemoryService.ts";
+import * as BotMemoryReviewerModule from "../memory/BotMemoryReviewer.ts";
+import * as BotRegistryServiceModule from "../registry/BotRegistryService.ts";
+import * as BotSessionServiceModule from "../sessions/BotSessionService.ts";
+import * as BotMcpConnectionsServiceModule from "../mcp/BotMcpConnectionsService.ts";
+
+export { mintBotMcpToken, verifyBotMcpToken };
+
+export class BotPlatformConfig extends Context.Service<
+  BotPlatformConfig,
+  {
+    readonly stateDir: string;
+    readonly loopbackPort: number;
+  }
+>()("@t3tools/bot-core/server/BotPlatformShared/BotPlatformConfig") {}
+
+export const layerConfig = (input: { readonly stateDir: string; readonly loopbackPort: number }) =>
+  Layer.succeed(BotPlatformConfig, input);
+
+export class BotPlatformEventBus extends Context.Service<
+  BotPlatformEventBus,
+  {
+    readonly publish: (event: BotPlatformPushEvent) => Effect.Effect<void>;
+    readonly subscribe: Stream.Stream<BotPlatformPushEvent>;
+  }
+>()("@t3tools/bot-core/server/BotPlatformShared/BotPlatformEventBus") {}
+
+export const layerEventBus = Layer.effect(
+  BotPlatformEventBus,
+  Effect.gen(function* () {
+    const pubSub = yield* PubSub.unbounded<BotPlatformPushEvent>();
+    return BotPlatformEventBus.of({
+      publish: Effect.fn("BotPlatformEventBus.publish")((event: BotPlatformPushEvent) =>
+        PubSub.publish(pubSub, event).pipe(Effect.asVoid),
+      ),
+      subscribe: Stream.fromPubSub(pubSub),
+    });
+  }),
+);
+
+export class BotPlatformMasterSecretError extends Schema.TaggedError<BotPlatformMasterSecretError>()(
+  "BotPlatformMasterSecretError",
+  { cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return "Failed to load the bot MCP master secret.";
+  }
+}
+
+export const loadBotMcpMasterSecret = Effect.fn("BotPlatform.loadMasterSecret")(function* (
+  stateDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const filePath = path.join(stateDir, "bot-mcp-secret");
+  const existing = yield* fileSystem.readFileString(filePath).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+    Effect.mapError((cause) => new BotPlatformMasterSecretError({ cause })),
+  );
+  if (existing !== null && existing.trim().length >= 32) return existing.trim();
+  const secret = (yield* random.uuidV4()) + (yield* random.uuidV4());
+  yield* fileSystem
+    .makeDirectory(stateDir, { recursive: true })
+    .pipe(Effect.mapError((cause) => new BotPlatformMasterSecretError({ cause })));
+  yield* writeBotCredentialFile({ filePath, contents: `${secret.replaceAll("-", "")}\n` }).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.mapError((cause) => new BotPlatformMasterSecretError({ cause })),
+  );
+  return secret.replaceAll("-", "");
+});
+
+export interface BotSessionIsolationConfig {
+  readonly engine: "claude" | "antigravity";
+  readonly botId: BotId;
+  readonly threadId: ThreadId;
+  readonly environment: Readonly<Record<string, string>>;
+  readonly claudeConfigDir?: string;
+  readonly profileDirectory?: string;
+  readonly strictMcpConfig: boolean;
+  readonly settingSources: ReadonlyArray<string>;
+  readonly systemPromptAppend: string;
+  readonly mcpServer: {
+    readonly name: string;
+    readonly type: "http";
+    readonly url: string;
+    readonly headers: Readonly<Record<string, string>>;
+  };
+}
+
+export const buildBotSessionIsolationConfig = (input: {
+  readonly bot: BotProfile;
+  readonly threadId: ThreadId;
+  readonly engine: "claude" | "antigravity";
+  readonly masterSecret: string;
+  readonly loopbackPort: number;
+  readonly stateDir: string;
+  readonly connectedServiceNames?: ReadonlyArray<string>;
+}): BotSessionIsolationConfig => {
+  const token = mintBotMcpToken(input.masterSecret, input.bot.id);
+  const url = `http://127.0.0.1:${input.loopbackPort}${BOT_MCP_ENDPOINT_PATH}`;
+  const systemPromptAppend = [
+    input.bot.instructions.trim(),
+    buildStaticBotSystemNote(input.bot, input.connectedServiceNames ?? []),
+  ]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  return {
+    engine: input.engine,
+    botId: input.bot.id,
+    threadId: input.threadId,
+    // Preserve engine OAuth credentials (host ~/.claude/.credentials.json or macOS Keychain for
+    // Claude; T3's private authenticated GEMINI_HOME for Antigravity) while disabling auto-memory,
+    // host settings/plugins/CLAUDE.md, and host MCP servers.
+    environment:
+      input.engine === "claude"
+        ? {
+            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          }
+        : {},
+    strictMcpConfig: input.engine === "claude",
+    settingSources: [],
+    systemPromptAppend,
+    mcpServer: {
+      name: "t3-bot-platform",
+      type: "http",
+      url,
+      headers: { authorization: `Bearer ${token}` },
+    },
+  };
+};
+
+export type BotPlatformHooksError =
+  | BotSessionServiceModule.BotSessionError
+  | BotRegistryServiceModule.BotRegistryError
+  | BotMemoryServiceModule.BotMemoryServiceError
+  | BotMemoryReviewerModule.BotMemoryReviewerError
+  | BotMcpConnectionsServiceModule.BotMcpConnectionsError
+  | BotPlatformMasterSecretError;
+
+export class BotPlatformHooks extends Context.Service<
+  BotPlatformHooks,
+  {
+    readonly sessionForThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<Option.Option<BotSession>, BotPlatformHooksError>;
+    readonly isolationForThread: (input: {
+      readonly threadId: ThreadId;
+      readonly engine: "claude" | "antigravity";
+    }) => Effect.Effect<BotSessionIsolationConfig | null, BotPlatformHooksError>;
+    readonly turnMemoryContext: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      import("../memory/BotMemoryService.ts").BotMemoryTurnContext | null,
+      BotPlatformHooksError
+    >;
+    readonly markContextReset: (threadId: ThreadId) => Effect.Effect<void, BotPlatformHooksError>;
+    readonly recordCompletedTurn: (input: {
+      readonly threadId: ThreadId;
+      readonly turnId: TurnId;
+      readonly userText: string;
+      readonly assistantText: string;
+      readonly occurredAt?: string;
+      readonly hidden?: boolean;
+    }) => Effect.Effect<void, BotPlatformHooksError>;
+  }
+>()("@t3tools/bot-core/server/BotPlatformShared/BotPlatformHooks") {}
+
+export const layerHooks = Layer.effect(
+  BotPlatformHooks,
+  Effect.gen(function* () {
+    const sessions = yield* BotSessionServiceModule.BotSessionService;
+    const registry = yield* BotRegistryServiceModule.BotRegistryService;
+    const memory = yield* BotMemoryServiceModule.BotMemoryService;
+    const reviewer = yield* BotMemoryReviewerModule.BotMemoryReviewer;
+    const connections = yield* BotMcpConnectionsServiceModule.BotMcpConnectionsService;
+    const config = yield* BotPlatformConfig;
+    const masterSecret = yield* loadBotMcpMasterSecret(config.stateDir);
+
+    const sessionForThread: BotPlatformHooks["Service"]["sessionForThread"] = (threadId) =>
+      sessions.getSessionByThreadId(threadId);
+
+    const boundProjects = Effect.fnUntraced(function* (botId: BotId) {
+      const bindings = yield* registry.listProjectBindings({ botId });
+      return bindings.bindings.map((binding) => binding.projectId);
+    });
+
+    const isolationForThread: BotPlatformHooks["Service"]["isolationForThread"] = Effect.fn(
+      "BotPlatformHooks.isolationForThread",
+    )(function* (input) {
+      const session = yield* sessions.getSessionByThreadId(input.threadId);
+      if (Option.isNone(session) || session.value.kind === "review") return null;
+      const bot = yield* registry.getBot(session.value.botId);
+      const connected = yield* connections
+        .listConnections({ botId: bot.id })
+        .pipe(Effect.orElseSucceed(() => ({ connections: [], switches: [] })));
+      const enabled = new Set(
+        connected.switches.filter((entry) => entry.enabled).map((entry) => entry.connectionId),
+      );
+      return buildBotSessionIsolationConfig({
+        bot,
+        threadId: input.threadId,
+        engine: input.engine,
+        masterSecret,
+        loopbackPort: config.loopbackPort,
+        stateDir: config.stateDir,
+        connectedServiceNames: connected.connections
+          .filter((connection) => enabled.has(connection.id))
+          .map((connection) => connection.name),
+      });
+    });
+
+    const turnMemoryContext: BotPlatformHooks["Service"]["turnMemoryContext"] = Effect.fn(
+      "BotPlatformHooks.turnMemoryContext",
+    )(function* (threadId) {
+      const session = yield* sessions.getSessionByThreadId(threadId);
+      if (Option.isNone(session) || session.value.kind === "review") return null;
+      return yield* memory.buildTurnMemoryContext({
+        threadId,
+        botId: session.value.botId,
+        boundProjectIds: yield* boundProjects(session.value.botId),
+      });
+    });
+
+    const recordCompletedTurn: BotPlatformHooks["Service"]["recordCompletedTurn"] = Effect.fn(
+      "BotPlatformHooks.recordCompletedTurn",
+    )(function* (input) {
+      if (input.hidden === true) return;
+      const session = yield* sessions.getSessionByThreadId(input.threadId);
+      if (Option.isNone(session) || session.value.kind === "review") return;
+      const occurredAt = input.occurredAt ?? DateTime.formatIso(yield* DateTime.now);
+      if (input.userText.trim().length > 0) {
+        yield* sessions.indexHistoryTurn({
+          sessionId: session.value.id,
+          botId: session.value.botId,
+          role: "user",
+          text: input.userText,
+          occurredAt,
+        });
+      }
+      if (input.assistantText.trim().length > 0) {
+        yield* sessions.indexHistoryTurn({
+          sessionId: session.value.id,
+          botId: session.value.botId,
+          role: "assistant",
+          text: input.assistantText,
+          occurredAt,
+        });
+      }
+      yield* reviewer.enqueueTurn({
+        botId: session.value.botId,
+        threadId: input.threadId,
+        turnId: input.turnId,
+        userText: input.userText,
+        assistantText: input.assistantText,
+        occurredAt,
+      });
+    });
+
+    return BotPlatformHooks.of({
+      sessionForThread,
+      isolationForThread,
+      turnMemoryContext,
+      markContextReset: Effect.fn("BotPlatformHooks.markContextReset")((threadId: ThreadId) =>
+        memory.markContextReset(threadId),
+      ),
+      recordCompletedTurn,
+    });
+  }),
+);
+
+class BotMcpInvalidInputError extends Schema.TaggedError<BotMcpInvalidInputError>()(
+  "BotMcpInvalidInputError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+const failInvalidInput = (message: string) =>
+  Effect.fail(new BotMcpInvalidInputError({ detail: message }));
+
+const memoryKind = (value: string | undefined) =>
+  value === undefined
+    ? Effect.succeed("journal" as const)
+    : value === "profile" || value === "journal"
+      ? Effect.succeed(value)
+      : failInvalidInput("kind must be profile or journal");
+const memoryScope = (value: string | undefined) =>
+  value === undefined
+    ? Effect.succeed("bot" as const)
+    : value === "shared" || value === "bot" || value === "project"
+      ? Effect.succeed(value)
+      : failInvalidInput("scope must be shared, bot, or project");
+
+export const makeBotSystemMcpRuntime = (input: {
+  readonly memory: BotMemoryServiceModule.BotMemoryService["Service"];
+  readonly sessions: BotSessionServiceModule.BotSessionService["Service"];
+  readonly registry: BotRegistryServiceModule.BotRegistryService["Service"];
+  readonly connections: BotMcpConnectionsServiceModule.BotMcpConnectionsService["Service"];
+  readonly events?: BotPlatformEventBus["Service"];
+}): BotSystemMcpRuntime => ({
+  memoryRecall: ({ botId, query, limit }) =>
+    input.memory.recallFacts({
+      botId,
+      ...(query === undefined ? {} : { query: query as never }),
+      ...(limit === undefined ? {} : { limit: limit as never }),
+    }),
+  memorySave: Effect.fn("memorySave")(function* ({ botId, text, kind, scope }) {
+    const fact = yield* input.memory.createFact(
+      {
+        botId,
+        kind: (yield* memoryKind(kind)) as "journal" | "profile",
+        scope: (yield* memoryScope(scope)) as "shared" | "bot" | "project",
+        tier: "essential",
+        text: text as never,
+      },
+      { author: "bot", via: "chat", botId },
+    );
+    yield* input.events?.publish({ type: "memoryChanged" }) ?? Effect.void;
+    return fact;
+  }),
+  memoryForget: ({ botId, factId }) =>
+    input.memory
+      .forgetFact({ factId: factId as never }, { author: "bot", via: "chat", botId })
+      .pipe(Effect.tap(() => input.events?.publish({ type: "memoryChanged" }) ?? Effect.void)),
+  historySearch: ({ botId, query, limit }) =>
+    input.sessions.searchHistory({
+      botId,
+      query: query as never,
+      ...(limit === undefined ? {} : { limit: limit as never }),
+    }),
+  about: Effect.fn("about")(function* ({ botId }) {
+    const bot = yield* input.registry.getBot(botId);
+    const conversation = yield* input.sessions.getMainConversation({ botId });
+    return {
+      bot,
+      activeSessionId: conversation.activeSessionId,
+      workspacePath: bot.workspacePath,
+      platform: "t3-code-bot-platform",
+    };
+  }),
+  connectionList: ({ botId }) => input.connections.listConnections({ botId }),
+  connectionAdd: ({ botId, serviceKey, name, serverUrl }) =>
+    input.connections
+      .addConnection({
+        serviceKey: serviceKey as never,
+        name: name as never,
+        serverUrl: serverUrl as never,
+        enabledBotIds: [botId],
+      })
+      .pipe(Effect.tap(() => input.events?.publish({ type: "connectionsChanged" }) ?? Effect.void)),
+  connectionSignIn: ({ botId, connectionId, threadId }) =>
+    input.connections
+      .startSignIn({
+        connectionId: connectionId as never,
+        botId,
+        ...(threadId === undefined ? {} : { threadId: threadId as never }),
+      })
+      .pipe(Effect.tap(() => input.events?.publish({ type: "signInCardChanged" }) ?? Effect.void)),
+  connectionRemove: ({ connectionId }) =>
+    input.connections
+      .removeConnection({ connectionId: connectionId as never })
+      .pipe(Effect.tap(() => input.events?.publish({ type: "connectionsChanged" }) ?? Effect.void)),
+});
+
+export const botWorkspaceMode = BOT_WORKSPACE_DIR_MODE;
+export const botPlatformPushChannels = BOT_PLATFORM_PUSH_CHANNELS;
