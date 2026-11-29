@@ -17,7 +17,6 @@ import {
   hasProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
-  collectHttpQuotaSources,
   collectLimitAccounts,
   collectExternalUsageLinks,
   collectLimitPools,
@@ -2080,87 +2079,5 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
-  });
-});
-
-describe("HTTP quota source pooling", () => {
-  it("pools driver-backed HTTP quota accounts and keeps unmapped accounts in the fallback list", () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("r"),
-        {
-          entry: { target: { label: "r" } },
-          serverConfig: {
-            providers: [],
-            usageLimitSources: [
-              {
-                id: UsageLimitSourceId.make("antigravity-cli"),
-                kind: "http" as const,
-                label: "Antigravity CLI",
-                checkedAt: "2026-09-03T12:00:00.000Z",
-                accounts: [],
-                quotaAccounts: [
-                  {
-                    id: "antigravity-gemini",
-                    label: "Antigravity Gemini",
-                    providerInstanceId: ProviderInstanceId.make("antigravity"),
-                    windows: [
-                      {
-                        id: "gemini-weekly",
-                        kind: "weekly" as const,
-                        label: "Gemini weekly",
-                        usedPercent: 44,
-                        resetsAt: "2026-09-09T09:00:00.000Z",
-                      },
-                      {
-                        id: "gemini-5h",
-                        kind: "session" as const,
-                        label: "Gemini five-hour",
-                        usedPercent: 20,
-                        resetsAt: "2026-09-03T15:00:00.000Z",
-                      },
-                    ],
-                  },
-                  {
-                    id: "custom-generic",
-                    label: "Generic quota",
-                    windows: [
-                      {
-                        id: "daily",
-                        kind: "other" as const,
-                        label: "Daily",
-                        usedPercent: 10,
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-    ]);
-
-    const accounts = collectLimitAccounts(presentations);
-    expect(accounts).toHaveLength(1);
-    expect(accounts[0]).toMatchObject({
-      driver: "antigravity",
-      displayName: "Antigravity Gemini",
-      sourceLabel: "Antigravity CLI",
-    });
-    expect(accounts[0]?.limits.windows).toEqual([
-      expect.objectContaining({ id: "gemini-weekly", windowDurationMins: 7 * 24 * 60 }),
-      expect.objectContaining({ id: "gemini-5h", windowDurationMins: 5 * 60 }),
-    ]);
-
-    const pools = collectLimitPools(accounts, now);
-    expect(pools).toHaveLength(1);
-    expect(pools[0]?.driver).toBe("antigravity");
-    expect(pools[0]?.windows.map((entry) => entry.id)).toEqual(["gemini-5h", "gemini-weekly"]);
-    expect(pools[0]?.windows.every((entry) => entry.pace !== null)).toBe(true);
-
-    const fallback = collectHttpQuotaSources(presentations);
-    expect(fallback).toHaveLength(1);
-    expect(fallback[0]?.quotaAccounts?.map((account) => account.id)).toEqual(["custom-generic"]);
   });
 });

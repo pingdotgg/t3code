@@ -3,7 +3,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
@@ -102,66 +101,5 @@ describe("UsageLimitsPooled next refill", () => {
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
-  });
-});
-
-describe("UsageLimitsPooled HTTP provider quotas", () => {
-  it("renders Antigravity HTTP quota windows with the pooled layout and Antigravity logo", async () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("r"),
-        {
-          entry: { target: { label: "r" } },
-          serverConfig: {
-            providers: [],
-            usageLimitSources: [
-              {
-                id: UsageLimitSourceId.make("antigravity-cli"),
-                kind: "http" as const,
-                label: "Antigravity CLI",
-                checkedAt,
-                accounts: [],
-                quotaAccounts: [
-                  {
-                    id: "antigravity-gemini",
-                    label: "Antigravity Gemini",
-                    providerInstanceId: ProviderInstanceId.make("antigravity"),
-                    windows: [
-                      {
-                        id: "gemini-weekly",
-                        kind: "weekly" as const,
-                        label: "Gemini weekly",
-                        usedPercent: 44,
-                        resetsAt: "2026-10-31T13:00:00.000Z",
-                      },
-                      {
-                        id: "gemini-5h",
-                        kind: "session" as const,
-                        label: "Gemini five-hour",
-                        usedPercent: 20,
-                        resetsAt: "2026-10-25T19:04:00.000Z",
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-    ]);
-
-    await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
-    );
-
-    const heading = screen.getByRole("heading", { name: "Antigravity" });
-    await expect.element(heading).toBeVisible();
-    expect(heading.element().querySelector("svg image")).not.toBeNull();
-    await expect.element(screen.getByText("Gemini weekly")).toBeVisible();
-    await expect.element(screen.getByText("56%").first()).toBeVisible();
-    await expect.element(screen.getByText("Gemini five-hour")).toBeVisible();
-    await expect.element(screen.getByText("80%").first()).toBeVisible();
-    await expect.element(screen.getByText("Antigravity CLI")).not.toBeInTheDocument();
   });
 });

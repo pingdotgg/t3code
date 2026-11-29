@@ -9,9 +9,7 @@ import {
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
-  isProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
-  type HttpQuotaAccount,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
@@ -310,56 +308,23 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
-export function resolveHttpQuotaDriver(
-  account: Pick<HttpQuotaAccount, "providerInstanceId">,
-  providers: readonly ServerProvider[],
-): ServerProvider["driver"] | null {
-  const instanceId = account.providerInstanceId;
-  if (!instanceId) return null;
-  const matched = providers.find((provider) => provider.instanceId === instanceId);
-  if (matched) return matched.driver;
-  return isProviderDriverKind(instanceId) ? instanceId : null;
-}
-
-function normalizeHttpQuotaWindow(
-  window: HttpQuotaAccount["windows"][number],
-): ServerProviderUsageWindow {
-  if (window.windowDurationMins !== undefined) return window;
-  if (window.kind === "weekly") {
-    return { ...window, windowDurationMins: 7 * 24 * 60 };
-  }
-  if (
-    window.kind === "session" &&
-    /(?:^|[-_])5h$|five[- ]hour/i.test(`${window.id} ${window.label}`)
-  ) {
-    return { ...window, windowDurationMins: 5 * 60 };
-  }
-  return window;
-}
-
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
-  return [...presentations].flatMap(([environmentId, presentation]) => {
-    const providers = presentation.serverConfig?.providers ?? [];
-    return (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => {
-      if (source.kind !== "http" || !source.quotaAccounts?.length) return [];
-      const unmapped = source.quotaAccounts.filter(
-        (account) =>
-          account.windows.length === 0 || resolveHttpQuotaDriver(account, providers) === null,
-      );
-      if (unmapped.length === 0) return [];
-      return [
-        {
-          ...source,
-          quotaAccounts: unmapped,
-          key: `${environmentId}:${source.id}`,
-          label:
-            presentations.size > 1
-              ? `${presentation.entry.target.label} · ${source.label}`
-              : source.label,
-        },
-      ];
-    });
-  });
+  return [...presentations].flatMap(([environmentId, presentation]) =>
+    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
+      source.kind === "http" && source.quotaAccounts?.length
+        ? [
+            {
+              ...source,
+              key: `${environmentId}:${source.id}`,
+              label:
+                presentations.size > 1
+                  ? `${presentation.entry.target.label} · ${source.label}`
+                  : source.label,
+            },
+          ]
+        : [],
+    ),
+  );
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -487,33 +452,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             : null,
           limits: account.usageLimits,
         });
-      }
-      if (source.kind === "http" && source.quotaAccounts?.length) {
-        const providers = presentation.serverConfig?.providers ?? [];
-        for (const account of source.quotaAccounts) {
-          if (account.windows.length === 0) continue;
-          const driver = resolveHttpQuotaDriver(account, providers);
-          if (!driver) continue;
-          const matchingProvider = account.providerInstanceId
-            ? providers.find((provider) => provider.instanceId === account.providerInstanceId)
-            : undefined;
-          const key = `${hubIdentity(environmentId, source)}:${account.id}`;
-          merge(key, {
-            key,
-            driver,
-            displayName: account.label,
-            email: undefined,
-            plan: undefined,
-            accentColor: matchingProvider?.accentColor,
-            environments: [],
-            sourceLabel,
-            redeem: null,
-            limits: {
-              checkedAt: source.checkedAt,
-              windows: account.windows.map(normalizeHttpQuotaWindow),
-            },
-          });
-        }
       }
     }
   }

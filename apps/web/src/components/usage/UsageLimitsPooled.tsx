@@ -83,7 +83,7 @@ function AccountAvatar({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
-  if (account.redeem || !account.email) {
+  if (account.redeem) {
     return (
       <ProviderInstanceIcon
         driverKind={account.driver}
@@ -93,14 +93,14 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
-        showBadge={Boolean(account.redeem && account.displayName)}
+        showBadge={Boolean(account.displayName)}
         indicatorBackground="var(--popover)"
         className={cn("size-5", className)}
         iconClassName="size-4 text-foreground/80"
       />
     );
   }
-  return <AccountChip email={account.email} />;
+  return account.email ? <AccountChip email={account.email} /> : null;
 }
 
 function AccountName({
