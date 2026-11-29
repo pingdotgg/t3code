@@ -78,6 +78,28 @@ vi.mock(import("../state/projects"), async (original) => {
     projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
   };
 });
+vi.mock(import("../state/filesystem"), async (original) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const home = Atom.make(
+    AsyncResult.success({
+      parentPath: "/remote/home",
+      entries: [{ name: "Work", fullPath: "/remote/home/Work" }],
+    }),
+  );
+  const work = Atom.make(AsyncResult.success({ parentPath: "/remote/home/Work", entries: [] }));
+  return {
+    ...actual,
+    useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+    filesystemEnvironment: {
+      ...actual.filesystemEnvironment,
+      browse: ({ environmentId, input }) => {
+        if (environmentId !== "environment-2") throw new Error("Expected the target environment");
+        return input.partialPath === "~/" ? home : work;
+      },
+    },
+  };
+});
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => () => undefined) as never,
@@ -130,6 +152,34 @@ function CloneDialogWithToasts() {
 }
 
 describe("AddProjectToMachineDialog", () => {
+  it("chooses a destination from the other machine and keeps it editable", async () => {
+    project.setup({
+      ...PROJECT,
+      repositoryIdentity: {
+        rootPath: "/repo",
+        locator: { remoteUrl: "https://example.com/owner/repo.git" },
+      },
+    });
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+
+    const browse = screen.getByRole("button", { name: "Browse" });
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    const picker = screen.getByRole("region", { name: "Choose clone location" });
+    await browse.click();
+    await picker.getByRole("button", { name: "Work" }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(folder).toHaveValue("~/repo");
+
+    await browse.click();
+    await picker.getByRole("button", { name: "Work" }).click();
+    await picker.getByRole("button", { name: "Set clone location" }).click();
+    await expect.element(folder).toHaveValue("/remote/home/Work/repo");
+    await folder.fill("/remote/home/Work/renamed");
+    await expect.element(folder).toHaveValue("/remote/home/Work/renamed");
+  });
+
   it("keeps the replacement open after the dismissed clone finishes starting", async () => {
     project.setup(PROJECT);
     const reply = Promise.withResolvers<ProjectId>();
