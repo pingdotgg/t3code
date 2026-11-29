@@ -513,6 +513,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     plainOutput !== undefined &&
     workEntry.projectedItem !== undefined &&
     turnItemNeedsDetailFetch(workEntry.projectedItem.item);
+  const storedOutput =
+    plainOutputFetches && workEntry.projectedItem ? (
+      <FetchedToolOutput
+        onInitialOutputReady={onInitialOutputReady}
+        projectedItem={workEntry.projectedItem}
+        environmentId={ctx.activeThreadEnvironmentId}
+        onImageExpand={expandImage}
+        source={ctx.turnItemSource}
+      />
+    ) : null;
   // A notice's details repeat its row, so it expands only to show text the row cuts off.
   const canExpandProjectedItem =
     (noticeMessage === null || noticeCutOff) &&
@@ -708,6 +718,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             workspaceRoot={workspaceRoot}
             maxHeightRem={16}
             onImageExpand={expandImage}
+            unavailableFallback={storedOutput}
           />
         </WorkLogDetails>
       ) : null}
@@ -739,15 +750,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               {expandedBody ? (
                 <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
               ) : null}
-              {plainOutputFetches && workEntry.projectedItem ? (
-                <FetchedToolOutput
-                  onInitialOutputReady={onInitialOutputReady}
-                  projectedItem={workEntry.projectedItem}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  onImageExpand={expandImage}
-                  source={ctx.turnItemSource}
-                />
-              ) : null}
+              {viewedImage ? null : storedOutput}
             </>
           )}
         </WorkLogDetails>

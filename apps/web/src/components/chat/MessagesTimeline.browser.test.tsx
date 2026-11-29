@@ -87,7 +87,7 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
-const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
+const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false as boolean | "media-file" }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
@@ -95,7 +95,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
     useAssetUrlState: ((...args: Parameters<typeof actual.useAssetUrlState>) =>
       args[1] === null
         ? { _tag: "Loading" }
-        : stubbedAsset.failed
+        : stubbedAsset.failed === true || stubbedAsset.failed === args[1]?._tag
           ? { _tag: "Failure" }
           : stubbedAsset.url
             ? { _tag: "Success", url: stubbedAsset.url }
@@ -2490,6 +2490,84 @@ describe("MessagesTimeline attachments", () => {
         ),
       }),
     );
+  });
+
+  // A Read of a PNG as the wire carries it; its detail returns the stored result.
+  function storedImageRead() {
+    const pixel =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    stubbedAsset.url = `data:image/png;base64,${pixel}`;
+    const { data, error } = environmentQuery;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+      stubbedAsset.failed = false;
+      Object.assign(environmentQuery, { data, error });
+    });
+    const path = "/workspace/render/two.png";
+    const projectedItem = v2Item("dynamic_tool", {
+      id: "read-two",
+      runId: null,
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      toolName: "Read",
+      input: { file_path: path },
+      viewedImagePath: path,
+      outputOmitted: true,
+    });
+    const { outputOmitted: _omitted, ...item } = (
+      projectedItem as { item: Record<string, unknown> }
+    ).item;
+    environmentQuery.error = null;
+    environmentQuery.data = {
+      item: {
+        ...item,
+        output: {
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/png", data: pixel } },
+          ],
+          structuredContent: {
+            type: "image",
+            file: { type: "image/png", originalSize: 70, dimensions: { originalWidth: 1 } },
+          },
+        },
+      },
+    };
+    return deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [projectedItem],
+      optimisticMessages: [],
+    });
+  }
+
+  async function openImageRead(screen: Awaited<ReturnType<typeof renderElement>>) {
+    const toggle = await vi.waitFor(() => {
+      const row = screen.buttons(/two\.png/).find((button) => button.hasAttribute("aria-expanded"));
+      expect(row).toBeDefined();
+      return row!;
+    });
+    await click(toggle);
+    return document.getElementById(toggle.getAttribute("aria-controls") ?? "")!;
+  }
+
+  it("shows an opened image Read's picture once, beside its path", async () => {
+    await using screen = await renderTimeline(storedImageRead(), {
+      workspaceRoot: "/workspace/render",
+    });
+    const details = await openImageRead(screen);
+    await vi.waitFor(() => expect(details.querySelector("img")?.alt).toBe("two.png"));
+    expect(details.querySelectorAll("img")).toHaveLength(1);
+    expect(details.textContent).toContain("/workspace/render/two.png");
+    expect(details.textContent).not.toContain("originalSize");
+  });
+
+  it("shows the stored picture of an image Read whose file is gone", async () => {
+    const entries = storedImageRead();
+    stubbedAsset.failed = "media-file";
+    await using screen = await renderTimeline(entries, { workspaceRoot: "/workspace/render" });
+    const details = await openImageRead(screen);
+    await vi.waitFor(() => expect(details.querySelector("img")?.alt).toBe("Tool output image"));
+    expect(details.querySelectorAll("img")).toHaveLength(1);
+    expect(details.querySelector('[role="alert"]')).toBeNull();
+    expect(details.textContent).toContain("/workspace/render/two.png");
+    expect(details.textContent).not.toContain("originalSize");
   });
 });
 

@@ -139,7 +139,9 @@ function formatToolValue(
   previewedImageBlocks = toolOutputImageBlocks(value),
 ): string | null {
   if (value === undefined || value === null) return null;
-  if (hasImagePreview && isRecord(value) && value.type === "image") return null;
+  // Claude Read's structured image result, alone or stored beside the image block it describes.
+  const result = isRecord(value) && "structuredContent" in value ? value.structuredContent : value;
+  if (hasImagePreview && isRecord(result) && result.type === "image") return null;
   const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   return formatJsonValue(value);

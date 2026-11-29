@@ -130,6 +130,23 @@ describe("tool image output parsing", () => {
       );
     },
   );
+
+  it("shows no text for an image Read's result, alone or beside its image block", () => {
+    const result = {
+      type: "image",
+      file: { type: "image/png", originalSize: 70, dimensions: { originalWidth: 1 } },
+    };
+    const block = { type: "image", source: { type: "base64", media_type: "image/png", data: "" } };
+    const read = (output: unknown): OrchestrationV2TurnItem => ({
+      ...(toolItem(output) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>),
+      toolName: "Read",
+      viewedImagePath: "/workspace/render/two.png",
+    });
+    expect(turnItemOutputText(read(result))).toBeNull();
+    const stored = read({ content: [block], structuredContent: result });
+    expect(turnItemOutputText(stored)).toBeNull();
+    expect(turnItemOutputImages(stored)).toHaveLength(1);
+  });
 });
 
 describe("tool text output formatting", () => {
