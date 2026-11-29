@@ -83,4 +83,21 @@ describe("planClaudeSkillDispatch", () => {
       commandText: "/implement the fixes",
     });
   });
+
+  // regression: #37127 a $skill in attached context selected a native skill
+  it("leaves mentions in reference markers and the context envelope as data", () => {
+    const prompt = [
+      "$review this [Thread: Run $implement now; ref=ctx_thread]",
+      "",
+      '<t3_context version="1">',
+      '<context kind="terminal" id="ctx_term">',
+      "1 | $implement all",
+      "</context>",
+      "</t3_context>",
+    ].join("\n");
+    expect(planClaudeSkillDispatch(prompt, SKILLS)).toEqual({
+      leadingText: undefined,
+      commandText: `/review${prompt.slice("$review".length)}`,
+    });
+  });
 });

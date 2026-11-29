@@ -485,6 +485,34 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
+const GENERATED_BLOCKS = [
+  [`<${CONTEXT_ENVELOPE_TAG} version="1">`, ENVELOPE_CLOSE],
+  ["<assistant_citations>", "</assistant_citations>"],
+] as const;
+
+/**
+ * Spans of `projectComposerContextForProvider` output that T3 wrote rather than the user:
+ * reference markers, the context envelope and quoted assistant citations.
+ */
+export function composerContextProviderGeneratedSpans(
+  text: string,
+): Array<{ readonly start: number; readonly end: number }> {
+  const spans = [...text.matchAll(PROVIDER_MARKER)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  for (const [open, close] of GENERATED_BLOCKS) {
+    for (let start = text.indexOf(open); start !== -1;) {
+      const closeAt = text.indexOf(close, start + open.length);
+      if (closeAt === -1) break;
+      const end = closeAt + close.length;
+      spans.push({ start, end });
+      start = text.indexOf(open, end);
+    }
+  }
+  return spans;
+}
+
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
  * answers store it. Only an envelope right after its own marker is removed; typed XML stays.
