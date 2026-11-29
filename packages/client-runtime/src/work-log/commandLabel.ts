@@ -236,9 +236,12 @@ function shellCommandArgumentIndex(
   tokens: ReadonlyArray<string>,
   start: number,
 ): number | null {
+  // Bash reads every option before taking the script, so `-c` only marks command mode.
+  let commandMode = false;
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
-    if (option === "--" || !/^[-+]/.test(option)) return null;
+    if (option === "--") return commandMode ? index + 1 : null;
+    if (!/^[-+]/.test(option)) return commandMode ? index : null;
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
     const takesValue = attachesName
@@ -248,7 +251,10 @@ function shellCommandArgumentIndex(
     const hasShortCommand = /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags);
     if (hasShortCommand && shell !== "fish") {
       index += attachesName ? Number(takesValue) : (flags.match(/[oO]/g)?.length ?? 0);
-    } else if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
+      commandMode = true;
+      continue;
+    }
+    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
       index += 1;
       continue;
     }
@@ -257,7 +263,7 @@ function shellCommandArgumentIndex(
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
     }
   }
-  return null;
+  return commandMode ? tokens.length : null;
 }
 
 const COMMAND_WRAPPER_OPTIONS_WITH_VALUE: Record<CommandWrapper, ReadonlySet<string>> = {
