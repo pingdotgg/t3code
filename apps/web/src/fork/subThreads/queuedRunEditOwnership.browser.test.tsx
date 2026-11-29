@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
@@ -118,6 +119,7 @@ function Harness(props: {
   const result = useQueuedRunEdit({
     environmentId: ENV,
     routeThreadRef: props.threadRef,
+    currentRouteThreadKeyRef: { current: scopedThreadKey(props.threadRef) },
     threadDraftTarget: props.threadRef,
     activeThreadId: props.threadRef.threadId,
     ...(props.ownsRun === undefined ? {} : { ownsEdit: () => props.ownsRun! }),

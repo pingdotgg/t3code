@@ -63,5 +63,9 @@ it("opens a link to a file at the environment's own address as that file, keepin
   expect(link!.getAttribute("href")).toBe(url);
   expect(autolinkChip!.getAttribute("href")).toBe(autolink);
   expect(screen.container.textContent).not.toContain(ORIGIN);
-  expect(screen.getByAltText("shot").element().closest("a")?.getAttribute("href")).toBe(shot);
+  // An inline image shows its label once it fails to load, which this address always does.
+  // Its link keeps the URL and stays a link around the image, not a file chip.
+  const imageLink = screen.container.querySelector(`a[href="${shot}"]`);
+  await vi.waitFor(() => expect(imageLink?.textContent).toContain("Image unavailable · shot"));
+  expect(imageLink?.textContent).not.toContain("shot.png");
 });

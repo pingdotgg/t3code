@@ -93,6 +93,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 
 const projectId = ProjectId.make("project:general-role-parity");
 const environmentId = EnvironmentId.make("environment:general-role-parity");
@@ -698,6 +699,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(GitVcsDriver.GitVcsDriver)({}),
   Layer.mock(GitManager)({}),
   Layer.mock(GitWorkflowService)({}),
+  Layer.mock(HostResources.HostResources)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions.McpProviderSessions)({}),

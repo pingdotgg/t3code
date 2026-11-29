@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -258,7 +259,7 @@ const notesPerAttempt = (
     ]);
     const cwd = yield* checkpointWorkspace(name);
     const wrapper = DisplayModeWrap.layer.pipe(
-      Layer.provideMerge(SqlitePersistence.layerMemory),
+      Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
       Layer.provideMerge(
         ServerSettings.layerTest({
           threadDisplayModes: { [threadId]: CHAT_REPLIES_DISPLAY_MODE.id },

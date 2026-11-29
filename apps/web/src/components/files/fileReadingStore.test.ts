@@ -368,13 +368,21 @@ describe("reveal receipts", () => {
     expect(ledger.verdict(second)).toBe("pending");
     expect(ledger.generation(second)).not.toBe(ledger.generation(first));
     ledger.markShown(threadKey, second);
-    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({ id: 2, line: 41 });
+    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({
+      id: second.revealRequestId,
+      line: 41,
+    });
 
     useRightPanelStore.getState().closeSurface(ref, "file:a.ts");
-    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({ id: 2, line: 41, closed: true });
+    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({
+      id: second.revealRequestId,
+      line: 41,
+      closed: true,
+    });
     useRightPanelStore.getState().openFile(ref, "a.ts", 41);
     const reopened = surfaceOf(threadKey, "a.ts")!;
-    expect(reopened.revealRequestId).toBe(1);
+    // Upstream numbers file reveals once for every tab, so a reopened tab never reuses an id.
+    expect(reopened.revealRequestId).toBeGreaterThan(second.revealRequestId);
     expect(ledger.verdict(reopened)).toBe("pending");
   });
 
@@ -397,7 +405,10 @@ describe("reveal receipts", () => {
     expect(ledger.verdict(reopened)).toBe("pending");
     useClosedViewStore.getState().remove(entry.id);
     expect(ledger.verdict(reopened)).toBe("shown");
-    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({ id: 1, line: 40 });
+    expect(readings.readReceipt(threadKey, "a.ts")).toEqual({
+      id: reopened.revealRequestId,
+      line: 40,
+    });
 
     useRightPanelStore.getState().closeSurface(ref, "file:a.ts");
     useRightPanelStore.getState().openFile(ref, "a.ts", 40);

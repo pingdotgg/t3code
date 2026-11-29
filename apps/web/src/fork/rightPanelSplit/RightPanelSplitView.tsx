@@ -198,6 +198,7 @@ function PaneSection(props: {
   readonly onFocus: () => void;
 }) {
   const { side, focused, shown } = props;
+  const { ref, ...tabs } = props.tabs;
   const paneSide = side ?? "left";
   const notePress = useContext(NotePressContext);
   const { setNodeRef } = useDroppable({
@@ -233,9 +234,13 @@ function PaneSection(props: {
           : undefined
       }
     >
-      <RightPanelPaneContext value={{ side, focused, tabMenu: props.tabMenu, notePress }}>
+      <RightPanelPaneContext
+        value={{ side, focused, focus: props.onFocus, tabMenu: props.tabMenu, notePress }}
+      >
         <RightPanelTabs
-          {...props.tabs}
+          {...tabs}
+          // ChatView's close shortcut reaches the selection in the focused pane only.
+          {...(focused && ref ? { ref } : {})}
           activeSurfaceId={shown?.id ?? null}
           layoutControls={props.layoutControls}
         >

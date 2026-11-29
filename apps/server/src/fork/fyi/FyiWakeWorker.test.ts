@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -248,7 +249,7 @@ it.effect(
       yield* TestClock.setTime(DateTime.toEpochMillis(at(5)));
       const dispatched = yield* Queue.unbounded<string>();
       const layerDatabase = ProjectionStore.layer.pipe(
-        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
       );
       yield* Effect.gen(function* () {
         const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -422,7 +423,11 @@ it.effect("a sweep builds the FYI index that failed at startup, then wakes", () 
         ),
       );
     }).pipe(
-      Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
+      Effect.provide(
+        ProjectionStore.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+        ),
+      ),
     );
   }),
 );

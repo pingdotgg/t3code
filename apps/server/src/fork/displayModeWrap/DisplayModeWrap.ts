@@ -24,6 +24,7 @@ import {
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
+import type * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -180,7 +181,10 @@ export const pruneDeletedThreadDisplays = Effect.fn("DisplayModeWrap.pruneDelete
 export const layer: Layer.Layer<
   DisplayModeWrap,
   never,
-  SqlClient.SqlClient | ServerSettings.ServerSettingsService | ProviderRegistry.ProviderRegistry
+  | SqlClient.SqlClient
+  | Digest.Digest
+  | ServerSettings.ServerSettingsService
+  | ProviderRegistry.ProviderRegistry
 > = Layer.effect(
   DisplayModeWrap,
   Effect.gen(function* () {

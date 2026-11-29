@@ -41,13 +41,9 @@ import {
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-  resolveCodexLaunchArgs,
-  resolveCodexSkillRoot,
-=======
   codexUsesStrictConfig,
   resolveCodexLaunchArgs,
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+  resolveCodexSkillRoot,
 } from "./codexLaunchArgs.ts";
 import {
   buildServerProvider,

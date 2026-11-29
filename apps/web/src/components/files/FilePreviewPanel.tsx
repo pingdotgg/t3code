@@ -1570,11 +1570,6 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-  const fileLineReveal = reading.trackSource(
-    useFileLineReveal(relativePath, reading.scrollLine, reading.revealKey, reading),
-  );
-=======
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave =
@@ -1586,8 +1581,9 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+  const fileLineReveal = reading.trackSource(
+    useFileLineReveal(relativePath, positionKey, reading.scrollLine, reading.revealKey, reading),
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -1890,12 +1886,8 @@ function FilePreviewPanelContent({
               sizeBytes={file.data?.byteLength ?? 0}
               onPostRender={fileLineReveal("codeView")}
               workspaceMutationId={workspaceMutationId}
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-              revealLine={reading.rowLine(renderTable)}
-=======
               refreshRevision={fileRefreshRevision}
-              revealLine={revealLine}
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+              revealLine={reading.rowLine(renderTable)}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
             />

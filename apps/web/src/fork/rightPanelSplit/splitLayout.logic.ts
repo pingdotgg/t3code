@@ -26,6 +26,7 @@ export type SplitChange =
       restoreShown?: string;
     }
   | { type: "reorder"; surfaceId: string; beforeId: string | null }
+  | { type: "moveGroup"; surfaceIds: readonly string[]; targetId: string }
   | { type: "unsplit" }
   | { type: "focus"; pane: PaneSide }
   | { type: "ratio"; ratio: number };
@@ -62,6 +63,7 @@ const USER_SPLIT_CHANGES: Record<SplitChange["type"], boolean> = {
   move: true,
   unsplit: true,
   reorder: false,
+  moveGroup: false,
   focus: false,
   ratio: false,
 };
@@ -324,6 +326,50 @@ export function applySplitChange<T extends PanelArrangement>(thread: T, change: 
         right,
         thread.activeSurfaceId,
         split.otherShownId,
+        split.ratio,
+      );
+    }
+    case "moveGroup": {
+      const movingIds = new Set(change.surfaceIds);
+      if (movingIds.has(change.targetId)) return thread;
+      const firstIndex = thread.surfaces.findIndex((surface) => movingIds.has(surface.id));
+      const targetIndex = thread.surfaces.findIndex((surface) => surface.id === change.targetId);
+      if (firstIndex < 0 || targetIndex < 0) return thread;
+      const moving = thread.surfaces.filter((surface) => movingIds.has(surface.id));
+      const rest = thread.surfaces.filter((surface) => !movingIds.has(surface.id));
+      const insertIndex =
+        rest.findIndex((surface) => surface.id === change.targetId) +
+        Number(firstIndex < targetIndex);
+      const surfaces = [...rest.slice(0, insertIndex), ...moving, ...rest.slice(insertIndex)];
+      if (split === undefined) {
+        return surfaces.every((entry, index) => entry === thread.surfaces[index])
+          ? thread
+          : { ...thread, surfaces };
+      }
+      const targetIsRight = right.has(change.targetId);
+      const nextRight = new Set(right);
+      for (const surface of moving) {
+        if (targetIsRight) nextRight.add(surface.id);
+        else nextRight.delete(surface.id);
+      }
+      if (nextRight.size === 0 || nextRight.size === surfaces.length) {
+        return withoutSplit({ ...thread, surfaces });
+      }
+      const nextFocus = sideOf(nextRight, thread.activeSurfaceId);
+      const other = otherSide(nextFocus);
+      const otherShown =
+        sideOf(nextRight, split.otherShownId) === other
+          ? split.otherShownId
+          : neighbourOf(
+              paneSurfaces(thread.surfaces, right, other),
+              paneSurfaces(surfaces, nextRight, other),
+              split.otherShownId,
+            );
+      return withPanes(
+        { ...thread, surfaces },
+        nextRight,
+        thread.activeSurfaceId,
+        otherShown,
         split.ratio,
       );
     }

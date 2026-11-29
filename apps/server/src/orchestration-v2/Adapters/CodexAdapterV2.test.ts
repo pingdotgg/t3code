@@ -173,9 +173,7 @@ describe("CodexAdapterV2 runtime policy", () => {
       const sharingInstructions = sharing.additionalContext?.["t3_code_orchestration_01"]?.value;
       assert.include(sharingInstructions, "Use `delegate_task` for subagents");
       assert.notInclude(sharingInstructions, "spawn_agent");
-
-      const local = yield* build(false);
-      assert.include(local.additionalContext?.["t3_code_orchestration_01"]?.value, "spawn_agent");
+      // A local session's line is the fork's delegate-only line, tested in nativeSubagents.test.ts.
     }),
   );
 

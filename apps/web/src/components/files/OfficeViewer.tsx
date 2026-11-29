@@ -362,23 +362,6 @@ function ExtendedOfficeViewer(props: {
               <T>This sheet is empty.</T>
             </p>
           ) : (
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-            <VirtualTablePreview
-              key={page}
-              name={`${props.name}: ${sheetName(page)}`}
-              count={sheet.rowCount}
-              columns={sheet.columns}
-              sheet={page}
-              revealLine={page === 0 ? (props.revealLine ?? null) : null}
-              getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
-              loadPage={(index) => {
-                const key = `${page}:${index}`;
-                if (pendingPages.current.has(key)) return;
-                pendingPages.current.add(key);
-                workerRef.current?.postMessage({ type: "sheet-page", sheet: page, index });
-              }}
-            />
-=======
             <PreviewPositionKey
               value={filePositionKey === null ? null : `${filePositionKey}:${page}`}
             >
@@ -389,6 +372,8 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
+                sheet={page}
+                revealLine={page === 0 ? (props.revealLine ?? null) : null}
                 getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
                 loadPage={(index) => {
                   const key = `${page}:${index}`;
@@ -398,7 +383,6 @@ function ExtendedOfficeViewer(props: {
                 }}
               />
             </PreviewPositionKey>
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
           )}
         </>
       ) : (

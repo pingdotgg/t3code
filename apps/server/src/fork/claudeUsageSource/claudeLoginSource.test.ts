@@ -93,6 +93,9 @@ const unreadableKey = {
 
 const redeemClaudeReset = (claim: {
   usageSourceOnly?: boolean;
+  noUsageAccess?: boolean;
+  revokeAccessBeforeRedeem?: boolean;
+  refreshUsageBeforeRedeem?: boolean;
   unreadableLaterSource?: boolean;
   source?: Partial<Pick<UsageLimitSourceConfig, "enabled" | "managementKey">>;
   hub?: {
@@ -120,10 +123,20 @@ const redeemClaudeReset = (claim: {
       path.join(claudeHomePath, ".credentials.json"),
       '{"claudeAiOauth":{"accessToken":"fake-token"}}',
     );
+    const accountConfigFile = path.join(claudeHomePath, ".claude.json");
     yield* fs.writeFileString(
-      path.join(claudeHomePath, ".claude.json"),
+      accountConfigFile,
       '{"oauthAccount":{"emailAddress":"test@example.com","organizationUuid":"fake-org"}}',
     );
+    let accountConfigReads = 0;
+    const trackedFs = {
+      ...fs,
+      readFileString: (filePath: string, encoding?: string) =>
+        Effect.suspend(() => {
+          if (filePath === accountConfigFile) accountConfigReads += 1;
+          return fs.readFileString(filePath, encoding);
+        }),
+    };
     const direct: Array<string> = [];
     const viaHub: Array<string> = [];
     let hubRedeemed = false;
@@ -187,30 +200,31 @@ const redeemClaudeReset = (claim: {
       }),
     );
     const instanceId = ProviderInstanceId.make("claude_reset");
-    const { registry } = yield* makeProviderInstanceRegistry({
+    const entry = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      ...(claim.noUsageAccess ? {} : { usageAccess: "allowed" as const }),
+      environment: [
+        { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
+        ...(claim.usageSourceOnly
+          ? [{ name: "T3CODE_CLAUDE_USAGE_SOURCE_ONLY", value: "1", sensitive: false }]
+          : []),
+      ],
+      config: {
+        enabled: true,
+        binaryPath: claudePath,
+        homePath: claudeHomePath,
+        customModels: [],
+        launchArgs: "",
+        autoCompactWindow: "",
+        idleCompaction: "default",
+      } satisfies ClaudeSettings,
+    };
+    const { registry, mutator } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
-      configMap: {
-        [instanceId]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          enabled: true,
-          environment: [
-            { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
-            ...(claim.usageSourceOnly
-              ? [{ name: "T3CODE_CLAUDE_USAGE_SOURCE_ONLY", value: "1", sensitive: false }]
-              : []),
-          ],
-          config: {
-            enabled: true,
-            binaryPath: claudePath,
-            homePath: claudeHomePath,
-            customModels: [],
-            launchArgs: "",
-            autoCompactWindow: "",
-            idleCompaction: "default",
-          } satisfies ClaudeSettings,
-        },
-      },
+      configMap: { [instanceId]: entry },
     }).pipe(
+      Effect.provideService(FileSystem.FileSystem, trackedFs),
       Effect.provideService(HttpClient.HttpClient, client),
       Effect.provide(
         ServerSettings.layerTest(
@@ -242,9 +256,25 @@ const redeemClaudeReset = (claim: {
     );
     const instance = yield* registry.getInstance(instanceId);
     expect(instance).toBeDefined();
-    const before = yield* instance!.snapshot.refresh;
+    let before = yield* instance!.snapshot.refresh;
+    if (claim.refreshUsageBeforeRedeem) {
+      yield* instance!.snapshot.refreshUsage!;
+      before = yield* instance!.snapshot.getSnapshot;
+    }
+    if (claim.revokeAccessBeforeRedeem) {
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, usageAccess: "denied" as const },
+      });
+    }
     const outcome = yield* instance!.consumeResetCredit!(undefined).pipe(Effect.result);
-    return { before, outcome, after: yield* instance!.snapshot.getSnapshot, direct, viaHub };
+    return {
+      before,
+      outcome,
+      after: yield* instance!.snapshot.getSnapshot,
+      direct,
+      viaHub,
+      accountConfigReads,
+    };
   }).pipe(
     // macOS logins live in the Keychain, where resets are never read.
     Effect.provideService(HostProcess.Platform, "linux"),
@@ -342,5 +372,46 @@ describe("Claude logins held by a usage source", () => {
         expect(direct).toEqual([]);
       }
     }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "reads, refreshes usage, and redeems through a matching source even without usage access",
+    () =>
+      Effect.gen(function* () {
+        const { before, outcome, after, direct, viaHub } = yield* redeemClaudeReset({
+          noUsageAccess: true,
+          usageSourceOnly: true,
+          refreshUsageBeforeRedeem: true,
+          hub: { accounts: [{ email: "test@example.com", organization_uuid: "fake-org" }] },
+        });
+        expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+        expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
+        expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
+        expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
+        expect(direct).toEqual([]);
+        expect(viaHub).toContain(
+          "https://api.anthropic.com/api/organizations/fake-org/reset_rate_limits",
+        );
+      }),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "refuses direct reset-credit reads and redemptions when usage access is off or revoked",
+    () =>
+      Effect.gen(function* () {
+        const denied = yield* redeemClaudeReset({
+          noUsageAccess: true,
+          refreshUsageBeforeRedeem: true,
+        });
+        expect(denied.before.usageLimits?.resetCredits).toBeUndefined();
+        expect(denied.outcome).toMatchObject({ _tag: "Success", success: "noCredit" });
+        expect(denied.direct).toEqual([]);
+        expect(denied.accountConfigReads).toBe(0);
+
+        const revoked = yield* redeemClaudeReset({ revokeAccessBeforeRedeem: true });
+        expect(revoked.before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
+        expect(revoked.outcome._tag).toBe("Failure");
+        expect(revoked.direct).not.toContain("/api/organizations/fake-org/reset_rate_limits");
+      }),
   );
 });

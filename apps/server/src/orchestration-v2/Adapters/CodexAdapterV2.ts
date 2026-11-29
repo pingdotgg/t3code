@@ -1,16 +1,12 @@
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
-import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
-=======
 import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+import { DELEGATE_ONLY_PROVIDERS } from "@t3tools/provider-core/server/fork/nativeSubagents";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -153,15 +149,7 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-import {
-  codexAppServerArgs,
-  resolveCodexLaunchArgs,
-  resolveCodexSkillRoot,
-} from "../../provider/codexLaunchArgs.ts";
-=======
-import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+import { resolveCodexLaunchArgs, resolveCodexSkillRoot } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -953,13 +941,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-    /** ChatGPT token sharing does not accept service tiers. */
-    readonly omitServiceTier?: boolean;
-    readonly models?: ReadonlyArray<ServerProviderModel>;
-=======
     readonly subscriptionSharing?: boolean;
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+    readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
@@ -2185,14 +2168,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-  const pathService = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-=======
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
   const shownMcpStartupFailures = new Map<string, Map<string, string>>();
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+  const pathService = yield* Path.Path;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -8281,12 +8261,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-              omitServiceTier: adapterOptions.resolveRuntime !== undefined,
-              models,
-=======
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+              models,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });

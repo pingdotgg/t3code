@@ -203,16 +203,7 @@ export function useRightPanelSurfaceClose(input: {
   const closeAllSurfaces = useStableCallback((strip: readonly RightPanelSurface[] = surfaces) =>
     closeSurfaces(strip),
   );
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-=======
-  const closeSurfacesToRight = useStableCallback((surface: RightPanelSurface) => {
-    const surfaceIndex = surfaces.findIndex((entry) => entry.id === surface.id);
-    if (surfaceIndex < 0) return;
-    closeSurfaces(surfaces.slice(surfaceIndex + 1));
-  });
-  const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces));
   const closeSelectedSurfaces = useStableCallback(closeSurfaces);
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
 
   return {
     closeSurface,

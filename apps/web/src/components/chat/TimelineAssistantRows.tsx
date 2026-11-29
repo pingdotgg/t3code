@@ -108,7 +108,6 @@ export function SentMessageTimelineRow({
   return (
     <div className="min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
       <div data-thread-find-text="true">
         {/* Sent messages have no message id; citations name their turn item instead. */}
         <AssistantCitationSource
@@ -121,6 +120,7 @@ export function SentMessageTimelineRow({
           <ChatMarkdown
             text={row.text}
             assistantReply
+            previewMarkdownFences
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
             lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
@@ -132,29 +132,6 @@ export function SentMessageTimelineRow({
           />
         </AssistantCitationSource>
       </div>
-=======
-      {/* Sent messages have no message id; citations name their turn item instead. */}
-      <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
-      >
-        <ChatMarkdown
-          text={row.text}
-          previewMarkdownFences
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-          skills={ctx.skills}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onRunShellCommand={ctx.onRunShellCommand}
-          onImageExpand={ctx.onImageExpand}
-        />
-      </AssistantCitationSource>
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
     </div>
   );
 }

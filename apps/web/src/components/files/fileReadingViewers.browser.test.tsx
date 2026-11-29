@@ -274,7 +274,8 @@ describe("every right-panel viewer keeps the reader's place", () => {
     await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
     const view = sourceView(screen.container);
     const cells = () =>
-      screen.container.querySelector("section[aria-label]")?.parentElement?.parentElement ?? null;
+      screen.container.querySelector("section[aria-label]")?.parentElement?.parentElement
+        ?.parentElement ?? null;
     const shown = () => firstShown(cells()!, "section[aria-label]");
     // The notebook goes through the cold Office conversion worker.
     await vi.waitFor(() => expect(cells()?.textContent).toContain("Cell 20"), { timeout: 10_000 });

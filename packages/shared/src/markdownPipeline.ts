@@ -16,7 +16,6 @@ import { find, html } from "property-information";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
-import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
@@ -133,7 +132,6 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkNormalizeListItemIndentation,
   remarkLinkAbsoluteFilePaths,
   remarkCodexDirectives,
-  remarkCjkFriendly,
   remarkBreakAroundImageLines,
   remarkPreserveCodeMeta,
   remarkNormalizeLinksAndTagInlineCode,
@@ -153,7 +151,6 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkNormalizeListItemIndentation,
   remarkLinkAbsoluteFilePaths,
   remarkCodexDirectives,
-  remarkCjkFriendly,
   remarkBreakAroundImageLines,
   remarkBreaks,
   remarkPreserveCodeMeta,

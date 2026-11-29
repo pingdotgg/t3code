@@ -1,11 +1,13 @@
 import {
   type Announcements,
+  closestCenter,
   type CollisionDetection,
   DndContext,
   type DragEndEvent,
   type DragMoveEvent,
   DragOverlay,
   type DragStartEvent,
+  type Modifier,
   type Over,
 } from "@dnd-kit/core";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -23,7 +25,7 @@ import {
   resolveDrop,
   samePlan,
 } from "./dropTarget.logic";
-import { paneLayout, paneOf, type SplitChange } from "./splitLayout.logic";
+import { paneLayout, paneOf, type PaneSide, type SplitChange } from "./splitLayout.logic";
 import { type TabDragData, useTabDragSensors } from "./tabStrip";
 
 /** Only tab strips scroll while a tab is dragged; a diff or file view under the pointer stays put. */
@@ -35,6 +37,15 @@ const AUTO_SCROLL = {
 
 function titleOf(data: unknown): string {
   return (data as Partial<TabDragData> | undefined)?.title ?? "Tab";
+}
+
+function groupIdsOf(data: unknown): readonly string[] | null {
+  const groupIds = (data as Partial<TabDragData> | undefined)?.groupIds;
+  return groupIds && groupIds.length > 1 ? groupIds : null;
+}
+
+function tabPaneOf(data: unknown): PaneSide | null {
+  return (data as Partial<TabDragData> | undefined)?.pane ?? null;
 }
 
 function dropOverOf(over: Over | null): DropOver | null {
@@ -75,8 +86,13 @@ export function RightPanelDragScope(props: {
 }) {
   const { threadRef } = props;
   const sensors = useTabDragSensors();
-  const [session, setSession] = useState<{ title: string; plan: DropPlan | null } | null>(null);
+  const [session, setSession] = useState<{
+    title: string;
+    plan: DropPlan | null;
+    group: boolean;
+  } | null>(null);
   const press = useRef<{ surfaceId: string; restoreShown: string | null } | null>(null);
+  const dragGroup = useRef<{ ids: readonly string[]; pane: PaneSide | null } | null>(null);
   // The latest pointer, as collision detection last saw it. An event's `delta` would not do:
   // dnd-kit adds the tab strip's auto-scroll to it.
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -93,8 +109,22 @@ export function RightPanelDragScope(props: {
 
   const collisionDetection: CollisionDetection = (args) => {
     pointer.current = args.pointerCoordinates;
+    if (dragGroup.current !== null) {
+      const groupPane = dragGroup.current.pane;
+      return closestCenter({
+        ...args,
+        droppableContainers: args.droppableContainers.filter((container) => {
+          const data = container.data.current as Partial<TabDragData> | undefined;
+          return data?.kind === "tab" && (!props.splitRendered || data.pane === groupPane);
+        }),
+      });
+    }
     return panelCollision(args);
   };
+
+  const modifiers: Modifier[] = [
+    ({ transform }) => (dragGroup.current !== null ? { ...transform, y: 0 } : transform),
+  ];
 
   const planFor = (event: DragMoveEvent | DragEndEvent): DropPlan | null => {
     const draggedId = String(event.active.id);
@@ -112,6 +142,7 @@ export function RightPanelDragScope(props: {
 
   // `over` also changes without a move, once droppables are measured or a strip scrolls.
   const updatePlan = (event: DragMoveEvent) => {
+    if (dragGroup.current !== null) return;
     const plan = planFor(event);
     setSession((current) =>
       current === null || samePlan(current.plan, plan) ? current : { ...current, plan },
@@ -120,6 +151,7 @@ export function RightPanelDragScope(props: {
 
   const finish = () => {
     press.current = null;
+    dragGroup.current = null;
     pointer.current = null;
     setSession(null);
   };
@@ -129,18 +161,40 @@ export function RightPanelDragScope(props: {
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}
+        modifiers={modifiers}
         autoScroll={AUTO_SCROLL}
         accessibility={{ announcements: ANNOUNCEMENTS }}
         onDragStart={({ active, activatorEvent }: DragStartEvent) => {
+          const groupIds = groupIdsOf(active.data.current);
+          if (groupIds !== null) {
+            press.current = null;
+            dragGroup.current = { ids: groupIds, pane: tabPaneOf(active.data.current) };
+            setSession({ title: "", plan: null, group: true });
+            return;
+          }
+          dragGroup.current = null;
           // A touch drag starts without a press activation, so an older press record is stale.
           const pressed =
             activatorEvent instanceof PointerEvent && activatorEvent.pointerType !== "touch";
           if (!pressed || press.current?.surfaceId !== active.id) press.current = null;
-          setSession({ title: titleOf(active.data.current), plan: null });
+          setSession({ title: titleOf(active.data.current), plan: null, group: false });
         }}
         onDragMove={updatePlan}
         onDragOver={updatePlan}
         onDragEnd={(event) => {
+          if (dragGroup.current !== null) {
+            const movingIds = dragGroup.current.ids;
+            const draggedId = String(event.active.id);
+            const over = dropOverOf(event.over);
+            finish();
+            if (over?.kind === "tab" && !movingIds.includes(over.id)) {
+              const thread = readThread();
+              if (!props.splitRendered || paneOf(thread, over.id) === paneOf(thread, draggedId)) {
+                props.applyChange({ type: "moveGroup", surfaceIds: movingIds, targetId: over.id });
+              }
+            }
+            return;
+          }
           const plan = planFor(event);
           finish();
           if (plan) props.applyChange(plan.change);
@@ -150,13 +204,13 @@ export function RightPanelDragScope(props: {
         {props.children}
         {createPortal(
           <>
-            <DragOverlay dropAnimation={null} zIndex={60}>
-              {session ? (
+            {session && !session.group ? (
+              <DragOverlay dropAnimation={null} zIndex={60}>
                 <div className="flex h-6 max-w-36 items-center rounded-md bg-accent px-2 text-xs text-foreground shadow-md">
                   <span className="truncate">{session.title}</span>
                 </div>
-              ) : null}
-            </DragOverlay>
+              </DragOverlay>
+            ) : null}
             {/* Code views and hosted browser pages under the pointer must not see the drag. */}
             {session ? (
               <div

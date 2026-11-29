@@ -1367,7 +1367,7 @@ describe("read-only files keep the reader's place", () => {
     expect(typedAt()).toBe(caret);
   });
 
-  it("leaves an editable file at its top when its shown citation's place was dropped", async () => {
+  it("keeps an editable file at this page's offset when its shown citation's saved place was dropped", async () => {
     using reading = await readingSetup("editable-dropped-place");
     const file = pathReadingKey(environmentId, `${reading.cwd}/a.ts`);
     reading.panel.openFile(reading.ref, "a.ts", 150);
@@ -1389,11 +1389,11 @@ describe("read-only files keep the reader's place", () => {
     expect(readings.readPosition(file, "source")).toBeNull();
 
     await screen.rerender(<ReadingPanel threadRef={reading.ref} cwd={reading.cwd} width={700} />);
-    await vi.waitFor(() => view.expectLineInView(1, "alpha_1"), COLD_WORKER);
-    // The reader's next scroll starts from the top, not from the citation.
+    // Upstream's in-page memory of this thread's offset still holds the view; a reload clears it.
+    await vi.waitFor(() => view.expectLineInView(150, "alpha_150"), COLD_WORKER);
     await userEvent.wheel(view.scroller(), { delta: { y: 100 } });
     await vi.waitFor(() => expect(readings.readPosition(file, "source")).not.toBeNull());
-    expect(readings.readPosition(file, "source")!.line).toBeLessThan(20);
+    expect(readings.readPosition(file, "source")!.line).toBeGreaterThan(140);
   });
 
   it("returns a read-only reader to a place deep inside a long wrapped line", async () => {
@@ -1653,11 +1653,13 @@ describe("large text and table rows keep the reader's place", () => {
     await vi.waitFor(() => expect(rows.topRow()).toBe(0), COLD_WORKER);
     await rows.wheel(600);
     await vi.waitFor(() => expect(reading.saved("big.log", "source")?.line).toBeGreaterThan(10));
+    const readerRow = rows.topRow();
     // The reader leaves before indexing ends, so the viewer has yet to show the citation.
     await act(() => panel.activateSurface(ref, "file:b.ts"));
     await vi.waitFor(() => view.expectLineInView(1, "beta_1"));
     await act(() => panel.activateSurface(ref, "file:big.log"));
-    await vi.waitFor(() => expect(rows.topRow()).toBe(0), COLD_WORKER);
+    // Upstream's in-page memory returns the table to the reader's row while the citation waits.
+    await vi.waitFor(() => expect(rows.topRow()).toBe(readerRow), COLD_WORKER);
     indexing.release();
     await vi.waitFor(
       () =>

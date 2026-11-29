@@ -269,6 +269,30 @@ describe("applySplitChange", () => {
       expected: single(["b", "c", "a"], "b"),
     },
     {
+      name: "moveGroup reorders a selection in an unsplit strip",
+      thread: unsplit(["a", "b", "c"], "a"),
+      change: { type: "moveGroup", surfaceIds: [sid("a"), sid("b")], targetId: sid("c") },
+      expected: single(["c", "a", "b"], "a"),
+    },
+    {
+      name: "moveGroup reorders a selection within one split pane",
+      thread: split(["a", "b", "c"], ["d"], "a", "d"),
+      change: { type: "moveGroup", surfaceIds: [sid("a"), sid("b")], targetId: sid("c") },
+      expected: panes(["c", "a", "b"], ["d"], "a", "d"),
+    },
+    {
+      name: "moveGroup across a hidden split boundary adopts the target pane and keeps the group contiguous",
+      thread: split(["a", "b"], ["c", "d"], "b", "c"),
+      change: { type: "moveGroup", surfaceIds: [sid("b"), sid("c")], targetId: sid("d") },
+      expected: panes(["a"], ["d", "b", "c"], "b", "a"),
+    },
+    {
+      name: "moveGroup that empties a pane collapses the hidden split and keeps the moved order",
+      thread: split(["a", "b"], ["c", "d"], "a", "c"),
+      change: { type: "moveGroup", surfaceIds: [sid("a"), sid("b")], targetId: sid("d") },
+      expected: single(["c", "d", "a", "b"], "a"),
+    },
+    {
       name: "unsplit keeps order and the active tab",
       thread: split(["a"], ["b", "c"], "c", "a"),
       change: { type: "unsplit" },

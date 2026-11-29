@@ -20,14 +20,11 @@ export const USER_TEXT_MARKDOWN: MarkdownExtensions = {
   leadingWhitespace: true,
 };
 
-/**
- * Words' parse options the fork sets: a single `~` strikes only outside user and agent text, and
- * emphasis works beside CJK punctuation.
- */
+/** Words' parse options the fork sets: a single `~` strikes only outside user and agent text. */
 export function forkRenderOptions(
   options: ForkWordsOptions & { readonly extensions: MarkdownExtensions },
-): { readonly singleTilde: boolean; readonly cjk: true } {
-  return { singleTilde: !options.extensions.userMessage && !options.agentText, cjk: true };
+): { readonly singleTilde: boolean } {
+  return { singleTilde: !options.extensions.userMessage && !options.agentText };
 }
 
 const EPS = /(?<=(?:^|[^\\])(?:\\\\)*)\\eps(?![A-Za-z])/g;

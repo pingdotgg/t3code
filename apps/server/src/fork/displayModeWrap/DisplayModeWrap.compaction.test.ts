@@ -42,11 +42,14 @@ const nodeId = NodeId.make("node:display-wrap-compaction");
 const providerInstanceId = ProviderInstanceId.make("display-wrap-compaction");
 
 const database = SqlitePersistence.layerMemory;
-const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(Layer.provide(database));
+const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+  Layer.provide(Layer.mergeAll(database, NodeCrypto.layer)),
+);
 const wrapper = DisplayModeWrap.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       database,
+      NodeCrypto.layer,
       ServerSettings.layerTest({ threadDisplayModes: { [threadId]: "chat-replies" } }),
       layerNoProviders,
     ),

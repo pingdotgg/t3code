@@ -3,6 +3,7 @@ import {
   type PointerSensorOptions,
   TouchSensor,
   type TouchSensorOptions,
+  useDndMonitor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -12,6 +13,7 @@ import {
   createContext,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type TouchEvent as ReactTouchEvent,
   useContext,
   useRef,
@@ -33,6 +35,8 @@ export interface TabDragData {
   readonly kind: "tab";
   readonly title: string;
   readonly pane: PaneSide | null;
+  /** Set when dragging a tab that belongs to a multi-tab selection. */
+  readonly groupIds?: readonly string[];
 }
 
 /**
@@ -43,19 +47,28 @@ export interface RightPanelPane {
   /** Null for the only pane. */
   readonly side: PaneSide | null;
   readonly focused: boolean;
+  readonly focus: () => void;
   readonly tabMenu: RightPanelTabMenu;
   /** Runs before a press activates its tab, so a drop can give the pane back what it showed. */
   readonly notePress: (surfaceId: string) => void;
 }
 
 export const RightPanelPaneContext = createContext<RightPanelPane | null>(null);
+const SelectedTabsContext = createContext<readonly string[]>([]);
 
 export function useRightPanelPane(): RightPanelPane | null {
   return useContext(RightPanelPaneContext);
 }
 
-export function useTabDragData(title: string): TabDragData {
-  return { kind: "tab", title, pane: useRightPanelPane()?.side ?? null };
+export function useTabDragData(title: string, selected = false): TabDragData {
+  const pane = useRightPanelPane()?.side ?? null;
+  const selectedIds = useContext(SelectedTabsContext);
+  return {
+    kind: "tab",
+    title,
+    pane,
+    ...(selected && selectedIds.length > 1 ? { groupIds: selectedIds } : {}),
+  };
 }
 
 /** Close, mute and the rename input: a press on them neither activates nor drags. */
@@ -72,7 +85,9 @@ function isTabControl(target: EventTarget | null, tab: EventTarget | null): bool
  */
 export function useTabPress(
   surface: RightPanelSurface,
-  onActivate: (surface: RightPanelSurface) => void,
+  onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void,
+  /** A tab in a multi-tab selection activates on click, so a drag can take the selection along. */
+  selected = false,
 ) {
   const pane = useRightPanelPane();
   const pressActivated = useRef(false);
@@ -82,25 +97,49 @@ export function useTabPress(
       if (event.button !== 0 || (event.pointerType !== "mouse" && event.pointerType !== "pen")) {
         return;
       }
-      if (isTabControl(event.target, event.currentTarget)) return;
+      if (isTabControl(event.target, event.currentTarget) || selected) return;
       pressActivated.current = true;
       pane?.notePress(surface.id);
-      onActivate(surface);
+      onActivate(surface, event.shiftKey);
     },
     onMouseDown: (event: ReactMouseEvent<HTMLElement>) => {
       // An open rename input still ends on a press elsewhere on its tab.
       if (event.currentTarget.querySelector("input")) return;
-      if (event.button === 0 && !isTabControl(event.target, event.currentTarget)) {
-        event.preventDefault();
+      if (event.button !== 0 || isTabControl(event.target, event.currentTarget)) return;
+      event.preventDefault();
+      // A Shift press extends the selection, and its tab takes focus so Escape can clear it.
+      if (event.shiftKey) {
+        event.currentTarget
+          .querySelector<HTMLElement>("[data-tab-title]")
+          ?.focus({ focusVisible: false });
       }
     },
     onClick: (event: ReactMouseEvent<HTMLElement>) => {
       if (isTabControl(event.target, event.currentTarget)) return;
       const endsPress = pressActivated.current && event.detail !== 0;
       pressActivated.current = false;
-      if (!endsPress) onActivate(surface);
+      if (!endsPress) onActivate(surface, event.shiftKey);
     },
   };
+}
+
+/**
+ * Shares a strip's selected tab ids with its draggable items inside the split view's drag context,
+ * and clears the selection when a drag starts on a tab outside it.
+ */
+export function SelectionDragBridge(props: {
+  readonly selectedIds: readonly string[];
+  readonly onClearSelection: () => void;
+  readonly children: ReactNode;
+}) {
+  useDndMonitor({
+    onDragStart: ({ active }) => {
+      if (props.selectedIds.length > 0 && !props.selectedIds.includes(String(active.id))) {
+        props.onClearSelection();
+      }
+    },
+  });
+  return <SelectedTabsContext value={props.selectedIds}>{props.children}</SelectedTabsContext>;
 }
 
 class TabPointerSensor extends PointerSensor {

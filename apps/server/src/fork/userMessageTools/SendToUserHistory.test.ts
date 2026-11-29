@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -24,7 +25,9 @@ const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-6" };
 const nodeId = NodeId.make("node:send-to-user-history");
 
-const layer = ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const layer = ProjectionStore.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+);
 
 /**
  * Seeds one finished turn and returns the ordinal of its folded row. The turn has the user's message,

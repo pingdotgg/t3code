@@ -41,6 +41,7 @@ function tabs() {
     onCloseOtherSurfaces: noop,
     onCloseSurfacesToRight: noop,
     onCloseAllSurfaces: noop,
+    onCloseSelectedSurfaces: noop,
     onCopyFilePath: noop,
     onAddBrowser: noop,
     onAddBrowserInProfile: noop,

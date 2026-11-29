@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import {
@@ -40,7 +41,7 @@ const carrier = (key: string) => ({
 });
 
 const layerStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
 
 /** Runs `before` once, ahead of the first FYI bind, as a write that lands between read and bind. */

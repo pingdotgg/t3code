@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -26,7 +27,7 @@ import { planWorkerThreadPrune, pruneWorkerThreads } from "./workerThreadPrune.t
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-      Layer.provideMerge(SqlitePersistence.layerMemory),
+      Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
     ),
   ),
 );

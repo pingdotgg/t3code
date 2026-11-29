@@ -40,6 +40,7 @@ import {
 } from "~/fork/rightPanelMenu/rightPanelMenu";
 import type { SplitMenuAction } from "~/fork/rightPanelSplit/splitLayout.logic";
 import {
+  SelectionDragBridge,
   SplitPaneFrame,
   useRightPanelPane,
   useTabDragData,
@@ -169,18 +170,11 @@ export interface RightPanelTabsProps {
   onOpenInMainView?: (
     surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
   ) => void;
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
   /** `strip` is the strip that opened the menu: one pane of a split, or every tab. */
   onCloseOtherSurfaces: (surface: RightPanelSurface, strip: readonly RightPanelSurface[]) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface, strip: readonly RightPanelSurface[]) => void;
   onCloseAllSurfaces: (strip: readonly RightPanelSurface[]) => void;
-  onMoveSurface?: (surfaceId: string, toIndex: number) => void;
-=======
-  onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
-  onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
-  onCloseAllSurfaces: () => void;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   onAddBrowser: () => void;
@@ -995,11 +989,17 @@ function SortableTabList(props: {
     if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
   };
   const sortable = (
-    <SortableContext items={surfaceIds} strategy={horizontalListSortingStrategy}>
+    <SortableContext items={surfaceIds} strategy={strategy}>
       {props.children}
     </SortableContext>
   );
-  if (inDragScope) return sortable;
+  if (inDragScope) {
+    return (
+      <SelectionDragBridge selectedIds={selectedIds} onClearSelection={props.onClearSelection}>
+        {sortable}
+      </SelectionDragBridge>
+    );
+  }
   return (
     <DndContext
       sensors={sensors}
@@ -1010,13 +1010,7 @@ function SortableTabList(props: {
       }}
       onDragEnd={handleDragEnd}
     >
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
       {sortable}
-=======
-      <SortableContext items={surfaceIds} strategy={strategy}>
-        {props.children}
-      </SortableContext>
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
     </DndContext>
   );
 }
@@ -1071,9 +1065,9 @@ function RightPanelTab(
     onStartRename,
     onFinishRename,
   } = props;
-  const press = useTabPress(surface, onActivate);
+  const press = useTabPress(surface, onActivate, props.selected);
   const inDragScope = useRightPanelPane() !== null;
-  const dragData = useTabDragData(props.title);
+  const dragData = useTabDragData(props.title, props.selected);
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: surface.id,
     disabled: props.dragDisabled,
@@ -1175,16 +1169,11 @@ function RightPanelTab(
           render={
             <button
               type="button"
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
               data-tab-title
-              onDoubleClick={() => {
-                if (surface.kind === "device" && props.canRename) onStartRename(surface.id);
-=======
               onDoubleClick={(event) => {
                 if (!event.shiftKey && surface.kind === "device" && props.canRename) {
                   onStartRename(surface.id);
                 }
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
               }}
               className="cursor-pointer flex min-w-0 items-center"
               aria-pressed={props.active || props.selected}
@@ -1196,10 +1185,6 @@ function RightPanelTab(
                       state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]),
                     })
               }
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-=======
-              onClick={(event) => onActivate(surface, event.shiftKey)}
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
             >
               <span className="truncate">{title}</span>
             </button>
@@ -1222,19 +1207,12 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
       data-right-panel-tab-id={surface.id}
+      data-selected-tab={props.selected || undefined}
       onMouseDown={(event) => {
         preventTabMiddleButtonDefault(event);
         press.onMouseDown(event);
       }}
-=======
-      data-selected-tab={props.selected || undefined}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
-      }}
-      onMouseDown={preventTabMiddleButtonDefault}
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
       onMouseUp={preventTabMiddleButtonDefault}
       onAuxClick={(event) => onAuxClick(event, surface)}
       onContextMenu={(event) => onContextMenu(event, surface)}
@@ -1252,16 +1230,12 @@ function RightPanelTab(
         props.active
           ? "bg-accent text-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-        isDragging && (inDragScope ? "opacity-50" : "relative z-10"),
-=======
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
-        isDragging && "relative z-10",
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+        isDragging && (inDragScope && !props.selected ? "opacity-50" : "relative z-10"),
       )}
     >
       {content}
@@ -1290,6 +1264,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     canScrollLeft: false,
     canScrollRight: false,
   });
+  // Inside ChatView's split view, which owns the shell and the split menu entries.
+  const pane = useRightPanelPane();
   const anchorIndex = selection
     ? props.surfaces.findIndex((surface) => surface.id === selection.anchorId)
     : -1;
@@ -1299,6 +1275,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const hasSelection =
     selection !== null &&
     props.open !== false &&
+    pane?.focused !== false &&
     selection.scope === props.selectionScope &&
     selection.anchorId === props.activeSurfaceId &&
     anchorIndex >= 0 &&
@@ -1454,8 +1431,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onMenuAction = useEffectEvent((action: string) => {
     if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
   });
-  // Inside ChatView's split view, which owns the shell and the split menu entries.
-  const pane = useRightPanelPane();
   const takesNewSurfaceShortcut = props.open !== false && canAddSurface && pane?.focused !== false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
@@ -1600,6 +1575,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const onActivateTab = useStableCallback(
     (surface: RightPanelSurface, extendSelection: boolean) => {
       if (extendSelection && focusedSurface) {
+        if (pane && !pane.focused) pane.focus();
         setSelection(
           surface.id === focusedSurface.id
             ? null

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -71,7 +72,9 @@ const modelSelection = { instanceId: providerInstanceId, model: "gpt-6" };
 const steerId = MessageId.make("message:display-wrap:steer");
 const forkMessageId = MessageId.make("message:display-wrap:fork");
 
-const store = ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const store = ProjectionStore.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+);
 const settings = ServerSettings.layerTest({
   threadDisplayModes: {
     [sourceId]: "chat-replies",
@@ -1309,7 +1312,7 @@ it.effect("finds in a thread only the text that its display mode shows", () =>
   }).pipe(
     Effect.provide(
       Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
-        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
       ),
     ),
   ),
@@ -1379,7 +1382,7 @@ it.effect("finds a rewritten send by its new text, with the rewrite many rows la
   }).pipe(
     Effect.provide(
       Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
-        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
       ),
     ),
   ),

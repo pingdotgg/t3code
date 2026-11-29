@@ -609,12 +609,8 @@ describe("source file scroll", () => {
 
       await using screen = await render(
         <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
-<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
-          {filePreview(name)}
-=======
           {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
-          {filePreview("notes.md", null, null, { environmentId, threadId: ThreadId.make(label) })}
->>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
+          {filePreview(name, null, null, { environmentId, threadId: ThreadId.make(label) })}
         </div>,
       );
 
@@ -901,12 +897,8 @@ describe("workspace browser preview refresh", () => {
       workspaceMutationId: "mutation-1" as string | null,
       withFileRevision: false,
     },
-    {
-      label: "reloads a PDF preview on refresh when fileRevision advances",
-      relativePath: "report.pdf",
-      workspaceMutationId: null as string | null,
-      withFileRevision: true,
-    },
+    // A workspace PDF opens in PDF.js in the fork. The HTML cases cover the Refresh button and its
+    // revision; AttachmentFilePreview.browser.test.tsx covers PDF.js reloading a new revision.
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);

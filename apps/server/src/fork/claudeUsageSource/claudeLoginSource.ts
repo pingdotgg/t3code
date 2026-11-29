@@ -16,7 +16,10 @@ import * as Schema from "effect/Schema";
 import { requireSettingsSecret } from "../../secrets/settingsSecretValue.ts";
 import * as Settings from "../../serverSettings.ts";
 import { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
-import { probeClaudeCapabilities } from "../../provider/ClaudeProvider.ts";
+import {
+  probeClaudeCapabilities,
+  type ClaudeCapabilitiesProbe,
+} from "../../provider/ClaudeProvider.ts";
 
 const AccountConfig = Schema.Struct({
   oauthAccount: Schema.optional(
@@ -69,21 +72,19 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
   });
 
   const findSource = Effect.fn("ClaudeLoginSource.findSource")(function* () {
-    const login = yield* readLogin;
     const source = Option.isNone(sources)
       ? undefined
       : yield* sources.value.settings.getSettings.pipe(
           Effect.mapError(
             () => new UsageLimitSourceError({ detail: "The usage sources could not be read." }),
           ),
-          Effect.flatMap((settings) =>
-            claude.findLogin(
-              Object.values(settings.usageLimitSources)
-                .filter((config) => config.enabled && config.managementKey !== "")
-                .map((config) => readHub(sources.value.secrets, config)),
-              login,
-            ),
-          ),
+          Effect.flatMap((settings) => {
+            const hubs = Object.values(settings.usageLimitSources)
+              .filter((config) => config.enabled && config.managementKey !== "")
+              .map((config) => readHub(sources.value.secrets, config));
+            if (hubs.length === 0) return Effect.undefined;
+            return readLogin.pipe(Effect.flatMap((login) => claude.findLogin(hubs, login)));
+          }),
         );
     if (!source && sourceOnly) {
       return yield* new UsageLimitSourceError({
@@ -94,10 +95,11 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
   });
 
   /** Probes Claude, taking usage from the source holding the login instead of from Claude. */
-  const probe = Effect.fn("ClaudeLoginSource.probe")(function* (
+  const read = Effect.fn("ClaudeLoginSource.read")(function* (
     settings: ClaudeSettings,
     environment: NodeJS.ProcessEnv,
     cwd: string,
+    includeStatus: true | "usageOnly",
   ) {
     const usageCheckedAt = DateTime.formatIso(yield* DateTime.now);
     const viaSource = yield* findSource().pipe(
@@ -107,20 +109,51 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
       Effect.result,
     );
     const direct = Result.isSuccess(viaSource) && Option.isNone(viaSource.success);
-    const capabilities = yield* probeClaudeCapabilities(settings, environment, cwd, direct);
-    yield* Ref.set(
-      sourceCredits,
-      Result.isSuccess(viaSource)
-        ? Option.map(viaSource.success, (usage) => usage.resetCredits)
-        : Option.none(),
+    const capabilities = yield* probeClaudeCapabilities(
+      settings,
+      environment,
+      cwd,
+      direct && includeStatus,
     );
+    const credits = Result.isSuccess(viaSource)
+      ? Option.map(viaSource.success, (usage) => usage.resetCredits)
+      : Option.none<ServerProviderResetCredits | undefined>();
+    const withCapabilities = (next: ClaudeCapabilitiesProbe) => ({
+      capabilities: next,
+      credits,
+    });
     if (Result.isFailure(viaSource)) {
-      return { ...capabilities, usageError: { message: viaSource.failure.detail } };
+      return withCapabilities({
+        ...capabilities,
+        usageError: { message: viaSource.failure.detail },
+      });
     }
-    if (Option.isNone(viaSource.success)) return capabilities;
+    if (Option.isNone(viaSource.success)) return withCapabilities(capabilities);
     const { response, readAt } = viaSource.success.value;
-    return { ...capabilities, usage: response, usageCheckedAt, usageReadAt: readAt };
+    return withCapabilities({
+      ...capabilities,
+      usage: response,
+      usageCheckedAt,
+      usageReadAt: readAt,
+    });
   });
+
+  /** The full probe; `resetCredits` then answers from the source that answered it. */
+  const probe = (settings: ClaudeSettings, environment: NodeJS.ProcessEnv, cwd: string) =>
+    read(settings, environment, cwd, true).pipe(
+      Effect.tap(({ credits }) => Ref.set(sourceCredits, credits)),
+      Effect.map(({ capabilities }) => capabilities),
+    );
+
+  /** A usage-only probe with its own credits, so it never changes what the full probe saw. */
+  const probeUsage = (settings: ClaudeSettings, environment: NodeJS.ProcessEnv, cwd: string) =>
+    read(settings, environment, cwd, "usageOnly");
+
+  /** Credits a usage-only probe got from its source, else the direct read. */
+  const resetCreditsFrom =
+    (credits: Option.Option<ServerProviderResetCredits | undefined>) =>
+    <E, R>(direct: Effect.Effect<ServerProviderResetCredits | undefined, E, R>) =>
+      Option.isSome(credits) ? Effect.succeed(credits.value) : direct;
 
   /** Reset credits from the source that answered the last probe, else the direct read. */
   const resetCredits = <E, R>(
@@ -130,13 +163,32 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
       Effect.flatMap(Option.match({ onNone: () => direct, onSome: Effect.succeed })),
     );
 
-  /** Sends a claim to the source holding the login instead of to Claude. */
-  const claimRoute = Effect.fn("ClaudeLoginSource.claimRoute")(function* (grantId: string) {
+  const directRedeemDenied = () =>
+    new UsageLimitSourceError({
+      detail: "Usage access is off, so Claude reset credits cannot be redeemed directly.",
+    });
+
+  /**
+   * Sends a claim to the source holding the login instead of to Claude. A direct claim to Claude
+   * still requires usage access so revocation never reads local credentials.
+   */
+  const claimRoute = Effect.fn("ClaudeLoginSource.claimRoute")(function* (
+    grantId: string,
+    usageAccess: Effect.Effect<boolean>,
+  ) {
     const source = yield* findSource();
+    if (!source && !(yield* usageAccess)) {
+      return yield* directRedeemDenied();
+    }
     return (requestId: string) =>
       <A, E, R>(direct: Effect.Effect<A, E, R>) =>
-        source ? claude.claimLogin(source.hub, source.account, grantId, requestId) : direct;
+        source
+          ? claude.claimLogin(source.hub, source.account, grantId, requestId)
+          : Effect.gen(function* () {
+              if (!(yield* usageAccess)) return yield* directRedeemDenied();
+              return yield* direct;
+            });
   });
 
-  return { probe, resetCredits, claimRoute };
+  return { probe, probeUsage, resetCredits, resetCreditsFrom, claimRoute };
 });

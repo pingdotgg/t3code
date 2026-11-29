@@ -406,12 +406,12 @@ const SHAPES: ReadonlyArray<Shape> = [
       (scroller) => scroller.querySelectorAll(':scope > div > div > [role="group"]'),
       true,
     ),
-  // NotebookPreview: its cells sit two levels below its scroller.
+  // NotebookPreview: its cells sit three levels below its scroller.
   (root) =>
     blocks(
       root.querySelector("section[aria-label]:not(.chat-markdown section)")?.parentElement
-        ?.parentElement,
-      (scroller) => scroller.querySelectorAll(":scope > div > section[aria-label]"),
+        ?.parentElement?.parentElement,
+      (scroller) => scroller.querySelectorAll(":scope > div > div > section[aria-label]"),
       false,
     ),
   (root) =>

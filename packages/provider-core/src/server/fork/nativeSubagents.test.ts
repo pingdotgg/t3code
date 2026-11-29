@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  T3_CODE_ORCHESTRATION_SECTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationInstructions,
   t3OrchestrationSections,
 } from "../orchestrationInstructions.ts";
@@ -36,7 +36,7 @@ describe("orchestration instructions per provider", () => {
       }
       assert.deepEqual(
         sections.map((section) => section.split("\n").length),
-        T3_CODE_ORCHESTRATION_SECTIONS.map((section) => section.split("\n").length),
+        t3CodeOrchestrationSections().map((section) => section.split("\n").length),
       );
       for (const section of sections) {
         assert.isAtMost(new TextEncoder().encode(section).length, SECTION_MAX_BYTES);
@@ -59,10 +59,15 @@ describe("orchestration instructions per provider", () => {
   it.each(["cursor", "opencode", "grok", "pi", undefined])(
     "keep the native-first text for %s",
     (provider) => {
-      assert.deepEqual(t3OrchestrationSections(provider), T3_CODE_ORCHESTRATION_SECTIONS);
+      assert.deepEqual(t3OrchestrationSections(provider), t3CodeOrchestrationSections());
       assert.include(t3OrchestrationInstructions(provider), NATIVE_FIRST);
     },
   );
+
+  it("keep upstream's delegate line where a session offers no native subagents", () => {
+    assert.deepEqual(t3OrchestrationSections("codex", false), t3CodeOrchestrationSections(false));
+    assert.notInclude(t3OrchestrationSections("codex", false).join("\n"), "spawn_agent");
+  });
 
   it("reach an ACP agent in the text of its own provider", () => {
     const prompt = (provider: string) =>

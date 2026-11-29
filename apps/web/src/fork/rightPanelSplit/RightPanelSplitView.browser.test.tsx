@@ -164,7 +164,8 @@ function Panel(props: {
           close(strip.slice(strip.findIndex((entry) => entry.id === surface.id) + 1))
         }
         onCloseAllSurfaces={close}
-        onMoveSurface={(surfaceId, toIndex) => store().moveSurface(ref, surfaceId, toIndex)}
+        onCloseSelectedSurfaces={close}
+        onMoveSurfaces={(surfaceIds, targetId) => store().moveSurfaces(ref, surfaceIds, targetId)}
         onCopyFilePath={noop}
         onAddBrowser={noop}
         onAddBrowserInProfile={noop}
@@ -195,7 +196,12 @@ function Panel(props: {
   );
 }
 
-function pointer(target: EventTarget, type: string, at: { x: number; y: number }) {
+function pointer(
+  target: EventTarget,
+  type: string,
+  at: { x: number; y: number },
+  extra?: PointerEventInit,
+) {
   target.dispatchEvent(
     new PointerEvent(type, {
       bubbles: true,
@@ -208,6 +214,7 @@ function pointer(target: EventTarget, type: string, at: { x: number; y: number }
       buttons: type === "pointerup" ? 0 : 1,
       clientX: at.x,
       clientY: at.y,
+      ...extra,
     }),
   );
 }
@@ -623,5 +630,80 @@ describe("RightPanelSplitView", () => {
 
     expect(thread().split?.rightIds).toEqual(["file:page.html", "file:e.ts"]);
     expect(thread().surfaces.map((surface) => surface.id)).toContain("file:z.ts");
+  });
+
+  it("focuses the unfocused pane and selects a range from its shown tab on Shift-click", async () => {
+    await page.viewport(1280, 800);
+    setup({
+      isOpen: true,
+      activeSurfaceId: "file:a.ts",
+      surfaces: ["a.ts", "b.ts", "c.ts", "d.ts"].map(file),
+      split: {
+        rightIds: ["file:b.ts", "file:c.ts", "file:d.ts"],
+        otherShownId: "file:b.ts",
+        ratio: 0.5,
+      },
+    });
+    await using _screen = await render(<Panel width={600} onRender={() => {}} />);
+
+    const tabD = document.querySelector<HTMLElement>('[data-right-panel-tab-id="file:d.ts"]')!;
+    pointer(tabD, "pointerdown", center(tabD), { shiftKey: true });
+    pointer(tabD, "pointerup", center(tabD), { shiftKey: true });
+
+    await vi.waitFor(() => {
+      expect(thread().activeSurfaceId).toBe("file:b.ts");
+      expect(
+        Array.from(document.querySelectorAll<HTMLElement>("[data-selected-tab='true']")).map(
+          (node) => node.dataset.rightPanelTabId,
+        ),
+      ).toEqual(["file:b.ts", "file:c.ts", "file:d.ts"]);
+    });
+  });
+
+  it("drags a multi-tab selection together inside the chat right panel", async () => {
+    await page.viewport(1280, 800);
+    setup({
+      isOpen: true,
+      activeSurfaceId: "file:a.ts",
+      surfaces: ["a.ts", "b.ts", "c.ts"].map(file),
+    });
+    await using _screen = await render(<Panel width={600} onRender={() => {}} />);
+
+    const tabB = document.querySelector<HTMLElement>('[data-right-panel-tab-id="file:b.ts"]')!;
+    pointer(tabB, "pointerdown", center(tabB), { shiftKey: true });
+    pointer(tabB, "pointerup", center(tabB), { shiftKey: true });
+    await vi.waitFor(() => {
+      expect(
+        Array.from(document.querySelectorAll<HTMLElement>("[data-selected-tab='true']")).map(
+          (node) => node.dataset.rightPanelTabId,
+        ),
+      ).toEqual(["file:a.ts", "file:b.ts"]);
+    });
+
+    const tabA = document.querySelector<HTMLElement>('[data-right-panel-tab-id="file:a.ts"]')!;
+    const tabC = document.querySelector<HTMLElement>('[data-right-panel-tab-id="file:c.ts"]')!;
+    const start = center(tabA);
+    const target = center(tabC);
+    pointer(tabA, "pointerdown", start);
+    pointer(document, "pointermove", { x: start.x + 12, y: start.y });
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-right-panel-drag-shield]")).not.toBeNull();
+    });
+    pointer(document, "pointermove", target);
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-dragging-selection]")).not.toBeNull();
+      expect(getComputedStyle(tabB).transform).toBe(getComputedStyle(tabA).transform);
+      expect(getComputedStyle(tabC).transform).not.toBe("none");
+    });
+    pointer(document, "pointerup", target);
+
+    await vi.waitFor(() => {
+      expect(thread().surfaces.map((surface) => surface.id)).toEqual([
+        "file:c.ts",
+        "file:a.ts",
+        "file:b.ts",
+      ]);
+    });
+    expect(document.querySelector("[data-right-panel-drop-ghost]")).toBeNull();
   });
 });

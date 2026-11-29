@@ -44,6 +44,7 @@ function tabs(
     onCloseOtherSurfaces: noop,
     onCloseSurfacesToRight: noop,
     onCloseAllSurfaces: noop,
+    onCloseSelectedSurfaces: noop,
     onCopyFilePath: noop,
     onAddBrowser: noop,
     onAddBrowserInProfile: noop,
@@ -125,6 +126,22 @@ describe("tab activation", () => {
     await userEvent.click(close);
     expect(onCloseSurface).toHaveBeenCalledWith(BROWSER_SURFACE);
     expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it("selects a range on a Shift press of a tab's padding, and Escape then clears it", async () => {
+    const onActivate = vi.fn();
+    await using screen = await render(tabs({ onActivate }));
+    const label = screen.getByRole("button", { name: "Browser", exact: true });
+    const tab = label.element().closest<HTMLElement>("[data-active-tab]")!;
+    const box = tab.getBoundingClientRect();
+    await userEvent.click(tab, {
+      modifiers: ["Shift"],
+      position: { x: 2, y: box.height / 2 },
+    });
+    await expect.element(label).toHaveAttribute("aria-pressed", "true");
+    expect(onActivate).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(label).toHaveAttribute("aria-pressed", "false");
   });
 
   it("leaves focus where activation put it, activates once per click, and waits for the tap on touch", async () => {

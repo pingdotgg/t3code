@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, type ProviderReplayTranscript } from "@t3tools/contracts";
@@ -103,7 +104,7 @@ const runTwoPrompts = Effect.fn("runTwoPrompts")(function* (input: {
   assert.isDefined(threadId);
   // The harness builds its services inside this wrapper's context, and both read one database.
   const wrapper = DisplayModeWrap.layer.pipe(
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
     Layer.provide(
       Layer.merge(
         ServerSettings.layerTest({
