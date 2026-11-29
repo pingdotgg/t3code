@@ -7,6 +7,7 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -35,6 +36,7 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 const STORAGE_KEY = "t3.issues.preferences";
 
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
+const bounded = (value: string) => value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -74,10 +76,10 @@ export function issueListPreferences(search: {
     ...(search.hideProjects?.length
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
-    ...(search.host ? { host: search.host } : {}),
-    ...(search.q ? { q: search.q } : {}),
-    ...(search.label?.length ? { label: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
+    ...(search.host ? { host: bounded(search.host) } : {}),
+    ...(search.q ? { q: bounded(search.q) } : {}),
+    ...(search.label?.length ? { label: search.label.slice(0, 20).map(bounded) } : {}),
+    ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
 }
