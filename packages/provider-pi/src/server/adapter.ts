@@ -1187,26 +1187,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         record: PiRpcRecord,
         timeoutMs = PI_REQUEST_TIMEOUT_MS,
       ) {
-        const trust = started.worktreeTrust;
-        if (trust !== undefined) {
-          yield* Deferred.await(trust.ready).pipe(
-            Effect.raceFirst(
-              connection.exited.pipe(
-                Effect.andThen(
-                  Effect.fail(protocolError("Codey exited during worktree trust startup.")),
+        const send = Effect.gen(function* () {
+          const trust = started.worktreeTrust;
+          if (trust !== undefined) {
+            yield* Deferred.await(trust.ready).pipe(
+              Effect.raceFirst(
+                connection.exited.pipe(
+                  Effect.andThen(
+                    Effect.fail(protocolError("Codey exited during worktree trust startup.")),
+                  ),
                 ),
               ),
-            ),
-            Effect.timeoutOrElse({
-              duration: WORKTREE_TRUST_STARTUP_TIMEOUT_MS,
-              orElse: () => Effect.fail(protocolError("Codey worktree trust startup timed out.")),
-            }),
-          );
-        }
-        if (!initialActivationPending || initialRequestStarted)
+              Effect.timeoutOrElse({
+                duration: WORKTREE_TRUST_STARTUP_TIMEOUT_MS,
+                orElse: () => Effect.fail(protocolError("Codey worktree trust startup timed out.")),
+              }),
+            );
+          }
           return yield* connection.request(record, timeoutMs);
+        });
+        if (!initialActivationPending || initialRequestStarted) return yield* send;
         initialRequestStarted = true;
-        return yield* connection.request(record, timeoutMs).pipe(
+        return yield* send.pipe(
           Effect.catchTags({
             PiRpcError: Effect.fn("PiAdapter.recoverSpawnSession")(function* (error: PiRpcError) {
               if (
@@ -1217,8 +1219,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 (error.operation !== "read" && error.operation !== "write")
               )
                 return yield* error;
-              // Pi can exit on an unusable --session before RPC starts.
-              // Finish failing its queue before retiring the readers.
+              // Only RPC read/write failures can recover an unusable --session.
+              // Trust readiness failure must not trigger a different launch.
+              // Finish failing the old queue before retiring its readers.
               yield* Queue.fail(connection.events, error);
               yield* Scope.close(started.scope, Exit.void);
               yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
