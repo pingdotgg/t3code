@@ -2064,7 +2064,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     sessions: new Map(),
     killFibers: new Map(),
   });
-  // Close markers also carry the sequence across recreation of the same terminal ID.
+  // Keep close markers in memory so unknown IDs recover after a server restart.
+  // A recreated session continues from its closed sequence, so stale fanout stays below its floor.
   const closedSessionSequences = new Map<string, number>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
