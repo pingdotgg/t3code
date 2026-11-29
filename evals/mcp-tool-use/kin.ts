@@ -5,6 +5,8 @@
  * reaches each through one call. Runs no `./run.ts` code, only its types, so either loads first.
  */
 import * as NodeFS from "node:fs";
+import { instructionPlacement } from "../../apps/server/src/kin/lead/turn/providers/provider.ts";
+import type { KinPlacement } from "./kin-session-wire.ts";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as Contracts from "@t3tools/contracts";
@@ -314,6 +316,7 @@ export const KIN_TOOLKITS = [
 
 /** The world flags that shape a Kin turn's tool list and system text. */
 export type KinSeatOptions = {
+  readonly kinPlacement?: KinPlacement | undefined;
   readonly kinSeat?: KinSeat;
   readonly kinAgent?: boolean;
   readonly kinLead?: boolean;
@@ -408,12 +411,12 @@ const ownerNative: ReadonlySet<string> = new Set(OWNER_SEAT_NATIVE_TOOLS);
 const TOOL_SEARCH_DESCRIPTION =
   'Fetches full schema definitions for deferred tools so they can be called.\n\nDeferred tools appear by name in a message from the system. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools\' complete JSONSchema definitions inside a <functions> block. Once a tool\'s schema appears in that result, it is callable exactly like any tool defined at the top of the prompt.\n\nResult format: each matched tool appears as one <function>{"description": "...", "name": "...", "parameters": {...}}</function> line inside the <functions> block — the same encoding as the tool list at the top of this prompt.\n\nQuery forms:\n- "select:Read,Edit,Grep" — fetch these exact tools by name\n- "notebook jupyter" — keyword search, up to max_results best matches\n- "+slack send" — require "slack" in the name, rank by remaining terms';
 
-/**
- * A lead's request as Kin plans its session (`lead/turn/session.ts`): its instructions are the
- * use the provider's placement and only Kin's core loads up front; other tools wait behind ToolSearch. A turn
- * with the owner's seat (kinSession, not shared) has Claude Code's own tools too; a confined one,
- * only its web search.
- */
+export const kinRunPlacement = (
+  driver: string,
+  override: KinPlacement | undefined,
+): KinPlacement => (instructionPlacement(driver, override) === "system" ? "system" : "first_block");
+
+/** Conversational Kin seats defer the same tools under both placements. */
 export const kinLeadBase = <M, E>(input: {
   readonly model: M;
   readonly options: KinSeatOptions;
@@ -447,15 +450,21 @@ export const kinLeadBase = <M, E>(input: {
   const deferred = [...deferredNative, ...deferredKin].toSorted((a, b) =>
     a.name === b.name ? 0 : a.name < b.name ? -1 : 1,
   );
+  const kinPlacement =
+    outsideTriage || options.kinBills === true
+      ? undefined
+      : kinRunPlacement("claudeAgent", options.kinPlacement);
   const instructions = outsideTriage
-    ? { text: TRIAGE_SEAT_INSTRUCTIONS, placement: "system" }
+    ? TRIAGE_SEAT_INSTRUCTIONS
     : options.kinBills === true
-      ? { text: BILLS_SEAT_INSTRUCTIONS, placement: "system" }
-      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent");
+      ? BILLS_SEAT_INSTRUCTIONS
+      : kinInstructions(ownerSeat ? "owner" : "confined", "claudeAgent").text;
+  // Measure placement, not wording: both arms use the shipping first-block instruction bytes.
   return {
     model: input.model,
-    system: instructions.placement === "system" ? [text(instructions.text)] : [],
-    leadingInstructions: instructions.placement === "leadingBlock" ? instructions.text : undefined,
+    system: kinPlacement === "first_block" ? [] : [text(instructions)],
+    leadingInstructions: kinPlacement === "first_block" ? instructions : undefined,
+    kinPlacement,
     kinClaude: true as const,
     deferredAnnouncement:
       deferred.length > 0 && input.deferredHeader !== undefined
