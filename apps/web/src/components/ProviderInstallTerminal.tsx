@@ -4,13 +4,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import { AuthTerminalOperateScope, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { TerminalIcon } from "lucide-react";
+import { TerminalIcon, XIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../appearanceFonts";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { randomUUID } from "../lib/utils";
+import { cn, randomUUID } from "../lib/utils";
 import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
@@ -99,6 +99,9 @@ export function ProviderInstallTerminal({
     threadId: PROVIDER_SETUP_THREAD_ID,
   }).includes(terminalId);
   const commandStartedRef = useRef(false);
+  // Three lines fit the typed command; the installer's output gets room once it runs.
+  const [expanded, setExpanded] = useState(false);
+  if (commandRunning && !expanded) setExpanded(true);
   const handleCommandFinished = useEffectEvent(onCommandFinished);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shell stays open after an install or sign-in, so its command exiting is the only signal to check the agent again
@@ -181,52 +184,29 @@ export function ProviderInstallTerminal({
     writeTerminal,
   ]);
 
+  const notice = !canOperateTerminal ? (
+    gt("This connection cannot control terminals.")
+  ) : setupState === "writeFailed" ? (
+    <T>
+      Run{" "}
+      <code className="rounded bg-muted px-1 font-mono">
+        <Var>{command}</Var>
+      </code>{" "}
+      in this terminal.
+    </T>
+  ) : setupState === "openFailed" ? (
+    gt("Could not open the setup terminal.")
+  ) : null;
+
   return (
-    <div
-      data-thread-terminal-drawer
-      className="mt-4 overflow-hidden rounded-lg border border-border/70 bg-background text-foreground"
-    >
-      <div className="flex items-center justify-between border-b border-border/60 bg-background/60 px-3 py-1.5">
-        <span className="text-2xs font-medium text-muted-foreground">
-          {!canOperateTerminal ? (
-            gt("This connection cannot control terminals.")
-          ) : setupState === "writeFailed" ? (
-            <T>
-              Run{" "}
-              <code className="rounded bg-muted px-1 font-mono">
-                <Var>{command}</Var>
-              </code>{" "}
-              in this terminal.
-            </T>
-          ) : setupState === "ready" ? (
-            gt("Review the command, then press Enter to run it.")
-          ) : setupState === "openFailed" ? (
-            gt("Could not open the setup terminal.")
-          ) : (
-            gt("Preparing command...")
-          )}
-        </span>
-        <div className="flex items-center gap-1">
-          {setupState === "openFailed" ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!canOperateTerminal}
-              onClick={() => {
-                if (readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
-                  setSetupAttempt((value) => value + 1);
-                }
-              }}
-            >
-              <T>Retry</T>
-            </Button>
-          ) : null}
-          <Button size="xs" variant="ghost-muted" onClick={onClose}>
-            <T>Close</T>
-          </Button>
-        </div>
-      </div>
-      <div className="h-64">
+    <div className="mt-2 grid gap-1.5">
+      <div
+        data-thread-terminal-drawer
+        className={cn(
+          "relative overflow-hidden rounded-md border border-border bg-background pr-7 text-foreground",
+          expanded ? "h-44" : "h-16",
+        )}
+      >
         {terminalReady ? (
           <TerminalViewport
             threadRef={threadRef}
@@ -242,7 +222,35 @@ export function ProviderInstallTerminal({
             keybindings={keybindings}
           />
         ) : null}
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          className="absolute top-1 right-1 z-10"
+          aria-label={gt("Close terminal")}
+          onClick={onClose}
+        >
+          <XIcon />
+        </Button>
       </div>
+      {notice ? (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="min-w-0">{notice}</span>
+          {setupState === "openFailed" ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!canOperateTerminal}
+              onClick={() => {
+                if (readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
+                  setSetupAttempt((value) => value + 1);
+                }
+              }}
+            >
+              <T>Retry</T>
+            </Button>
+          ) : null}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -250,13 +258,16 @@ export function ProviderInstallTerminal({
 /**
  * Install for a provider whose CLI is missing: a button that opens the setup terminal with the
  * vendor's command typed in, or the command to copy where this connection cannot run terminals.
+ * The caller places the button and the panel below it.
  */
 export function ProviderInstallAction({
   environmentId,
   provider,
+  children,
 }: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
+  readonly children: (parts: { control: ReactNode; panel: ReactNode }) => ReactNode;
 }) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -270,54 +281,60 @@ export function ProviderInstallAction({
     serverConfig === null
       ? null
       : resolveProviderInstallCommand(provider, serverConfig.environment.platform.os);
-  // The open terminal outlives the install, so its output stays readable after the CLI appears.
-  if (serverConfig === null || (command === null && session === null)) return null;
+  if (serverConfig === null || (command === null && session === null)) {
+    return children({ control: null, panel: null });
+  }
   const refresh = () =>
     void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
 
-  if (!canOperateTerminal && command !== null) {
-    return (
-      <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
-        <p className="text-muted-foreground">
-          <T>Install it on this environment with:</T>
-        </p>
-        <CommandBlock command={command} />
-      </div>
-    );
+  if (!canOperateTerminal) {
+    return children({
+      control: null,
+      panel:
+        command === null ? null : (
+          <div className="grid max-w-xl gap-1.5 pb-2 text-xs">
+            <p className="text-muted-foreground">
+              <T>Install it on this environment with:</T>
+            </p>
+            <CommandBlock command={command} />
+          </div>
+        ),
+    });
   }
-  return (
-    <div className="grid gap-2 pt-1">
-      {command !== null ? (
-        <div>
-          <ProviderTerminalAction
-            name={provider.displayName?.trim() || provider.driver}
-            signIn={false}
-            disabled={session !== null}
-            onClick={() => {
-              if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
-              setSession({
-                environmentId,
-                driver: provider.driver,
-                providerInstanceId: provider.instanceId,
-                signIn: false,
-                cwd: serverConfig.cwd,
-                command,
-                keybindings: serverConfig.keybindings,
-              });
+  return children({
+    control:
+      command !== null ? (
+        <ProviderTerminalAction
+          name={provider.displayName?.trim() || provider.driver}
+          signIn={false}
+          disabled={session !== null}
+          onClick={() => {
+            if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+            setSession({
+              environmentId,
+              driver: provider.driver,
+              providerInstanceId: provider.instanceId,
+              signIn: false,
+              cwd: serverConfig.cwd,
+              command,
+              keybindings: serverConfig.keybindings,
+            });
+          }}
+        />
+      ) : null,
+    // The open terminal outlives the install, so its output stays readable after the CLI appears.
+    panel:
+      session !== null ? (
+        <div className="pb-2">
+          <ProviderInstallTerminal
+            session={session}
+            onCommandFinished={refresh}
+            onClose={() => {
+              setSession(null);
+              refresh();
             }}
           />
         </div>
-      ) : null}
-      {session !== null ? (
-        <ProviderInstallTerminal
-          session={session}
-          onCommandFinished={refresh}
-          onClose={() => {
-            setSession(null);
-            refresh();
-          }}
-        />
-      ) : null}
-    </div>
-  );
+      ) : null,
+  });
 }

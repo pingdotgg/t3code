@@ -1368,9 +1368,6 @@ export function ProviderInstanceCard({
           />
         </div>
       ) : null}
-      {enabled && liveProvider && environmentId !== undefined && !managedDriverReason ? (
-        <ProviderInstallAction environmentId={environmentId} provider={liveProvider} />
-      ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
         <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
           <p>{urlAuthAction.message}</p>
@@ -1427,7 +1424,17 @@ export function ProviderInstanceCard({
   return (
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
-        <SettingsRow title={gt("Status")} status={statusContent} />
+        {enabled && liveProvider && environmentId !== undefined && !managedDriverReason ? (
+          <ProviderInstallAction environmentId={environmentId} provider={liveProvider}>
+            {({ control, panel }) => (
+              <SettingsRow title={gt("Status")} status={statusContent} control={control}>
+                {panel}
+              </SettingsRow>
+            )}
+          </ProviderInstallAction>
+        ) : (
+          <SettingsRow title={gt("Status")} status={statusContent} />
+        )}
         <SettingsRow
           title={gt("Display name")}
           control={
