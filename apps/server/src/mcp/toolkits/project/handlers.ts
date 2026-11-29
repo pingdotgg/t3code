@@ -572,7 +572,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               (error) =>
                 new OrchestratorMcpFailure({
                   code:
-                    error._tag === "ThreadImportProjectMismatchError"
+                    error._tag === "ThreadImportProjectMismatchError" ||
+                    error._tag === "ThreadImportOtherLinkError"
                       ? "invalid_request"
                       : "orchestration_error",
                   message: error.message,

@@ -69,8 +69,13 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>) =>
               Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
                 Effect.as({} as never),
               ),
-            getThreadRecords: () =>
-              Effect.succeed({ runs: [{ id: RunId.make("run:continued") }] } as never),
+            getThreadRecords: (threadId) =>
+              Effect.succeed({
+                runs: [
+                  { id: RunId.make("run:continued"), userMessageId: `${threadId}:continue` },
+                  { id: RunId.make("run:later"), userMessageId: "message:later" },
+                ],
+              } as never),
           });
         }),
       ),
@@ -112,6 +117,15 @@ it.effect("an import writes the conversation as imported history, once", () =>
         .importThread({ ...request, projectId: ProjectId.make("project:other") })
         .pipe(Effect.flip);
       assert.equal(moved._tag, "ThreadImportProjectMismatchError");
+
+      // Another link cannot continue a thread it did not move here.
+      const foreign = yield* imports
+        .importThread({
+          ...request,
+          linkOrigin: { sessionId: "session-other", label: "T3 Code · Other" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreign._tag, "ThreadImportOtherLinkError");
 
       // Another handoff of the same source thread is a new thread; without a prompt, no run.
       const again = yield* imports.importThread({

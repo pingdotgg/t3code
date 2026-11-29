@@ -19,9 +19,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -48,6 +48,16 @@ export class ThreadImportProjectMismatchError extends Schema.TaggedError<ThreadI
   }
 }
 
+/** A retried import came over another link than the one that moved the thread here. */
+export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportOtherLinkError>()(
+  "ThreadImportOtherLinkError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This handoff was already imported over another link.";
+  }
+}
+
 /**
  * The thread was imported, but its continuation prompt could not start a run.
  * `rejection` is the orchestrator's own reason when it refused the message.
@@ -65,6 +75,7 @@ export class ThreadImportContinuationError extends Schema.TaggedError<ThreadImpo
 
 export type ThreadImportError =
   | ThreadImportWriteError
+  | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError
   | ThreadImportContinuationError;
 
@@ -123,7 +134,7 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const threadId = yield* importedThreadId(input.source);
     const existing = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-    let created = false;
+    let landed = existing;
     if (existing === null) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
@@ -159,7 +170,7 @@ const make = Effect.gen(function* () {
         lastVisitedAt: null,
         deletedAt: null,
       };
-      yield* sink
+      landed = yield* sink
         .write({
           events: [
             {
@@ -174,30 +185,40 @@ const make = Effect.gen(function* () {
           ],
         })
         .pipe(
+          Effect.as(null),
           // A concurrent retry may have written the same events first.
           Effect.catchCause((cause) =>
             threads.getThreadShell(threadId).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.flatMap((raced) => (raced === null ? Effect.failCause(cause) : Effect.void)),
+              Effect.filterOrElse(
+                (raced): raced is NonNullable<typeof raced> => raced !== null,
+                () => Effect.failCause(cause),
+              ),
             ),
           ),
           Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
         );
-      created = true;
-    } else if (existing.projectId !== input.projectId) {
-      return yield* new ThreadImportProjectMismatchError({
-        threadId,
-        existingProjectId: existing.projectId,
-      });
+    }
+    // A retry, or the loser of a race, continues the thread only as the import that made it.
+    if (landed !== null) {
+      if (landed.projectId !== input.projectId) {
+        return yield* new ThreadImportProjectMismatchError({
+          threadId,
+          existingProjectId: landed.projectId,
+        });
+      }
+      if (landed.linkOrigin?.sessionId !== input.linkOrigin?.sessionId) {
+        return yield* new ThreadImportOtherLinkError({ threadId });
+      }
     }
     const runId = yield* startContinuation(threadId, input);
-    return { threadId, projectId: input.projectId, created, runId };
+    return { threadId, projectId: input.projectId, created: landed === null, runId };
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */
   const startContinuation = (
     threadId: ThreadId,
-    input: OrchestratorMcpThreadImportInput,
+    input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
   ): Effect.Effect<RunId | null, ThreadImportContinuationError> =>
     input.continuationPrompt === undefined
       ? Effect.succeed(null)
@@ -215,9 +236,18 @@ const make = Effect.gen(function* () {
             creationSource: "mcp",
           })
           .pipe(
+            // The user there may have raised the thread's modes since it was imported.
+            Effect.provideService(DispatchModeLimit, {
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+            }),
             Effect.flatMap(() => threads.getThreadRecords(threadId, ["runs"])),
-            Effect.map((records) => Option.fromNullishOr(records.runs.at(-1)?.id)),
-            Effect.map(Option.getOrNull),
+            Effect.map(
+              (records) =>
+                records.runs.find(
+                  (run) => run.userMessageId === MessageId.make(`${threadId}:continue`),
+                )?.id ?? null,
+            ),
             Effect.mapError(
               (cause) =>
                 new ThreadImportContinuationError({
