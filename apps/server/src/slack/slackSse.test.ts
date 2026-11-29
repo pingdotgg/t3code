@@ -1,11 +1,21 @@
+import { SlackError } from "@t3tools/contracts";
+import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeSlackSseDecoder } from "./slackSse.ts";
 
+const unwrap = (result: ReturnType<ReturnType<typeof makeSlackSseDecoder>["feed"]>) => {
+  if (Result.isFailure(result)) throw result.failure;
+  return result.success;
+};
+
 const feedAll = (chunks: ReadonlyArray<string>) => {
   const decoder = makeSlackSseDecoder();
-  return { frames: chunks.flatMap((chunk) => decoder.feed(chunk)), decoder };
+  return { frames: chunks.flatMap((chunk) => unwrap(decoder.feed(chunk))), decoder };
 };
+
+const LINE_LIMIT = 1_048_576;
+const EVENT_LIMIT = 4_194_304;
 
 describe("makeSlackSseDecoder", () => {
   it("yields an Id frame for a block with an id and no data, and remembers the id", () => {
@@ -103,10 +113,62 @@ describe("makeSlackSseDecoder", () => {
 
   it("holds an unterminated line until its ending arrives", () => {
     const decoder = makeSlackSseDecoder();
-    expect(decoder.feed("data: a\n\nid: 5")).toEqual([
+    expect(unwrap(decoder.feed("data: a\n\nid: 5"))).toEqual([
       { _tag: "Event", event: "message", data: "a", id: undefined },
     ]);
     expect(decoder.lastEventId()).toBeUndefined();
-    expect(decoder.feed("\n\n")).toEqual([{ _tag: "Id", id: "5" }]);
+    expect(unwrap(decoder.feed("\n\n"))).toEqual([{ _tag: "Id", id: "5" }]);
+  });
+
+  it("clamps a retry that overflows a number and one above the supported ceiling", () => {
+    const { frames } = feedAll([
+      `retry: ${"9".repeat(400)}\n`,
+      "retry: 300001\n",
+      "retry: 300000\n",
+    ]);
+    expect(frames).toEqual([
+      { _tag: "Retry", millis: 300_000 },
+      { _tag: "Retry", millis: 300_000 },
+      { _tag: "Retry", millis: 300_000 },
+    ]);
+  });
+
+  it("fails with a sanitized error when an unterminated line outgrows the limit across chunks", () => {
+    const decoder = makeSlackSseDecoder();
+    const piece = "x".repeat(65_536);
+    const results = Array.from({ length: 17 }, () => decoder.feed(piece));
+    expect(results.slice(0, 16).every(Result.isSuccess)).toBe(true);
+    const last = results[16];
+    expect(last !== undefined && Result.isFailure(last)).toBe(true);
+    if (last !== undefined && Result.isFailure(last)) {
+      expect(last.failure).toBeInstanceOf(SlackError);
+      expect(last.failure.reason).toBe("unavailable");
+      expect(last.failure.message).not.toContain("xxx");
+    }
+  });
+
+  it("accepts a line exactly at the limit and rejects one a unit longer", () => {
+    expect(Result.isSuccess(makeSlackSseDecoder().feed(`${"x".repeat(LINE_LIMIT)}\n`))).toBe(true);
+    expect(Result.isFailure(makeSlackSseDecoder().feed(`${"x".repeat(LINE_LIMIT + 1)}\n`))).toBe(
+      true,
+    );
+  });
+
+  it("fails when one event gathers more data than the event limit", () => {
+    const decoder = makeSlackSseDecoder();
+    const line = `data: ${"y".repeat(65_529)}\n`;
+    const count = Math.floor(EVENT_LIMIT / 65_536);
+    const results = Array.from({ length: count + 1 }, () => decoder.feed(line));
+    expect(results.slice(0, count).every(Result.isSuccess)).toBe(true);
+    expect(Result.isFailure(results[count] ?? Result.succeed([]))).toBe(true);
+  });
+
+  it("does not count a finished event against the next one", () => {
+    const decoder = makeSlackSseDecoder();
+    const line = `data: ${"y".repeat(65_529)}\n`;
+    const results = Array.from({ length: 150 }, (_, index) =>
+      decoder.feed(index % 32 === 31 ? `${line}\n` : line),
+    );
+    expect(results.every(Result.isSuccess)).toBe(true);
   });
 });

@@ -87,6 +87,17 @@ interface Entry {
   readonly dismissed: boolean;
 }
 
+interface ReadToken {
+  readonly ticket: Ticket;
+  readonly reasons: ReadonlyArray<string>;
+}
+
+interface ReadPlan {
+  readonly reason: SlackActivityReason | undefined;
+  readonly reasons: ReadonlyArray<string>;
+  readonly mode: "upsert" | "update";
+}
+
 type Rows = ReadonlyMap<string, Entry>;
 type HistoryMessage = NonNullable<
   SlackToolResponse<"slack_get_channel_history">["messages"]
@@ -113,6 +124,62 @@ const TAB_FOR_REASON: Record<SlackActivityReason, SlackListTab> = {
 const decodeUserId = Schema.decodeUnknownOption(SlackUserId);
 const decodeChannelId = Schema.decodeUnknownOption(SlackChannelId);
 const decodeTs = Schema.decodeUnknownOption(SlackTs);
+
+interface Ticket {
+  readonly seq: number;
+  readonly generation: number;
+}
+
+/**
+ * Orders asynchronous results per message key: a result is applied only when it was issued after
+ * the last applied result or removal for that key, and within the current identity generation.
+ */
+function makeFence() {
+  let sequence = 0;
+  let generation = 0;
+  let catchUps = 0;
+  const floors = new Map<string, number>();
+  const outstanding = new Map<string, number>();
+  const sweep = (key: string) => {
+    if (catchUps === 0 && !outstanding.has(key)) floors.delete(key);
+  };
+  const admits = (key: string, ticket: Ticket) =>
+    ticket.generation === generation && ticket.seq > (floors.get(key) ?? 0);
+  return {
+    admits,
+    issue(key: string): Ticket {
+      outstanding.set(key, (outstanding.get(key) ?? 0) + 1);
+      return { seq: ++sequence, generation };
+    },
+    settle(key: string) {
+      const left = (outstanding.get(key) ?? 1) - 1;
+      if (left > 0) outstanding.set(key, left);
+      else outstanding.delete(key);
+      sweep(key);
+    },
+    beginCatchUp(): Ticket {
+      catchUps++;
+      return { seq: ++sequence, generation };
+    },
+    endCatchUp() {
+      catchUps--;
+      for (const key of floors.keys()) sweep(key);
+    },
+    claim(key: string, ticket: Ticket) {
+      if (!admits(key, ticket)) return false;
+      floors.set(key, ticket.seq);
+      return true;
+    },
+    remove(key: string) {
+      floors.set(key, ++sequence);
+      sweep(key);
+    },
+    reset() {
+      generation++;
+      floors.clear();
+    },
+  };
+}
 
 const tsMillis = (ts: SlackTs) => Number(ts.slice(0, -7)) * 1_000;
 
@@ -172,6 +239,7 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   const rows = yield* Ref.make<Rows>(new Map());
   const loop = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
   const restarts = yield* Semaphore.make(1);
+  let confirmed: SlackIdentity | undefined;
 
   const publish = (event: SlackStreamEvent) => PubSub.publish(events, event);
 
@@ -195,24 +263,30 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     return { row: { ...row, unread: isSlackUnread({ ...markers, seenTs }) }, markers };
   });
 
-  /** `insert` keeps an existing row; `update` touches only an existing row. */
+  /**
+   * `insert` keeps an existing row; `update` touches only an existing row. `claim` runs inside the
+   * atomic update once the mode allows the write, and returns false to refuse a superseded result.
+   * Returns whether the write was claimed.
+   */
   const upsert = Effect.fnUntraced(function* (
     entry: { readonly row: SlackRow; readonly markers: Markers },
     mode: "upsert" | "insert" | "update",
-    cancelled: () => boolean = () => false,
+    claim: () => boolean = () => true,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const storedDismissed = yield* store.isDismissed(entry.row.key);
     const outcome = yield* Ref.modify(
       rows,
-      (current): [{ shown: SlackRow | undefined; dropped: Array<string> }, Rows] => {
+      (
+        current,
+      ): [{ applied: boolean; shown: SlackRow | undefined; dropped: Array<string> }, Rows] => {
         const existing = current.get(entry.row.key);
         if (
-          cancelled() ||
           (mode === "insert" && existing !== undefined) ||
-          (mode === "update" && existing === undefined)
+          (mode === "update" && existing === undefined) ||
+          !claim()
         ) {
-          return [{ shown: undefined, dropped: [] }, current];
+          return [{ applied: false, shown: undefined, dropped: [] }, current];
         }
         const next = new Map(current);
         next.set(entry.row.key, { ...entry, dismissed: existing?.dismissed ?? storedDismissed });
@@ -221,12 +295,16 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
           return previous !== undefined && !previous.dismissed;
         });
         const kept = next.get(entry.row.key);
-        return [{ shown: kept?.dismissed === false ? kept.row : undefined, dropped }, next];
+        return [
+          { applied: true, shown: kept?.dismissed === false ? kept.row : undefined, dropped },
+          next,
+        ];
       },
     );
     for (const key of outcome.dropped) yield* publish({ _tag: "activity-remove", key });
     if (outcome.shown !== undefined)
       yield* publish({ _tag: "activity-upsert", row: outcome.shown });
+    return outcome.applied;
   });
 
   const remove = Effect.fnUntraced(function* (key: string) {
@@ -239,6 +317,18 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     });
     if (removed !== undefined && !removed.dismissed)
       yield* publish({ _tag: "activity-remove", key });
+  });
+
+  const clearRows = Effect.fnUntraced(function* () {
+    const cleared = yield* Ref.getAndSet(rows, new Map());
+    for (const [key, entry] of cleared) {
+      if (!entry.dismissed) yield* publish({ _tag: "activity-remove", key });
+    }
+  });
+
+  const invalidateLists = Effect.fnUntraced(function* (tabs: ReadonlyArray<SlackListTab>) {
+    yield* PubSub.publish(invalidations, tabs);
+    yield* publish({ _tag: "lists-invalidated", tabs });
   });
 
   const authorOf = Effect.fnUntraced(function* (input: {
@@ -373,39 +463,48 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     });
   });
 
-  const catchUp = Effect.fn("SlackActivity.catchUp")(function* (since: number, who: SlackIdentity) {
-    const refused = yield* budget.acquire.pipe(
-      Effect.as(undefined),
-      Effect.catchTags({ SlackError: (error) => Effect.succeed(error) }),
-    );
-    if (refused !== undefined) {
-      yield* Effect.logInfo("Skipped the Slack catch-up search: the search budget is spent.", {
-        retryAfterSeconds: refused.retryAfterSeconds,
-      });
-      return;
-    }
-    const search = (channelTypes: ReadonlyArray<(typeof ALL_CHANNEL_TYPES)[number]>) =>
-      gateway.call("slack_search", {
-        query: `<@${who.userId}>`,
-        channel_types: channelTypes,
-        after: Math.floor(since / 1_000),
-        sort: "timestamp",
-        limit: CATCH_UP_LIMIT,
-      });
-    const response = yield* search(ALL_CHANNEL_TYPES).pipe(
+  const catchUp = Effect.fn("SlackActivity.catchUp")(function* (
+    since: number,
+    who: SlackIdentity,
+    claim: (key: string) => boolean,
+  ) {
+    const searchOnce = (channelTypes: ReadonlyArray<(typeof ALL_CHANNEL_TYPES)[number]>) =>
+      budget.acquire.pipe(
+        Effect.andThen(() =>
+          gateway
+            .call("slack_search", {
+              query: `<@${who.userId}>`,
+              channel_types: channelTypes,
+              after: Math.floor(since / 1_000),
+              sort: "timestamp",
+              limit: CATCH_UP_LIMIT,
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                error.reason === "rate-limited" && error.retryAfterSeconds !== undefined
+                  ? budget.reportRateLimited(error.retryAfterSeconds)
+                  : Effect.void,
+              ),
+            ),
+        ),
+      );
+    const response = yield* searchOnce(ALL_CHANNEL_TYPES).pipe(
       // Group DMs need a scope some gateway accounts lack; the other channel types still work.
       Effect.catchIf(
         (error) => error.reason === "missing-scope",
-        () => search(CHANNEL_TYPES_WITHOUT_MPIM),
+        () => searchOnce(CHANNEL_TYPES_WITHOUT_MPIM),
       ),
       Effect.result,
     );
     if (Result.isFailure(response)) {
       const error = response.failure;
-      if (error.reason === "rate-limited" && error.retryAfterSeconds !== undefined) {
-        yield* budget.reportRateLimited(error.retryAfterSeconds);
+      if (error.reason === "rate-limited") {
+        yield* Effect.logInfo("Skipped the Slack catch-up search: Slack search is rate-limited.", {
+          retryAfterSeconds: error.retryAfterSeconds,
+        });
+      } else {
+        yield* Effect.logWarning("The Slack catch-up search failed.", { reason: error.reason });
       }
-      yield* Effect.logWarning("The Slack catch-up search failed.", { reason: error.reason });
       return;
     }
     const messages = response.success.results?.messages ?? [];
@@ -413,7 +512,9 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       messages,
       (message) =>
         rowFromSearch(message, who.teamId).pipe(
-          Effect.flatMap((entry) => (entry === undefined ? Effect.void : upsert(entry, "insert"))),
+          Effect.flatMap((entry) =>
+            entry === undefined ? Effect.void : upsert(entry, "insert", () => claim(entry.row.key)),
+          ),
         ),
       { concurrency: READ_CONCURRENCY, discard: true },
     );
@@ -423,37 +524,52 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     const catchUps = yield* FiberSet.make<void>();
     const readers = yield* FiberSet.make<void>();
     const permits = yield* Semaphore.make(READ_CONCURRENCY);
-    const reading = new Map<string, Set<{ cancelled: boolean }>>();
+    const fence = makeFence();
+    const reading = new Map<string, Set<ReadToken>>();
     let pendingCatchUp: number | undefined;
     const startCatchUp = Effect.fnUntraced(function* (since: number, who: SlackIdentity) {
+      const ticket = fence.beginCatchUp();
       yield* FiberSet.run(catchUps)(
-        catchUp(since, who).pipe(survive<void>("The Slack catch-up failed.", undefined)),
+        catchUp(since, who, (key) => fence.claim(key, ticket)).pipe(
+          survive<void>("The Slack catch-up failed.", undefined),
+          Effect.ensuring(Effect.sync(() => fence.endCatchUp())),
+        ),
       );
     });
 
+    const pendingRead = (key: string): ReadToken | undefined => {
+      let newest: ReadToken | undefined;
+      for (const token of reading.get(key) ?? []) {
+        if (
+          fence.admits(key, token.ticket) &&
+          (newest === undefined || token.ticket.seq > newest.ticket.seq)
+        ) {
+          newest = token;
+        }
+      }
+      return newest;
+    };
+
     const readAndApply = Effect.fnUntraced(function* (
       trigger: SlackTrigger,
-      plan: {
-        readonly reason: SlackActivityReason | undefined;
-        readonly mode: "upsert" | "update";
-      },
-      token: { cancelled: boolean },
+      plan: ReadPlan,
+      ticket: Ticket,
     ) {
+      const { channel, ts } = trigger.state;
       const read = yield* rowFromTrigger(trigger, plan.reason);
-      if (read === undefined || token.cancelled) return;
-      yield* upsert(read, plan.mode, () => token.cancelled);
-      if (plan.mode === "update" || token.cancelled) return;
-      const { channel } = trigger.state;
-      const reasons = trigger.state.reasons ?? [];
+      if (read === undefined) return;
+      const key = slackMessageKey(channel, ts);
+      const applied = yield* upsert(read, plan.mode, () => fence.claim(key, ticket));
+      if (!applied || plan.mode === "update") return;
       const tabs = [
         ...new Set(
-          READ_REASONS.filter((candidate) => reasons.includes(candidate)).map(
+          READ_REASONS.filter((candidate) => plan.reasons.includes(candidate)).map(
             (candidate) => TAB_FOR_REASON[candidate],
           ),
         ),
       ];
-      yield* PubSub.publish(invalidations, tabs);
       yield* directory.invalidateConversation(channel);
+      yield* invalidateLists(tabs);
     });
 
     const dispatchTrigger = Effect.fnUntraced(function* (trigger: SlackTrigger) {
@@ -461,34 +577,43 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const reasons = trigger.state.reasons ?? [];
       const key = slackMessageKey(channel, ts);
       if (kind === "message_deleted" || reasons.includes("unmentioned")) {
-        for (const read of reading.get(key) ?? []) read.cancelled = true;
+        fence.remove(key);
         return yield* remove(key);
       }
-      const reason = READ_REASONS.find((candidate) => reasons.includes(candidate));
       const entry = (yield* Ref.get(rows)).get(key);
+      const pending = pendingRead(key);
+      let plan: ReadPlan;
       if (kind === "message_changed") {
-        if (entry === undefined || entry.dismissed) return;
-      } else if (kind !== "message" || reason === undefined) {
-        return;
-      } else if (entry !== undefined || reading.has(key) || (yield* store.isDismissed(key))) {
-        return;
+        if (entry?.dismissed === true || (entry === undefined && pending === undefined)) return;
+        if (entry === undefined && (yield* store.isDismissed(key))) return;
+        const merged = [...(entry === undefined ? (pending?.reasons ?? []) : []), ...reasons];
+        const reason = READ_REASONS.find((candidate) => merged.includes(candidate));
+        plan =
+          entry === undefined
+            ? { reason, reasons: merged, mode: "upsert" }
+            : { reason: reason ?? entry.row.reason, reasons, mode: "update" };
+      } else {
+        const reason = READ_REASONS.find((candidate) => reasons.includes(candidate));
+        if (kind !== "message" || reason === undefined) return;
+        if (entry !== undefined || pending !== undefined || (yield* store.isDismissed(key))) {
+          return;
+        }
+        plan = { reason, reasons, mode: "upsert" };
       }
-      const plan =
-        kind === "message_changed"
-          ? { reason: reason ?? entry?.row.reason, mode: "update" as const }
-          : { reason, mode: "upsert" as const };
       yield* permits.take(1);
-      const token = { cancelled: false };
+      const ticket = fence.issue(key);
+      const token: ReadToken = { ticket, reasons: plan.reasons };
       const tokens = reading.get(key) ?? new Set();
       tokens.add(token);
       reading.set(key, tokens);
       const finish = Effect.suspend(() => {
         tokens.delete(token);
         if (tokens.size === 0 && reading.get(key) === tokens) reading.delete(key);
+        fence.settle(key);
         return permits.release(1);
       });
       yield* FiberSet.run(readers)(
-        readAndApply(trigger, plan, token).pipe(
+        readAndApply(trigger, plan, ticket).pipe(
           survive<void>("Could not handle a Slack trigger.", undefined),
           Effect.ensuring(finish),
         ),
@@ -514,6 +639,16 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
         case "Connected":
           return Effect.gen(function* () {
             const who = { userId: signal.userId, teamId: signal.teamId };
+            const previous = confirmed;
+            confirmed = who;
+            if (
+              previous !== undefined &&
+              (previous.userId !== who.userId || previous.teamId !== who.teamId)
+            ) {
+              fence.reset();
+              yield* clearRows();
+              yield* invalidateLists(ALL_TABS);
+            }
             yield* setIdentity(who);
             yield* setStatus({
               _tag: "connected",

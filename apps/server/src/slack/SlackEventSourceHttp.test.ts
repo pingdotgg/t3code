@@ -167,4 +167,16 @@ describe("SlackEventSourceHttp", () => {
       expect(error).toMatchObject({ _tag: "SlackError", reason: "unavailable" });
     }),
   );
+
+  it.effect("fails the stream with a sanitized error when a line never ends", () =>
+    Effect.gen(function* () {
+      const piece = "x".repeat(65_536);
+      const server = fakeServer(() => new Response(chunkedBody(Array(17).fill(piece))));
+      const error = yield* Effect.flip(
+        connect(server.client, { streamUrl: "https://stream.example.com/live" }),
+      );
+      expect(error).toMatchObject({ _tag: "SlackError", reason: "unavailable" });
+      expect(error.message).not.toContain("xxx");
+    }),
+  );
 });

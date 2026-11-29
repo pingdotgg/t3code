@@ -47,7 +47,7 @@ const setup = (handlers: Handlers) =>
     );
     const argsOf = (tool: SlackReadTool) =>
       calls.filter((call) => call.tool === tool).map((call) => call.args);
-    return { reads, budget, localState, calls, argsOf };
+    return { reads, gateway, budget, localState, calls, argsOf };
   });
 
 const spend = (budget: SlackSearchBudget.SlackSearchBudget["Service"], times: number) =>
@@ -57,6 +57,9 @@ const spend = (budget: SlackSearchBudget.SlackSearchBudget["Service"], times: nu
 
 const me = SlackUserId.make("UME");
 const team = SlackTeamId.make("TTEAM");
+const otherUser = SlackUserId.make("UOTHER");
+const otherTeam = SlackTeamId.make("TOTHER");
+const ident = { userId: me, teamId: team };
 const deploys = SlackChannelId.make("CDEPLOYS");
 const epoch = "1970-01-01T00:00:00.000Z";
 const ada = { id: "UADA", name: "Ada Park", isBot: false };
@@ -371,6 +374,63 @@ describe("SlackReads.listConversations cache", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "another user", steps: [{ userId: otherUser, teamId: team }], cleared: true },
+    { name: "another team", steps: [{ userId: me, teamId: otherTeam }], cleared: true },
+    { name: "a reconnect as the same identity", steps: [undefined, ident], cleared: false },
+    {
+      name: "a reconnect as another user",
+      steps: [undefined, { userId: otherUser, teamId: team }],
+      cleared: true,
+    },
+    {
+      name: "the same user with the team unknown",
+      steps: [{ userId: me, teamId: undefined }],
+      cleared: false,
+    },
+  ] as const)(
+    "serves another identity's cache only when it is $name: cleared $cleared",
+    ({ steps, cleared }) =>
+      Effect.gen(function* () {
+        const { reads, budget } = yield* setup({
+          ...directoryHandlers,
+          slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
+        });
+        yield* reads.setIdentity(ident);
+        yield* reads.listConversations({ tab: "dms" });
+        yield* Effect.forEach(steps, (step) => reads.setIdentity(step));
+        yield* spend(budget, 9);
+        const result = yield* Effect.result(reads.listConversations({ tab: "dms" }));
+        if (cleared) {
+          expect(result._tag === "Failure" ? result.failure.reason : "success").toBe(
+            "rate-limited",
+          );
+        } else {
+          expect(result._tag === "Success" ? result.success.stale : undefined).toBe(false);
+        }
+      }),
+  );
+
+  it.effect("does not store a list fetched under the identity it was started with", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { reads, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_search: () =>
+          Deferred.await(release).pipe(Effect.as({ results: { messages: [adaLunch] } })),
+      });
+      yield* reads.setIdentity(ident);
+      const pending = yield* reads
+        .listConversations({ tab: "dms" })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* reads.setIdentity({ userId: otherUser, teamId: team });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(pending);
+      yield* reads.listConversations({ tab: "dms" });
+      expect(argsOf("slack_search")).toHaveLength(2);
+    }),
+  );
+
   it.effect("fails instead of serving the cache when Slack is unavailable", () =>
     Effect.gen(function* () {
       const unavailable = new SlackError({ reason: "unavailable", message: "offline" });
@@ -636,12 +696,20 @@ describe("SlackReads.listConversations channels", () => {
       const mine = { id: "UME", name: "me" };
       const { reads, calls, argsOf } = yield* setup({
         ...directoryHandlers,
+        slack_get_channel_info: (args) =>
+          args.channel_id === "GLEGACY"
+            ? Effect.succeed({ channel: { id: "GLEGACY", name: "legacy", is_private: true } })
+            : args.channel_id === "GMPIM"
+              ? Effect.succeed({ channel: { id: "GMPIM", is_mpim: true } })
+              : directoryHandlers.slack_get_channel_info!(args),
         slack_search: () =>
           Effect.succeed({
             results: {
               messages: [
                 hit("DADA", "40.000000", "dm", mine),
                 hit("GPRIVATE", "35.000000", "group", mine),
+                hit("GMPIM", "34.000000", "mpim", mine),
+                hit("GLEGACY", "32.000000", "legacy private", mine),
                 hit("CDEPLOYS", "30.000000", "Deploying", mine),
                 hit("CINCIDENTS", "20.000000", "Paging", mine),
                 hit("CDEPLOYS", "10.000000", "Earlier", mine),
@@ -650,9 +718,12 @@ describe("SlackReads.listConversations channels", () => {
           }),
       });
       const { rows } = yield* reads.listConversations({ tab: "channels" });
-      expect(rows.map((row) => [row.key, row.ref, row.preview, row.unreadCount])).toStrictEqual([
-        ["CDEPLOYS@30.000000", { channelId: "CDEPLOYS" }, "Deploying", null],
-        ["CINCIDENTS@20.000000", { channelId: "CINCIDENTS" }, "Paging", null],
+      expect(
+        rows.map((row) => [row.key, row.conversation.kind, row.preview, row.unreadCount]),
+      ).toStrictEqual([
+        ["GLEGACY@32.000000", "private-channel", "legacy private", null],
+        ["CDEPLOYS@30.000000", "channel", "Deploying", null],
+        ["CINCIDENTS@20.000000", "channel", "Paging", null],
       ]);
       expect(argsOf("slack_search")).toStrictEqual([
         {
@@ -1010,5 +1081,43 @@ describe("SlackReads.readConversation", () => {
       expect(caughtUp.slackLastReadTs).toBe("101.000000");
       expect(caughtUp.unread).toBe(true);
     }),
+  );
+});
+
+describe("SlackReads.searchWithBudget", () => {
+  it.effect(
+    "keeps the caller's arguments on the group-DM retry and spends a slot per attempt",
+    () =>
+      Effect.gen(function* () {
+        const { gateway, budget, argsOf } = yield* setup({
+          slack_search: ({ channel_types }) =>
+            channel_types?.includes("mpim")
+              ? Effect.fail(missingScope)
+              : Effect.succeed({ results: { messages: [adaLunch] } }),
+        });
+        yield* spend(budget, 8);
+        const result = yield* SlackReads.searchWithBudget(
+          { gateway, budget },
+          { query: "<@UME>", channel_types: ["public_channel", "mpim"], after: 5, limit: 20 },
+        );
+        expect(result.degraded).toBe(true);
+        expect(argsOf("slack_search")).toStrictEqual([
+          {
+            query: "<@UME>",
+            channel_types: ["public_channel", "mpim"],
+            after: 5,
+            limit: 20,
+            sort: "timestamp",
+          },
+          {
+            query: "<@UME>",
+            channel_types: ["public_channel"],
+            after: 5,
+            limit: 20,
+            sort: "timestamp",
+          },
+        ]);
+        expect(yield* Effect.flip(budget.acquire)).toMatchObject({ reason: "rate-limited" });
+      }),
   );
 });

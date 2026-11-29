@@ -499,3 +499,38 @@ it.effect(
     );
   },
 );
+
+it.effect("replays removals and ordering made while a document was unreadable", () =>
+  Effect.gen(function* () {
+    const backing = yield* KeyValueStore.KeyValueStore;
+    const first = yield* SlackLocalState.make;
+    yield* first.markSeen("C01", newer);
+    yield* first.markSeen("C02", newer);
+    yield* first.markSeen("C03", newer);
+    yield* first.dismiss(firstMessage);
+    let unreadable = true;
+    const store = yield* SlackLocalState.make.pipe(
+      Effect.provideService(KeyValueStore.KeyValueStore, {
+        ...backing,
+        get: (key) => (unreadable ? Effect.fail(unavailable) : backing.get(key)),
+      }),
+    );
+
+    yield* store.clearSeen("C01");
+    yield* store.markSeen("C02", older);
+    yield* store.clearSeen("C03");
+    yield* store.markSeen("C03", older);
+    yield* store.undismiss(firstMessage);
+    unreadable = false;
+    yield* store.markSeen("C09", older);
+    yield* store.dismiss(secondMessage);
+
+    const restarted = yield* SlackLocalState.make;
+    assert.isUndefined(yield* restarted.seenTs("C01"));
+    assert.strictEqual(yield* restarted.seenTs("C02"), newer);
+    assert.strictEqual(yield* restarted.seenTs("C03"), older);
+    assert.strictEqual(yield* restarted.seenTs("C09"), older);
+    assert.isFalse(yield* restarted.isDismissed(firstMessage));
+    assert.isTrue(yield* restarted.isDismissed(secondMessage));
+  }).pipe(Effect.provide(KeyValueStore.layerMemory)),
+);

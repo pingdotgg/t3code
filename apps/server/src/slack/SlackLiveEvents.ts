@@ -89,6 +89,7 @@ export const run = (
       let failures = 0;
       let lastCursorAt: number | undefined;
       let pendingCatchUpSince: number | undefined;
+      let lastWarned: string | undefined;
       const seenEventIds = new Set<string>();
 
       const connect = Effect.fn("SlackLiveEvents.connect")(function* () {
@@ -145,6 +146,7 @@ export const run = (
             const snapshot = decodeSnapshot(frame.data);
             if (Option.isSome(snapshot)) {
               connection.reachedSnapshot = true;
+              lastWarned = undefined;
               signals.push({
                 _tag: "Connected",
                 userId: snapshot.value.user_id,
@@ -179,7 +181,11 @@ export const run = (
           return signals;
         });
 
-      const reconnect = (error: SlackError | undefined, floorMs: number) =>
+      const reconnect = (
+        error: SlackError | undefined,
+        floorMs: number,
+        stage: "ticket" | "connect" | "stream",
+      ) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const backoff =
@@ -187,10 +193,21 @@ export const run = (
             const base = Math.max(retryMillis ?? DEFAULT_RETRY_MS, backoff, floorMs);
             const delay = Math.round(base * (1 + MAX_JITTER * (yield* Random.next)));
             const now = yield* Clock.currentTimeMillis;
-            yield* Effect.logDebug("Reconnecting to Slack live events.", {
-              reason: error?.reason,
-              delayMs: delay,
-            });
+            const failure = error === undefined ? undefined : `${stage}:${error.reason}`;
+            if (failure !== undefined && failure !== lastWarned) {
+              lastWarned = failure;
+              yield* Effect.logWarning("Slack live events failed; reconnecting.", {
+                stage,
+                reason: error?.reason,
+                retryAfterSeconds: error?.retryAfterSeconds,
+                delayMs: delay,
+              });
+            } else {
+              yield* Effect.logDebug("Reconnecting to Slack live events.", {
+                reason: error?.reason,
+                delayMs: delay,
+              });
+            }
             return Stream.succeed<SlackLiveSignal>({
               _tag: "Reconnecting",
               retryAt: now + delay,
@@ -210,7 +227,7 @@ export const run = (
               });
             case "Retry":
               failures++;
-              return reconnect(attempt.error, attempt.floorMs);
+              return reconnect(attempt.error, attempt.floorMs, "ticket");
             case "Open": {
               const connection = { reachedSnapshot: false };
               let ended: SlackError | undefined;
@@ -225,7 +242,7 @@ export const run = (
                 Stream.concat(
                   Stream.suspend(() => {
                     failures = connection.reachedSnapshot ? 0 : failures + 1;
-                    return reconnect(ended, 0);
+                    return reconnect(ended, 0, connection.reachedSnapshot ? "stream" : "connect");
                   }),
                 ),
               );

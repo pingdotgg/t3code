@@ -65,7 +65,8 @@ export const make = Effect.gen(function* () {
           return response.stream.pipe(
             Stream.decodeText(),
             Stream.mapError(unavailable),
-            Stream.flatMap((chunk) => Stream.fromIterable(decoder.feed(chunk))),
+            Stream.mapEffect((chunk) => Effect.fromResult(decoder.feed(chunk))),
+            Stream.flattenIterable,
           );
         }),
       ),

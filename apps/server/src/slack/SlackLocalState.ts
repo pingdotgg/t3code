@@ -26,6 +26,7 @@ const Cursor = Schema.fromJsonString(
     lastFrameAt: NonNegativeInt,
   }),
 );
+type StreamCursor = typeof Cursor.Type;
 
 function getEntry<A>(record: Readonly<Record<string, A>> | undefined, key: string): A | undefined {
   return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
@@ -36,6 +37,31 @@ function removeEntry<A>(record: Readonly<Record<string, A>> | undefined, key: st
   const { [key]: _removed, ...remaining } = record;
   return remaining;
 }
+
+type Op<V> =
+  | { readonly _tag: "Put"; readonly value: V }
+  | { readonly _tag: "Raise"; readonly value: V }
+  | { readonly _tag: "Remove" };
+
+const put = <V>(value: V): Op<V> => ({ _tag: "Put", value });
+const raise = <V>(value: V): Op<V> => ({ _tag: "Raise", value });
+const remove: Op<never> = { _tag: "Remove" };
+
+const applyToRecord =
+  <V>(greater: (current: V, incoming: V) => V) =>
+  (current: Readonly<Record<string, V>> | undefined, key: string, op: Op<V>) => {
+    switch (op._tag) {
+      case "Put":
+        return { ...current, [key]: op.value };
+      case "Remove":
+        return removeEntry(current, key) ?? current;
+      case "Raise": {
+        const existing = getEntry(current, key);
+        const next = existing === undefined ? op.value : greater(existing, op.value);
+        return next === existing ? current : { ...current, [key]: next };
+      }
+    }
+  };
 
 export class SlackLocalState extends Context.Service<
   SlackLocalState,
@@ -55,14 +81,20 @@ export const make = Effect.gen(function* () {
   const backing = yield* KeyValueStore.KeyValueStore;
   const writes = yield* Semaphore.make(1);
 
-  const makeDocument = Effect.fn("SlackLocalState.makeDocument")(function* <A>(
+  const makeDocument = Effect.fn("SlackLocalState.makeDocument")(function* <A, V>(
     key: string,
     schema: Schema.ConstraintCodec<A, string>,
-    trim: (value: A) => Effect.Effect<A> = Effect.succeed,
+    options: {
+      readonly apply: (current: A | undefined, entry: string, op: Op<V>) => A | undefined;
+      readonly greater: (current: V, incoming: V) => V;
+      readonly pendingLimit: number;
+      readonly trim?: (value: A) => Effect.Effect<A>;
+    },
   ) {
-    type Change = (current: A | undefined) => A | undefined;
+    const { apply, greater, pendingLimit, trim = Effect.succeed } = options;
+    type Pending = Map<string, Op<V>>;
     const state = yield* Ref.make<
-      { readonly value: A | undefined; readonly unreadable?: ReadonlyArray<Change> } | undefined
+      { readonly value: A | undefined; readonly pending?: Pending } | undefined
     >(undefined);
     const decode = Schema.decodeEffect(schema);
     const encode = Schema.encodeEffect(schema);
@@ -92,31 +124,48 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* Ref.get(state);
           if (current !== undefined) return current.value;
-          const persisted = (yield* readPersisted) ?? { value: undefined, unreadable: [] };
+          const persisted = (yield* readPersisted) ?? { value: undefined, pending: new Map() };
           yield* Ref.set(state, persisted);
           return persisted.value;
         }),
       );
     });
+    // Folds the op into the one pending entry for its key, so the overlay holds one op per key.
+    const queue = (pending: Pending, entry: string, op: Op<V>) => {
+      const earlier = pending.get(entry);
+      pending.delete(entry);
+      if (op._tag !== "Raise" || earlier === undefined) pending.set(entry, op);
+      else if (earlier._tag === "Remove") pending.set(entry, put(op.value));
+      else pending.set(entry, { ...earlier, value: greater(earlier.value, op.value) });
+      if (pending.size > pendingLimit) {
+        const oldest = pending.keys().next();
+        if (!oldest.done) pending.delete(oldest.value);
+      }
+    };
     const update = Effect.fn("SlackLocalState.updateDocument")(
-      function* (change: Change) {
+      function* (entry: string, op: Op<V>) {
         const known = yield* Ref.get(state);
-        const unwritten = known?.unreadable;
+        const unwritten = known?.pending;
         const persisted =
           known !== undefined && unwritten === undefined ? known : yield* readPersisted;
         if (persisted === undefined) {
-          const next = change(known?.value);
-          if (next === undefined) return;
-          const value = yield* trim(next);
-          yield* Ref.set(state, { value, unreadable: [...(unwritten ?? []), change] });
+          const pending = unwritten ?? new Map();
+          queue(pending, entry, op);
+          const next = apply(known?.value, entry, op);
+          const value = next === undefined ? undefined : yield* trim(next);
+          yield* Ref.set(state, { value, pending });
           return;
         }
-        const current = (unwritten ?? []).reduce(
-          (value, earlier) => earlier(value) ?? value,
+        const replayed = [...(unwritten ?? [])].reduce(
+          (value, [earlierKey, earlier]) => apply(value, earlierKey, earlier),
           persisted.value,
         );
-        const next = change(current) ?? current;
-        if (next === undefined || (next === current && !unwritten?.length)) return;
+        const next = apply(replayed, entry, op);
+        const hasUnwritten = unwritten !== undefined && unwritten.size > 0;
+        if (next === undefined || (next === replayed && !hasUnwritten)) {
+          if (unwritten !== undefined) yield* Ref.set(state, { value: next });
+          return;
+        }
         const value = yield* trim(next);
         yield* Ref.set(state, { value });
         yield* encode(value).pipe(
@@ -130,44 +179,53 @@ export const make = Effect.gen(function* () {
     return { read, update };
   });
 
-  const seen = yield* makeDocument("seen", Seen, (values) =>
-    Effect.sync(() => {
-      const entries = Object.entries(values);
-      return entries.length <= SEEN_LIMIT
-        ? values
-        : Object.fromEntries(
-            entries.sort(([, a], [, b]) => compareSlackTs(b, a)).slice(0, SEEN_LIMIT),
-          );
-    }),
-  );
-  const dismissed = yield* makeDocument("dismissed", Dismissed, (values) =>
-    Clock.currentTimeMillis.pipe(
-      Effect.map((now) => {
-        const active = Object.entries(values).filter(([, at]) => at > now - DISMISSAL_AGE_MS);
-        return Object.fromEntries(
-          active.length <= DISMISSED_LIMIT
-            ? active
-            : active.sort(([, a], [, b]) => b - a).slice(0, DISMISSED_LIMIT),
-        );
+  const newerTs = (current: SlackTs, incoming: SlackTs) =>
+    compareSlackTs(incoming, current) > 0 ? incoming : current;
+  const seen = yield* makeDocument("seen", Seen, {
+    apply: applyToRecord(newerTs),
+    greater: newerTs,
+    pendingLimit: SEEN_LIMIT,
+    trim: (values) =>
+      Effect.sync(() => {
+        const entries = Object.entries(values);
+        return entries.length <= SEEN_LIMIT
+          ? values
+          : Object.fromEntries(
+              entries.sort(([, a], [, b]) => compareSlackTs(b, a)).slice(0, SEEN_LIMIT),
+            );
       }),
-    ),
-  );
-  const cursor = yield* makeDocument("cursor", Cursor);
+  });
+  const dismissed = yield* makeDocument("dismissed", Dismissed, {
+    apply: applyToRecord(Math.max),
+    greater: Math.max,
+    pendingLimit: DISMISSED_LIMIT,
+    trim: (values) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          const active = Object.entries(values).filter(([, at]) => at > now - DISMISSAL_AGE_MS);
+          return Object.fromEntries(
+            active.length <= DISMISSED_LIMIT
+              ? active
+              : active.sort(([, a], [, b]) => b - a).slice(0, DISMISSED_LIMIT),
+          );
+        }),
+      ),
+  });
+  const cursor = yield* makeDocument<StreamCursor, StreamCursor>("cursor", Cursor, {
+    apply: (current, _entry, op) => (op._tag === "Remove" ? current : op.value),
+    greater: (_current, incoming) => incoming,
+    pendingLimit: 1,
+  });
 
   return SlackLocalState.of({
     seenTs: Effect.fn("SlackLocalState.seenTs")(function* (key) {
       return getEntry(yield* seen.read, key);
     }),
     markSeen: Effect.fn("SlackLocalState.markSeen")(function* (key, ts) {
-      yield* seen.update((values) => {
-        const previous = getEntry(values, key);
-        return previous !== undefined && compareSlackTs(ts, previous) <= 0
-          ? values
-          : { ...values, [key]: ts };
-      });
+      yield* seen.update(key, raise(ts));
     }),
     clearSeen: Effect.fn("SlackLocalState.clearSeen")(function* (key) {
-      yield* seen.update((values) => removeEntry(values, key));
+      yield* seen.update(key, remove);
     }),
     isDismissed: Effect.fn("SlackLocalState.isDismissed")(function* (key) {
       const at = getEntry(yield* dismissed.read, key);
@@ -175,10 +233,10 @@ export const make = Effect.gen(function* () {
     }),
     dismiss: Effect.fn("SlackLocalState.dismiss")(function* (key) {
       const now = yield* Clock.currentTimeMillis;
-      yield* dismissed.update((values) => ({ ...values, [key]: now }));
+      yield* dismissed.update(key, put(now));
     }),
     undismiss: Effect.fn("SlackLocalState.undismiss")(function* (key) {
-      yield* dismissed.update((values) => removeEntry(values, key));
+      yield* dismissed.update(key, remove);
     }),
     streamCursor: Effect.gen(function* () {
       const saved = yield* cursor.read;
@@ -188,8 +246,9 @@ export const make = Effect.gen(function* () {
       lastEventId,
       lastFrameAt,
     }) {
-      yield* cursor.update(() =>
-        lastEventId === undefined ? { lastFrameAt } : { lastEventId, lastFrameAt },
+      yield* cursor.update(
+        "cursor",
+        put(lastEventId === undefined ? { lastFrameAt } : { lastEventId, lastFrameAt }),
       );
     }),
   });

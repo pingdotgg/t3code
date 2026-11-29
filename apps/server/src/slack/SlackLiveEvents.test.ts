@@ -3,6 +3,7 @@ import { SlackError } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
@@ -30,6 +31,16 @@ interface FakeConnection {
 }
 
 const unavailable = new SlackError({ reason: "unavailable", message: "upstream down" });
+
+const withWarningCapture = (warnings: Array<unknown>) =>
+  Logger.layer(
+    [
+      Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      }),
+    ],
+    { mergeWithExisting: false },
+  );
 
 const snapshot = (id?: string): SlackSseFrame => ({
   _tag: "Event",
@@ -457,4 +468,45 @@ describe("SlackLiveEvents.run", () => {
       });
     }),
   );
+
+  it.effect("warns once per distinct failure with only sanitized fields", () => {
+    const warnings: Array<unknown> = [];
+    const leaky = new SlackError({
+      reason: "unavailable",
+      message: "upstream down",
+      cause: new Error("GET https://stream.example.com/live failed"),
+    });
+    return Effect.gen(function* () {
+      const loop = yield* start({
+        cursor: recent,
+        ticketErrors: { 1: unavailable, 2: unavailable },
+      });
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(2_000);
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(4_000);
+      yield* loop.play(yield* loop.nextConnection, [snapshot()], unavailable);
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(2_000);
+      yield* loop.play(yield* loop.nextConnection, [snapshot()], leaky);
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(2_000);
+      yield* loop.play(yield* loop.nextConnection, [], leaky);
+      yield* loop.takeUntilSettled();
+      yield* TestClock.adjust(2_000);
+      yield* loop.play(yield* loop.nextConnection, [], leaky);
+      yield* loop.takeUntilSettled();
+
+      expect(warnings.map((message) => (Array.isArray(message) ? message[1] : message))).toEqual([
+        { stage: "ticket", reason: "unavailable", delayMs: 2_000 },
+        { stage: "stream", reason: "unavailable", delayMs: 2_000 },
+        { stage: "stream", reason: "unavailable", delayMs: 2_000 },
+        { stage: "connect", reason: "unavailable", delayMs: 2_000 },
+      ]);
+      const logged = JSON.stringify(warnings);
+      for (const secret of ["ticket-", "stream.example.com", "upstream down"]) {
+        expect(logged).not.toContain(secret);
+      }
+    }).pipe(Effect.provide(withWarningCapture(warnings)));
+  });
 });

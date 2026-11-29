@@ -93,7 +93,19 @@ interface TabState {
   readonly cache: TabCache | undefined;
   /** Bumped by every invalidation, so a fetch that started earlier stores an invalidated cache. */
   readonly generation: number;
+  /** Bumped when the Slack account changes, so a fetch that started earlier stores nothing. */
+  readonly epoch: number;
 }
+
+interface IdentityState {
+  readonly current: Identity | undefined;
+  /** The last identity that was set, kept across a disconnect so a reconnect can be compared with it. */
+  readonly confirmed: Identity | undefined;
+}
+
+const sameAccount = (a: Identity, b: Identity) =>
+  a.userId === b.userId &&
+  (a.teamId === undefined || b.teamId === undefined || a.teamId === b.teamId);
 
 export class SlackReads extends Context.Service<
   SlackReads,
@@ -150,31 +162,23 @@ function searchAuthor(hit: SearchMessage): SlackPerson | null {
   };
 }
 
-export const make = Effect.gen(function* () {
-  const gateway = yield* SlackGateway;
-  const directory = yield* SlackDirectory;
-  const budget = yield* SlackSearchBudget;
-  const localState = yield* SlackLocalState;
-
-  const identity = yield* Ref.make<Identity | undefined>(undefined);
-  const tabs = yield* Ref.make<Record<SlackListTab, TabState>>({
-    dms: { cache: undefined, generation: 0 },
-    threads: { cache: undefined, generation: 0 },
-    channels: { cache: undefined, generation: 0 },
-  });
-  const locks = {
-    dms: yield* Semaphore.make(1),
-    threads: yield* Semaphore.make(1),
-    channels: yield* Semaphore.make(1),
-  };
-
-  const teamId = Ref.get(identity).pipe(Effect.map((current) => current?.teamId));
-
-  const searchOnce = (args: SlackToolArgs["slack_search"]) =>
+/**
+ * One search that spends a budget slot per attempt, reports an upstream rate limit to the budget,
+ * and retries once without group DMs when Slack lacks that scope (`degraded` then).
+ */
+export const searchWithBudget = Effect.fn("SlackReads.runSearch")(function* (
+  services: {
+    readonly gateway: SlackGateway["Service"];
+    readonly budget: SlackSearchBudget["Service"];
+  },
+  args: Omit<SlackToolArgs["slack_search"], "sort">,
+) {
+  const { gateway, budget } = services;
+  const searchOnce = (request: SlackToolArgs["slack_search"]) =>
     budget.acquire.pipe(
       Effect.andThen(() =>
         gateway
-          .call("slack_search", args)
+          .call("slack_search", request)
           .pipe(
             Effect.tapError((error) =>
               error.reason === "rate-limited" && error.retryAfterSeconds !== undefined
@@ -184,24 +188,43 @@ export const make = Effect.gen(function* () {
           ),
       ),
     );
+  const request = { ...args, sort: "timestamp" as const };
+  const types = request.channel_types;
+  return yield* searchOnce(request).pipe(
+    Effect.map((response) => ({ response, degraded: false })),
+    Effect.catchIf(
+      (error) => error.reason === "missing-scope" && types?.includes("mpim") === true,
+      () =>
+        searchOnce({
+          ...request,
+          channel_types: (types ?? []).filter((type) => type !== "mpim"),
+        }).pipe(Effect.map((response) => ({ response, degraded: true }))),
+    ),
+  );
+});
 
-  const runSearch = Effect.fn("SlackReads.runSearch")(function* (
-    args: Omit<SlackToolArgs["slack_search"], "sort">,
-  ) {
-    const request = { ...args, sort: "timestamp" as const };
-    const types = request.channel_types;
-    return yield* searchOnce(request).pipe(
-      Effect.map((response) => ({ response, degraded: false })),
-      Effect.catchIf(
-        (error) => error.reason === "missing-scope" && types?.includes("mpim") === true,
-        () =>
-          searchOnce({
-            ...request,
-            channel_types: (types ?? []).filter((type) => type !== "mpim"),
-          }).pipe(Effect.map((response) => ({ response, degraded: true }))),
-      ),
-    );
+export const make = Effect.gen(function* () {
+  const gateway = yield* SlackGateway;
+  const directory = yield* SlackDirectory;
+  const budget = yield* SlackSearchBudget;
+  const localState = yield* SlackLocalState;
+
+  const identity = yield* Ref.make<IdentityState>({ current: undefined, confirmed: undefined });
+  const tabs = yield* Ref.make<Record<SlackListTab, TabState>>({
+    dms: { cache: undefined, generation: 0, epoch: 0 },
+    threads: { cache: undefined, generation: 0, epoch: 0 },
+    channels: { cache: undefined, generation: 0, epoch: 0 },
   });
+  const locks = {
+    dms: yield* Semaphore.make(1),
+    threads: yield* Semaphore.make(1),
+    channels: yield* Semaphore.make(1),
+  };
+
+  const teamId = Ref.get(identity).pipe(Effect.map(({ current }) => current?.teamId));
+
+  const runSearch = (args: Omit<SlackToolArgs["slack_search"], "sort">) =>
+    searchWithBudget({ gateway, budget }, args);
 
   const conversationInfo = (channelId: SlackChannelId) =>
     directory.conversation(channelId).pipe(
@@ -259,6 +282,15 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  // Legacy private channels share the G prefix with group DMs; only the channel info tells them apart.
+  const isChannelHit = (entry: ListEntry) => {
+    if (entry.channelId.startsWith("C")) return Effect.succeed(true);
+    if (!entry.channelId.startsWith("G")) return Effect.succeed(false);
+    return conversationInfo(entry.channelId).pipe(
+      Effect.map((info) => info?.summary.kind === "private-channel"),
+    );
+  };
+
   const fetchers: Record<
     SlackListTab,
     Effect.Effect<
@@ -297,31 +329,35 @@ export const make = Effect.gen(function* () {
       );
       return { entries, degraded };
     }),
-    channels: runSearch({
-      query: "from:me",
-      channel_types: CHANNEL_TYPES,
-      limit: SEARCH_LIMIT,
-    }).pipe(
-      Effect.map(({ response, degraded }) => ({
-        entries: newestPerKey(
-          searchHits(response).filter((entry) => entry.channelId.startsWith("C")),
-          (entry) => entry.channelId,
-          LIST_CONVERSATION_LIMIT,
-        ),
+    channels: Effect.gen(function* () {
+      const { response, degraded } = yield* runSearch({
+        query: "from:me",
+        channel_types: CHANNEL_TYPES,
+        limit: SEARCH_LIMIT,
+      });
+      const entries = yield* Effect.filter(searchHits(response), isChannelHit, {
+        concurrency: INFO_CONCURRENCY,
+      });
+      return {
+        entries: newestPerKey(entries, (entry) => entry.channelId, LIST_CONVERSATION_LIMIT),
         degraded,
-      })),
-    ),
+      };
+    }),
   };
 
   const loadCache = Effect.fn("SlackReads.loadCache")(function* (tab: SlackListTab) {
     const now = yield* Clock.currentTimeMillis;
-    const { cache, generation } = (yield* Ref.get(tabs))[tab];
+    const { cache, generation, epoch } = (yield* Ref.get(tabs))[tab];
     if (cache !== undefined && !cache.invalidated && now - cache.fetchedAt < SLACK_LIST_STALE_MS) {
       return { cache, stale: false };
     }
     const fetched = yield* Effect.result(fetchers[tab]);
     if (fetched._tag === "Failure") {
-      if (fetched.failure.reason === "rate-limited" && cache !== undefined) {
+      if (
+        fetched.failure.reason === "rate-limited" &&
+        cache !== undefined &&
+        (yield* Ref.get(tabs))[tab].epoch === epoch
+      ) {
         return { cache, stale: true };
       }
       return yield* fetched.failure;
@@ -332,6 +368,7 @@ export const make = Effect.gen(function* () {
         fetchedAt: now,
         invalidated: current[tab].generation !== generation,
       };
+      if (current[tab].epoch !== epoch) return [{ cache: next, stale: false }, current];
       return [
         { cache: next, stale: false },
         { ...current, [tab]: { ...current[tab], cache: next } },
@@ -404,8 +441,8 @@ export const make = Effect.gen(function* () {
   const listConversations = Effect.fn("SlackReads.listConversations")(function* ({
     tab,
   }: SlackListInput) {
-    const { cache, stale } = yield* locks[tab].withPermits(1)(loadCache(tab));
     const team = yield* teamId;
+    const { cache, stale } = yield* locks[tab].withPermits(1)(loadCache(tab));
     const built = yield* Effect.forEach(cache.entries, (entry) => buildListRow(tab, entry, team), {
       concurrency: INFO_CONCURRENCY,
     });
@@ -529,10 +566,11 @@ export const make = Effect.gen(function* () {
       const next = { ...current };
       for (const tab of TABS) {
         if (!invalidated.includes(tab)) continue;
-        const { cache, generation } = current[tab];
+        const { cache, generation, epoch } = current[tab];
         next[tab] = {
           cache: cache === undefined ? undefined : { ...cache, invalidated: true },
           generation: generation + 1,
+          epoch,
         };
       }
       return next;
@@ -540,7 +578,20 @@ export const make = Effect.gen(function* () {
   });
 
   const setIdentity = Effect.fn("SlackReads.setIdentity")(function* (next: Identity | undefined) {
-    yield* Ref.set(identity, next);
+    const changed = yield* Ref.modify(identity, ({ confirmed }) => {
+      const changed =
+        next !== undefined && confirmed !== undefined && !sameAccount(confirmed, next);
+      return [changed, { current: next, confirmed: next ?? confirmed }];
+    });
+    if (!changed) return;
+    yield* Ref.update(tabs, (current) => {
+      const next = { ...current };
+      for (const tab of TABS) {
+        const { generation, epoch } = current[tab];
+        next[tab] = { cache: undefined, generation: generation + 1, epoch: epoch + 1 };
+      }
+      return next;
+    });
   });
 
   return SlackReads.of({
