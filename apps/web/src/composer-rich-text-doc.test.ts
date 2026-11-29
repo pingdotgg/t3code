@@ -7,6 +7,7 @@ import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
+import { markdownTree } from "./markdown/wordsHast";
 import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
@@ -815,22 +816,44 @@ describe("composer rich text document model", () => {
     expect(after.content[0]?.attrs?.skillName).toBe("my-skill");
   });
 
-  it("writes code holding a closing fence inside a longer fence", () => {
-    const doc = ProseMirrorNode.fromJSON(schema, {
-      type: "doc",
-      content: [
-        {
-          type: "codeBlock",
-          attrs: { fence: "```", close: "\n```" },
-          content: [{ type: "text", text: "initial\n```\nsecret" }],
-        },
-      ],
-    });
-    const stored = serializeEditorDoc(doc).value;
-    expect(stored).toBe("````\ninitial\n```\nsecret\n````");
-    expect(buildDocJson(stored, () => ({ label: "", description: null })).content).toHaveLength(1);
-    expect(roundTrip(stored).value).toBe(stored);
-  });
+  it.each([
+    { label: "column-0 backticks", fence: "```", body: "initial\n```\nsecret", outer: "````" },
+    { label: "1-space backticks", fence: "```", body: "initial\n ```\nsecret", outer: "````" },
+    { label: "2-space backticks", fence: "```", body: "initial\n  ```\nsecret", outer: "````" },
+    { label: "3-space backticks", fence: "```", body: "initial\n   ```\nsecret", outer: "````" },
+    { label: "indented tildes", fence: "~~~", body: "initial\n  ~~~\nsecret", outer: "~~~~" },
+    {
+      label: "4-space fence stays unchanged",
+      fence: "```",
+      body: "initial\n    ```\nsecret",
+      outer: "```",
+    },
+  ])(
+    "writes code holding a closing fence inside a longer fence ($label)",
+    ({ fence, body, outer }) => {
+      const doc = ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [
+          {
+            type: "codeBlock",
+            attrs: { fence, close: `\n${fence}` },
+            content: [{ type: "text", text: body }],
+          },
+        ],
+      });
+      const stored = serializeEditorDoc(doc).value;
+      expect(stored).toBe(`${outer}\n${body}\n${outer}`);
+      expect(buildDocJson(stored, () => ({ label: "", description: null })).content).toHaveLength(
+        1,
+      );
+      expect(roundTrip(stored).value).toBe(stored);
+      const elements = markdownTree(stored).children.filter((node) => node.type === "element");
+      expect(elements).toHaveLength(1);
+      const code = elements[0]?.children[0];
+      const text = code?.type === "element" ? code.children[0] : undefined;
+      expect(text).toMatchObject({ type: "text", value: `${body}\n` });
+    },
+  );
 
   it("closes an unclosed fence that has a block after it", () => {
     const doc = ProseMirrorNode.fromJSON(schema, {
