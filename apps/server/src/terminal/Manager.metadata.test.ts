@@ -16,7 +16,7 @@ import { makeWithOptions } from "./Manager.ts";
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
 
-it.layer(services)("terminal metadata", (it) => {
+it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("delivers eviction across a cancelled close and an overlapping reopen", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -37,7 +37,7 @@ it.layer(services)("terminal metadata", (it) => {
                 pid,
                 write: () => {},
                 resize: () => {},
-                kill: () => {},
+                kill: () => exitListeners.get(pid)?.({ exitCode: 0, signal: null }),
                 onData: () => () => {},
                 onExit: (listener: (event: PtyExitEvent) => void) => {
                   exitListeners.set(pid, listener);
@@ -112,6 +112,8 @@ it.layer(services)("terminal metadata", (it) => {
       yield* Deferred.await(closedSecond);
       const opening = yield* manager.open(first).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(reopened);
+      // Let the publisher reach metadata delivery while the removal is still paused.
+      yield* Effect.yieldNow;
       yield* Deferred.succeed(resume, undefined);
       yield* Fiber.join(cleanup);
       yield* Fiber.join(opening);
