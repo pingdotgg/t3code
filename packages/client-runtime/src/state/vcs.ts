@@ -299,13 +299,17 @@ export function createVcsEnvironmentAtoms<R, E>(
   const invalidateRefsIfChanged = (
     target: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } },
     registry: AtomRegistry.AtomRegistry,
-    exit: Exit.Exit<VcsRefreshStatusResult, unknown>,
+    result: VcsRefreshStatusResult | Exit.Exit<VcsRefreshStatusResult, unknown>,
+    startedAtRevision?: number,
   ) =>
-    invalidateCachedVcsRefsIfChanged(
-      registry,
-      { environmentId: target.environmentId, cwd: target.input.cwd },
-      Exit.isSuccess(exit) ? exit.value.refsDigest : undefined,
-    );
+    Exit.isExit(result) && Exit.isSuccess(result)
+      ? Effect.void
+      : invalidateCachedVcsRefsIfChanged(
+          registry,
+          { environmentId: target.environmentId, cwd: target.input.cwd },
+          Exit.isExit(result) ? undefined : result.refsDigest,
+          startedAtRevision,
+        );
 
   return {
     listRefs,
@@ -354,6 +358,8 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
+      onStart: (target, registry) => registry.get(vcsRefsCacheStateAtom(target)).revision,
+      onSuccess: invalidateRefsIfChanged,
       onSettled: invalidateRefsIfChanged,
     }),
     // Outside the serial queue: it only reads status, and a checkout picked right after opening
@@ -363,6 +369,8 @@ export function createVcsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.vcsRefreshStatus,
       execute: (input: { readonly cwd: string }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
+      onStart: (target, registry) => registry.get(vcsRefsCacheStateAtom(target)).revision,
+      onSuccess: invalidateRefsIfChanged,
       onSettled: invalidateRefsIfChanged,
     }),
     createWorktree: createEnvironmentRpcCommand(runtime, {
