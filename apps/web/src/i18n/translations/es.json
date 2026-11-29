@@ -13211,5 +13211,8 @@
   "819b8358f449c6c2": "Altura de fila",
   "c367bda93b4b1629": "Mostrar {item} como",
   "6f135da403c837bd": "Solo icono",
-  "864dd84b7fce0f84": "Icono y nombre"
+  "864dd84b7fce0f84": "Icono y nombre",
+  "10dc15fd2475bba0": "Se quitó {item}.",
+  "b38b3e8cd40c1de7": "{item} se movió a {line}, posición {position} de {count}.",
+  "8438bba0a8796c9d": "Usa las flechas para mover este elemento: izquierda y derecha dentro de su línea, arriba y abajo a otra línea."
 }

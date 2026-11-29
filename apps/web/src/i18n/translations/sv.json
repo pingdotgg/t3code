@@ -13223,5 +13223,8 @@
   "819b8358f449c6c2": "Radhöjd",
   "c367bda93b4b1629": "Visa {item} som",
   "6f135da403c837bd": "Endast ikon",
-  "864dd84b7fce0f84": "Ikon och namn"
+  "864dd84b7fce0f84": "Ikon och namn",
+  "10dc15fd2475bba0": "{item} borttagen.",
+  "b38b3e8cd40c1de7": "{item} flyttad till {line}, position {position} av {count}.",
+  "8438bba0a8796c9d": "Flytta objektet med piltangenterna: vänster och höger inom raden, upp och ner till en annan rad."
 }

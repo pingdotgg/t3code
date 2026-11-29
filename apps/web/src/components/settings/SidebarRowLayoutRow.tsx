@@ -3,7 +3,6 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
   DragOverlay,
-  KeyboardSensor,
   PointerSensor,
   useDraggable,
   useSensor,
@@ -19,7 +18,14 @@ import {
   PlusIcon,
   TerminalIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "~/lib/utils";
@@ -89,6 +95,7 @@ export function SidebarRowLayoutRow() {
     resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
+  const doneRef = useRef<HTMLButtonElement>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -121,10 +128,19 @@ export function SidebarRowLayoutRow() {
               <SidebarRowLayoutEditor />
             </DialogPanel>
             <DialogFooter variant="bare">
-              <Button type="button" variant="ghost" disabled={isDefault} onClick={reset}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isDefault}
+                onClick={() => {
+                  reset();
+                  // Reset disables itself, which would drop focus out of the dialog.
+                  doneRef.current?.focus();
+                }}
+              >
                 <T>Reset</T>
               </Button>
-              <DialogClose render={<Button type="button" />}>
+              <DialogClose render={<Button ref={doneRef} type="button" />}>
                 <T>Done</T>
               </DialogClose>
             </DialogFooter>
@@ -145,17 +161,24 @@ function SidebarRowLayoutEditor() {
   );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
-  const [drag, setDrag] = useState<{ key: string; target: DropTarget | null } | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  // The drop reads the latest target, which a release in the same frame as a move has not rendered.
+  const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor),
-  );
+  const focusKeyRef = useRef<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
+  // move a focused item directly instead.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const updateDrag = (next: Drag | null) => {
+    dragRef.current = next;
+    setDrag(next);
+  };
 
   const handleDragStart = ({ active, activatorEvent }: DragStartEvent) => {
     geometryRef.current = rootRef.current ? measureGeometry(rootRef.current, activatorEvent) : null;
-    setDrag({ key: String(active.id), target: null });
+    updateDrag({ key: String(active.id), target: null });
   };
   const handleDragMove = ({ active, delta }: DragMoveEvent) => {
     const geometry = geometryRef.current;
@@ -165,22 +188,92 @@ function SidebarRowLayoutEditor() {
       x: geometry.origin.x + delta.x,
       y: geometry.origin.y + delta.y,
     });
-    setDrag((current) =>
+    const current = dragRef.current;
+    if (
       current?.key === key &&
       current.target?.line === target?.line &&
       current.target?.index === target?.index
-        ? current
-        : { key, target },
-    );
+    )
+      return;
+    updateDrag({ key, target });
   };
   const endDrag = () => {
     geometryRef.current = null;
-    setDrag(null);
+    updateDrag(null);
   };
   const handleDragEnd = () => {
-    if (drag?.target)
-      saveLayout(moveSidebarRowToken(layout, drag.key, drag.target.line, drag.target.index));
+    const current = dragRef.current;
+    if (current?.target)
+      saveLayout(
+        moveSidebarRowToken(layout, current.key, current.target.line, current.target.index),
+      );
     endDrag();
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape must cancel the drag before the dialog's own Escape handler closes the dialog.
+  useEffect(() => {
+    if (drag === null) return;
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      endDrag();
+    };
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => window.removeEventListener("keydown", cancelOnEscape, true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
+  useLayoutEffect(() => {
+    const key = focusKeyRef.current;
+    if (key === null) return;
+    const element = rootRef.current?.querySelector<HTMLElement>(
+      `[data-layout-key="${CSS.escape(key)}"]`,
+    );
+    if (!element) return;
+    focusKeyRef.current = null;
+    element.focus({ preventScroll: true });
+  });
+  const moveWithKey = (key: string, event: ReactKeyboardEvent) => {
+    const found = findSidebarRowToken(layout, key);
+    if (!found) return;
+    const lineIndex = LINES.indexOf(found.line);
+    const target: DropTarget | null =
+      event.key === "ArrowLeft"
+        ? found.index > 0
+          ? { line: found.line, index: found.index - 1 }
+          : null
+        : event.key === "ArrowRight"
+          ? found.index < layout[found.line].length - 1
+            ? { line: found.line, index: found.index + 1 }
+            : null
+          : event.key === "ArrowUp" || event.key === "ArrowDown"
+            ? (() => {
+                const line = LINES[lineIndex + (event.key === "ArrowUp" ? -1 : 1)];
+                if (!line || (line === "hidden" && found.token.id === "title")) return null;
+                return { line, index: Math.min(found.index, layout[line].length) };
+              })()
+            : null;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    if (target === null) return;
+    const next = moveSidebarRowToken(layout, key, target.line, target.index);
+    const item = label(found.token.id);
+    if (findSidebarRowToken(next, key) === null) {
+      // A spacer moved to Hidden is removed, so focus goes to its neighbour.
+      const neighbour = layout[found.line][found.index + 1] ?? layout[found.line][found.index - 1];
+      focusKeyRef.current = neighbour?.key ?? null;
+      setAnnouncement(gt("Removed {item}.", { item }));
+    } else {
+      focusKeyRef.current = key;
+      setAnnouncement(
+        gt("{item} moved to {line}, position {position} of {count}.", {
+          item,
+          line: lineLabels[target.line],
+          position: (findSidebarRowToken(next, key)?.index ?? 0) + 1,
+          count: next[target.line].length,
+        }),
+      );
+    }
+    saveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const lineLabels: Record<SidebarRowLine, string> = {
@@ -196,13 +289,20 @@ function SidebarRowLayoutEditor() {
       // Scrolling mid-drag would move everything away from the measured positions.
       autoScroll={false}
       accessibility={{
+        screenReaderInstructions: {
+          draggable: gt(
+            "Use the arrow keys to move this item: left and right within its line, up and down to another line.",
+          ),
+        },
         announcements: {
           onDragStart: ({ active }) =>
             gt("Picked up {item}.", { item: label(tokenIdOf(layout, active.id)) }),
           onDragOver: () => undefined,
           onDragMove: () => undefined,
           onDragEnd: ({ active }) =>
-            gt("Dropped {item}.", { item: label(tokenIdOf(layout, active.id)) }),
+            dragRef.current?.target
+              ? gt("Dropped {item}.", { item: label(tokenIdOf(layout, active.id)) })
+              : gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
           onDragCancel: ({ active }) =>
             gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
         },
@@ -213,6 +313,9 @@ function SidebarRowLayoutEditor() {
       onDragCancel={endDrag}
     >
       <div ref={rootRef} className="flex flex-col gap-5">
+        <div aria-live="polite" className="sr-only">
+          {announcement}
+        </div>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
@@ -259,6 +362,7 @@ function SidebarRowLayoutEditor() {
                 draggingKey={drag?.key ?? null}
                 insertAt={drag?.target?.line === line ? drag.target.index : null}
                 refusesDrag={line === "hidden" && draggedToken?.id === "title"}
+                onKeyMove={moveWithKey}
               />
             ))}
           </div>
@@ -287,6 +391,7 @@ function Lane(props: {
   draggingKey: string | null;
   insertAt: number | null;
   refusesDrag: boolean;
+  onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
 }) {
   const hidden = props.line === "hidden";
   // The insertion index skips the dragged item, matching how a move removes it first.
@@ -303,6 +408,7 @@ function Lane(props: {
         token={token}
         line={props.line}
         dragging={token.key === props.draggingKey}
+        onKeyMove={props.onKeyMove}
       />,
     );
   }
@@ -337,6 +443,7 @@ function DraggableChip(props: {
   token: SidebarRowToken;
   line: SidebarRowLine;
   dragging: boolean;
+  onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -347,6 +454,7 @@ function DraggableChip(props: {
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
       data-layout-key={props.token.key}
       data-layout-item-line={props.line}
       aria-label={gt("Move {item}", { item: name })}
@@ -653,6 +761,7 @@ const INSERTION_MARK_CLASS_NAME =
   "-mx-[4px] h-5 w-0.5 shrink-0 rounded-full bg-primary";
 
 type DropTarget = { line: SidebarRowLine; index: number };
+type Drag = { key: string; target: DropTarget | null };
 
 interface DragGeometry {
   origin: { x: number; y: number };

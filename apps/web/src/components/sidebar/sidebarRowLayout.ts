@@ -13,7 +13,10 @@ export function sidebarRowItemFlexClassName(token: SidebarRowToken, titleStretch
     case "spacer":
       return "min-w-0 flex-1";
     case "title":
-      return titleStretches ? "min-w-0 basis-0 grow-[100]" : SHARED_TEXT_CLASS_NAME;
+      // A crowded line still leaves the title a few characters.
+      return titleStretches
+        ? "min-w-12 basis-0 grow-[100]"
+        : "min-w-12 max-w-max basis-0 grow-[100]";
     case "projectName":
       return SHARED_TEXT_CLASS_NAME;
     case "branch":

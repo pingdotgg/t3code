@@ -13216,5 +13216,8 @@
   "819b8358f449c6c2": "Zeilenhöhe",
   "c367bda93b4b1629": "{item} anzeigen als",
   "6f135da403c837bd": "Nur Symbol",
-  "864dd84b7fce0f84": "Symbol und Name"
+  "864dd84b7fce0f84": "Symbol und Name",
+  "10dc15fd2475bba0": "{item} entfernt.",
+  "b38b3e8cd40c1de7": "{item} nach {line} verschoben, Position {position} von {count}.",
+  "8438bba0a8796c9d": "Verschiebe dieses Element mit den Pfeiltasten: links und rechts innerhalb der Zeile, hoch und runter in eine andere Zeile."
 }

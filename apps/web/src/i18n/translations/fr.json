@@ -13216,5 +13216,8 @@
   "819b8358f449c6c2": "Hauteur des lignes",
   "c367bda93b4b1629": "Afficher {item} comme",
   "6f135da403c837bd": "Icône seule",
-  "864dd84b7fce0f84": "Icône et nom"
+  "864dd84b7fce0f84": "Icône et nom",
+  "10dc15fd2475bba0": "{item} retiré.",
+  "b38b3e8cd40c1de7": "{item} déplacé vers {line}, position {position} sur {count}.",
+  "8438bba0a8796c9d": "Utilisez les flèches pour déplacer cet élément : gauche et droite dans sa ligne, haut et bas vers une autre ligne."
 }

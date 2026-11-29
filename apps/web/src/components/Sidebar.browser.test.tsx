@@ -11,8 +11,10 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
+  IssueTrackerKind,
   type LocalApi,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -32,6 +34,7 @@ import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/en
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
@@ -54,6 +57,7 @@ vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
@@ -717,9 +721,64 @@ describe("sidebar settled pagination", () => {
   });
 });
 
+async function useDesktopViewport() {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  return { [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height) };
+}
+
+/** Elements that poke out of the card, which would paint over the card next to it. */
+function overflowingParts(card: HTMLElement) {
+  const box = card.getBoundingClientRect();
+  return [...card.querySelectorAll<HTMLElement>("*")].flatMap((node) => {
+    const rect = node.getBoundingClientRect();
+    const past = Math.max(
+      rect.right - box.right,
+      box.left - rect.left,
+      rect.bottom - box.bottom,
+      box.top - rect.top,
+    );
+    return rect.width > 0 && rect.height > 0 && past > 0.5
+      ? [`${Math.round(past)}px ${node.outerHTML.slice(0, 60)}`]
+      : [];
+  });
+}
+
 describe("sidebar thread card layout", () => {
+  const states = ["plain", "long", "linked", "working", "pinned"] as const;
+  const RUNNING_TERMINALS = ["term-1"];
+  // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 64] },
+    { name: "default", layout: {}, heights: [64, 82, 82, 82, 82] },
+    {
+      name: "title beside the project icon",
+      layout: {
+        top: ["projectIcon", "title", "spacer", "time"],
+        middle: ["projectName"],
+        bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
+      },
+      heights: [64, 82, 82, 82, 82],
+    },
+    {
+      name: "everything on one line",
+      layout: {
+        top: [
+          "projectIcon",
+          "projectName",
+          "title",
+          "branch",
+          "terminals",
+          "pullRequest",
+          "issues",
+          "agents",
+          "spacer",
+          "time",
+        ],
+        middle: [],
+        bottom: [],
+      },
+      heights: [40, 40, 40, 40, 40],
+    },
     {
       name: "fixed height",
       layout: {
@@ -727,19 +786,21 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["branch", "spacer", "agents"],
         // An older layout that kept only one line still means a fixed height.
-        keep: ["middle"],
+        keep: ["bottom"],
       },
-      heights: [82, 82],
+      heights: [82, 82, 82, 82, 82],
     },
     {
-      // The time keeps a sparse card's last line, so that line never folds.
-      name: "time on the bottom line",
+      // A kept line with nothing on it still folds.
+      name: "fixed height, title on top, empty middle",
       layout: {
-        top: ["projectIcon", "projectName"],
-        middle: ["title"],
-        bottom: ["branch", "spacer", "time"],
+        top: ["projectIcon", "title", "time"],
+        middle: [],
+        bottom: ["branch", "spacer", "pullRequest", "agents"],
+        hidden: ["projectName", "terminals", "issues"],
+        keep: ["middle", "bottom"],
       },
-      heights: [82, 82],
+      heights: [58, 58, 58, 58, 58],
     },
     {
       name: "fixed height with only the title",
@@ -759,9 +820,69 @@ describe("sidebar thread card layout", () => {
         ],
         keep: ["middle", "bottom"],
       },
-      heights: [64, 64],
+      heights: [64, 64, 64, 64, 64],
     },
-  ])("$name: each card's height hint matches its rendered height", async ({ layout, heights }) => {
+    {
+      name: "fixed height with only agents under the title",
+      layout: {
+        top: ["projectIcon", "projectName"],
+        middle: ["title"],
+        bottom: ["spacer", "agents"],
+        hidden: ["branch", "terminals", "pullRequest", "issues", "time"],
+        keep: ["middle", "bottom"],
+      },
+      heights: [82, 82, 82, 82, 82],
+    },
+    {
+      // The time keeps a sparse card's last line, so that line never folds.
+      name: "time on the bottom line",
+      layout: {
+        top: ["projectIcon", "projectName"],
+        middle: ["title"],
+        bottom: ["branch", "spacer", "time"],
+      },
+      heights: [82, 82, 82, 82, 82],
+    },
+    {
+      // A time that ends the top line sits in the status slot, even after agents fold into it.
+      name: "title on top, agents folding into its line",
+      layout: {
+        top: ["projectIcon", "title", "time"],
+        middle: [],
+        bottom: ["branch", "agents"],
+        hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
+      },
+      heights: [40, 58, 58, 58, 58],
+    },
+    {
+      name: "compact forms",
+      layout: {
+        top: ["projectIcon", "projectName", "branch:compact", "spacer", "time"],
+        middle: ["title", "environment:compact"],
+        bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
+      },
+      heights: [64, 64, 82, 64, 64],
+    },
+    {
+      name: "spacers in odd places",
+      layout: {
+        top: ["spacer", "spacer", "projectIcon", "time", "spacer"],
+        middle: ["spacer", "title", "spacer", "agents"],
+        bottom: ["spacer", "projectName", "spacer", "branch", "spacer"],
+      },
+      heights: [82, 82, 82, 82, 82],
+    },
+    {
+      name: "empty middle, title on the bottom line",
+      layout: {
+        top: ["projectIcon", "projectName", "spacer", "time"],
+        middle: [],
+        bottom: ["title", "branch", "pullRequest", "issues", "agents"],
+      },
+      heights: [62, 62, 62, 62, 62],
+    },
+  ])("$name: every card fits the height it reserves", async ({ layout, heights }) => {
+    await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -770,44 +891,124 @@ describe("sidebar thread card layout", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
-    const activeProject = {
-      ...project("a-project-name-long-enough-to-crowd-the-line"),
-      title: "a-project-name-long-enough-to-crowd-the-line",
-    };
-    const threads = [
+    const shortProject = project("web");
+    const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
+    const longProject = { ...project("long"), title: longName };
+    const environmentId = shortProject.environmentId;
+    const thread = (state: (typeof states)[number]) =>
       makeThreadFixture({
-        ...threadShell(activeProject.id, 0),
-        branch: "feature/a-branch-name-long-enough-to-crowd-the-line-too",
-      }),
-      threadShell(activeProject.id, 1),
-    ];
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+        environmentId,
+        id: ThreadId.make(`thread-${state}`),
+        projectId: state === "long" ? longProject.id : shortProject.id,
+        title:
+          state === "long"
+            ? "A thread title long enough that it can never fit on one sidebar line at all"
+            : `Thread ${state}`,
+        branch:
+          state === "long"
+            ? "feature/a-branch-name-long-enough-to-crowd-the-line-it-sits-on-too"
+            : state === "plain"
+              ? null
+              : "fix/login",
+        pinnedAt: state === "pinned" ? "2026-01-01T00:00:00.000Z" : null,
+        ...(state === "working" && {
+          runtime: {
+            status: "running" as const,
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        }),
+        ...(state === "linked" && {
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "pingdotgg/t3code",
+              number: 4242,
+              url: "https://github.com/pingdotgg/t3code/pull/4242",
+              source: "manual" as const,
+              linkedAt: "2026-01-01T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            },
+          ],
+          issues: [
+            {
+              tracker: IssueTrackerKind.make("github"),
+              host: "github.com",
+              scope: "pingdotgg/t3code",
+              key: "123",
+              projectId: shortProject.id,
+              url: "https://github.com/pingdotgg/t3code/issues/123",
+              source: "manual" as const,
+              linkedAt: "2026-01-01T00:00:00.000Z",
+              displayKey: "#123",
+              title: "Login redirect loops",
+            },
+          ],
+        }),
+      });
+    vi.mocked(useThreadRunningTerminalIds).mockImplementation(({ threadId }) =>
+      threadId === ThreadId.make("thread-linked") ? RUNNING_TERMINALS : [],
+    );
+    stack.defer(() => vi.mocked(useThreadRunningTerminalIds).mockRestore());
+    // A server config is what lets rows show linked pull requests and issues.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useProjects).mockReturnValue([shortProject, longProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(states.map(thread));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
-      defaultProjectRef: {
-        environmentId: activeProject.environmentId,
-        projectId: activeProject.id,
-      },
+      defaultProjectRef: { environmentId, projectId: shortProject.id },
       defaultProjectFallbackReady: true,
       handleNewThread: vi.fn().mockResolvedValue(null),
       routeDraftId: null,
       routeThreadRef: null,
     });
     await using screen = await render(
-      <SidebarProvider style={{ width: 256 }}>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      <SidebarProvider>
+        {/* The app sidebar's width, so crowded lines have to fit it. */}
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
       </SidebarProvider>,
     );
-    await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
-    const cards = [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")];
-    expect(
-      cards.map((card) => [
-        Math.round(card.getBoundingClientRect().height),
-        Number.parseFloat(card.style.containIntrinsicSize.replace("auto ", "")) + 4,
-      ]),
-    ).toEqual(heights.map((height) => [height, height]));
+    const working = screen.getByRole("button", { name: "Working 1" });
+    if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
+    for (const state of states) {
+      await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
+    }
+    if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
+      await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+    }
+    for (const [index, state] of states.entries()) {
+      const item = screen.container.querySelector<HTMLElement>(
+        `[data-thread-item$="thread-${state}"]`,
+      )!;
+      const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
+      const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
+      expect(Math.round(item.getBoundingClientRect().height), state).toBe(reserved + 4);
+      expect(reserved + 4, state).toBe(heights[index]);
+      expect(overflowingParts(card), state).toEqual([]);
+      if ("top" in layout && layout.top.at(-1) === "time") {
+        const inlineTime = card.querySelector(":scope > div:first-child > .tabular-nums");
+        expect(inlineTime, `${state}: time outside the status slot`).toBeNull();
+      }
+      const title = screen.getByText(thread(state).title, { exact: true }).first().element();
+      expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
+      // Hover swaps the status label for the row's controls.
+      await userEvent.hover(card);
+      expect(overflowingParts(card), `${state} hovered`).toEqual([]);
+    }
   });
 });

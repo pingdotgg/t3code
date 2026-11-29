@@ -702,6 +702,18 @@ function ThreadRenameInput(props: {
   );
 }
 
+/** Lines joined into one keep a spacer only where it separates two items. */
+function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
+  return tokens.filter(
+    (token, index) =>
+      token.id !== "spacer" ||
+      (index > 0 &&
+        index < tokens.length - 1 &&
+        tokens[index - 1]?.id !== "spacer" &&
+        tokens.slice(index + 1).some((next) => next.id !== "spacer")),
+  );
+}
+
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1337,12 +1349,57 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className="size-3.5 shrink-0 text-icon-muted"
     />
   );
+  // Components are created here rather than in itemNode, where the compiler cannot cache them:
+  // a fresh element would re-render each one whenever the row does.
+  const projectFavicon = props.project ? (
+    <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+  ) : null;
+  const compactEnvironment =
+    props.environmentLabel === null ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={props.environmentLabel}
+            className="inline-flex shrink-0 items-center"
+          />
+        }
+        side="top"
+        label={props.environmentLabel}
+      >
+        {environmentIcon}
+      </SharedTooltipTrigger>
+    );
+  const compactBranch = checkoutThread.branch ? (
+    <SharedTooltipTrigger
+      render={
+        <span
+          role="img"
+          aria-label={checkoutThread.branch}
+          className="inline-flex shrink-0 items-center"
+        />
+      }
+      side="top"
+      label={checkoutThread.branch}
+    >
+      <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
+    </SharedTooltipTrigger>
+  ) : null;
+  const worktreeIndicator = <ThreadWorktreeIndicator thread={checkoutThread} />;
+  const branchName = checkoutThread.branch ? (
+    <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
+  ) : null;
+  const providerIcon = (
+    <SidebarProviderIcon
+      thread={thread}
+      providerEntryByInstanceId={props.providerEntryByInstanceId}
+    />
+  );
+  const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return props.project ? (
-          <ProjectFavicon project={props.project} className="size-4 shrink-0" />
-        ) : null;
+        return projectFavicon;
       case "projectName":
         return props.projectDisplayName ? (
           <span
@@ -1357,19 +1414,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       case "environment":
         if (props.environmentLabel === null) return null;
         return token.form === "compact" ? (
-          <SharedTooltipTrigger
-            render={
-              <span
-                role="img"
-                aria-label={props.environmentLabel}
-                className="inline-flex shrink-0 items-center"
-              />
-            }
-            side="top"
-            label={props.environmentLabel}
-          >
-            {environmentIcon}
-          </SharedTooltipTrigger>
+          compactEnvironment
         ) : (
           <span
             className={cn(
@@ -1384,19 +1429,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       case "branch":
         if (!checkoutThread.branch) return null;
         return token.form === "compact" ? (
-          <SharedTooltipTrigger
-            render={
-              <span
-                role="img"
-                aria-label={checkoutThread.branch}
-                className="inline-flex shrink-0 items-center"
-              />
-            }
-            side="top"
-            label={checkoutThread.branch}
-          >
-            <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
-          </SharedTooltipTrigger>
+          compactBranch
         ) : (
           <span
             className={cn(
@@ -1404,10 +1437,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
-            <ThreadWorktreeIndicator thread={checkoutThread} />
-            <span className="flex min-w-0">
-              <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
-            </span>
+            {worktreeIndicator}
+            <span className="flex min-w-0">{branchName}</span>
           </span>
         );
       case "terminals":
@@ -1419,19 +1450,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       case "agents":
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
-            <SidebarProviderIcon
-              thread={thread}
-              providerEntryByInstanceId={props.providerEntryByInstanceId}
-            />
+            {providerIcon}
           </span>
         );
       case "spacer":
         return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
       case "time":
         return (
-          <span className="shrink-0 text-secondary-label text-xs tabular-nums">
-            <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-          </span>
+          <span className="shrink-0 text-secondary-label text-xs tabular-nums">{activityTime}</span>
         );
       case "title":
         return (
@@ -1446,12 +1472,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         );
     }
   };
+  // Each item is built once per render, though line folding asks for it before the line draws it.
+  const builtNodes = new Map<string, ReactNode>();
+  const nodeFor = (token: SidebarRowToken) => {
+    if (!builtNodes.has(token.key)) builtNodes.set(token.key, itemNode(token));
+    return builtNodes.get(token.key) ?? null;
+  };
   const renderLine = (
     line: Exclude<SidebarRowLine, "hidden">,
     tokens: ReadonlyArray<SidebarRowToken>,
   ) => {
     return tokens
-      .map((token) => ({ token, node: itemNode(token) }))
+      .map((token) => ({ token, node: nodeFor(token) }))
       .filter((item) => item.node !== null)
       .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
   };
@@ -1477,27 +1509,34 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           lines: {
             top: [],
             middle: withoutFolderItems(props.layout[titleLine]),
-            bottom: (["top", "middle", "bottom"] as const)
-              .filter((line) => line !== titleLine)
-              .flatMap((line) => withoutFolderItems(props.layout[line])),
+            bottom: withoutStraySpacers(
+              (["top", "middle", "bottom"] as const)
+                .filter((line) => line !== titleLine)
+                .flatMap((line) => withoutFolderItems(props.layout[line])),
+            ),
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept.
           keepLines: props.layout.keepLines.length > 0 ? ["bottom"] : [],
-          hasContent: (token) => itemNode(token) !== null,
+          hasContent: (token) => nodeFor(token) !== null,
         }
       : {
           lines: props.layout,
           titleLine,
           keepLines: props.layout.keepLines,
-          hasContent: (token) => itemNode(token) !== null,
+          hasContent: (token) => nodeFor(token) !== null,
         },
   );
   const middleFolds = resolvedLines.middle === null;
   const bottomFolds = resolvedLines.bottom === null;
   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
-  const timeInStatusSlot = tokensFor("top").at(-1)?.id === "time";
+  // Read from the layout: agents folded in from another line join after it.
+  const slotTime = props.layout.top.at(-1)?.id === "time" ? props.layout.top.at(-1) : undefined;
+  const timeInStatusSlot = slotTime !== undefined;
+  const topTokens = tokensFor("top").filter((token) => token !== slotTime);
+  // The pin sits after a leading project icon, where it sat before the line could be arranged.
+  const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
   const metaLine = bottomFolds ? null : (
     <div
       className={cn(
@@ -1776,13 +1815,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            {draftIndicator}
-            {/* Left of the status slot, the pin would slide when hover swaps the
-                label for the wider row controls. */}
-            {pinIndicator}
-            {pinButton}
-            {hostPressureIcon}
-            {renderLine("top", timeInStatusSlot ? tokensFor("top").slice(0, -1) : tokensFor("top"))}
+            {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
+                the card. */}
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+              {draftIndicator}
+              {renderLine("top", topTokens.slice(0, leadingTopTokens))}
+              {/* Left of the status slot, the pin would slide when hover swaps the
+                  label for the wider row controls. */}
+              {pinIndicator}
+              {pinButton}
+              {hostPressureIcon}
+              {renderLine("top", topTokens.slice(leadingTopTokens))}
+            </div>
             {sortable?.isDragging ? (
               dragDestination
             ) : (

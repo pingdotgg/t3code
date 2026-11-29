@@ -13224,5 +13224,8 @@
   "819b8358f449c6c2": "Row height",
   "c367bda93b4b1629": "Show {item} as",
   "6f135da403c837bd": "Icon only",
-  "864dd84b7fce0f84": "Icon and name"
+  "864dd84b7fce0f84": "Icon and name",
+  "10dc15fd2475bba0": "Removed {item}.",
+  "b38b3e8cd40c1de7": "{item} moved to {line}, position {position} of {count}.",
+  "8438bba0a8796c9d": "Use the arrow keys to move this item: left and right within its line, up and down to another line."
 }

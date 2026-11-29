@@ -12,7 +12,7 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { updateClientSettings } from "../../hooks/useSettings";
@@ -26,6 +26,18 @@ import {
 } from "./threadDetailsItems";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
+
+// A new items array re-renders every grip through the sortable context, and the card renders
+// often, so each list of ids is reused while it stays the same.
+const idsByKey = new Map<string, string[]>();
+function sameIdsAsBefore(ids: string[]) {
+  const key = ids.join(",");
+  const known = idsByKey.get(key);
+  if (known) return known;
+  if (idsByKey.size > 64) idsByKey.clear();
+  idsByKey.set(key, ids);
+  return ids;
+}
 
 /** Renders the card's blocks in the saved order; each one drags by the grip in its left gutter. */
 export function ThreadDetailsBlocks(props: {
@@ -78,10 +90,29 @@ export function ThreadDetailsBlocks(props: {
     });
   };
   const groupTitles = { workspace: gt("Workspace"), versionControl: gt("Version Control") };
+  const sortableIds = sameIdsAsBefore(
+    shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
+  );
+  const blockName = (id: string | number) => {
+    const block = THREAD_DETAILS_BLOCKS.find((candidate) => candidate.id === id);
+    return block ? m(block.label) : String(id);
+  };
 
   return (
     <DndContext
       sensors={sensors}
+      accessibility={{
+        announcements: {
+          onDragStart: ({ active }) => gt("Picked up {item}.", { item: blockName(active.id) }),
+          onDragOver: () => undefined,
+          onDragMove: () => undefined,
+          onDragEnd: ({ active, over }) =>
+            over === null || over.id === active.id
+              ? gt("Put {item} back.", { item: blockName(active.id) })
+              : gt("Dropped {item}.", { item: blockName(active.id) }),
+          onDragCancel: ({ active }) => gt("Put {item} back.", { item: blockName(active.id) }),
+        },
+      }}
       collisionDetection={closestCenter}
       modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
       onDragStart={(event) => {
@@ -96,7 +127,7 @@ export function ThreadDetailsBlocks(props: {
       }}
     >
       <SortableContext
-        items={shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id))}
+        items={sortableIds}
         // Blocks stay put while dragging: sections, padding and dividers regroup on drop, which
         // shifting blocks across sections cannot show. A line marks where the block lands.
         strategy={() => null}
@@ -105,14 +136,20 @@ export function ThreadDetailsBlocks(props: {
           {runs.map((run, index) => {
             const group = run[0]!.group;
             const rows = run.map((block) => (
-              <SortableBlock
+              // Plain DOM around the block: a wrapper component would re-render with every card render,
+              // since the block's content is a new element each time. Only the grip uses the drag state.
+              <div
                 key={block.id}
-                block={block}
-                inset={group === null ? "section" : "row"}
-                disabled={hiddenWhileDragging.has(block.id)}
+                data-thread-details-block-id={block.id}
+                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
               >
-                {props.blocks[block.id]}
-              </SortableBlock>
+                <BlockGrip
+                  block={block}
+                  inset={group === null ? "section" : "row"}
+                  disabled={hiddenWhileDragging.has(block.id)}
+                />
+                <div data-thread-details-block>{props.blocks[block.id]}</div>
+              </div>
             ));
             return (
               <div
@@ -168,11 +205,11 @@ export function ThreadDetailsBlocks(props: {
   );
 }
 
-function SortableBlock(props: {
+// Memoized: grips are built in a loop, where the compiler cannot cache their elements.
+const BlockGrip = memo(function BlockGrip(props: {
   readonly block: Block;
   readonly inset: "section" | "row";
   readonly disabled: boolean;
-  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -190,14 +227,7 @@ function SortableBlock(props: {
     disabled: { draggable: props.disabled, droppable: props.disabled },
   });
   return (
-    <div
-      ref={setNodeRef}
-      data-thread-details-block-id={props.block.id}
-      className={cn(
-        "group/block relative has-[>div:last-child:empty]:hidden",
-        isDragging && "opacity-40",
-      )}
-    >
+    <>
       {isOver && !isDragging ? (
         <div
           data-thread-details-drop-line
@@ -211,7 +241,12 @@ function SortableBlock(props: {
       ) : null}
       <button
         type="button"
-        ref={setActivatorNodeRef}
+        ref={(node) => {
+          setActivatorNodeRef(node);
+          // The block moves as a whole, so the sortable node is the block around the grip.
+          setNodeRef(node?.parentElement ?? null);
+        }}
+        data-dragging={isDragging || undefined}
         // Inline: the grip must stay out of flow even without styles, or it skews the card's measured height.
         style={{ position: "absolute" }}
         {...attributes}
@@ -225,7 +260,6 @@ function SortableBlock(props: {
       >
         <GripVerticalIcon className="size-3" aria-hidden />
       </button>
-      <div data-thread-details-block>{props.children}</div>
-    </div>
+    </>
   );
-}
+});

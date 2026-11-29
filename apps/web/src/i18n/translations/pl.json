@@ -13224,5 +13224,8 @@
   "819b8358f449c6c2": "Wysokość wiersza",
   "c367bda93b4b1629": "Pokaż {item} jako",
   "6f135da403c837bd": "Tylko ikona",
-  "864dd84b7fce0f84": "Ikona i nazwa"
+  "864dd84b7fce0f84": "Ikona i nazwa",
+  "10dc15fd2475bba0": "Usunięto: {item}.",
+  "b38b3e8cd40c1de7": "Przeniesiono {item} do: {line}, pozycja {position} z {count}.",
+  "8438bba0a8796c9d": "Użyj strzałek, aby przenieść ten element: w lewo i w prawo w obrębie linii, w górę i w dół do innej linii."
 }
