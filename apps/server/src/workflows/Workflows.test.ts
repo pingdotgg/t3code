@@ -2455,6 +2455,8 @@ it.effect("a daily workflow summary lists weekdays only when restricted", () =>
       ["empty", daily("09:00", { weekdays: [] })],
       ["omitted", daily("09:00")],
       ["restricted", daily("09:00", { weekdays: [1, 3] })],
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
     ] as const;
     yield* boot(
       Effect.gen(function* () {
@@ -2469,6 +2471,8 @@ it.effect("a daily workflow summary lists weekdays only when restricted", () =>
           empty: ["daily at 09:00"],
           omitted: ["daily at 09:00"],
           restricted: ["daily at 09:00 on Mon, Wed"],
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
         });
       }),
       definitions.map(([name, trigger]) =>
