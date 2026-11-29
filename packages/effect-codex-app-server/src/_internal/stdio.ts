@@ -99,10 +99,10 @@ interface StderrLineState {
   fallbackTail: string;
 }
 
-const makeStderrLineState = (platform: NodeJS.Platform): StderrLineState => ({
-  utf8Decoder: new NodeUtil.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }),
+const makeStderrLineState = (platform: NodeJS.Platform, ignoreBOM = true): StderrLineState => ({
+  utf8Decoder: new NodeUtil.TextDecoder("utf-8", { fatal: true, ignoreBOM }),
   fallbackDecoder: new NodeUtil.TextDecoder(platform === "win32" ? "shift_jis" : "utf-8", {
-    ignoreBOM: true,
+    ignoreBOM,
   }),
   utf8Valid: true,
   utf8Tail: "",
@@ -131,7 +131,8 @@ export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
 ) {
   const platform = yield* HostProcess.Platform;
   // Stream each line through dual decoders so output is independent of chunk boundaries.
-  const tail = yield* Ref.make({ text: "", line: makeStderrLineState(platform) });
+  // Only the first line can start with the stream BOM.
+  const tail = yield* Ref.make({ text: "", line: makeStderrLineState(platform, false) });
   const drain = yield* stderr.pipe(
     Stream.runForEach((chunk) =>
       Ref.update(tail, ({ text, line }) => {
