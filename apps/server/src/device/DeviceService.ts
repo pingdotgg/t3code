@@ -229,8 +229,14 @@ export class DeviceService extends Context.Service<
       context?: DeviceHost.DeviceOpenContext,
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (input: DeviceCloseInput) => Effect.Effect<void, DeviceError>;
-    /** Releases every device session for a thread without shutting the devices down. */
-    readonly releaseThread: (threadId: ThreadId) => Effect.Effect<void, DeviceError>;
+    /**
+     * Releases the thread's current device sessions without shutting the devices down. Each
+     * release rechecks `stillApplies` under the lifecycle lock and skips claims opened since.
+     */
+    readonly releaseThread: (
+      threadId: ThreadId,
+      stillApplies?: Effect.Effect<boolean>,
+    ) => Effect.Effect<void, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
@@ -923,6 +929,29 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }));
   });
 
+  // Callers hold lifecycleLock.
+  const releaseAgentClaim = Effect.fn("DeviceService.releaseAgentClaim")(function* (
+    session: DeviceSession,
+  ) {
+    const host = yield* resolveHost(session.hostId);
+    const ready = yield* host.current;
+    // A lost SSH tunnel does not establish that the remote daemon stopped.
+    if (!ready && (yield* host.summary).kind === "ssh")
+      return yield* new DeviceHostUnavailableError({
+        hostId: session.hostId,
+        hostLabel: host.label,
+        reason: "Device host is reconnecting. Retry close after it reconnects.",
+      });
+    if (ready?.releaseAgentSession) {
+      const name = yield* agentDeviceSession(
+        session.threadId,
+        session.hostId,
+        session.deviceId,
+      ).pipe(Effect.provideService(Digest.Digest, digest));
+      yield* ready.releaseAgentSession(name, session.deviceId);
+    }
+  });
+
   const close: DeviceService["Service"]["close"] = Effect.fn("DeviceService.close")(
     function* (input) {
       // Open publishes under the same lock; an old close must not release a reopened claim.
@@ -943,25 +972,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 ),
               )
             : closing;
-          for (const session of ending) {
-            const host = yield* resolveHost(session.hostId);
-            const ready = yield* host.current;
-            // A lost SSH tunnel does not establish that the remote daemon stopped.
-            if (!ready && (yield* host.summary).kind === "ssh")
-              return yield* new DeviceHostUnavailableError({
-                hostId: session.hostId,
-                hostLabel: host.label,
-                reason: "Device host is reconnecting. Retry close after it reconnects.",
-              });
-            if (ready?.releaseAgentSession) {
-              const name = yield* agentDeviceSession(
-                session.threadId,
-                session.hostId,
-                session.deviceId,
-              ).pipe(Effect.provideService(Digest.Digest, digest));
-              yield* ready.releaseAgentSession(name, session.deviceId);
-            }
-          }
+          for (const session of ending) yield* releaseAgentClaim(session);
           if (input.shutdown) yield* releaseLaunchers(ending);
           if (input.shutdown) {
             for (const session of closing) {
@@ -995,12 +1006,24 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const releaseThread: DeviceService["Service"]["releaseThread"] = Effect.fn(
     "DeviceService.releaseThread",
-  )(function* (threadId) {
-    // One close per session, so a reconnecting host does not keep the other hosts' claims.
-    const sessions = yield* sessionsForThread(threadId);
+  )(function* (threadId, stillApplies = Effect.succeed(true)) {
+    // One release per session, so a reconnecting host does not keep the other hosts' claims.
+    // A session object that is no longer in state was closed or replaced by a newer claim.
+    const claimed = yield* sessionsForThread(threadId);
     const [, failures] = yield* Effect.partition(
-      sessions,
-      (session) => close({ threadId, hostId: session.hostId, deviceId: session.deviceId }),
+      claimed,
+      (session) =>
+        lifecycleLock.withPermit(
+          Effect.gen(function* () {
+            const { state } = yield* SynchronizedRef.get(stateRef);
+            if (!state.sessions.includes(session) || !(yield* stillApplies)) return;
+            yield* releaseAgentClaim(session);
+            yield* publish((current) => ({
+              ...current,
+              sessions: current.sessions.filter((existing) => existing !== session),
+            }));
+          }),
+        ),
       { concurrency: 1 },
     );
     const [failure] = failures;

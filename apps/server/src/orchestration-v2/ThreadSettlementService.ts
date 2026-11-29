@@ -886,8 +886,17 @@ export const make = Effect.gen(function* () {
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
       // Forked: the release waits on the device lifecycle lock (a tool install, an SSH reconnect),
-      // and events are handled one at a time.
-      yield* devices.releaseThread(threadId).pipe(
+      // and events are handled one at a time. By the time it runs the thread may be in use again.
+      const stillSettled = Effect.suspend(() => projections.getThread(threadId)).pipe(
+        Effect.map(
+          (current) =>
+            current.deletedAt === null &&
+            current.settledOverride === "settled" &&
+            toMillis(current.settledAt) === toMillis(settled.settledAt),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      yield* devices.releaseThread(threadId, stillSettled).pipe(
         Effect.catch((error) =>
           Effect.logWarning("releasing devices for a settled thread failed", {
             threadId,

@@ -2491,6 +2491,35 @@ describe("locating a device id across hosts", () => {
       ),
   );
 
+  it.effect("releaseThread keeps a session whose thread resumed while it waited on the lock", () =>
+    Effect.gen(function* () {
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([[thisMachine.id, listingHost(thisMachine, ["Pixel_10"])]]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      yield* open(service, LOCAL_DEVICE_HOST_ID, "Pixel_10", threadId);
+      const sessions = yield* service.sessionsForThread(threadId);
+      const settled = yield* Ref.make(true);
+      const locked = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      yield* service
+        .withLifecycleLock(
+          Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(locked);
+      const release = yield* service
+        .releaseThread(threadId, Ref.get(settled))
+        .pipe(Effect.forkChild);
+
+      yield* Ref.set(settled, false);
+      yield* Deferred.succeed(unlock, undefined);
+      yield* Fiber.join(release);
+
+      expect(yield* service.sessionsForThread(threadId)).toEqual(sessions);
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
   it.effect("releaseThread still releases reachable hosts when an SSH host is reconnecting", () =>
     Effect.gen(function* () {
       let sshConnected = true;
