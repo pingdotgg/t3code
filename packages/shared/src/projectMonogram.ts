@@ -10,9 +10,7 @@ const CONJUNCT_BOUNDARY =
 function* monogramGlyphs(run: string) {
   let pending = "";
   for (const grapheme of splitGraphemes(run)) {
-    if (/^\p{M}/u.test(grapheme)) {
-      if (pending) pending += grapheme;
-    } else if (CONJUNCT_BOUNDARY.test(pending.slice(-2) + grapheme[0])) {
+    if (/^\p{M}/u.test(grapheme) || CONJUNCT_BOUNDARY.test(pending.slice(-2) + grapheme[0])) {
       pending += grapheme;
     } else {
       if (pending) yield pending;
