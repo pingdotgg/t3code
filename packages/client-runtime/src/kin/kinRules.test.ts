@@ -4,11 +4,14 @@ import {
   EnvironmentAuthorizationError,
   KinChatError,
   KinMemoryRulesChanged,
+  KinMemoryRulesPairAgain,
+  KinMemoryRulesTooLarge,
   KinOrgId,
   type KinMemoryRules,
   type KinMemorySaveRulesInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,9 +23,11 @@ import {
   createKinRulesEditor,
   kinRulesProblem,
   kinRulesView,
+  type KinRulesRead,
 } from "./kinRules.ts";
 
 const orgId = KinOrgId.make("invented-org");
+const isChatError = Schema.is(KinChatError);
 const NOW = new Date(2026, 10, 29, 15, 0);
 const rules = (text: string, revision: string | null, by: string | null = "Mira Holt") =>
   ({
@@ -34,9 +39,16 @@ const rules = (text: string, revision: string | null, by: string | null = "Mira 
   }) satisfies KinMemoryRules;
 const OPENED = rules("Invented rule: quote in euros.\n", "a".repeat(40));
 const THEIRS = rules("Invented rule: quote in kroner.\n", "b".repeat(40), "Oren Vale");
+const tooLarge = (revision: string, sizeBytes = 300 * 1024) =>
+  new KinMemoryRulesTooLarge({
+    message: "The saved standing rules are too large.",
+    revision,
+    sizeBytes,
+    maxBytes: 256 * 1024,
+  });
 
 /** A host whose answer to each save the test gives. */
-function harness(read: KinMemoryRules) {
+function harness(read: KinRulesRead) {
   let edits = KIN_RULES_NO_EDITS;
   let refreshes = 0;
   const sent: Array<KinMemorySaveRulesInput> = [];
@@ -88,7 +100,7 @@ describe("kinRulesView", () => {
     const h = harness(OPENED);
     h.type("é".repeat(KIN_RULES_MAX_BYTES / 2 + 1536));
     expect(h.view()).toMatchObject({
-      tooLarge: KIN_RULES_COPY.tooLarge("3 KiB"),
+      tooLarge: KIN_RULES_COPY.tooLarge("3 KiB", "256 KiB"),
       canSave: false,
     });
     h.type("short");
@@ -175,6 +187,15 @@ describe("createKinRulesEditor", () => {
       KIN_RULES_COPY.refused,
     ],
     [
+      "a host with no way to publish memory",
+      new KinChatError({
+        reason: "invalid_state",
+        message:
+          "Standing rules can’t be saved on this host because memory has no way to publish; ask the host administrator to set up memory publishing.",
+      }),
+      "Standing rules can’t be saved on this host because memory has no way to publish; ask the host administrator to set up memory publishing.",
+    ],
+    [
       "credentials in the text",
       new KinChatError({
         reason: "invalid_state",
@@ -193,21 +214,85 @@ describe("createKinRulesEditor", () => {
       canSave: true,
       problem: { text: said },
     });
+    // Only a request that got no answer, or memory being away, is worth another go.
+    expect(h.view().problem?.retry).toBe(
+      isChatError(error) ? error.reason === "unavailable" : true,
+    );
+    expect(h.sent).toHaveLength(1);
   });
 
   it("asks before emptied rules withdraw every rule, and sends nothing until the owner says yes", async () => {
     const h = harness(OPENED);
     h.type("  \n");
-    expect(h.view().withdraws).toBe(true);
+    expect(h.view().ask).toEqual(KIN_RULES_COPY.withdraw);
     expect(await h.save()).toBe("ask");
     expect(h.sent).toEqual([]);
     h.answer(() => rules("", "f".repeat(40)));
     expect(await h.save(true)).toBe("sent");
     expect(h.sent).toEqual([{ orgId, text: "", revision: OPENED.revision }]);
-    // With no rules to withdraw, the first ones are saved without a question.
-    const first = harness(rules("", null));
+  });
+
+  it("saves the first rules over the revision a missing file reads at, without a question", async () => {
+    const missing = rules("", "9".repeat(40));
+    const first = harness(missing);
+    expect(first.view().empty).toBe(true);
     first.type("Invented rule: first.\n");
-    expect(first.view().withdraws).toBe(false);
+    expect(first.view().ask).toBeNull();
+    first.answer((input) => rules(input.text, "8".repeat(40)));
+    expect(await first.save()).toBe("sent");
+    expect(first.sent).toEqual([
+      { orgId, text: "Invented rule: first.\n", revision: missing.revision },
+    ]);
+  });
+
+  it("replaces rules too large to show only once the owner says yes, over the revision the host named", async () => {
+    const refusal = tooLarge("d".repeat(40));
+    const h = harness(refusal);
+    expect(h.view()).toMatchObject({
+      text: "",
+      empty: false,
+      canSave: false,
+      facts: [],
+      editorLabel: KIN_RULES_COPY.replace.editor,
+      saveLabel: KIN_RULES_COPY.replace.action,
+      replacing: {
+        title: KIN_RULES_COPY.replace.title,
+        detail: KIN_RULES_COPY.replace.detail("44 KiB", "256 KiB"),
+      },
+    });
+    h.type("Invented rule: short.\n");
+    expect(h.view().ask?.title).toBe(KIN_RULES_COPY.replace.confirmTitle);
+    expect(await h.save()).toBe("ask");
+    expect(h.sent).toEqual([]);
+    h.answer((input) => rules(input.text, "e".repeat(40)));
+    expect(await h.save(true)).toBe("sent");
+    expect(h.sent).toEqual([
+      { orgId, text: "Invented rule: short.\n", revision: refusal.revision },
+    ]);
+    expect(h.view()).toMatchObject({ replacing: null, status: KIN_RULES_COPY.saved });
+  });
+
+  it("shows a repeated too-large refusal and sends again only on the owner's next yes", async () => {
+    const h = harness(OPENED);
+    h.type("Invented rule: mine.\n");
+    h.answer(() => tooLarge("d".repeat(40)));
+    await h.save();
+    // The rules grew past the limit outside: the draft becomes their replacement, unsent.
+    expect(h.sent).toHaveLength(1);
+    expect(h.view()).toMatchObject({
+      text: "Invented rule: mine.\n",
+      canSave: true,
+      problem: null,
+    });
+    expect(h.view().replacing?.detail).toBe(KIN_RULES_COPY.replace.detail("44 KiB", "256 KiB"));
+    h.answer(() => tooLarge("f".repeat(40), 512 * 1024));
+    expect(await h.save()).toBe("ask");
+    await h.save(true);
+    expect(h.sent.map((save) => save.revision)).toEqual([OPENED.revision, "d".repeat(40)]);
+    expect(h.view().replacing?.detail).toBe(KIN_RULES_COPY.replace.detail("256 KiB", "256 KiB"));
+    expect(h.sent).toHaveLength(2);
+    await h.save(true);
+    expect(h.sent[2]?.revision).toBe("f".repeat(40));
   });
 });
 
@@ -224,9 +309,10 @@ describe("kinRulesProblem", () => {
       false,
     ],
     [new Error("socket closed"), "offline", true],
-    // The fix round's two refusals, by the placeholder tags kinRules.ts names until the join.
-    [{ _tag: "KinMemoryRulesPairAgain", message: "Pair again." }, "pair_again", false],
-    [{ _tag: "KinMemoryRulesTooLarge", size: 300 * 1024, bound: 256 * 1024 }, "too_large", false],
+    [new KinMemoryRulesPairAgain({ message: "Pair it again." }), "pair_again", false],
+    [tooLarge("d".repeat(40)), "too_large", false],
+    // The reusable development token is refused plainly, never asked to pair again.
+    [new KinChatError({ reason: "not_allowed", message: "Not allowed." }), "refused", false],
   ] as const)("names %s", (error, kind, retry) => {
     expect(kinRulesProblem(error, KIN_RULES_COPY.loadFailed, "phone")).toMatchObject({
       kind,
@@ -234,16 +320,15 @@ describe("kinRulesProblem", () => {
     });
   });
 
-  it("says how far over the limit rules from outside are, and names the device to pair again", () => {
+  it("says the host's own sentence for a device to pair again", () => {
+    const said =
+      "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.";
     expect(
       kinRulesProblem(
-        { _tag: "KinMemoryRulesTooLarge", size: 300 * 1024, bound: 256 * 1024 },
+        new KinMemoryRulesPairAgain({ message: said }),
         KIN_RULES_COPY.loadFailed,
-        "browser",
+        "phone",
       ).text,
-    ).toBe(KIN_RULES_COPY.tooLargeToShow("44 KiB"));
-    expect(
-      kinRulesProblem({ _tag: "KinMemoryRulesPairAgain" }, KIN_RULES_COPY.loadFailed, "phone").text,
-    ).toBe(KIN_RULES_COPY.pairAgain("phone"));
+    ).toBe(said);
   });
 });

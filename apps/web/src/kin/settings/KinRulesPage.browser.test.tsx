@@ -121,7 +121,10 @@ describe("Settings → Standing rules", () => {
     await expect
       .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.current }))
       .toHaveValue(THEIRS.text);
-    await expect.element(editor()).toHaveValue("Invented rule: mine.\n");
+    // Beside the current rules, the editor is named as the owner's own text.
+    await expect
+      .element(page.getByRole("textbox", { name: KIN_RULES_COPY.stale.yours }))
+      .toHaveValue("Invented rule: mine.\n");
     // Nothing went again on its own.
     expect(host.saves).toHaveLength(1);
     await userEvent.click(saveButton());

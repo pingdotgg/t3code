@@ -2,16 +2,19 @@
 import {
   KinChatError,
   KinMemoryRulesChanged,
+  KinMemoryRulesPairAgain,
+  KinMemoryRulesTooLarge,
   kinWhenFormat,
   type KinMemoryRules,
   type KinMemorySaveRulesInput,
   type KinOrgId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
-import { kinFailure } from "./kinAnswers.ts";
+import { kinFailure, kinPersonWords } from "./kinAnswers.ts";
 import { KIN_DEVICE_COPY, type KinDevice } from "./kinDevice.ts";
 import { kinAgo } from "./kinGitHub.ts";
 import { kinNow } from "./kinNow.ts";
@@ -35,8 +38,8 @@ export const KIN_RULES_COPY = {
   changedBy: (when: string, by: string | null) =>
     by === null ? `Changed ${when}` : `Changed ${when} by ${by}`,
   checked: (ago: string) => `Kin checked your memory repository ${ago}`,
-  tooLarge: (over: string) =>
-    `These rules are ${over} over the 256 KiB limit. Shorten them to save.`,
+  tooLarge: (over: string, limit: string) =>
+    `These rules are ${over} over the ${limit} limit. Shorten them to save.`,
   /** Saving empty rules withdraws every rule, so it is asked once. */
   withdraw: {
     title: "Withdraw all standing rules?",
@@ -62,9 +65,17 @@ export const KIN_RULES_COPY = {
   /** A device paired before the host recorded how, which the host asks to be paired again. */
   pairAgain: (device: KinDevice) =>
     `This ${device} was paired before Kin recorded how, so it can't open standing rules. ${KIN_DEVICE_COPY.pairAgain}`,
-  /** Rules that arrived from outside larger than Kin shows. */
-  tooLargeToShow: (over: string) =>
-    `The standing rules in your memory repository are ${over} over the 256 KiB limit, so Kin can't show them. Shorten them in the repository, then open them here again.`,
+  /** Rules that arrived from outside larger than Kin shows: the owner may replace them unseen. */
+  replace: {
+    title: "These rules are too large to show",
+    detail: (over: string, limit: string) =>
+      `The standing rules in your memory repository are ${over} over the ${limit} limit, so Kin can't show them. Write shorter rules below to replace them, or shorten them in the repository.`,
+    editor: "Replacement rules",
+    action: "Replace rules",
+    confirmTitle: "Replace rules you can't see?",
+    confirmDetail:
+      "Every current standing rule is replaced with what you wrote, and Kin can't show you the current ones first.",
+  },
   disabled: "Kin is turned off on this computer, so standing rules can't be changed.",
   unavailable: "Kin can't reach your memory repository right now.",
   loadFailed: "Couldn't load your standing rules.",
@@ -90,37 +101,42 @@ export interface KinRulesProblem {
 const isChatError = Schema.is(KinChatError);
 const isRulesChanged = Schema.is(KinMemoryRulesChanged);
 
-/**
- * PLACEHOLDER for the two typed refusals the server's fix round adds (a device to pair again, and
- * rules from outside too large to show, with their size and bound in bytes). The dispatcher swaps
- * these for the contract's schemas at the join; nothing else in the clients reads them.
- */
-const KIN_RULES_PENDING_REFUSAL = {
-  pairAgain: "KinMemoryRulesPairAgain",
-  tooLargeToShow: "KinMemoryRulesTooLarge",
-} as const;
-const pendingRefusal = (cause: unknown) => {
-  if (typeof cause !== "object" || cause === null || !("_tag" in cause)) return null;
-  if (cause._tag === KIN_RULES_PENDING_REFUSAL.pairAgain) return { _tag: "pairAgain" } as const;
-  if (cause._tag !== KIN_RULES_PENDING_REFUSAL.tooLargeToShow) return null;
-  const { size, bound } = cause as { readonly size?: unknown; readonly bound?: unknown };
-  return {
-    _tag: "tooLargeToShow",
-    over: typeof size === "number" && typeof bound === "number" ? Math.max(1, size - bound) : null,
-  } as const;
-};
+const isPairAgain = Schema.is(KinMemoryRulesPairAgain);
+const isTooLarge = Schema.is(KinMemoryRulesTooLarge);
+
+/** What a read answered: the rules, or rules too large to show, at their revision. */
+export type KinRulesRead = KinMemoryRules | KinMemoryRulesTooLarge;
+
+/** The read the page works from, or null while there is none: still loading, or failed otherwise. */
+export function kinRulesRead(
+  result: AsyncResult.AsyncResult<KinMemoryRules, unknown>,
+): KinRulesRead | null {
+  if (AsyncResult.isSuccess(result)) return result.value;
+  const held = Option.getOrNull(AsyncResult.value(result));
+  if (held !== null) return held;
+  if (!AsyncResult.isFailure(result)) return null;
+  const cause = squashAtomCommandFailure(result);
+  return isTooLarge(cause) ? cause : null;
+}
+
+/** "44 KiB over the 256 KiB limit", from the host's own figures. */
+const overOf = (refusal: KinMemoryRulesTooLarge) =>
+  KIN_RULES_COPY.replace.detail(
+    kib(Math.max(1, refusal.sizeBytes - refusal.maxBytes)),
+    kib(refusal.maxBytes),
+  );
 
 /** The host's answer to a rules read or save, in the owner's words. */
 export function kinRulesProblem(cause: unknown, what: string, device: KinDevice): KinRulesProblem {
-  const pending = pendingRefusal(cause);
-  if (pending?._tag === "pairAgain")
-    return { kind: "pair_again", text: KIN_RULES_COPY.pairAgain(device), retry: false };
-  if (pending?._tag === "tooLargeToShow")
+  if (isPairAgain(cause))
     return {
-      kind: "too_large",
-      text: KIN_RULES_COPY.tooLargeToShow(pending.over === null ? "some" : kib(pending.over)),
+      kind: "pair_again",
+      text: kinPersonWords(cause.message.trim())
+        ? cause.message.trim()
+        : KIN_RULES_COPY.pairAgain(device),
       retry: false,
     };
+  if (isTooLarge(cause)) return { kind: "too_large", text: overOf(cause), retry: false };
   if (isChatError(cause) && cause.reason === "disabled")
     return { kind: "disabled", text: KIN_RULES_COPY.disabled, retry: false };
   if (isChatError(cause) && cause.reason === "unavailable")
@@ -151,11 +167,16 @@ export interface KinRulesEdits {
   readonly draft: { readonly text: string; readonly from: KinMemoryRules } | null;
   readonly saving: boolean;
   /** The host's answer to the last save, shown until a read after it arrives. */
-  readonly saved: { readonly rules: KinMemoryRules; readonly over: KinMemoryRules } | null;
+  readonly saved: { readonly rules: KinMemoryRules; readonly over: KinRulesRead } | null;
   /** "Saved…", until the next keystroke. */
   readonly said: boolean;
   /** The rules as they are now, when a save found them changed since the draft began. */
   readonly changed: KinMemoryRules | null;
+  /** A save found the rules too large to show, shown while the page's read is still `over`. */
+  readonly oversize: {
+    readonly refusal: KinMemoryRulesTooLarge;
+    readonly over: KinRulesRead;
+  } | null;
   readonly problem: KinRulesProblem | null;
 }
 
@@ -165,14 +186,15 @@ export const KIN_RULES_NO_EDITS: KinRulesEdits = {
   saved: null,
   said: false,
   changed: null,
+  oversize: null,
   problem: null,
 };
 
 const encoder = new TextEncoder();
 /** UTF-8 bytes above the limit, or 0. Short text skips the count: a character is at most 3 bytes per UTF-16 unit. */
-function kinRulesBytesOver(text: string): number {
-  if (text.length * 3 <= KIN_RULES_MAX_BYTES) return 0;
-  return Math.max(0, encoder.encode(text).length - KIN_RULES_MAX_BYTES);
+function kinRulesBytesOver(text: string, max: number): number {
+  if (text.length * 3 <= max) return 0;
+  return Math.max(0, encoder.encode(text).length - max);
 }
 
 const kib = (bytes: number) => {
@@ -226,8 +248,13 @@ export interface KinRulesView {
   /** Set while the text is above the limit; Save waits. */
   readonly tooLarge: string | null;
   readonly canSave: boolean;
-  /** Saving this text withdraws every rule: ask first. */
-  readonly withdraws: boolean;
+  /** The question Save asks first: withdrawing every rule, or replacing rules the owner can't see. */
+  readonly ask: { readonly title: string; readonly detail: string; readonly action: string } | null;
+  /** The rules are too large to show: the editor writes their replacement. */
+  readonly replacing: { readonly title: string; readonly detail: string } | null;
+  /** The editor's name: the rules, the owner's text beside changed ones, or their replacement. */
+  readonly editorLabel: string;
+  readonly saveLabel: string;
   /** The current rules, beside the owner's text, after a save found them changed. */
   readonly changed: {
     readonly text: string;
@@ -239,16 +266,34 @@ export interface KinRulesView {
 
 const isBlank = (text: string) => text.trim() === "";
 
+/** The rules a replacement starts from: nothing shown, at the revision the host named. */
+const unseen = (refusal: KinMemoryRulesTooLarge): KinMemoryRules => ({
+  text: "",
+  revision: refusal.revision,
+  changedAt: null,
+  changedBy: null,
+  lastSyncedAt: null,
+});
+
 export function kinRulesView(
-  read: KinMemoryRules,
+  read: KinRulesRead,
   edits: KinRulesEdits,
   now: Date = kinNow(),
 ): KinRulesView {
-  const held = edits.saved !== null && edits.saved.over === read ? edits.saved.rules : read;
+  const latest =
+    edits.saved !== null && edits.saved.over === read
+      ? edits.saved.rules
+      : edits.oversize !== null && edits.oversize.over === read
+        ? edits.oversize.refusal
+        : read;
+  const replacing = isTooLarge(latest) ? latest : null;
+  const held = isTooLarge(latest) ? unseen(latest) : latest;
   const { draft } = edits;
   const text = draft?.text ?? held.text;
-  const dirty = draft !== null && draft.text !== draft.from.text;
-  const over = dirty ? kinRulesBytesOver(text) : 0;
+  const dirty =
+    draft !== null && (replacing === null ? draft.text !== draft.from.text : draft.text !== "");
+  const max = replacing?.maxBytes ?? KIN_RULES_MAX_BYTES;
+  const over = dirty ? kinRulesBytesOver(text, max) : 0;
   const synced = parsed(held.lastSyncedAt);
   const facts = [
     changedLine(held, now),
@@ -257,10 +302,13 @@ export function kinRulesView(
   const changed = edits.changed;
   const changedAt = changed === null ? null : parsed(changed.changedAt);
   const changedBy = changed?.changedBy?.trim() || null;
+  const canSave = dirty && !edits.saving && over === 0;
+  // Measured against the rules a save would replace: the current ones once a save found them changed.
+  const withdraws = dirty && isBlank(text) && !isBlank((changed ?? draft?.from ?? held).text);
   return {
     held,
     text,
-    empty: draft === null && isBlank(held.text),
+    empty: replacing === null && draft === null && isBlank(held.text),
     dirty,
     saving: edits.saving,
     facts,
@@ -271,10 +319,29 @@ export function kinRulesView(
         : edits.said
           ? KIN_RULES_COPY.saved
           : null,
-    tooLarge: over > 0 ? KIN_RULES_COPY.tooLarge(kib(over)) : null,
-    canSave: dirty && !edits.saving && over === 0,
-    // Measured against the rules a save would replace: the current ones once a save found them changed.
-    withdraws: dirty && isBlank(text) && !isBlank((changed ?? draft?.from ?? held).text),
+    tooLarge: over > 0 ? KIN_RULES_COPY.tooLarge(kib(over), kib(max)) : null,
+    canSave,
+    ask:
+      replacing !== null
+        ? {
+            title: KIN_RULES_COPY.replace.confirmTitle,
+            detail: KIN_RULES_COPY.replace.confirmDetail,
+            action: KIN_RULES_COPY.replace.action,
+          }
+        : withdraws
+          ? KIN_RULES_COPY.withdraw
+          : null,
+    replacing:
+      replacing === null
+        ? null
+        : { title: KIN_RULES_COPY.replace.title, detail: overOf(replacing) },
+    editorLabel:
+      replacing !== null
+        ? KIN_RULES_COPY.replace.editor
+        : changed !== null
+          ? KIN_RULES_COPY.stale.yours
+          : KIN_RULES_COPY.title,
+    saveLabel: replacing !== null ? KIN_RULES_COPY.replace.action : KIN_RULES_COPY.save,
     changed:
       changed === null
         ? null
@@ -315,20 +382,22 @@ export function createKinRulesEditor(options: {
         said: false,
       })),
     /**
-     * Sends the draft over the rules it began from, or over the current ones once a stale save
-     * showed them. "ask" when the text withdraws every rule and the owner hasn't said yes.
+     * Sends the draft over the rules it began from, the current ones once a stale save showed
+     * them, or the revision the host named for rules too large to show. "ask" while `view.ask`
+     * waits for the owner's yes.
      */
     save: async (
-      read: KinMemoryRules,
+      read: KinRulesRead,
       edits: KinRulesEdits,
       confirmed = false,
     ): Promise<"ask" | "sent" | "nothing"> => {
       const view = kinRulesView(read, edits);
       const { draft } = edits;
       if (draft === null || !view.canSave) return "nothing";
-      if (view.withdraws && !confirmed) return "ask";
+      if (view.ask !== null && !confirmed) return "ask";
       const text = isBlank(draft.text) ? "" : draft.text;
-      const revision = (edits.changed ?? draft.from).revision;
+      const revision = (view.replacing !== null ? view.held : (edits.changed ?? draft.from))
+        .revision;
       update((now) => ({ ...now, saving: true, problem: null }));
       const result = await options.save({ orgId, text, revision });
       if (AsyncResult.isSuccess(result)) {
@@ -343,6 +412,7 @@ export function createKinRulesEditor(options: {
           saved: { rules: result.value, over: read },
           said: true,
           changed: null,
+          oversize: null,
         }));
         options.refresh();
         return "sent";
@@ -351,14 +421,17 @@ export function createKinRulesEditor(options: {
       update((now) => ({
         ...now,
         saving: false,
+        // Each says what the rules are now; the owner's next Save, not this one, goes over it.
         ...(isRulesChanged(cause)
-          ? { changed: cause.current, problem: null }
-          : { problem: kinRulesProblem(cause, KIN_RULES_COPY.saveFailed, options.device) }),
+          ? { changed: cause.current, oversize: null, problem: null }
+          : isTooLarge(cause)
+            ? { oversize: { refusal: cause, over: read }, changed: null, problem: null }
+            : { problem: kinRulesProblem(cause, KIN_RULES_COPY.saveFailed, options.device) }),
       }));
       return "sent";
     },
     /** After a stale save: the owner gives up their text for the current rules. */
-    takeCurrent: (read: KinMemoryRules) => {
+    takeCurrent: (read: KinRulesRead) => {
       update((edits) =>
         edits.changed === null
           ? edits

@@ -7,6 +7,7 @@ import {
   KIN_RULES_NO_EDITS,
   createKinRulesEditor,
   kinRulesProblem,
+  kinRulesRead,
   kinRulesView,
   type KinRulesView,
 } from "@t3tools/client-runtime/kin/kinRules";
@@ -106,18 +107,19 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
     }),
   );
   // What was last read stays up while it is read again, and the draft stays over it.
-  const read = Option.getOrNull(AsyncResult.value(result));
+  const read = kinRulesRead(result);
   const view = read === null ? null : kinRulesView(read, edits);
   const guarded = view !== null && view.dirty && !view.saving;
   useKinAskBeforeDiscard(guarded);
 
   const save = async (confirmed = false) => {
-    if (read === null) return;
-    if ((await editor.save(read, edits, confirmed)) !== "ask") return;
-    Dialog.alert(KIN_RULES_COPY.withdraw.title, KIN_RULES_COPY.withdraw.detail, [
+    if (read === null || view === null) return;
+    const ask = view.ask;
+    if ((await editor.save(read, edits, confirmed)) !== "ask" || ask === null) return;
+    Dialog.alert(ask.title, ask.detail, [
       { text: KIN_FORM_DISCARD.keep, style: "cancel" },
       {
-        text: KIN_RULES_COPY.withdraw.action,
+        text: ask.action,
         style: "destructive",
         onPress: () => void save(true),
       },
@@ -129,13 +131,17 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
       title={KIN_RULES_COPY.title}
       form
       guardBack={guarded}
-      showTop={view?.problem?.text ?? (view?.changed === null ? null : KIN_RULES_COPY.stale.title)}
+      showTop={
+        view?.problem?.text ??
+        view?.replacing?.detail ??
+        (view?.changed === null ? null : KIN_RULES_COPY.stale.title)
+      }
       onBack={() => navigation.goBack()}
       {...(view === null
         ? {}
         : {
             confirm: {
-              label: view.saving ? KIN_RULES_COPY.saving : KIN_RULES_COPY.save,
+              label: view.saving ? KIN_RULES_COPY.saving : view.saveLabel,
               onPress: () => void save(),
               loading: view.saving,
               disabled: !view.canSave,
@@ -166,6 +172,9 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
           <Text textRole="footnote" className="px-2 text-foreground-muted">
             {view.empty ? KIN_RULES_COPY.empty : KIN_RULES_COPY.purpose}
           </Text>
+          {view.replacing === null ? null : (
+            <Notice message={`${view.replacing.title}. ${view.replacing.detail}`} />
+          )}
           {view.problem === null ? null : (
             <Notice
               message={view.problem.text}
@@ -189,7 +198,7 @@ function KinRulesBody({ environmentId, orgId }: KinRulesTarget) {
           )}
           <ListSection>
             <KinWorkTextField
-              label={view.changed === null ? KIN_RULES_COPY.title : KIN_RULES_COPY.stale.yours}
+              label={view.editorLabel}
               value={view.text}
               placeholder={KIN_RULES_COPY.placeholder}
               multiline

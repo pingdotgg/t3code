@@ -4,6 +4,7 @@ import {
   KIN_RULES_NO_EDITS,
   createKinRulesEditor,
   kinRulesProblem,
+  kinRulesRead,
   kinRulesView,
   type KinRulesEditor,
   type KinRulesView,
@@ -12,7 +13,6 @@ import { KIN_FORM_DISCARD } from "@t3tools/client-runtime/kin/kinWorkForms";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { KinMemoryRules } from "@t3tools/contracts";
 import { useBlocker } from "@tanstack/react-router";
-import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useId, useState, type KeyboardEvent } from "react";
 
@@ -70,9 +70,10 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
       refresh: () => appAtomRegistry.refresh(rulesAtom),
     }),
   );
-  const [withdrawing, setWithdrawing] = useState(false);
+  // The question Save asked, until the owner answers it.
+  const [asking, setAsking] = useState<KinRulesView["ask"]>(null);
   // What was last read stays up while it is read again, and the draft stays over it.
-  const read = Option.getOrNull(AsyncResult.value(result));
+  const read = kinRulesRead(result);
   const view = read === null ? null : kinRulesView(read, edits);
   const dirty = view?.dirty === true;
   // Leaving with unsaved rules, by Settings' own menu, its close, a link or the tab, asks first.
@@ -108,7 +109,7 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
   }
 
   const save = async (confirmed = false) => {
-    if ((await editor.save(read, edits, confirmed)) === "ask") setWithdrawing(true);
+    if ((await editor.save(read, edits, confirmed)) === "ask") setAsking(view.ask);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const mac = isMacPlatform(navigator.platform);
@@ -130,18 +131,9 @@ function KinRulesBody({ environmentId, orgId }: KinSettingsTarget) {
         />
       </KinSettingsPage>
       <KinConfirm
-        ask={
-          withdrawing
-            ? {
-                title: KIN_RULES_COPY.withdraw.title,
-                detail: KIN_RULES_COPY.withdraw.detail,
-                action: KIN_RULES_COPY.withdraw.action,
-                destructive: true,
-              }
-            : null
-        }
+        ask={asking === null ? null : { ...asking, destructive: true }}
         onConfirm={() => void save(true)}
-        onClose={() => setWithdrawing(false)}
+        onClose={() => setAsking(null)}
       />
     </div>
   );
@@ -157,13 +149,21 @@ function KinRulesEditorSection(props: {
   const { view } = props;
   const statusId = useId();
   const factsId = useId();
-  const stale = view.changed !== null;
+  const named = view.editorLabel !== KIN_RULES_COPY.title;
   return (
     <KinSettingsSection
       plain
-      {...(stale ? { title: KIN_RULES_COPY.stale.yours } : {})}
+      {...(view.replacing !== null
+        ? { title: view.replacing.title }
+        : named
+          ? { title: view.editorLabel }
+          : {})}
       description={
-        view.empty ? (
+        view.replacing !== null ? (
+          <span id={factsId} role="alert">
+            {view.replacing.detail}
+          </span>
+        ) : view.empty ? (
           KIN_RULES_COPY.empty
         ) : view.facts.length === 0 ? undefined : (
           <span id={factsId} className="flex flex-col">
@@ -176,8 +176,12 @@ function KinRulesEditorSection(props: {
       problem={view.tooLarge ?? view.problem?.text ?? null}
     >
       <Textarea
-        aria-label={KIN_RULES_COPY.title}
-        aria-describedby={view.empty ? statusId : `${factsId} ${statusId}`}
+        aria-label={view.editorLabel}
+        aria-describedby={
+          view.empty || (view.replacing === null && view.facts.length === 0)
+            ? statusId
+            : `${factsId} ${statusId}`
+        }
         aria-invalid={view.tooLarge !== null || undefined}
         placeholder={KIN_RULES_COPY.placeholder}
         rows={EDITOR_ROWS}
@@ -190,7 +194,7 @@ function KinRulesEditorSection(props: {
           {view.status}
         </p>
         <Button size="sm" disabled={!view.canSave} onClick={props.onSave}>
-          {view.saving ? KIN_RULES_COPY.saving : KIN_RULES_COPY.save}
+          {view.saving ? KIN_RULES_COPY.saving : view.saveLabel}
         </Button>
       </div>
     </KinSettingsSection>
