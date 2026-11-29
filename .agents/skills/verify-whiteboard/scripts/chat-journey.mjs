@@ -9,7 +9,6 @@ const repo = NodeURL.fileURLToPath(new URL("../../../../", import.meta.url));
 const { chromium } = NodeModule.createRequire(`${repo}fork/whiteboard/package.json`)(
   "playwright-core",
 );
-const { boardRoom } = await import(`${repo}fork/whiteboard/web/room.mjs`);
 
 const run = process.argv[2];
 if (!run) throw new Error("usage: node chat-journey.mjs <run directory>");
@@ -59,15 +58,11 @@ try {
   }
   await composer.waitFor();
 
-  const room = boardRoom(project);
-  await page.waitForFunction((want) => localStorage.getItem("wb-room") === want, room);
-  const note = `project room note ${Date.now()}`;
+  const note = `shared board note ${Date.now()}`;
   NodeChildProcess.execFileSync(`${repo}.agents/skills/verify-whiteboard/scripts/wb-verify.sh`, [
     "wb",
     env.WB_VERIFY_RUN,
     "write",
-    "--room",
-    room,
     "--type",
     "note",
     "--at",
@@ -76,8 +71,8 @@ try {
     note,
   ]);
   await page.getByTestId("canvas").getByText(note).waitFor();
-  await shot("2-project-room");
-  pass(`board follows the chat's project to room ${room}`);
+  await shot("2-shared-board");
+  pass("wb write appears live on the shared board");
 
   await page.getByTestId("tools.region-ref").click();
   await page.mouse.move(300, 300);

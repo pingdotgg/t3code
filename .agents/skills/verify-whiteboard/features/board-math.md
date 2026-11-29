@@ -25,5 +25,4 @@ Preconditions: a run without `--chat`; env loaded.
 
 ## Gotchas
 
-- The probe types into room `main` through the page and leaves its text shapes there.
-- The probe reads `/api/board` without a room, which is `main`. If the board follows a chat project, it edits another room and fails.
+- The probe types into the shared board through the page and leaves its text shapes there.

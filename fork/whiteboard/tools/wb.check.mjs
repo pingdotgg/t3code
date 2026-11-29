@@ -20,7 +20,6 @@ NodeFS.writeFileSync(
   JSON.stringify({ port, dataDir: `${home}/.whiteboard/data` }),
 );
 const env = { ...process.env, HOME: home };
-delete env.WB_CHAT_PID;
 
 const server = NodeChildProcess.spawn(process.execPath, ["--import", "tsx", "server/main.ts"], {
   cwd: root,
@@ -34,11 +33,12 @@ await new Promise((resolve, reject) => {
 });
 
 function wb(args, input) {
-  const run = NodeChildProcess.spawnSync(
-    process.execPath,
-    ["tools/wb.mjs", ...args, "--room", "test"],
-    { cwd: root, env, input, encoding: "utf8" },
-  );
+  const run = NodeChildProcess.spawnSync(process.execPath, ["tools/wb.mjs", ...args], {
+    cwd: root,
+    env,
+    input,
+    encoding: "utf8",
+  });
   return {
     status: run.status,
     stderr: run.stderr,
@@ -180,7 +180,32 @@ try {
     checked++;
   }
 
-  // A room that already holds a shape whose parent is gone still reads.
+  // --room is rejected, legacy ?room= edits return HTTP 400, and legacy /connect/<room> upgrades fail.
+  {
+    const run = wb(["pages", "--room", "other"]);
+    NodeAssert.notEqual(run.status, 0, "--room is rejected");
+    const edit = await fetch(`http://127.0.0.1:${port}/api/board/edit?room=other`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ puts: [], deletes: [] }),
+    });
+    NodeAssert.equal(edit.status, 400, "POST /api/board/edit?room=... returns 400");
+    const { WebSocket } = await import("ws");
+    await NodeAssert.rejects(
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/connect/legacy-project`);
+        ws.once("open", () => {
+          ws.close();
+          resolve();
+        });
+        ws.once("error", reject);
+      }),
+      "legacy /connect/<room> upgrade is rejected",
+    );
+    checked++;
+  }
+
+  // A board that already holds a shape whose parent is gone still reads.
   {
     ok(
       ["write-raw"],

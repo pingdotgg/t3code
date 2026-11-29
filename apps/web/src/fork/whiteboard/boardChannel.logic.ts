@@ -1,22 +1,20 @@
 // The board channel's decisions, apart from windows and frames (boardChannel.ts wires them).
 import type { EnvironmentId } from "@t3tools/contracts";
 
-/** Whether a thread may show its project's board in the right panel. */
+/** Whether a thread can show this machine's shared board in the right panel. */
 export function isBoardOffered(input: {
   readonly boardHost: boolean;
   /** False inside the board page's chat slot, where the board already sits beside the chat. */
   readonly topWindow: boolean;
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly projectRoot: string | null;
 }): boolean {
   return (
     input.boardHost &&
     input.topWindow &&
-    // A linked environment's project path would name a room on the wrong board server.
+    // A linked environment lives on another machine, whose board server is not on this origin.
     input.primaryEnvironmentId !== null &&
-    input.threadEnvironmentId === input.primaryEnvironmentId &&
-    Boolean(input.projectRoot)
+    input.threadEnvironmentId === input.primaryEnvironmentId
   );
 }
 
@@ -71,7 +69,7 @@ interface InsertCandidate {
 }
 
 /**
- * The composers that may take a board reference, best first: the one last focused, then the
+ * The composers that can take a board reference, best first: the one last focused, then the
  * panel thread's main composer. The first that accepts it takes it, so exactly one does.
  */
 export function insertCandidates<C extends InsertCandidate>(
@@ -98,16 +96,4 @@ interface RectLike {
 /** Where the hover arrow starts, in the frame's viewport: the chip's left edge at mid height. */
 export function hoverOriginInFrame(chip: RectLike, frame: RectLike): { x: number; y: number } {
   return { x: chip.left - frame.left, y: chip.top + chip.height / 2 - frame.top };
-}
-
-/**
- * The live boards to keep, given most recently shown first: the shown board always, and a hidden
- * one while its thread still lists the Whiteboard tab, `max` boards in all.
- */
-export function liveBoardsToKeep<B extends { readonly shown: boolean; readonly listed: boolean }>(
-  mostRecentFirst: ReadonlyArray<B>,
-  max: number,
-): B[] {
-  let room = max - mostRecentFirst.filter((board) => board.shown).length;
-  return mostRecentFirst.filter((board) => board.shown || (board.listed && room-- > 0));
 }

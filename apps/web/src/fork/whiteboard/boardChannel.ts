@@ -1,7 +1,6 @@
-// Where T3 talks to a board (slot mode's layout and project messages stay in
-// WhiteboardSidebar.tsx and useWhiteboardProject.ts):
+// Where T3 talks to the shared board (slot mode's layout messages stay in WhiteboardSidebar.tsx):
 //   slot mode:  this T3 is the chat panel of the board page, and the board is window.parent;
-//   panel mode: the board is a right-panel frame this module owns, kept loaded while hidden.
+//   panel mode: the board is one shared right-panel frame this module owns, kept loaded while hidden.
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
@@ -11,19 +10,16 @@ import {
   hoverOriginInFrame,
   isFromBoardFrame,
   keepPendingFor,
-  liveBoardsToKeep,
   type PendingHighlight,
   insertCandidates,
 } from "./boardChannel.logic";
 import { isEmbeddedInWhiteboard } from "./build";
-import { boardOfferedFor, readThreadProjectRoot } from "./role";
+import { boardOfferedFor } from "./role";
 
-/** A board page kept loaded in this window. Only this module creates, moves or removes its frame. */
+/** The shared board kept loaded in this window. Only this module creates, moves or removes its frame. */
 interface LiveBoard {
-  /** One live board per page URL, so a frame's room never changes. */
-  readonly url: string;
   readonly frame: HTMLIFrameElement;
-  /** The threads that showed it; it stays loaded while one of them lists its tab. */
+  /** The threads that showed it; it stays loaded while at least one lists its tab. */
   readonly owners: Set<string>;
   /** Its page sent wb-ready, and has not unloaded since. */
   ready: boolean;
@@ -31,7 +27,7 @@ interface LiveBoard {
   size: { readonly width: number; readonly height: number } | null;
 }
 
-/** The board on screen. Only it gets highlights and hover, and only it may insert references. */
+/** The board on screen. Only it gets highlights and hover, and only it can insert references. */
 interface ShownBoard {
   readonly board: LiveBoard;
   readonly slot: HTMLElement;
@@ -49,12 +45,12 @@ interface BoardComposer {
   readonly insert: (ref: string, focus: boolean) => boolean;
 }
 
-const MAX_LIVE_BOARDS = 2;
+const BOARD_URL = "/?embed=panel";
 // Without an atomic move, moving a frame reloads it, so such a browser parks nothing: the frame
 // unloads with its slot.
 const canMove = typeof Element !== "undefined" && "moveBefore" in Element.prototype;
 
-let boards: LiveBoard[] = []; // most recently shown first
+let liveBoard: LiveBoard | null = null;
 let shown: ShownBoard | null = null;
 /** A board parked because its sheet is going away; it comes back if its slot is still there. */
 let setAside: ShownBoard | null = null;
@@ -63,10 +59,6 @@ let pending: PendingHighlight | null = null;
 const composers = new Set<BoardComposer>();
 let lastFocused: BoardComposer | null = null;
 let listening = false;
-
-/** The board page a project's Whiteboard tab shows. */
-export const boardUrl = (projectRoot: string): string =>
-  `/?embed=panel&room=${encodeURIComponent(projectRoot)}`;
 
 function postTo(
   board: LiveBoard,
@@ -108,28 +100,29 @@ function insertRef(ref: string, panelThreadKey: string) {
 }
 
 function receive(event: MessageEvent) {
-  const board = boards.find((live) =>
-    isFromBoardFrame({
+  if (
+    liveBoard === null ||
+    !isFromBoardFrame({
       origin: event.origin,
       ownOrigin: location.origin,
       source: event.source,
-      frameWindow: live.frame.contentWindow,
-    }),
-  );
-  if (board === undefined) return;
+      frameWindow: liveBoard.frame.contentWindow,
+    })
+  )
+    return;
   const { type, ref } = (event.data ?? {}) as { type?: unknown; ref?: unknown };
   if (type === "wb-ready") {
-    board.ready = true;
-    if (shown?.board === board) {
+    liveBoard.ready = true;
+    if (shown?.board === liveBoard) {
       shown.onReady(true);
       deliverPending();
-    } else postTo(board, { type: "wb-visible", visible: false });
+    } else postTo(liveBoard, { type: "wb-visible", visible: false });
   }
   if (type === "wb-unload") {
-    board.ready = false;
-    if (shown?.board === board) shown.onReady(false);
+    liveBoard.ready = false;
+    if (shown?.board === liveBoard) shown.onReady(false);
   }
-  if (type === "wb-insert-ref" && typeof ref === "string" && shown?.board === board)
+  if (type === "wb-insert-ref" && typeof ref === "string" && shown?.board === liveBoard)
     insertRef(ref, shown.threadKey);
 }
 
@@ -171,37 +164,32 @@ function followPanels() {
 }
 
 /**
- * Unloads every board that is neither shown nor kept for a thread that still lists its tab, and
+ * Unloads the board when it is neither shown nor kept for a thread that still lists its tab, and
  * drops a click whose thread closed its tab.
  */
 function prune() {
   const { byThreadKey } = useRightPanelStore.getState();
   const lists = (threadKey: string) =>
     byThreadKey[threadKey]?.surfaces.some((surface) => surface.kind === "whiteboard") === true;
-  for (const board of boards) {
-    for (const owner of board.owners) if (!lists(owner)) board.owners.delete(owner);
+  if (liveBoard !== null) {
+    for (const owner of liveBoard.owners) if (!lists(owner)) liveBoard.owners.delete(owner);
+    const keep =
+      liveBoard === shown?.board || (liveBoard.owners.size > 0 && liveBoard.frame.isConnected);
+    if (!keep) {
+      liveBoard.frame.remove();
+      liveBoard = null;
+    }
   }
-  const keep = liveBoardsToKeep(
-    boards.map((board) => ({
-      board,
-      shown: board === shown?.board,
-      // A frame out of the document has already unloaded.
-      listed: board.owners.size > 0 && board.frame.isConnected,
-    })),
-    MAX_LIVE_BOARDS,
-  ).map(({ board }) => board);
-  for (const board of boards) if (!keep.includes(board)) board.frame.remove();
-  boards = keep;
-  if (setAside !== null && !keep.includes(setAside.board)) setAside = null;
+  if (setAside !== null && setAside.board !== liveBoard) setAside = null;
   if (pending !== null && !lists(pending.threadKey)) pending = null;
 }
 
-function createBoard(url: string): LiveBoard {
+function createBoard(): LiveBoard {
   const frame = document.createElement("iframe");
   frame.title = "Whiteboard";
-  frame.src = url;
+  frame.src = BOARD_URL;
   frame.style.cssText = "display: block; width: 100%; height: 100%; border: 0";
-  return { url, frame, owners: new Set(), ready: false, size: null };
+  return { frame, owners: new Set(), ready: false, size: null };
 }
 
 function measure(board: LiveBoard, element: Element) {
@@ -254,21 +242,19 @@ function place(entry: ShownBoard) {
 }
 
 /**
- * For the Whiteboard tab's slot while it is mounted: shows the live board for `url` in `slot`,
+ * For the Whiteboard tab's slot while it is mounted: shows the shared board in `slot`,
  * loading it on its first show, and returns the cleanup that parks it.
  */
 export function showBoard(
   slot: HTMLElement,
   input: {
-    readonly url: string;
     readonly threadKey: string;
     readonly onReady: (ready: boolean) => void;
   },
 ): () => void {
   listen();
-  const board = boards.find((live) => live.url === input.url) ?? createBoard(input.url);
+  const board = liveBoard ?? (liveBoard = createBoard());
   board.owners.add(input.threadKey);
-  boards = [board, ...boards.filter((live) => live !== board)];
   const entry: ShownBoard = { board, slot, threadKey: input.threadKey, onReady: input.onReady };
   place(entry);
   prune();
@@ -303,8 +289,7 @@ export function postWhiteboardHover(ref: string | null, element?: Element): void
 /** Whether `showBoardRef` would open the board in `threadRef`'s panel. */
 export function canShowBoardRefInPanel(threadRef: ScopedThreadRef | undefined): boolean {
   if (isEmbeddedInWhiteboard() || threadRef === undefined) return false;
-  const host = rightPanelHostRef(threadRef);
-  return boardOfferedFor(host, readThreadProjectRoot(host));
+  return boardOfferedFor(rightPanelHostRef(threadRef));
 }
 
 /** A `board://` link in `threadRef`'s chat was clicked: show that region on the board. */
@@ -315,7 +300,7 @@ export function showBoardRef(ref: string, threadRef: ScopedThreadRef | undefined
   }
   if (threadRef === undefined) return;
   const host = rightPanelHostRef(threadRef);
-  if (!boardOfferedFor(host, readThreadProjectRoot(host))) return;
+  if (!boardOfferedFor(host)) return;
   listen();
   pending = { threadKey: scopedThreadKey(host), ref };
   useRightPanelStore.getState().open(threadRef, "whiteboard");

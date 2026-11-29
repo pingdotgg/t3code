@@ -7,23 +7,17 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { postWhiteboardHover, showBoardRef } from "./boardChannel";
 import { WhiteboardPanel } from "./WhiteboardPanel";
 
-const role = vi.hoisted(() => ({ projectRoot: "/project" }));
-
 vi.mock("./role", () => ({
   useBoardHostRole: () => ({ menu: {} }),
   isBoardHost: () => true,
   isTopWindow: () => true,
   boardOfferedFor: () => true,
   useBoardOfferedFor: () => true,
-  readThreadProjectRoot: () => role.projectRoot,
-  useThreadProjectRoot: () => role.projectRoot,
 }));
 
 type BoardWindow = Window & { kept?: boolean; received?: unknown[] };
 
-// Each test has its own thread and project, so boards a test leaves loaded never meet another test.
 function setup(name: string) {
-  role.projectRoot = `/project-${name}`;
   const threadRef = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(`thread-${name}`));
   useRightPanelStore.getState().open(threadRef, "whiteboard");
   return threadRef;
@@ -229,5 +223,19 @@ describe("WhiteboardPanel", () => {
 
     closeWhiteboardTab(threadRef);
     expect(frame.isConnected).toBe(false);
+  });
+
+  it("shares the same loaded board across threads without reloading", async () => {
+    const first = setup("shared-a");
+    const second = setup("shared-b");
+    await using screen = await render(<Panes at="left" threadRef={first} />, { router: false });
+    const board = await loadedBoard(screen.container);
+
+    await screen.rerender(<Panes at="left" threadRef={second} />);
+    expect(shownFrame(screen.container)?.contentWindow).toBe(board);
+    expect((shownFrame(screen.container)?.contentWindow as BoardWindow | null)?.kept).toBe(true);
+
+    closeWhiteboardTab(first);
+    closeWhiteboardTab(second);
   });
 });

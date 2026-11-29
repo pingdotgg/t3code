@@ -132,9 +132,9 @@ doctor() {
       ok=1
     fi
   }
-  check "sync API" "$WHITEBOARD_API_URL/api/board?room=main" "["
+  check "sync API" "$WHITEBOARD_API_URL/api/board" "["
   check "board page" "$WHITEBOARD_URL/" 'id="root"'
-  check "sync through the web proxy" "$WHITEBOARD_URL/sync/api/board?room=main" "["
+  check "sync through the web proxy" "$WHITEBOARD_URL/sync/api/board" "["
   ((WB_VERIFY_CHAT)) && check "embedded chat through /chat/" "$WHITEBOARD_URL/chat/" "/chat/assets/"
   return $ok
 }
@@ -145,7 +145,7 @@ wb() {
   shift
   # shellcheck disable=SC1091
   source "$run/env"
-  HOME="$WB_VERIFY_HOME" node "$WB/tools/wb.mjs" --room main "$@"
+  HOME="$WB_VERIFY_HOME" node "$WB/tools/wb.mjs" "$@"
 }
 
 down() {

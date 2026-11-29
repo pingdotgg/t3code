@@ -19,24 +19,24 @@ The services read `~/.whiteboard/config.json` when it exists. Every field is opt
 }
 ```
 
-- `dataDir` — directory holding room snapshots (default `~/.whiteboard/data`).
+- `dataDir` — directory holding the board snapshot (default `~/.whiteboard/data`).
 - `host` — address the sync server binds (default `127.0.0.1`).
 - `port` — sync server port (default `6060`). The Vite proxy reads this value when it starts, so restart the dev server after changing it.
 - `webPort` — port the web page itself is served on (default `6061`). This is the address users open in the browser.
 - `chatPort` — port the embedded chat is served on (default `6070`). The Vite proxy reads this value when it starts, so restart the dev server after changing it.
 - `allowedHosts` — hostnames the web server accepts in the `Host` header (default none, so only `localhost` works). List every hostname a reverse proxy or Tailscale Serve uses to reach the page; a leading dot matches all subdomains. The web server reads this value when it starts, so restart it after changing it.
-- `openViews` — hostnames that open the page with only one side shown, mapped to `"board"`, `"chat"` or `"app"` (default none). The page on such a hostname starts in that view on every load; the buttons still switch to the other side or the split. Other hostnames reopen the layout last used there. On an `"app"` hostname, `/` with no query redirects to the chat at `/chat/`, where the board opens as a Whiteboard tab in the chat's right panel; `/` with a query, such as `/?room=<room>`, shows the board. The web server and `run-t3.sh` read this value when they start, so restart both after changing it.
+- `openViews` — hostnames that open the page with only one side shown, mapped to `"board"`, `"chat"` or `"app"` (default none). The page on such a hostname starts in that view on every load; the buttons still switch to the other side or the split. Other hostnames reopen the layout last used there. On an `"app"` hostname, `/` with no query redirects to the chat at `/chat/`, where the board opens as a Whiteboard tab in the chat's right panel; `/` with a query, such as `/?view=fit`, shows the board. The web server and `run-t3.sh` read this value when they start, so restart both after changing it.
 - `rightPanelMenu` — this machine's defaults for the items in the chat's right-panel menu (the "+" menu and the empty panel), used only when some hostname maps to `"app"` (default none). Each key is an item id: `browser`, `terminal`, `files`, `diff`, `pull-request`, `pull-requests`, `device`, `side-chat`, `replies`, `whiteboard`. Each value may set `hidden` (`true` or `false`) and `key`, the menu letter: one letter or digit, or `""` for none. Each browser can override these on the chat's Settings > Right panel page. When two items get the same letter, one keeps it and the other shows none; invalid entries are ignored. `run-t3.sh` reads this value when it starts, so restart the chat after changing it.
 
-## Project rooms
+## Shared board
 
-The default room is `main`; clients connect at `/connect/<room>`, read with `GET /api/board?room=<room>`, and write with `POST /api/board/edit?room=<room>`. Omitting `room` selects `main`. Each room persists at `<dataDir>/room-<room>.json`.
+The whole machine shares one whiteboard persisted at `<dataDir>/room-main.json`. Users switch between topics by selecting pages in tldraw's page menu. Clients connect over WebSocket at `/connect`, read with `GET /api/board`, and write with `POST /api/board/edit`.
 
-A room slug comes from a directory path: lowercase the path, replace each run of characters that are not letters or digits with a hyphen, trim hyphens at both ends, and use `main` when the result is empty. The chat panel sends the working-directory path of the active conversation's project, so `/srv/code/wboard` becomes `srv-code-wboard`, and the page title shows the path's last segment as `T3 (wboard)`. The same message carries the chat session id, which the browser uses only to remember that session's last board position and zoom in `localStorage`.
+Any older per-project `room-<slug>.json` snapshots in `<dataDir>` stay untouched on disk and are not merged automatically; to restore one, stop the sync server and copy that file over `room-main.json`.
 
 ```bash
-curl -s 'http://localhost:6060/api/board?room=<room>'
-curl -sS -X POST 'http://localhost:6060/api/board/edit?room=<room>' -H 'content-type: application/json' -d '{"puts":[],"deletes":[]}'
+curl -s 'http://localhost:6060/api/board'
+curl -sS -X POST 'http://localhost:6060/api/board/edit' -H 'content-type: application/json' -d '{"puts":[],"deletes":[]}'
 ```
 
 ## Running the services

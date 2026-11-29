@@ -43,7 +43,7 @@ try {
 if panel=$(node --input-type=module -e "$read_panel" "$WB_DIR/server/config.mjs") && [[ -n $panel ]]; then
   export T3CODE_WHITEBOARD_PANEL=$panel
 fi
-# exec keeps this PID, so `wb` finds its agent among the server's children.
+# exec keeps this PID, so scripts inside an agent session can tell they run under this server.
 export WB_CHAT_PID=$$
 
 exec node "$T3_DIR/apps/server/src/bin.ts" start \

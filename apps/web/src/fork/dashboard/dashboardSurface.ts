@@ -14,10 +14,8 @@ import {
   boardOfferedFor,
   isBoardHost,
   isTopWindow,
-  readThreadProjectRoot,
   useBoardHostRole,
   useBoardOfferedFor,
-  useThreadProjectRoot,
 } from "../whiteboard/role";
 
 /** The fork's right-panel tabs. `shortcut` is the built-in menu letter; "" is none. */
@@ -35,7 +33,7 @@ const forkSurfaceAction = (kind: ForkSurfaceKind, available: boolean, onClick: (
   icon: FORK_SURFACES[kind].icon,
   shortcut: FORK_SURFACES[kind].shortcut as string,
   available,
-  disabledReason: kind === "whiteboard" ? "Available in a project thread on this machine." : "",
+  disabledReason: kind === "whiteboard" ? "Available in threads on this machine." : "",
   onClick,
 });
 
@@ -48,7 +46,7 @@ export const ModeSurfaceIcon = (props: { readonly kind: ForkSurfaceKind }) =>
 
 /** Whether the thread offers the tab `kind`, read outside React. Upstream tabs always pass. */
 export function threadHasModeSurface(threadRef: ScopedThreadRef, kind: string): boolean {
-  if (kind === "whiteboard") return boardOfferedFor(threadRef, readThreadProjectRoot(threadRef));
+  if (kind === "whiteboard") return boardOfferedFor(threadRef);
   if (!(kind in FORK_SURFACES)) return true;
   return modeSurfaces(readThreadDisplayMode(threadRef)).some((surface) => surface === kind);
 }
@@ -59,8 +57,7 @@ export function useModeSurfaceActions(
 ): ReadonlyArray<ModeSurfaceAction> {
   const mode = useThreadDisplayMode(threadRef);
   const boardPanel = isBoardHost(useBoardHostRole()) && isTopWindow();
-  const projectRoot = useThreadProjectRoot(boardPanel ? threadRef : null);
-  const boardOffered = useBoardOfferedFor(threadRef, projectRoot);
+  const boardOffered = useBoardOfferedFor(threadRef);
   const open = useStableCallback((kind: ForkSurfaceKind) => {
     if (threadRef !== null) useRightPanelStore.getState().open(threadRef, kind);
   });

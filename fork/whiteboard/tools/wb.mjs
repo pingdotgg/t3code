@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 // Agent-facing whiteboard CLI: read, write and delete board shapes, and screenshot a board region.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { getIndexAbove, getIndexBelow } from "@tldraw/utils";
 import { config } from "../server/config.mjs";
-import { boardRoom } from "../web/room.mjs";
 
 const api = `http://${config.host}:${config.port}`;
 const web = `http://${config.host}:${config.webPort}`;
@@ -19,17 +16,17 @@ function fail(message) {
 }
 
 const usage = `usage:
-  wb pages [--room R]
-  wb read [x,y,w,h | board://r/x,y,w,h] [--page P] [--room R]
-  wb write [--room R] [--page P] [--id ID] [--type text|rect|ellipse|line|arrow|note] --at x,y [--to x2,y2]
+  wb pages
+  wb read [x,y,w,h | board://r/x,y,w,h] [--page P]
+  wb write [--page P] [--id ID] [--type text|rect|ellipse|line|arrow|note] --at x,y [--to x2,y2]
            [--text "..."] [--size w,h | w] [--color C] [--fill F] [--dash D]
            [--weight s|m|l|xl] [--font draw|sans|serif|mono] [--rotate degrees]
            [--opacity 0..1] [--order front|back]
-  wb write [--room R] [--page P] [--id ID] --type mermaid --at x,y --text=SOURCE [--size w]
-  wb delete [--room R] <id...>
-  wb shot [x,y,w,h | board://r/x,y,w,h] [--page P] [--room R] [--out file] [--theme light|dark]
-  wb read-raw [--room R]
-  wb write-raw [--room R]   # reads {"puts":[...],"deletes":[...]} from stdin`;
+  wb write [--page P] [--id ID] --type mermaid --at x,y --text=SOURCE [--size w]
+  wb delete <id...>
+  wb shot [x,y,w,h | board://r/x,y,w,h] [--page P] [--out file] [--theme light|dark]
+  wb read-raw
+  wb write-raw   # reads {"puts":[...],"deletes":[...]} from stdin`;
 
 if (process.argv.includes("--help")) {
   process.stdout.write(`${usage}\n`);
@@ -41,7 +38,6 @@ const { values: flags, positionals } = (() => {
     return NodeUtil.parseArgs({
       allowPositionals: true,
       options: {
-        room: { type: "string" },
         id: { type: "string" },
         type: { type: "string" },
         at: { type: "string" },
@@ -65,41 +61,6 @@ const { values: flags, positionals } = (() => {
     return fail(`${error.message}\n${usage}`);
   }
 })();
-
-// The board follows the chat's project directory, so from any directory or a linked worktree wb must
-// still land in the main checkout's room. The chat server (WB_CHAT_PID) starts each agent in its chat's
-// project directory; the shells below the agent may have moved elsewhere.
-function agentDir() {
-  const chat = process.env.WB_CHAT_PID;
-  if (!chat) return process.cwd();
-  try {
-    for (let pid = String(process.pid); pid !== "1";) {
-      const parent = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8")
-        .split(") ")
-        .at(-1)
-        .split(" ")[1];
-      if (parent === chat) return NodeFS.readlinkSync(`/proc/${pid}/cwd`);
-      pid = parent;
-    }
-  } catch {}
-  return process.cwd();
-}
-function projectDir() {
-  const cwd = agentDir();
-  try {
-    const gitDir = NodeChildProcess.execFileSync(
-      "git",
-      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { cwd, stdio: ["ignore", "pipe", "ignore"] },
-    )
-      .toString()
-      .trim();
-    return NodePath.dirname(gitDir);
-  } catch {
-    return cwd;
-  }
-}
-const room = flags.room ? boardRoom(flags.room) : boardRoom(projectDir());
 
 const point = (value, flag) => {
   const parts = String(value).split(",").map(Number);
@@ -134,7 +95,7 @@ function pageOf(board, value) {
   );
 }
 // A shape inside a frame or group has that container as parent; its page is at the top of the chain.
-// A room edited through write-raw can hold a shape whose parent is gone; it is on no page.
+// A board edited through write-raw can hold a shape whose parent is gone; it is on no page.
 function pageIdOf(byId, shape) {
   let id = shape.parentId;
   while (id && !id.startsWith("page:")) id = byId.get(id)?.parentId;
@@ -142,13 +103,13 @@ function pageIdOf(byId, shape) {
 }
 
 async function loadBoard() {
-  const response = await fetch(`${api}/api/board?room=${room}`);
+  const response = await fetch(`${api}/api/board`);
   if (!response.ok) fail(`board read failed: HTTP ${response.status}`);
   return response.json();
 }
 
 async function editBoard(puts, deletes) {
-  const response = await fetch(`${api}/api/board/edit?room=${room}`, {
+  const response = await fetch(`${api}/api/board/edit`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ puts, deletes }),
@@ -476,7 +437,7 @@ async function write() {
   if (flags.id) {
     if (flags.type) fail("--type cannot be changed on an existing shape");
     const existing = board.find((record) => record.id === flags.id);
-    if (!existing) fail(`no shape ${flags.id} in room ${room}`);
+    if (!existing) fail(`no shape ${flags.id} on the board`);
     shape = structuredClone(existing);
   } else {
     if (!flags.at) fail("--at x,y is required when creating a shape");
@@ -608,7 +569,7 @@ async function shot() {
   const pageId = pageOf(await loadBoard(), box?.page ?? flags.page).id;
   const request = box ? `${box.x},${box.y},${box.w},${box.h}` : "fit";
   const dataUrl = await withPage(
-    `${web}/?room=${room}&export=${request}&page=${encodeURIComponent(pageId)}&theme=${theme}`,
+    `${web}/?export=${request}&page=${encodeURIComponent(pageId)}&theme=${theme}`,
     async (page) => {
       await page.waitForFunction(() => window.wbExport);
       return page.evaluate(() => window.wbExport);

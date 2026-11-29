@@ -1,6 +1,6 @@
 // Embeds the isolated T3 chat and bridges board references, highlights, and the split layout.
 import { useEffect, useRef, type JSX } from "react";
-import { highlightRegion, hoverRegion, onRefToChat, setBoardRoom } from "./bridge";
+import { highlightRegion, hoverRegion, onRefToChat } from "./bridge";
 
 export function ChatSlot({
   boardHidden,
@@ -22,14 +22,11 @@ export function ChatSlot({
     const receive = (event: MessageEvent<unknown>) => {
       if (event.origin !== location.origin || event.source !== iframeRef.current?.contentWindow)
         return;
-      const { type, path, session, ref, rect } = event.data as {
+      const { type, ref, rect } = event.data as {
         type: string;
-        path?: string;
-        session?: string | null;
         ref?: string | null;
         rect?: DOMRect;
       };
-      if (type === "wb-project") setBoardRoom(path!, session);
       if (type === "wb-highlight") highlightRegion(ref!);
       if (type === "wb-layout-get") postLayout();
       if (type === "wb-show-board") showBoard();

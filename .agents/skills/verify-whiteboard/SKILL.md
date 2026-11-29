@@ -5,7 +5,7 @@ description: Verify the fork's whiteboard (fork/whiteboard, a tldraw board with 
 
 # Verify the whiteboard
 
-The whiteboard is `fork/whiteboard/`: a tldraw page (Vite), a sync server that stores rooms as JSON, the `wb` CLI agents use to read and draw, and a chat panel that embeds this repository's T3 Code under `/chat/`. [features/README.md](features/README.md) maps what to verify. This skill covers only the whiteboard. T3 Code's own screens inside the chat panel are verified with [test-t3-app](../test-t3-app/SKILL.md), and its mobile app with [test-t3-mobile](../test-t3-mobile/SKILL.md).
+The whiteboard is `fork/whiteboard/`: a tldraw page (Vite), a sync server that stores the shared board as JSON, the `wb` CLI agents use to read and draw, and a chat panel that embeds this repository's T3 Code under `/chat/`. [features/README.md](features/README.md) maps what to verify. This skill covers only the whiteboard. T3 Code's own screens inside the chat panel are verified with [test-t3-app](../test-t3-app/SKILL.md), and its mobile app with [test-t3-mobile](../test-t3-mobile/SKILL.md).
 
 All commands below run from the repository root. `wb-verify.sh` stands for `.agents/skills/verify-whiteboard/scripts/wb-verify.sh`.
 
@@ -20,14 +20,14 @@ VITE_T3_WHITEBOARD=1 pnpm --dir apps/web run build
 Start a run:
 
 ```bash
-wb-verify.sh up                      # board only, empty room
-wb-verify.sh up --seed <slug>        # board only, room "main" starts as a copy of ~/.whiteboard/data/room-<slug>.json
+wb-verify.sh up                      # board only, empty board
+wb-verify.sh up --seed <slug>        # board only, starts from a copy of ~/.whiteboard/data/room-<slug>.json
 wb-verify.sh up --chat [--seed ...]  # also the embedded T3 Code chat
 ```
 
 `up` prints the run directory once the checks in Doctor below pass. After 120 failed checks, about two minutes or more, it fails and prints where the logs are. A run gets free ports and its own `HOME` folder in `.t3/wb-verify/<run>/`. It never writes to `~/.whiteboard` and reads it only for the seed copy. Several runs can live side by side. `<run>/env` holds `WHITEBOARD_URL` (the page), `WHITEBOARD_API_URL` (the sync server), `WB_VERIFY_HOME`, `WB_VERIFY_RUN`, `WB_VERIFY_CHAT` (1 for a `--chat` run, else 0), and `WB_VERIFY_CHAT_URL` (the chat's T3 server, running only with `--chat`). Load it with `set -a; source <run>/env; set +a`.
 
-Pick a seed from `ls ~/.whiteboard/data`. An empty room fails `board-reference.mjs`, which needs a visible shape.
+Pick a seed from `ls ~/.whiteboard/data`. An empty board fails `board-reference.mjs`, which needs a visible shape.
 
 ## Doctor
 
@@ -39,7 +39,7 @@ It is read-only and checks that each started process is alive, the sync API answ
 
 ## Drive
 
-- **Agent CLI.** `wb-verify.sh wb <run> <wb args>` runs this checkout's `tools/wb.mjs` against the run with `--room main` preset. A later `--room` overrides it. `wb --help` prints the syntax.
+- **Agent CLI.** `wb-verify.sh wb <run> <wb args>` runs this checkout's `tools/wb.mjs` against the run's board. `wb --help` prints the syntax.
 - **Board page.** Use `playwright-core` with `/opt/google/chrome/chrome`, as the scripts in `fork/whiteboard/probes/` do. A script outside `fork/whiteboard` resolves it with `createRequire("<repo>/fork/whiteboard/package.json")`. Stable handles: `.tl-canvas`, `getByTestId("canvas")`, `getByTestId("tools.region-ref")` (the Reference region tool), `getByRole("separator")` (the panel divider), `.wb-show` (the Chat button), and `iframe[title="T3 Code chat"]`.
 - **Probes.** With the run's env loaded, `node fork/whiteboard/probes/board-math.mjs` and `node fork/whiteboard/probes/board-reference.mjs`. Set `WHITEBOARD_PROBE_SCREENSHOT` (and `WHITEBOARD_PROBE_OFFSCREEN_SCREENSHOT` for the reference probe) to paths under `<run>/evidence/`.
 - **Chat journey.** `node .agents/skills/verify-whiteboard/scripts/chat-journey.mjs <run>` drives a `--chat` run end to end. See [chat-embedding](features/chat-embedding.md).
@@ -52,7 +52,7 @@ Save everything under `<run>/evidence/`, which `down` keeps. For each feature ke
 
 - the action: the exact command, or the script and the step it reached;
 - the result as the user sees it: a screenshot (`wb shot ... --out <run>/evidence/<name>.png`, a probe screenshot, or the chat journey's `chat-*.png`), opened and looked at, not only written;
-- the stored side effect: `wb read` output, or `curl "$WHITEBOARD_API_URL/api/board?room=<room>"`, saved as JSON.
+- the stored side effect: `wb read` output, or `curl "$WHITEBOARD_API_URL/api/board"`, saved as JSON.
 
 Drive the user path. `wb` and the page are user paths. Writing `room-*.json` directly or calling `window` hooks is not, except where a probe already does it and the feature file says so.
 

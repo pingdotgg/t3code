@@ -9,7 +9,6 @@ import {
   isBoardOffered,
   isFromBoardFrame,
   keepPendingFor,
-  liveBoardsToKeep,
 } from "./boardChannel.logic";
 
 const OWN = "https://board.example.com";
@@ -78,11 +77,10 @@ describe("isBoardOffered", () => {
     topWindow: true,
     threadEnvironmentId: primary,
     primaryEnvironmentId: primary,
-    projectRoot: "/srv/project",
   };
 
   it.each([
-    { name: "a project thread of this machine on a board host", input: {}, ok: true },
+    { name: "a thread of this machine on a board host", input: {}, ok: true },
     { name: "a machine that is not a board host", input: { boardHost: false }, ok: false },
     { name: "T3 inside the board page's chat slot", input: { topWindow: false }, ok: false },
     {
@@ -91,7 +89,6 @@ describe("isBoardOffered", () => {
       ok: false,
     },
     { name: "no primary environment", input: { primaryEnvironmentId: null }, ok: false },
-    { name: "a thread without a project", input: { projectRoot: null }, ok: false },
   ])("$name: $ok", ({ input, ok }) => {
     expect(isBoardOffered({ ...offered, ...input })).toBe(ok);
   });
@@ -102,39 +99,5 @@ describe("hoverOriginInFrame", () => {
     expect(
       hoverOriginInFrame({ left: 120, top: 400, height: 20 }, { left: 700, top: 48, height: 900 }),
     ).toEqual({ x: -580, y: 362 });
-  });
-});
-
-describe("liveBoardsToKeep", () => {
-  const board = (id: string, shown: boolean, listed: boolean) => ({ id, shown, listed });
-
-  it.each([
-    {
-      name: "the shown board, even when its tab is no longer listed",
-      boards: [board("a", true, false)],
-      kept: ["a"],
-    },
-    {
-      name: "a hidden board while its tab is listed",
-      boards: [board("a", true, true), board("b", false, true)],
-      kept: ["a", "b"],
-    },
-    {
-      name: "not a hidden board whose tab closed",
-      boards: [board("a", true, true), board("b", false, false)],
-      kept: ["a"],
-    },
-    {
-      name: "the most recently shown boards up to the bound",
-      boards: [board("a", true, true), board("b", false, true), board("c", false, true)],
-      kept: ["a", "b"],
-    },
-    {
-      name: "two hidden boards when none is shown",
-      boards: [board("a", false, true), board("b", false, true), board("c", false, true)],
-      kept: ["a", "b"],
-    },
-  ])("keeps $name", ({ boards, kept }) => {
-    expect(liveBoardsToKeep(boards, 2).map((entry) => entry.id)).toEqual(kept);
   });
 });

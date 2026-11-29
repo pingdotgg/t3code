@@ -5,7 +5,7 @@ This directory is the maintained source for verifying what users and agents do w
 ## Baseline preconditions
 
 - A run started by this skill's `wb-verify.sh up`, healthy by `wb-verify.sh doctor <run>`, with `<run>/env` loaded.
-- Board-only features run on a run without `--chat`. With the chat open on a project, the board follows that project's room instead of `main`, and the probes read `main`.
+- Board-only features run on a run without `--chat`.
 - Never drive the live whiteboard or a run another task started.
 
 ## Driving conventions
@@ -27,7 +27,7 @@ Each feature file has an H1, one paragraph of user-visible behavior, then four H
 
 ## Features
 
-- [Agent board CLI](./wb-cli.md): `wb` pages, read, write, edit, delete, and shot on a room.
+- [Agent board CLI](./wb-cli.md): `wb` pages, read, write, edit, delete, and shot on the shared board.
 - [Math on the board](./board-math.md): `$...$` text renders as KaTeX while editing and after, at several zoom levels.
 - [Board references](./board-references.md): the Reference region tool, `board://` links, and their hover highlight and offscreen arrow.
-- [Chat panel](./chat-embedding.md): T3 Code embedded under `/chat/`, the board following the chat's project, region references into the composer, and collapsing either panel.
+- [Chat panel](./chat-embedding.md): T3 Code embedded under `/chat/`, live `wb` sync to the shared board, region references into the composer, and collapsing either panel.

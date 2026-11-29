@@ -23,7 +23,7 @@ import "tldraw/tldraw.css";
 import "katex/dist/katex.min.css";
 import "@benrbray/prosemirror-math/dist/prosemirror-math.css";
 import { mathTextOptions } from "./mathtag";
-import { boardReady, onBoardView, onBoardVisible, type BoardView } from "./bridge";
+import { boardReady, onBoardVisible } from "./bridge";
 import { markPresence, REGION_TOOL, RefsLayer, RegionTool } from "./refs";
 import { CollaboratorCursors, NoCollaboratorHint } from "./cursors";
 import { cameraAt, viewCenter } from "./camera";
@@ -133,12 +133,11 @@ function useKatexFonts() {
   return ready;
 }
 
-// Remembers each board's last view center and zoom in this browser, so every chat session on the same
-// board starts where the user left it, without remounting the board.
-function CameraMemory({ id }: { id: string }) {
+// Remembers the board's last view center and zoom in this browser.
+function CameraMemory() {
   const editor = useEditor();
   useEffect(() => {
-    const key = `wb-view:${id}`;
+    const key = "wb-view:main";
     const saved = localStorage.getItem(key);
     if (saved) {
       const { center, z } = JSON.parse(saved);
@@ -162,7 +161,7 @@ function CameraMemory({ id }: { id: string }) {
       window.clearTimeout(timer);
       stop();
     };
-  }, [editor, id]);
+  }, [editor]);
   return null;
 }
 
@@ -173,7 +172,6 @@ function InitialView() {
     const params = new URLSearchParams(location.search);
     const view = params.get("view");
     if (!view) return;
-    // Apply the framing once: a later room switch remounts the board and must keep that room's remembered camera.
     params.delete("view");
     history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}`);
     const region = view.split(",").map(Number);
@@ -206,33 +204,14 @@ if (!prefs.name)
     })
     .catch(() => {});
 
-// Each room's board mounts hidden and is swapped in only once its editor has drawn, so opening the
-// page or switching projects never shows a loading screen or a half-built board in between.
+// Mounts the shared board hidden until its editor has drawn, avoiding a loading flash on startup.
 export function Board({ exportMode = false }: { exportMode?: boolean }) {
   const fontsReady = useKatexFonts();
-  const [{ room, label }, setView] = useState<BoardView>({
-    room: "main",
-    session: null,
-    label: null,
-  });
-  const [shown, setShown] = useState<string | null>(null);
-  useEffect(() => onBoardView(setView), []);
-  useEffect(() => {
-    document.title = label ? `T3 (${label})` : "T3";
-  }, [label]);
+  const [ready, setReady] = useState(false);
   if (!fontsReady) return null;
-  const rooms = shown && shown !== room ? [shown, room] : [room];
   return (
     <div className="boards">
-      {rooms.map((id) => (
-        <RoomBoard
-          key={id}
-          room={id}
-          hidden={id !== shown}
-          onReady={setShown}
-          exportMode={exportMode}
-        />
-      ))}
+      <SharedBoard hidden={!ready} onReady={() => setReady(true)} exportMode={exportMode} />
     </div>
   );
 }
@@ -267,20 +246,18 @@ function SyncError({ error }: { error: Error }) {
   );
 }
 
-function RoomBoard({
-  room,
+function SharedBoard({
   hidden,
   onReady,
   exportMode,
 }: {
-  room: string;
   hidden: boolean;
-  onReady: (room: string) => void;
+  onReady: () => void;
   exportMode: boolean;
 }) {
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   const store = useSync({
-    uri: `${protocol}://${location.host}/sync/connect/${room}`,
+    uri: `${protocol}://${location.host}/sync/connect`,
     assets: inlineBase64AssetStore,
     shapeUtils: syncShapeUtils,
     // The export page wb opens for screenshots stays out of the people list; other users see this user's region mark.
@@ -290,9 +267,8 @@ function RoomBoard({
     },
   });
   useEffect(() => {
-    if (store.status === "error") onReady(room);
-  }, [store.status, room, onReady]);
-  const requestedRoom = new URLSearchParams(location.search).get("room");
+    if (store.status === "error") onReady();
+  }, [store.status, onReady]);
   return (
     <div className="board" style={{ visibility: hidden ? "hidden" : "visible" }}>
       {store.status === "error" ? (
@@ -308,13 +284,13 @@ function RoomBoard({
             overrides={overrides}
             options={options}
             locale="en"
-            onMount={() => onReady(room)}
+            onMount={onReady}
           >
-            {exportMode && room === requestedRoom ? (
+            {exportMode ? (
               <ExportImage />
             ) : (
               <>
-                <CameraMemory id={room} />
+                <CameraMemory />
                 <InitialView />
               </>
             )}

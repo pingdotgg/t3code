@@ -1,7 +1,5 @@
 # `wb` command reference
 
-Every command accepts `--room <absolute project directory>`, or the room name itself. Use it when the board shows a different project than the directory `wb` runs in.
-
 ## `wb pages`
 
 ```text
@@ -42,7 +40,7 @@ wb write [--page P] [--id ID] --type mermaid --at x,y --text=SOURCE [--size w]
 - `--color`, `--fill`, and `--dash` take tldraw style names. Colors: `black`, `grey`, `light-violet`, `violet`, `blue`, `light-blue`, `yellow`, `orange`, `green`, `light-green`, `light-red`, `red`, `white`. Fills: `none`, `semi`, `solid`, `pattern`, `fill`, `lined-fill`. Dashes: `draw`, `solid`, `dashed`, `dotted`, `none`. `--fill` applies to `rect`, `ellipse`, and `arrow`. `--dash` also applies to `line`. The board draws each color per theme, and in the dark theme `black` and `white` both draw near-white.
 - `--weight` is tldraw's `size` style. It scales the font size and the stroke width.
 - `--rotate` takes degrees clockwise.
-- `--order front` or `--order back` moves the shape above or below all other shapes in the room.
+- `--order front` or `--order back` moves the shape above or below all other shapes on the board.
 
 The command prints `{id, x, y}`, plus `w` and `h` when the shape has them.
 
