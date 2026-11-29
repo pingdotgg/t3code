@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -506,6 +508,88 @@ describe("ACP Registry probe", () => {
 
       expect(result.slashCommands).toEqual([{ name: "review", description: "review command" }]);
       expect(result.skills.map((skill) => skill.name)).toEqual(["triage"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live.each([false, true])("picks up delayed commands (slow setup: %s)", (slowSetup) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-commands-" });
+      const launcher = NodePath.join(directory, "agent.mjs");
+      yield* fs.writeFileString(
+        launcher,
+        `
+import { createInterface } from "node:readline";
+
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+const advertise = (availableCommands) =>
+  send({
+    method: "session/update",
+    params: {
+      sessionId: "command-session",
+      update: { sessionUpdate: "available_commands_update", availableCommands },
+    },
+  });
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") {
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+  }
+  if (method === "session/new") {
+    advertise([]);
+    if (${slowSetup}) await new Promise((resolve) => setTimeout(resolve, 1500));
+    send({
+      id,
+      result: {
+        sessionId: "command-session",
+        models: {
+          currentModelId: "example",
+          availableModels: [
+            { modelId: "example", name: "Example" },
+            { modelId: "alternate", name: "Alternate" },
+          ],
+        },
+      },
+    });
+    setTimeout(() => advertise([{ name: "$", description: "" }]), 100);
+    setTimeout(() => advertise([{ name: "review", description: "Review changes" }]), ${slowSetup ? 2000 : 1500});
+  }
+}
+`,
+      );
+      const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+        search: () => Effect.die("unused search"),
+        prepare: () => Effect.die("unused prepare"),
+        refreshIndex: () => Effect.succeed(false),
+        invalidateIndex: () => Effect.void,
+        inspect: () => Effect.die("unused inspect"),
+        uninstallManagedBinary: () => Effect.die("unused uninstall"),
+        resolve: () =>
+          Effect.succeed({
+            distribution: "local",
+            spawn: { command: process.execPath, args: [launcher] },
+          }),
+      });
+
+      const clock = yield* Clock.Clock;
+      const probeClock = Object.create(clock, {
+        sleep: {
+          value: (d: Duration.Duration) =>
+            clock.sleep(Duration.toMillis(d) === 60_000 ? Duration.millis(2500) : d),
+        },
+      }) as Clock.Clock;
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({ agentId: "mock-agent" }),
+        cwd: process.cwd(),
+        environment: process.env,
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.provideService(Clock.Clock, slowSetup ? probeClock : clock),
+      );
+
+      expect(result.slashCommands.map(({ name }) => name).join(",")).toBe("review");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
