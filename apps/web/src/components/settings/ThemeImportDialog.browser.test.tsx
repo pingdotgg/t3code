@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   __resetClientSettingsPersistenceForTests,
   updateClientSettings,
@@ -461,6 +461,105 @@ it.each(["failed read", "batch install"])(
     await expect.element(page.getByRole("button", { name: "Choose files" })).toBeEnabled();
   },
 );
+
+it("keeps pasted Theme JSON when an earlier file read finishes", async () => {
+  using _themes = isolateThemes();
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const earlierRead = Promise.withResolvers<string>();
+  const readStarted = Promise.withResolvers<void>();
+  const earlierFile = Object.assign(themeFile("Dusk"), {
+    text() {
+      readStarted.resolve();
+      return earlierRead.promise;
+    },
+  });
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const files = new DataTransfer();
+  files.items.add(earlierFile);
+  await act(async () => {
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await readStarted.promise;
+  });
+  await expect.element(page.getByRole("button", { name: "Reading…" })).toBeDisabled();
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  const pasted = JSON.stringify(theme("Dawn"));
+  await userEvent.fill(editor, pasted);
+
+  await act(async () => {
+    earlierRead.resolve(JSON.stringify(theme("Dusk")));
+    await earlierRead.promise;
+  });
+
+  await expect.element(editor).toHaveValue(pasted);
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  expect(getCustomThemes().map(({ id }) => id)).toEqual([parseThemeFile(theme("Dawn")).id]);
+});
+
+it("keeps pasted Theme JSON when a desktop file pick returns later", async () => {
+  using _themes = isolateThemes();
+  const picked = Promise.withResolvers<Array<{ name: string; size: number; text: string }>>();
+  using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => picked.promise });
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose files" }).click();
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  const pasted = JSON.stringify(theme("Dawn"));
+  await userEvent.fill(editor, pasted);
+  const dusk = JSON.stringify(theme("Dusk"));
+  await act(async () => {
+    picked.resolve([{ name: "Dusk.json", size: dusk.length, text: dusk }]);
+    await picked.promise;
+  });
+  await expect.element(editor).toHaveValue(pasted);
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  expect(getCustomThemes().map(({ id }) => id)).toEqual([parseThemeFile(theme("Dawn")).id]);
+});
+
+it("installs a newer batch when a superseded desktop file pick returns", async () => {
+  using _themes = isolateThemes();
+  const picked = Promise.withResolvers<Array<{ name: string; size: number; text: string }>>();
+  using _bridge = stubGlobal("desktopBridge", { pickThemeFiles: () => picked.promise });
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await userEvent.fill(page.getByRole("textbox", { name: "Theme JSON" }), "{}");
+  const batchRead = Promise.withResolvers<string>();
+  const files = new DataTransfer();
+  files.items.add(themeFile("Noon"));
+  files.items.add(Object.assign(themeFile("Night"), { text: () => batchRead.promise }));
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  input.files = files.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await act(async () => {
+    picked.resolve([{ name: "Dusk.json", size: 1_048_100, text: "" }]);
+    await picked.promise;
+    batchRead.resolve(JSON.stringify(theme("Night")));
+  });
+  await vi.waitFor(() => {
+    expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Noon", "Night"]);
+  });
+  expect(page.getByText(/^That file is/).query()).toBeNull();
+});
 
 function themeJsonc(name: string, background: string) {
   return `{

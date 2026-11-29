@@ -237,10 +237,14 @@ function ThemeImportBody({
   const [conflicts, setConflicts] = useState<ReadonlyArray<ThemeDefinition> | null>(null);
   // A new file selection supersedes a pending import even if the selection is rejected.
   const importRequestRef = useRef(0);
+  const fileReadRequestRef = useRef<number | null>(null);
+  const jsonRevisionRef = useRef(0);
   const isCurrentRequest = (requestId: number) =>
     requestId === importRequestRef.current && !signal.aborted;
 
-  const readThemeFile = async (file: ImportableThemeFile) => {
+  const readThemeFile = async (file: ImportableThemeFile, pickedAtRevision?: number) => {
+    const jsonRevision = pickedAtRevision ?? jsonRevisionRef.current;
+    if (jsonRevision !== jsonRevisionRef.current) return;
     const requestId = ++importRequestRef.current;
     const oversized = describeOversizedThemeFile(file.size);
     if (oversized) {
@@ -250,9 +254,11 @@ function ThemeImportBody({
     }
 
     setIsReading(true);
+    fileReadRequestRef.current = requestId;
     const fileText = await settlePromise(() => file.text());
     if (!isCurrentRequest(requestId)) return;
     setIsReading(false);
+    if (jsonRevision !== jsonRevisionRef.current) return;
     if (fileText._tag === "Failure") {
       setError(gt("Could not read that file. Paste the JSON below instead."));
       return;
@@ -318,15 +324,17 @@ function ThemeImportBody({
     }
   };
 
-  const readThemeFiles = (files: ReadonlyArray<ImportableThemeFile>) => {
+  const readThemeFiles = (files: ReadonlyArray<ImportableThemeFile>, jsonRevision?: number) => {
     if (files.length === 0) return;
-    if (files.length === 1) void readThemeFile(files[0]!);
+    if (files.length === 1) void readThemeFile(files[0]!, jsonRevision);
     else void readThemeBatch(files);
   };
 
   const openFilePicker = () => {
     const bridge = window.desktopBridge;
     if (bridge) {
+      // Desktop closes the picker before reading the files, so the editor can change meanwhile.
+      const jsonRevision = jsonRevisionRef.current;
       void bridge.pickThemeFiles().then((picked) => {
         if (!picked || picked.length === 0) return;
         readThemeFiles(
@@ -335,6 +343,7 @@ function ThemeImportBody({
             size: file.size,
             text: () => Promise.resolve(file.text),
           })),
+          jsonRevision,
         );
       });
       return;
@@ -408,6 +417,9 @@ function ThemeImportBody({
   };
 
   const handleJsonChange = (nextJson: string) => {
+    // An edit supersedes a pending single-file read; batch imports never write the editor.
+    jsonRevisionRef.current += 1;
+    if (fileReadRequestRef.current === importRequestRef.current) setIsReading(false);
     setJson(nextJson);
     setError(null);
   };
