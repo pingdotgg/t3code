@@ -29,6 +29,7 @@ interface Box {
 type DrawOp =
   | { kind: "fill"; box: Box; color: string; radius: number; alpha: number }
   | { kind: "stroke"; box: Box; color: string; width: number; radius: number; alpha: number }
+  | { kind: "mark"; box: Box; dash: boolean; alpha: number }
   | {
       kind: "text";
       text: string;
@@ -92,6 +93,18 @@ function cornerRadius(value: string, box: Box): number {
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
 }
 
+/** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
+function isReadable(image: HTMLImageElement): boolean {
+  const probe = createCanvas(1, 1, "srgb");
+  try {
+    probe?.context.drawImage(image, 0, 0, 1, 1);
+    probe?.context.getImageData(0, 0, 1, 1);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Replays draw ops; `images[i]` is the decoded source for an image op at index `i`. */
 function paintOps(
   context: Canvas2D["context"],
@@ -139,6 +152,20 @@ function paintOps(
           Math.max(op.radius - inset, 0),
         );
         context.stroke();
+        break;
+      }
+      case "mark": {
+        const { x, y, width: w, height: h } = op.box;
+        // The fill's color can be any CSS color; reading it back is the simplest way to pick contrast.
+        const p = context.getImageData((x + w / 2) * scale, (y + h / 2) * scale, 1, 1).data;
+        context.save();
+        context.globalAlpha = op.alpha;
+        context.strokeStyle = p[0]! * 299 + p[1]! * 587 + p[2]! * 114 > 165_000 ? "#000" : "#fff";
+        context.transform(w, 0, 0, h, x, y);
+        context.lineWidth = Math.max(1.5 / Math.min(w, h), 0.14);
+        context.lineCap = context.lineJoin = "round";
+        context.stroke(new Path2D(op.dash ? "M.25 .5H.75" : "M.24 .52L.43 .71L.76 .31"));
+        context.restore();
         break;
       }
       case "text": {
@@ -476,13 +503,17 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   const visitImage = (image: HTMLImageElement, style: CSSStyleDeclaration, alpha: number) => {
     if (!image.complete || image.naturalWidth === 0) return;
-    // A cross-origin image would taint the canvas and fail the whole encode, so test it alone.
-    const probe = createCanvas(1, 1, "srgb");
-    try {
-      probe?.context.drawImage(image, 0, 0, 1, 1);
-      probe?.context.getImageData(0, 0, 1, 1);
-    } catch {
-      return;
+    // Desktop serves workspace assets from the server's origin, not the page's; the server
+    // answers with CORS headers, so a CORS load of the same URL can be drawn.
+    let source: Promise<CanvasImageSource | null> = Promise.resolve(image);
+    if (!isReadable(image)) {
+      const corsImage = new Image();
+      corsImage.crossOrigin = "anonymous";
+      corsImage.src = image.currentSrc || image.src;
+      source = corsImage.decode().then(
+        () => (isReadable(corsImage) ? corsImage : null),
+        () => null,
+      );
     }
     const rect = image.getBoundingClientRect();
     const inset = (side: "Top" | "Right" | "Bottom" | "Left") =>
@@ -497,7 +528,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         width: box.width - inset("Left") - inset("Right"),
         height: box.height - inset("Top") - inset("Bottom"),
       },
-      image: Promise.resolve(image),
+      image: source,
       alpha,
     });
   };
@@ -524,6 +555,22 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     if (element instanceof SVGElement) return;
     if (element instanceof HTMLImageElement) {
       if (visible) visitImage(element, style, alpha);
+      return;
+    }
+    const isCheckbox = element instanceof HTMLInputElement && element.type === "checkbox";
+    if (isCheckbox && style.appearance !== "none") {
+      const box = toBox(element.getBoundingClientRect());
+      const size = Math.min(box.width, box.height);
+      if (!visible || size <= 0) return;
+      const radius = Math.max(2, size * 0.18);
+      const dim = element.matches(":disabled") ? alpha * 0.5 : alpha;
+      if (element.checked || element.indeterminate) {
+        const color = style.accentColor !== "auto" ? style.accentColor : style.color;
+        contentOps.push({ kind: "fill", box, color, radius, alpha: dim });
+        contentOps.push({ kind: "mark", box, dash: element.indeterminate, alpha });
+      } else {
+        contentOps.push({ kind: "stroke", box, color: style.color, width: 1, radius, alpha: dim });
+      }
       return;
     }
 
