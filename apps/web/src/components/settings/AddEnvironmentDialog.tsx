@@ -323,10 +323,14 @@ export function AddEnvironmentDialog({
       setIsAddingSavedBackend(false);
       return;
     }
-    if (target.port !== null) resolved = { ...resolved, port: target.port };
     setSavedBackendSshUsername(resolved.username ?? "");
-    setSavedBackendSshPort(resolved.port === null ? "" : String(resolved.port));
-    await connectSavedBackendSshTarget(resolved);
+    setSavedBackendSshPort(String(target.port ?? resolved.port ?? ""));
+    // Saving what ssh -G resolved would pin the alias's current User and Port.
+    await connectSavedBackendSshTarget({
+      ...resolved,
+      username: target.username,
+      port: target.port,
+    });
   };
 
   const handleSavedBackendSshHostKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

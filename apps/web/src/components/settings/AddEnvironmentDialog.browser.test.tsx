@@ -1,6 +1,7 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     AsyncResult.success(undefined),
   ),
   refresh: () => {},
+  discoveredSshHosts: [] as ReadonlyArray<DesktopDiscoveredSshHost>,
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -26,7 +28,7 @@ vi.mock(import("~/connection/onboarding"), async (original) => ({
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
-    data: [],
+    data: mocks.discoveredSshHosts,
     isPending: false,
     error: null,
     refresh: mocks.refresh,
@@ -62,6 +64,7 @@ function Owner() {
 
 function setup() {
   mocks.connectSshEnvironment.mockClear();
+  mocks.discoveredSshHosts = [];
   return stubGlobal("desktopBridge", {});
 }
 
@@ -153,5 +156,30 @@ describe("AddEnvironmentDialog", () => {
       .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
+  });
+
+  it("saves a picked ssh config alias without the User and Port ssh resolved", async () => {
+    mocks.connectSshEnvironment.mockClear();
+    mocks.discoveredSshHosts = [
+      { alias: "devbox", hostname: "devbox", username: null, port: null, source: "ssh-config" },
+    ];
+    using _bridge = stubGlobal("desktopBridge", {
+      resolveSshHost: async () => ({
+        alias: "devbox",
+        hostname: "devbox.example.test",
+        username: "developer",
+        port: 22,
+      }),
+    });
+    await using _screen = await render(<Owner />);
+
+    await openDialogOnSsh();
+    await userEvent.click(page.getByPlaceholder("Search hosts or type devbox"));
+    await userEvent.click(page.getByRole("option", { name: /devbox/ }));
+
+    await expect.poll(() => mocks.connectSshEnvironment.mock.calls.length).toBe(1);
+    expect(mocks.connectSshEnvironment.mock.calls[0]).toMatchObject([
+      { target: { alias: "devbox", username: null, port: null } },
+    ]);
   });
 });
