@@ -4,7 +4,9 @@ import {
   formatChatTimestampTooltip,
   formatDateTimeTimestamp,
   formatDayAwareTimestamp,
+  formatTimeOfDay,
   formatUpcomingTimestamp,
+  parseTimeOfDay,
 } from "./timestampFormat";
 
 // Node re-resolves the default zone when TZ is assigned, like a renderer after the OS zone changes.
@@ -127,5 +129,35 @@ describe("timestamps after the system time zone changes", () => {
     expect(formatChatTimestampTooltip(monthEnd, "12-hour")).toBe(
       `${timeIn(monthEnd, "Asia/Bangkok")}, 1st November 2026`,
     );
+  });
+});
+
+describe("parseTimeOfDay", () => {
+  it.each([
+    ["18:00", "18:00"],
+    ["8:45", "08:45"],
+    ["1800", "18:00"],
+    ["18.00", "18:00"],
+    ["6:00 PM", "18:00"],
+    ["6:00pm", "18:00"],
+    ["12:05 a.m.", "00:05"],
+    ["12:00 p", "12:00"],
+    ["24:00", null],
+    ["13:00 PM", null],
+    ["0:30 AM", "00:30"],
+    ["9:60", null],
+    ["18:0", null],
+    ["noon", null],
+    ["", null],
+  ])("reads %j as %j", (text, expected) => {
+    expect(parseTimeOfDay(text)).toBe(expected);
+  });
+
+  it("reads back what formatTimeOfDay shows", () => {
+    for (const time of ["00:05", "09:00", "12:00", "18:00", "23:59"]) {
+      for (const format of ["12-hour", "24-hour"] as const) {
+        expect(parseTimeOfDay(formatTimeOfDay(time, format))).toBe(time);
+      }
+    }
   });
 });

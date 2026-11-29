@@ -219,6 +219,53 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
   );
 }
 
+function localeDayPeriod(hour: number): string {
+  return (
+    getTimestampFormatter("12-hour", false)
+      .formatToParts(Date.UTC(2000, 0, 1, hour))
+      .find((part) => part.type === "dayPeriod")
+      ?.value.toLowerCase() ?? ""
+  );
+}
+
+/**
+ * Reads a typed time such as `18:00`, `1800`, `6:00 pm` or `formatTimeOfDay`'s own output back
+ * as `HH:MM`, or `null` when it is not a time of day.
+ */
+export function parseTimeOfDay(text: string): string | null {
+  let rest = text.trim().toLowerCase();
+  let pm: boolean | undefined;
+  for (const [marker, isPm] of [
+    [localeDayPeriod(13), true],
+    [localeDayPeriod(1), false],
+    ["p.m.", true],
+    ["a.m.", false],
+    ["pm", true],
+    ["am", false],
+    ["p", true],
+    ["a", false],
+  ] as const) {
+    if (!marker) continue;
+    if (rest.endsWith(marker)) rest = rest.slice(0, -marker.length);
+    else if (rest.startsWith(marker)) rest = rest.slice(marker.length);
+    else continue;
+    pm = isPm;
+    break;
+  }
+  const match = /^(\d{1,2})[:.]?(\d{2})$/.exec(rest.trim());
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (minute > 59) return null;
+  if (pm === undefined) {
+    if (hour > 23) return null;
+  } else {
+    if (hour > 12) return null;
+    hour = (hour % 12) + (pm ? 12 : 0);
+  }
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };
 const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
