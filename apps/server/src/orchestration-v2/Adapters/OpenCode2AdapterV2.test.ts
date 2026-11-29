@@ -6057,6 +6057,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           ...addUserMcp("docs"),
           ...prompt,
           succeeded,
+          // A removal that fails on unload is retried when the session closes.
+          removeUserMcp("docs"),
+          reply("mcp.remove", { status: 500, body: { message: "busy" } }),
           removeUserMcp("docs"),
           reply("mcp.remove", null),
         ],

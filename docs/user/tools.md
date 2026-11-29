@@ -5,12 +5,14 @@ agents. There's no settings page for this yet: edit the environment's
 `<t3-home>/userdata/settings.json` (`~/.t3/userdata/settings.json` by default), or ask an agent to.
 T3 Code reads the file as soon as it's saved. Agent sessions get the change when they next start.
 
-If T3 Code can't read the file, it runs on default settings until the file is fixed. The server
-log says what it couldn't read.
+If the file isn't valid JSON or holds a value T3 Code can't read, T3 Code runs on default settings
+until the file is fixed. The server log says what it couldn't read.
 
 ## MCP servers
 
-Add servers under `mcpServers`, keyed by name. The JSON from a server's docs works as written:
+Add servers under `mcpServers`, keyed by name. A name starts with a lowercase letter and uses only
+lowercase letters, digits, `-` and `_`, up to 48 characters. Otherwise the JSON from a server's docs
+works as written:
 
 ```json
 {
@@ -24,10 +26,11 @@ Add servers under `mcpServers`, keyed by name. The JSON from a server's docs wor
 }
 ```
 
-Every `env` and `headers` value counts as a secret. T3 Code moves it to the environment's secret
-store and rewrites the entry in its own form, with the value left empty and
+Every `env` and `headers` value counts as a secret. When the file loads, T3 Code moves it to the
+environment's secret store and rewrites the entry in its own form, with the value left empty and
 `"valueRedacted": true`. Keep that line to keep the secret, or write a new value over it to replace
-it. Set `"enabled": false` on a server to switch it off without removing it. The name `t3-code` is
+it. If the secret store can't take a value, it stays in the file, the server log says so, and the
+next load tries again. Set `"enabled": false` on a server to switch it off without removing it. The name `t3-code` is
 taken by T3 Code's own server.
 
 These servers come on top of the ones each agent loads from its own config, which T3 Code never
@@ -38,8 +41,8 @@ supported yet.
 
 ## Skills
 
-`"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Names ignore
-case. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
+`"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
+exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
 can still use it.
 
 ## Per project

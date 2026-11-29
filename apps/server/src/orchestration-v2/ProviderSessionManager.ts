@@ -535,7 +535,8 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
-                  tools: resolveAgentTools(settings, null, thread.toolOverrides),
+                  // Project tool settings are keyed by id, so they apply without the project.
+                  tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
