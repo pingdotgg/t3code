@@ -118,3 +118,98 @@ export const confinedTranscriptProven = Effect.fn("KinSessionAudience.transcript
     return changed === undefined;
   },
 );
+
+export const OWNER_CHAT_THREAD_PREFIX = "kin:owner-chat:";
+export const MIXED_WAKE_THREAD_PREFIX = "kin:mixed-wake:";
+
+type Wake = { readonly orgId: KinOrgId; readonly agentId: KinAgentId; readonly wakeupId: string };
+
+/** The owner is an active reader, and no other person can read the chat. */
+export const ownerSessionAudience = Effect.fn("KinSessionAudience.ownerChat")(function* (
+  turn: Pick<Wake, "orgId" | "agentId">,
+  chatId: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [chat] = yield* sql<{ owner: string; direct: number }>`
+      SELECT a.owner_person_id AS owner, (l.owner_chat_id = c.chat_id) AS direct
+      FROM kin_chats c JOIN kin_leads l ON l.org_id = c.org_id AND l.agent_id = ${turn.agentId}
+      JOIN kin_agents a USING (org_id, agent_id)
+      WHERE c.org_id = ${turn.orgId} AND c.chat_id = ${chatId} AND c.archived_at IS NULL
+        AND a.retired_at IS NULL
+        AND EXISTS (SELECT 1 FROM kin_chat_members m JOIN kin_people p USING (org_id, person_id)
+          WHERE m.org_id = c.org_id AND m.chat_id = c.chat_id AND m.left_at IS NULL
+            AND m.principal_kind = 'person' AND m.person_id = a.owner_person_id AND p.removed_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM kin_chat_members m
+          WHERE m.org_id = c.org_id AND m.chat_id = c.chat_id AND m.left_at IS NULL
+            AND m.principal_kind = 'person' AND m.person_id IS NOT a.owner_person_id)
+      LIMIT 1`;
+      if (chat === undefined) return undefined;
+      const direct = chat.direct === 1;
+      const audience = direct ? null : yield* sessionAudience(turn.orgId, chatId);
+      return direct || audience !== null ? { owner: chat.owner, direct, audience } : undefined;
+    }),
+  );
+});
+
+/** A missing event lane is not proof of origin: only known owner-side triggers default to direct. */
+export const ownerSessionWake = Effect.fn("KinSessionAudience.ownerWake")(function* (
+  turn: Wake,
+  chatId: string,
+  scope: { readonly owner: string; readonly direct: boolean },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [scopeProof] = yield* sql<{ total: number; allowed: number }>`
+    SELECT COUNT(*) AS total, SUM(CASE
+      WHEN json_extract(e.json, '$.chatId') IS NOT NULL AND json_extract(e.json, '$.chatId') <> ${chatId} THEN 0
+      WHEN json_extract(e.json, '$.origin.chatId') IS NOT NULL AND json_extract(e.json, '$.origin.chatId') <> ${chatId} THEN 0
+      WHEN json_extract(e.json, '$.origin.personId') IS NOT NULL AND json_extract(e.json, '$.origin.personId') <> ${scope.owner} THEN 0
+      WHEN EXISTS (SELECT 1 FROM json_each(e.json, '$.askedIn') src LEFT JOIN kin_wakeups parent
+        ON parent.org_id = e.org_id AND parent.wakeup_id = src.value
+        LEFT JOIN kin_agent_threads t ON t.org_id = parent.org_id AND t.thread_id = parent.thread_id
+        WHERE t.chat_id IS NOT ${chatId} OR t.agent_id IS NOT e.agent_id
+          OR substr(t.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) IS NOT ${OWNER_CHAT_THREAD_PREFIX}) THEN 0
+      WHEN e.tag IN ('chat.message', 'widget.action', 'chat.reaction') THEN CASE WHEN
+        json_extract(e.json, '$.chatId') = ${chatId} AND json_type(e.json, '$.origin') IS NULL
+        AND m.chat_id = ${chatId} AND m.status = 'posted' AND m.origin_json IS NULL AND m.relay_json IS NULL
+        AND COALESCE(m.client_message_id, '') NOT LIKE 'send:private:%' AND ${visibleToPeople(sql, "m")}
+        AND (m.discussion_id IS NULL OR EXISTS (SELECT 1 FROM kin_discussions d
+          WHERE d.org_id = m.org_id AND d.discussion_id = m.discussion_id
+            AND d.chat_id = m.chat_id
+            AND (d.ask_chat_id = m.chat_id OR EXISTS (SELECT 1 FROM kin_messages asked
+              WHERE asked.org_id = d.org_id AND asked.chat_id = d.chat_id
+                AND d.open_key = 'message:' || asked.message_id
+                AND asked.discussion_id = d.discussion_id AND asked.author_kind = 'human'
+                AND asked.author_person_id = ${scope.owner}
+                AND asked.origin_json IS NULL AND asked.relay_json IS NULL))))
+        AND ((json_extract(e.json, '$.provenance._tag') = 'human'
+          AND json_extract(e.json, '$.provenance.personId') = ${scope.owner}
+          AND EXISTS (SELECT 1 FROM kin_chat_members member
+            WHERE member.org_id = e.org_id AND member.chat_id = ${chatId}
+              AND member.principal_kind = 'person' AND member.left_at IS NULL
+              AND member.person_id = ${scope.owner}
+              AND member.member_id = json_extract(e.json, '$.provenance.memberId'))
+          AND (e.tag = 'chat.reaction' OR (m.author_kind = 'human' AND m.author_person_id = ${scope.owner})))
+        OR (e.tag = 'chat.message' AND m.discussion_id IS NOT NULL AND m.author_kind = 'agent'
+          AND m.author_agent_id = json_extract(e.json, '$.provenance.agentId')))
+        THEN 1 ELSE 0 END
+      WHEN e.tag = 'task.finished' AND EXISTS (SELECT 1 FROM kin_agent_threads t
+        WHERE t.org_id = e.org_id AND t.agent_id = e.agent_id AND t.chat_id = ${chatId}
+          AND t.ended_at IS NULL AND t.thread_id = json_extract(e.json, '$.threadId')
+          AND substr(t.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}) THEN 1
+      WHEN (${scope.direct} OR json_extract(e.json, '$.chatId') = ${chatId})
+        AND ((json_extract(e.json, '$.provenance._tag') = 'system' AND
+          (e.tag IN ('pulse', 'routine', 'watchdog', 'resume', 'action.resolved')
+            OR (e.tag = 'deferral.due' AND json_type(e.json, '$.subject.answered') IS NULL)
+            OR (e.tag = 'github' AND COALESCE(json_extract(e.json, '$.askedBy'), ${scope.owner}) = ${scope.owner})))
+          OR (e.tag = 'record.changed' AND json_extract(e.json, '$.provenance._tag') = 'human'
+            AND json_extract(e.json, '$.provenance.personId') = ${scope.owner})) THEN 1
+      ELSE 0 END) AS allowed
+    FROM kin_events e LEFT JOIN kin_messages m ON m.org_id = e.org_id
+      AND m.message_id = json_extract(e.json, '$.messageId')
+    WHERE e.org_id = ${turn.orgId} AND e.agent_id = ${turn.agentId} AND e.wakeup_id = ${turn.wakeupId}`;
+  return (
+    scopeProof !== undefined && scopeProof.total > 0 && scopeProof.total === scopeProof.allowed
+  );
+});

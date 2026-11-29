@@ -510,6 +510,31 @@ it.effect("a discussion the owner asked for runs its turns, ends, and is told on
   ),
 );
 
+it.effect("adding a co-owner to the Team room retires its old owner-only thread", () =>
+  Effect.gen(function* () {
+    const { sql, orgId } = yield* ambermill;
+    const team = yield* Team.KinTeam;
+    const identity = Context.get(Option.getOrThrow((yield* Kin.KinServer).services), KinIdentity);
+    yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${orgId} AND person_id = 'meera'`;
+    const room = yield* team.ensureRoom(orgId);
+    const threadId = ThreadId.make("kin:owner-chat:team-fixture");
+    yield* identity.registerAgentThread({
+      orgId,
+      agentId: KinAgentId.make("chief"),
+      threadId,
+      chatId: room.chatId,
+    });
+    assert.isTrue(identity.isLeadThread(threadId));
+
+    yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE org_id = ${orgId} AND person_id = 'meera'`;
+    yield* team.ensureRoom(orgId);
+    const [old] = yield* sql<{ ended_at: string | null }>`SELECT ended_at FROM kin_agent_threads
+      WHERE org_id = ${orgId} AND thread_id = ${threadId}`;
+    assert.isString(old?.ended_at);
+    assert.isFalse(identity.isLeadThread(threadId));
+  }).pipe(Effect.provide(layer)),
+);
+
 // Rhea names Finance and the Chief of staff in the Team room: Kin opens their discussion once,
 // however often the message is handled. Finance, named first, takes the first discussion turn on
 // her words; the Chief of staff, whose call it is, is next. One name or none, a teammate's words,

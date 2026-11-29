@@ -38,6 +38,8 @@ import { KinChatService } from "../chat/KinChatService.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { SHARED_REFUSAL, aborted } from "../lead/Audience.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
+import { onPersonJoined, tellStopped } from "../lead/ChatSharing.ts";
+import { KinStop } from "../lead/KinStop.ts";
 import { outsideStamp, stampEvent } from "../lead/OutsideContent.ts";
 import { teamAgent } from "../lead/LeadAccess.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
@@ -240,6 +242,7 @@ const make = Effect.gen(function* () {
   const memory = yield* Effect.serviceOption(KinMemoryChanges);
   const hub = yield* KinChatHub;
   const queue = yield* KinEventQueue;
+  const stop = yield* Effect.serviceOption(KinStop);
   const access = Effect.provideService(SqlClient.SqlClient, sql);
   const lead = (scope: McpInvocationScope) =>
     resolveLead(scope).pipe(
@@ -313,12 +316,31 @@ const make = Effect.gen(function* () {
       present.add(identity.owner.personId);
     }
     for (const personId of yield* ownerLevelPeople(orgId).pipe(access))
-      if (!present.has(personId as KinPersonId))
+      if (!present.has(personId as KinPersonId)) {
         yield* join(
           { _tag: "person", personId: personId as KinPersonId },
           "member",
           TEAM_ROOM_MUTED,
         );
+        const joined = yield* onPersonJoined({ orgId, chatId: room.chatId, personId }).pipe(access);
+        yield* sql.afterCommit(
+          Effect.gen(function* () {
+            for (const threadId of joined.threads)
+              yield* identity.endAgentThread({ orgId, threadId }).pipe(Effect.ignore);
+            if (Option.isSome(stop) && joined.turns.length > 0)
+              yield* stop.value.abortTurns(
+                orgId,
+                joined.turns.map((turn) => KinWakeupId.make(turn.wakeupId)),
+              );
+            if (joined.stopped.length > 0)
+              yield* tellStopped({ orgId, chatId: room.chatId, lines: joined.stopped }).pipe(
+                Effect.provideService(KinChatRepository, repo),
+                Effect.provideService(KinChatHub, hub),
+                Effect.ignore({ log: "Warn", message: "KinTeam.tellStopped" }),
+              );
+          }),
+        );
+      }
     for (const agent of all)
       if (
         !members.some((m) => m.principal._tag === "agent" && m.principal.agentId === agent.agentId)

@@ -241,6 +241,21 @@ export const variants = [
     what: "a chat reads a different chat's summary",
   },
   {
+    name: "owner-cross-chat",
+    breaks: "SessionOnlyToEntitled",
+    what: "a private group request retains words from the owner's direct chat",
+  },
+  {
+    name: "owner-join-retains-private",
+    breaks: "SessionOnlyToEntitled",
+    what: "a new group reader gains the owner's previously private words",
+  },
+  {
+    name: "owner-reuse-mixed",
+    breaks: "SessionOnlyToEntitled",
+    what: "an ordinary group request retains foreign text from an earlier mixed wake",
+  },
+  {
     name: "compact-marked",
     breaks: "SessionOnlyToEntitled",
     what: "a session that read outside text is compacted",
