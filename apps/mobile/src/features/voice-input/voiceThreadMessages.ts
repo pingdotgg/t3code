@@ -51,31 +51,28 @@ export const voiceItemText = (item: VoiceOutboxItem) =>
   [item.prefixText, voicePreviewText(item.previewText)].filter(Boolean).join("\n\n") ||
   VOICE_MESSAGE_LABEL;
 
-/**
- * "Uploaded" tells the user the recording no longer depends on this phone being on. A steering
- * recording adds that it sends itself, as one sentence per state.
- */
+/** One state per label: transcribing already says the upload is done. A steering one adds that it sends itself. */
 function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): string {
   const steers = voiceItemSteers(item);
   if (item.phase === "uploading") {
     return steers
-      ? resolve(msg("Uploading recording, then sends"))
-      : resolve(msg("Uploading recording"));
+      ? resolve(msg("Uploading, then sends"))
+      : resolve(msg("Uploading", { $context: "voice message status" }));
   }
   if (item.remoteStatus === "transcribing") {
     return steers
-      ? resolve(msg("Uploaded, transcribing, then sends"))
-      : resolve(msg("Uploaded, transcribing"));
+      ? resolve(msg("Transcribing, then sends"))
+      : resolve(msg("Transcribing", { $context: "voice message status" }));
   }
   if (item.queuePosition) {
     const count = item.queuePosition;
     return steers
-      ? resolve(msg("Uploaded, {count} ahead, then sends", { count }))
-      : resolve(msg("Uploaded, {count} ahead", { count }));
+      ? resolve(msg("{count} ahead, then sends", { count }))
+      : resolve(msg("{count} ahead", { count }));
   }
   return steers
-    ? resolve(msg("Uploaded, waiting to transcribe, then sends"))
-    : resolve(msg("Uploaded, waiting to transcribe"));
+    ? resolve(msg("Waiting to transcribe, then sends"))
+    : resolve(msg("Waiting to transcribe"));
 }
 
 /** The service reports its failures in English and in its own terms; these two are common. */
