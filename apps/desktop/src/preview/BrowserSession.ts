@@ -19,6 +19,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
+import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -708,6 +709,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     namespace?: BrowserSessionPartitionNamespace,
   ) {
     const partition = yield* getPartition(scope, persistent, namespace);
+    const preferredSystemLanguages = yield* electronApp.preferredSystemLanguages;
     return yield* SynchronizedRef.modifyEffect(sessionsRef, (sessions) => {
       const existing = sessions.get(partition);
       if (existing) return Effect.succeed([existing, sessions] as const);
@@ -723,6 +725,16 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             app.userAgentFallback = previewUserAgent;
           }
           const browserSession = session.fromPartition(partition);
+          // Each session has its own dictionaries; the app window's follow the OS the same way.
+          if (platform !== "darwin") {
+            const spellCheckerLanguages = resolveSpellCheckerLanguages(
+              browserSession.getSpellCheckerLanguages(),
+              preferredSystemLanguages,
+              browserSession.availableSpellCheckerLanguages,
+            );
+            if (spellCheckerLanguages)
+              browserSession.setSpellCheckerLanguages(spellCheckerLanguages);
+          }
           // Location and clipboard decisions are remembered separately for each origin.
           const permissionDecisions = {
             "clipboard-read": new Map<string, boolean>(),
