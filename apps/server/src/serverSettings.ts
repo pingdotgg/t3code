@@ -1099,7 +1099,6 @@ const make = Effect.gen(function* () {
     const { settings: folded, dropped: retiredInstances } = settingsFileTrusted
       ? retireInferenceRouteInstances(foldLegacyProjectSettings(loaded, legacyProjectRows))
       : { settings: loaded, dropped: {} };
-    // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
       settingsFileTrusted
         ? migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves
@@ -1136,7 +1135,8 @@ const make = Effect.gen(function* () {
           retiredInferenceSecrets.length > 0)) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated);
+      // Retired secrets are removed before the write. Their names come from keys the new file
+      // drops, so a crash after the write could not rebuild them. A failed removal is not retried.
       const retiredSecretNames = [...retiredInferenceSecrets];
       mapSettingsSecrets(
         { ...DEFAULT_SERVER_SETTINGS, providerInstances: retiredInstances },
@@ -1148,6 +1148,8 @@ const make = Effect.gen(function* () {
       for (const name of retiredSecretNames) {
         yield* secretStore.remove(name).pipe(Effect.ignore);
       }
+      yield* writeSettingsAtomically(migrated);
+      // Source control secrets move after the write, so a failed copy leaves the old name in use.
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
