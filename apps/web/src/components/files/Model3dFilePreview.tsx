@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import * as THREE from "three";
 import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
@@ -14,9 +14,16 @@ const loadModel = async (args: {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: TrackballControls;
   readonly invalidate: () => void;
+  readonly signal: AbortSignal;
+  readonly errors: {
+    readonly parserLoad: string;
+    readonly parserParse: string;
+  };
 }) => {
-  const { bytes, name, mimeType, root, camera, controls, invalidate } = args;
-  if (/\.stl$/i.test(name) || /^(model\/stl|application\/sla)$/i.test(mimeType ?? "")) {
+  const { bytes, name, mimeType, root, camera, controls, invalidate, signal, errors } = args;
+  const normalizedMimeType = mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  signal.throwIfAborted();
+  if (/\.stl$/i.test(name) || /^(model\/stl|application\/sla)$/.test(normalizedMimeType)) {
     const geometry = new STLLoader().parse(bytes.slice().buffer);
     geometry.computeVertexNormals();
     root.add(
@@ -33,11 +40,13 @@ const loadModel = async (args: {
         : typeof imported.default === "function"
           ? imported.default
           : (imported.default as { readonly default?: typeof imported.default }).default;
-    if (typeof factory !== "function") throw new Error("The STEP parser could not be loaded.");
+    if (typeof factory !== "function") throw new Error(errors.parserLoad);
     const occt = await factory({ locateFile: () => wasmUrl });
+    signal.throwIfAborted();
     const result = occt.ReadStepFile(bytes);
-    if (!result.success) throw new Error("The STEP model could not be parsed.");
+    if (!result.success) throw new Error(errors.parserParse);
     for (const mesh of result.meshes) {
+      signal.throwIfAborted();
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute(
         "position",
@@ -63,7 +72,11 @@ const loadModel = async (args: {
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
   root.position.sub(center);
-  camera.position.set(0, 0, Math.max(size.x, size.y, size.z) * 2.2 || 2);
+  const maxSize = Math.max(size.x, size.y, size.z) || 1;
+  camera.near = Math.max(maxSize / 10_000, 0.01);
+  camera.far = Math.max(maxSize * 4, camera.near + 1);
+  camera.position.set(0, 0, maxSize * 2.2);
+  camera.updateProjectionMatrix();
   controls.target.set(0, 0, 0);
   controls.update();
   invalidate();
@@ -76,6 +89,7 @@ export default function Model3dFilePreview(props: {
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
+  const gt = useGT();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +106,8 @@ export default function Model3dFilePreview(props: {
     camera.position.set(2, 2, 2);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
     container.replaceChildren(renderer.domElement);
     const controls = new TrackballControls(camera, renderer.domElement);
     controls.staticMoving = false;
@@ -107,16 +123,6 @@ export default function Model3dFilePreview(props: {
     scene.add(key);
     const root = new THREE.Group();
     scene.add(root);
-    const resize = () => {
-      const width = container.clientWidth || 1;
-      const height = container.clientHeight || 1;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      renderer.setSize(width, height, false);
-      controls.handleResize();
-    };
-    const stopObserving = observeResize(container, resize);
-    resize();
     let frame = 0;
     const render = () => {
       frame = 0;
@@ -126,14 +132,26 @@ export default function Model3dFilePreview(props: {
     const invalidate = () => {
       if (frame === 0) frame = requestAnimationFrame(render);
     };
+    const resize = () => {
+      const width = container.clientWidth || 1;
+      const height = container.clientHeight || 1;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+      controls.handleResize();
+      invalidate();
+    };
+    const stopObserving = observeResize(container, resize);
+    resize();
     controls.addEventListener("change", invalidate);
     const invalidateInteraction = () => invalidate();
     renderer.domElement.addEventListener("pointermove", invalidateInteraction);
     renderer.domElement.addEventListener("wheel", invalidateInteraction);
     render();
+    const controller = new AbortController();
     const load = async () => {
-      const response = await fetch(props.src);
-      if (!response.ok) throw new Error("The 3D model could not be downloaded.");
+      const response = await fetch(props.src, { signal: controller.signal });
+      if (!response.ok) throw new Error(gt("The 3D model could not be downloaded."));
       const bytes = new Uint8Array(await response.arrayBuffer());
       await loadModel({
         bytes,
@@ -143,17 +161,23 @@ export default function Model3dFilePreview(props: {
         camera,
         controls,
         invalidate,
+        signal: controller.signal,
+        errors: {
+          parserLoad: gt("The STEP parser could not be loaded."),
+          parserParse: gt("The STEP model could not be parsed."),
+        },
       });
       if (!disposed) setLoading(false);
     };
     void load().catch((cause) => {
       if (!disposed) {
         setLoading(false);
-        setError(cause instanceof Error ? cause.message : "The 3D model could not be loaded."); // oxlint-disable-line t3code/no-untranslated-copy -- parser failure detail
+        setError(cause instanceof Error ? cause.message : gt("The 3D model could not be loaded."));
       }
     });
     return () => {
       disposed = true;
+      controller.abort();
       cancelAnimationFrame(frame);
       stopObserving();
       controls.dispose();
@@ -169,14 +193,13 @@ export default function Model3dFilePreview(props: {
       });
       renderer.dispose();
     };
-  }, [props.mimeType, props.name, props.src]);
+  }, [gt, props.mimeType, props.name, props.src]);
 
   return (
     <div
       ref={host}
       className="relative min-h-0 flex-1 overflow-hidden"
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- accessible label includes the file name
-      aria-label={`${props.name} 3D preview`}
+      aria-label={gt("{name} 3D preview", { name: props.name })}
     >
       <div ref={canvasHost} className="absolute inset-0" />
       {loading && !error ? (

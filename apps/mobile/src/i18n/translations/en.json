@@ -5774,5 +5774,10 @@
   "5d9bc70d1cb3b596": "{count} machines are almost out of disk space",
   "7bb6d3c4fe5cea0f": "{count} machines are overloaded",
   "b48a4b390016a4f0": "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
-  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest."
+  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
+  "d5c8d167af69159c": "The 3D model could not be downloaded.",
+  "1dec6b29476ec79d": "The STEP parser could not be loaded.",
+  "02ccb8de66424076": "The STEP model could not be parsed.",
+  "c7d4fd82ab7e1208": "The 3D model could not be loaded.",
+  "c577bbc94b732b31": "Loading 3D preview…"
 }

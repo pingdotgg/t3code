@@ -124,9 +124,8 @@ export function is3dPreviewFile(file: {
 }): boolean {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   return (
-    ["model/stl", "application/sla", "application/step", "application/iges", "model/step"].includes(
-      mime,
-    ) || /\.(stl|step|stp)$/i.test(file.name)
+    ["model/stl", "application/sla", "application/step", "model/step"].includes(mime) ||
+    /\.(stl|step|stp)$/i.test(file.name)
   );
 }
 
