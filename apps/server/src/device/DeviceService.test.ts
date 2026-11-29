@@ -424,6 +424,7 @@ const fixture = Effect.fn("fixture")(function* (
       ServerSettings.ServerSettingsService,
       ServerSettings.ServerSettingsService.of({
         updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
+        updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
         withSettingsSnapshot: (use) => Effect.flatMap(Ref.get(settings), use),
         start: Effect.void,
         ready: Effect.void,
@@ -787,6 +788,20 @@ it.effect.each([
     exitCode: 9009,
     stderr: "private SSH diagnostics",
     reason: WINDOWS_HOST_GUIDANCE,
+  },
+  {
+    name: "Node older than 22.12",
+    exitCode: 1,
+    stderr: "private SSH diagnostics\nNode 22.12 or newer is required on the device host.",
+    reason:
+      "Connected over SSH, but this host's Node is older than 22.12. Install Node 22.12 or newer.",
+  },
+  {
+    name: "missing npm",
+    exitCode: 1,
+    stderr: "private SSH diagnostics\nnpm is missing from the non-interactive SSH PATH.",
+    reason:
+      "Connected over SSH, but npm is not on this host's PATH for non-interactive SSH commands.",
   },
   {
     name: "untrusted host key",

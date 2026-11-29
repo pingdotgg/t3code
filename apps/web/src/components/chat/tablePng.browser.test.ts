@@ -187,4 +187,27 @@ describe("renderTablePng", () => {
     const pixels = await readPng(await renderTablePng(table), table);
     expect(pixels.hasInk(document.getElementById("cell")!.getBoundingClientRect())).toBe(false);
   });
+
+  it("draws checked, unchecked, fieldset-disabled, and light-accent checkboxes", async () => {
+    using mounted = mountTable(
+      `<tr><td><input id="done" type="checkbox" checked disabled></td><td><input id="todo" type="checkbox" disabled></td><td><fieldset disabled style="border: 0; padding: 0; margin: 0"><input id="grouped" type="checkbox" checked></fieldset></td><td><input id="light" type="checkbox" checked style="accent-color: white"></td></tr>`,
+    );
+    const { table } = mounted;
+    const pixels = await readPng(await renderTablePng(table), table);
+    const rect = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+    const fill = (box: DOMRect) =>
+      pixels.at(box.left + box.width * 0.5, box.top + box.height * 0.25);
+    const done = rect("done");
+    const todo = rect("todo");
+    const light = rect("light");
+    expect(pixels.hasInk(done)).toBe(true);
+    expect(pixels.hasInk(todo)).toBe(true);
+    expect(fill(done)).not.toEqual(fill(todo));
+    expect(fill(rect("grouped"))).toEqual(fill(done));
+    expect(fill(light)).toEqual([255, 255, 255]);
+    const mark = [0.3, 0.4, 0.5, 0.6, 0.7].map(
+      (u) => pixels.at(light.left + light.width * u, light.top + light.height * 0.5)[0]!,
+    );
+    expect(Math.min(...mark)).toBeLessThan(128);
+  });
 });
