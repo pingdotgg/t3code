@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -36,7 +36,6 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
-  environmentIdsKey,
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
@@ -274,11 +273,7 @@ export function ResetCredits(props: {
       setStatus(result.value.warning ?? resolveNow(OUTCOME_TEXT[result.value.outcome]));
       return;
     }
-    setStatus(
-      "error" in result.cause && result.cause.error instanceof Error
-        ? (errorDisplayMessage(result.cause.error, resolveNow) ?? result.cause.error.message)
-        : resolveNow(msg("Could not use the reset credit.")),
-    );
+    setStatus(resetCreditFailureText(result, resolveNow));
   };
 
   const confirm = (choice: ResetCreditChoice) => {
