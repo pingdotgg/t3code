@@ -27,12 +27,12 @@ import {
 import { SshHttpBridgeError } from "@t3tools/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
-import * as Electron from "electron";
-import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
 import * as Schema from "effect/Schema";
+import * as Electron from "electron";
 
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
 import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "../../ssh/DesktopSshPasswordPrompts.ts";
 

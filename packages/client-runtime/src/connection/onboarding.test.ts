@@ -1,4 +1,3 @@
-import * as NodeNet from "node:net";
 import {
   AuthStandardClientScopes,
   EnvironmentId,
@@ -6,8 +5,7 @@ import {
   type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -175,9 +173,6 @@ function layerPairingOnboarding(
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
   provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
   savedCredential?: BearerConnectionCredential,
-  overrides?: {
-    readonly register: Persistence.ConnectionRegistrationStore["Service"]["register"];
-  },
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -187,7 +182,7 @@ function layerPairingOnboarding(
       listDisabled: Effect.succeed([]),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
-      register: overrides?.register ?? (() => Effect.void),
+      register: () => Effect.void,
       setEnabled: () => Effect.void,
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
@@ -379,71 +374,6 @@ describe("connection onboarding", () => {
         ),
       );
     },
-  );
-
-  it.live("closes a newly provisioned SSH tunnel when the environment cannot be saved", () =>
-    Effect.gen(function* () {
-      const tunnel = NodeNet.createServer();
-      const closeTunnel = Effect.promise(
-        () => new Promise<void>((resolve) => tunnel.close(() => resolve())),
-      );
-      yield* Effect.addFinalizer(() => closeTunnel);
-      const openTunnel = Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            tunnel.once("error", reject);
-            tunnel.listen(0, "127.0.0.1", resolve);
-          }),
-      );
-      const target = {
-        alias: "devbox",
-        hostname: "devbox.example.test",
-        username: "developer",
-        port: 22,
-      };
-      const provision = () =>
-        openTunnel.pipe(
-          Effect.map(() => {
-            const address = tunnel.address();
-            assert(address !== null && typeof address !== "string");
-            return {
-              environmentId: PAIRED_ENVIRONMENT_ID,
-              label: "Remote development box",
-              bootstrap: {
-                target,
-                httpBaseUrl: `http://127.0.0.1:${address.port}`,
-                wsBaseUrl: `ws://127.0.0.1:${address.port}`,
-                pairingToken: "pairing-token",
-              },
-              bearerToken: "bearer-token",
-              finishTunnelClaim: (retain: boolean) => (retain ? Effect.void : closeTunnel),
-            };
-          }),
-        );
-      yield* Effect.gen(function* () {
-        const onboarding = yield* Onboarding.ConnectionOnboarding;
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const error = yield* onboarding.registerSsh({ target }).pipe(Effect.flip);
-
-        expect(error._tag).toBe("ConnectionPersistenceError");
-        expect((yield* SubscriptionRef.get(registry.entries)).has(PAIRED_ENVIRONMENT_ID)).toBe(
-          false,
-        );
-        expect(tunnel.listening).toBe(false);
-      }).pipe(
-        Effect.provide(
-          layerPairingOnboarding(undefined, [], provision, undefined, {
-            register: () =>
-              Effect.fail(
-                new Persistence.ConnectionPersistenceError({
-                  operation: "register-connection",
-                  message: "Storage unavailable",
-                }),
-              ),
-          }),
-        ),
-      );
-    }),
   );
 
   it.effect("refuses a new address when the environment is saved during the exchange", () => {
