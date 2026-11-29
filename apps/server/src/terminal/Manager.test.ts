@@ -3313,6 +3313,62 @@ it.layer(
     }),
   );
 
+  it.effect.each(["reopen", "replace"] as const)(
+    "keeps a terminal available when eviction overlaps shell %s",
+    (launch) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let pauseNextWrite = false;
+        const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
+          maxRetainedInactiveSessions: 1,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (file, data, options) =>
+              Effect.gen(function* () {
+                if (pauseNextWrite) {
+                  pauseNextWrite = false;
+                  yield* Deferred.succeed(writing, undefined);
+                  yield* Deferred.await(release);
+                }
+                yield* fs.writeFileString(file, data, options);
+              }),
+          }),
+        );
+        const input = openInput({ threadId: "first", cwd: baseDir });
+        yield* manager.open(input);
+        if (launch === "reopen") {
+          const exited = yield* Deferred.make<void>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "exited" ? Deferred.succeed(exited, undefined) : Effect.void,
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(stop));
+          ptyAdapter.processes[0]?.emitExit({ exitCode: 0, signal: 0 });
+          yield* Deferred.await(exited);
+        }
+
+        pauseNextWrite = true;
+        const reopening = yield* manager
+          .open(launch === "replace" ? { ...input, env: { TERMINAL_TEST: "changed" } } : input)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.gen(function* () {
+          yield* Deferred.await(writing);
+          ptyAdapter.spawnFailures.push(new Error("forkpty(3) failed."));
+          expect((yield* manager.open(openInput({ threadId: "second" }))).status).toBe("error");
+        }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+        expect((yield* Fiber.join(reopening)).status).toBe("running");
+
+        const events: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.attachStream({ ...input, resume: true }, (event) =>
+          Effect.sync(() => events.push(event)),
+        );
+        stop();
+        expect(events[0]?.type).toBe("snapshot");
+      }),
+  );
+
   it.effect("removes terminal metadata subscriptions when initial delivery fails", () =>
     Effect.gen(function* () {
       const { manager } = yield* createManager();
