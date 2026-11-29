@@ -144,7 +144,11 @@ function collapseOdfWhitespace(paragraph: XmlNode) {
     for (const [index, child] of node.children.entries()) {
       if (typeof child !== "string") {
         if (HIDDEN.has(child.name)) continue;
-        if (child.spaceCount === undefined && !["tab", "line-break", "p", "h"].includes(child.name))
+        if (
+          child.spaceCount === undefined &&
+          child.imageDescription === undefined &&
+          !["tab", "line-break", "p", "h"].includes(child.name)
+        )
           visit(child);
         else {
           afterSpace = false;
@@ -627,6 +631,39 @@ function xml(
     ) {
       node.imageDescription = alt;
       node.hasText = true;
+    }
+    if (
+      odf &&
+      node.name === "frame" &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+      children(node).some((child) => child.name === "image")
+    ) {
+      // An image frame's SVG title and description are its alternative text. They stand in only
+      // for themselves, so a text box in the frame and text inside the image still read as text.
+      const labels = children(node).filter(
+        (child) => child.name === "title" || child.name === "desc",
+      );
+      const description = labels
+        .map((child) => child.children.filter((part) => typeof part === "string").join(""))
+        .join(" ")
+        .replaceAll(/\s+/g, " ")
+        .trim();
+      if (description) {
+        const altText: XmlNode = {
+          name: "desc",
+          attrs: {},
+          children: [],
+          imageDescription: description,
+          hasText: true,
+        };
+        node.children = node.children.flatMap((child) =>
+          typeof child === "string" || !labels.includes(child)
+            ? [child]
+            : child === labels[0]
+              ? [altText]
+              : [],
+        );
+      }
     }
     const hasContent = node.hasText || node.name === "noBreakHyphen";
     if (HIDDEN.has(node.name) || (!hasContent && !node.docxHiddenContent)) return;
@@ -2137,7 +2174,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       }
       if (rtfNote === undefined) result += value;
       else rtfNote += rtfNote === "" ? value.trimStart() : value;
-      if (extension === ".epub") {
+      if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
