@@ -26,6 +26,8 @@ describe("commandProgramName", () => {
     ['cmd /s /c "npm run build" --silent', "npm"],
     ['powershell -NoProfile -Command "Get-Content x.txt" -Wait', "Get-Content"],
     ['powershell -Command "npm test" extra', "npm"],
+    ['powershell -Command "git;pwd" > out.txt', "git"],
+    ['cmd /c "git&&npm test" 2>&1', "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

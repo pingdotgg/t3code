@@ -978,7 +978,7 @@ function windowsShellPayloadProgramName(
     if (!firstToken) return null;
     const payload =
       startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
-        ? serializeShellTokens(tokens.slice(startIndex))
+        ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
         : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
