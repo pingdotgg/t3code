@@ -10098,6 +10098,64 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("starts a fresh CLI on the next send after a signed-out turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        freshQueueOnReopen: true,
+        close: (queue) => Queue.shutdown(queue),
+      });
+      const latest = (): OrchestrationV2ProviderThread => {
+        const event = harness.events.findLast(
+          (candidate) => candidate.type === "provider_thread.updated",
+        );
+        return event?.type === "provider_thread.updated"
+          ? event.providerThread
+          : harness.providerThread;
+      };
+      const turn = (ordinal: number) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: latest(),
+          now: DateTime.makeUnsafe(0),
+          attemptId: RunAttemptId.make(`signed-out-${ordinal}`),
+          text: `Turn ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+        });
+      yield* harness.runtime.startTurn(turn(1));
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.offerAndWait(
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000616",
+          error: "authentication_failed",
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000617",
+          result: "Not logged in · Please run /login",
+          terminalReason: "api_error",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      assert.equal(harness.processQueues.length, 1);
+
+      // The CLI read its credentials at launch; the signed-out process cannot recover.
+      yield* harness.runtime.startTurn(turn(2));
+      assert.equal(harness.processQueues.length, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("shows a 403 permission error instead of the login hint", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
