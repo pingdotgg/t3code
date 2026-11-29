@@ -361,10 +361,21 @@ function extractEnvironmentValue(
   if (endIndex === -1) return undefined;
 
   const payload = output.slice(valueStartIndex, endIndex);
+  if (preserveEmpty) {
+    // An empty export prints a blank line; an unset variable prints no line between the markers.
+    // Match the opening line ending so a trailing carriage return can remain part of the value.
+    const delimiter = payload.startsWith("\r\n") ? "\r\n" : "\n";
+    if (
+      payload.length < 2 * delimiter.length ||
+      !payload.startsWith(delimiter) ||
+      !payload.endsWith(delimiter)
+    ) {
+      return undefined;
+    }
+    return payload.slice(delimiter.length, -delimiter.length);
+  }
   const value = payload.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
 
-  // An empty export prints a blank line; an unset variable prints no line between the markers.
-  if (preserveEmpty && /^\r?\n\r?\n$/.test(payload)) return "";
   return value.length > 0 ? value : undefined;
 }
 

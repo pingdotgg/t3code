@@ -18,6 +18,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
+  extractEnvironmentValues,
   pathSetup,
   pathSetupCommand,
   CommandAvailability,
@@ -97,23 +99,33 @@ describe("readEnvironmentFromLoginShell", () => {
           ].join("\n"),
         );
 
-        expect(
-          readEnvironmentFromLoginShell(
-            shell,
-            ["MISSING_VAR", "PATH", "EMPTY_VAR", "CUSTOM_VAR"],
-            (file, args, options) =>
-              NodeChildProcess.execFileSync(
-                file,
-                ["--no-history", "--config", config, "--env-config", envConfig, ...args],
-                {
-                  ...options,
-                  env: { HOME: home, XDG_CONFIG_HOME: home, PATH: toolPath },
-                },
-              ),
-          ),
-        ).toEqual({
+        const names = ["MISSING_VAR", "PATH", "EMPTY_VAR", "CUSTOM_VAR"];
+        const output = NodeChildProcess.execFileSync(
+          shell,
+          [
+            "--no-history",
+            "--config",
+            config,
+            "--env-config",
+            envConfig,
+            "-ilc",
+            buildEnvironmentCaptureCommand(shell, names),
+          ],
+          {
+            encoding: "utf8",
+            timeout: 5000,
+            killSignal: "SIGKILL",
+            env: { HOME: home, XDG_CONFIG_HOME: home, PATH: toolPath },
+          },
+        );
+        const expected = {
           PATH: `${toolPath}:${extraToolPath}:rel/dir:`,
           CUSTOM_VAR: "  first\nsecond  ",
+        };
+        expect(extractEnvironmentValues(output, names)).toEqual(expected);
+        expect(extractEnvironmentValues(output, names, { preserveEmpty: true })).toEqual({
+          ...expected,
+          EMPTY_VAR: "",
         });
       } finally {
         NodeFS.rmSync(home, { recursive: true, force: true });
@@ -236,6 +248,18 @@ describe("readEnvironmentFromLoginShell", () => {
 
     expect(readEnvironmentFromLoginShell("/bin/zsh", ["CUSTOM_VAR"], execFile)).toEqual({
       CUSTOM_VAR: "  first\nsecond  ",
+    });
+  });
+});
+
+describe("extractEnvironmentValues", () => {
+  it.each([
+    { framing: "LF", delimiter: "\n" },
+    { framing: "CRLF", delimiter: "\r\n" },
+  ])("preserves a trailing carriage return with $framing framing", ({ delimiter }) => {
+    const output = ["__T3CODE_ENV_VALUE_START__", "\r", "__T3CODE_ENV_VALUE_END__"].join(delimiter);
+    expect(extractEnvironmentValues(output, ["VALUE"], { preserveEmpty: true })).toEqual({
+      VALUE: "\r",
     });
   });
 });
