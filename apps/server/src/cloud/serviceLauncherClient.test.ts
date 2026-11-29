@@ -358,7 +358,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  // regression: #14609 on Windows; the custom bin dir is in the record but not on the given PATH
+  // regression: #45698 the custom bin dir is in the record but not on the given PATH
   it.effect("moves the install, PATH and recorded t3.cmd shims on Windows", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
