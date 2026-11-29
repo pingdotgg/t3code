@@ -1466,7 +1466,13 @@ const make = Effect.gen(function* () {
               path.relative(taskFolder.projectRoot, repositoryPath),
             ).pipe(Effect.mapError(fail("add-repository", "Could not prepare the folder")))
           : true;
-        if (!opened || (yield* occupied(worktreePath)))
+        // A link still there is not one this service made. A link counts even to an empty
+        // folder: Git would write the worktree through it.
+        if (
+          !opened ||
+          Option.isSome(yield* fileSystem.readLink(worktreePath).pipe(Effect.option)) ||
+          (yield* occupied(worktreePath))
+        )
           return yield* refuse(`${worktreePath} already holds files, so no worktree can go there.`);
         // The link the worktree took the place of comes back when the worktree does not stay.
         const relink = wasLinked
