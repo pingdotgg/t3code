@@ -42,16 +42,15 @@ export function cursorUsageResponseToLimits(
   checkedAt: string,
   plan?: string,
 ) {
-  const reset = DateTime.make(Number(response.billingCycleEnd));
+  const cycleEnd = Number(response.billingCycleEnd);
+  const reset = DateTime.make(cycleEnd);
   const resetsAt =
-    Number(response.billingCycleEnd) > 0 && Option.isSome(reset)
-      ? DateTime.formatIso(reset.value)
-      : undefined;
+    cycleEnd > 0 && Option.isSome(reset) ? DateTime.formatIso(reset.value) : undefined;
   const cycleStart = Number(response.billingCycleStart);
-  const windowDurationMins =
-    resetsAt && cycleStart > 0
-      ? Math.round((Number(response.billingCycleEnd) - cycleStart) / 60_000)
-      : 0;
+  const cycleDurationMillis = resetsAt && cycleStart > 0 ? cycleEnd - cycleStart : 0;
+  const windowDurationMins = Math.round(cycleDurationMillis / 60_000);
+  // The dashboard returns millisecond bounds for the actual allowance period.
+  const kind = cycleDurationMillis === 7 * 24 * 60 * 60_000 ? "weekly" : "monthly";
   const windows: ServerProviderUsageWindow[] = [];
   if (response.planUsage) {
     for (const { id, label } of CURSOR_USAGE_WINDOWS) {
@@ -59,7 +58,7 @@ export function cursorUsageResponseToLimits(
       if (usedPercent === undefined || !Number.isFinite(usedPercent)) continue;
       windows.push({
         id,
-        kind: "monthly",
+        kind,
         label,
         usedPercent: clampPercent(usedPercent),
         ...(resetsAt ? { resetsAt } : {}),

@@ -44,8 +44,9 @@ export function cursorUsageWindowDetails(
   id: string,
   pool: LimitPool,
   resolve: MFunctionType = mFallback,
+  kind?: ServerProviderUsageWindow["kind"],
 ) {
-  const details = cursorUsageWindowDetailsBase(id, pool);
+  const details = cursorUsageWindowDetailsBase(id, pool, kind);
   const copy = CURSOR_USAGE_WINDOW_COPY[id];
   if (!details || !copy) return details;
   return {

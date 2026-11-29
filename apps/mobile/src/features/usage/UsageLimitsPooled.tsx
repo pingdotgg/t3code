@@ -538,7 +538,7 @@ export function UsageLimitsSection({
               {windows.map((window) => {
                 const details =
                   pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
+                    ? cursorUsageWindowDetails(window.id, pool, m, window.kind)
                     : undefined;
                 return (
                   <PoolWindowCard

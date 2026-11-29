@@ -55,6 +55,38 @@ describe("Cursor usage limits", () => {
     expect(durations(1_796_637_847_072, "1799316247072")).toEqual([44_640, 44_640, 44_640]);
   });
 
+  it("recognizes a weekly allowance from millisecond string bounds, not a rounded duration", () => {
+    const billingCycleStart = "1789516800000";
+    const end = Number(billingCycleStart) + 7 * 24 * 60 * 60_000;
+    const weeklyUsage = (billingCycleEnd: string) =>
+      cursorUsageResponseToLimits(
+        {
+          billingCycleStart,
+          billingCycleEnd,
+          planUsage: { totalPercentUsed: 17, autoPercentUsed: 17, apiPercentUsed: 0 },
+        },
+        checkedAt,
+      ).windows;
+    expect(weeklyUsage(String(end))).toEqual([
+      expect.objectContaining({
+        id: "apiPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
+      expect.objectContaining({ id: "autoPercentUsed", kind: "weekly", windowDurationMins: 10_080 }),
+      expect.objectContaining({
+        id: "totalPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
+    ]);
+    expect(weeklyUsage(String(end + 1)).map((window) => window.kind)).toEqual([
+      "monthly",
+      "monthly",
+      "monthly",
+    ]);
+  });
+
   it("omits the cycle length when the start is missing or invalid", () => {
     for (const billingCycleStart of [undefined, "", "0", "not-a-number", "1796637847072"]) {
       expect(
