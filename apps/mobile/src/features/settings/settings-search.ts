@@ -54,6 +54,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("project name", { $context: "settings search keyword" }),
     msg("environment", { $context: "settings search keyword" }),
     msg("row height", { $context: "settings search keyword" }),
+    msg("pinned threads", { $context: "settings search keyword" }),
   ],
   SettingsNavigation: [
     msg("tabs", { $context: "settings search keyword" }),

@@ -4,11 +4,13 @@ import {
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
+  resolvePinnedSidebarRowLayout,
   resolveSidebarRowLayout,
   resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  storedPinnedSidebarRowLayout,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -151,6 +153,36 @@ describe("mobile thread row defaults", () => {
     const layout = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
     expect(ids(layout.top)).toEqual(["projectIcon", "title", "time"]);
     expect(storedSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)).toEqual({});
+  });
+});
+
+describe.each([
+  { name: "web", defaults: undefined },
+  { name: "mobile", defaults: MOBILE_DEFAULT_STORED_LAYOUT },
+])("$name pinned thread rows", ({ defaults }) => {
+  const normalStored = { top: ["title", "time"], bottom: ["branch"] };
+  const normal = resolveSidebarRowLayout(normalStored, defaults);
+
+  it("follow the normal layout until edited, then keep their own through normal edits", () => {
+    expect(resolvePinnedSidebarRowLayout({}, normalStored, defaults)).toEqual(normal);
+    const edited = moveSidebarRowToken(normal, "time", "hidden", 0);
+    const pinnedStored = storedPinnedSidebarRowLayout(edited, normal);
+    expect(resolvePinnedSidebarRowLayout(pinnedStored, {}, defaults)).toEqual(edited);
+    // Even a pinned layout that matches the built-in default is its own.
+    const builtIn = resolveSidebarRowLayout({}, defaults);
+    expect(
+      resolvePinnedSidebarRowLayout(
+        storedPinnedSidebarRowLayout(builtIn, normal),
+        normalStored,
+        defaults,
+      ),
+    ).toEqual(builtIn);
+  });
+
+  it("go back to following once edited to match the normal layout", () => {
+    expect(
+      storedPinnedSidebarRowLayout(moveSidebarRowToken(normal, "title", "top", 0), normal),
+    ).toEqual({});
   });
 });
 

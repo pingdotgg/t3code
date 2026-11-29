@@ -3,13 +3,16 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
+  hasStoredSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
+  resolvePinnedSidebarRowLayout,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
+  storedPinnedSidebarRowLayout,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
@@ -27,6 +30,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
@@ -229,25 +233,49 @@ export function SettingsThreadRowsRouteScreen() {
   const sample = useSampleContent();
   const [dragging, setDragging] = useState(false);
   const [formKey, setFormKey] = useState<string | null>(null);
-  const layout = resolveSidebarRowLayout(
-    AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
-    MOBILE_DEFAULT_STORED_LAYOUT,
-  );
+  // Pinned threads use the normal layout until theirs is edited.
+  const [target, setTarget] = useState<"normal" | "pinned">("normal");
+  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : null;
+  const storedNormal = saved?.threadRowLayout ?? {};
+  const storedPinned = saved?.pinnedThreadRowLayout ?? {};
+  const pinnedFollowsNormal = !hasStoredSidebarRowLayout(storedPinned);
+  const layout =
+    target === "pinned"
+      ? resolvePinnedSidebarRowLayout(storedPinned, storedNormal, MOBILE_DEFAULT_STORED_LAYOUT)
+      : resolveSidebarRowLayout(storedNormal, MOBILE_DEFAULT_STORED_LAYOUT);
   // The thread list does not track terminals, so the preview leaves them out as the list does.
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
   // Each edit reads the newest saved layout, so quick changes never undo one another.
   const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
     void save({
-      transform: (current) => ({
-        threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
-          MOBILE_DEFAULT_STORED_LAYOUT,
-        ),
-      }),
+      transform: (current) => {
+        const normal = current.threadRowLayout ?? {};
+        return target === "pinned"
+          ? {
+              pinnedThreadRowLayout: storedPinnedSidebarRowLayout(
+                change(
+                  resolvePinnedSidebarRowLayout(
+                    current.pinnedThreadRowLayout ?? {},
+                    normal,
+                    MOBILE_DEFAULT_STORED_LAYOUT,
+                  ),
+                ),
+                resolveSidebarRowLayout(normal, MOBILE_DEFAULT_STORED_LAYOUT),
+              ),
+            }
+          : {
+              threadRowLayout: storedSidebarRowLayout(
+                change(resolveSidebarRowLayout(normal, MOBILE_DEFAULT_STORED_LAYOUT)),
+                MOBILE_DEFAULT_STORED_LAYOUT,
+              ),
+            };
+      },
     });
   };
+  const canReset =
+    target === "pinned"
+      ? !pinnedFollowsNormal
+      : !isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
   const formToken = formItem?.token;
@@ -264,6 +292,37 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        <View className="gap-2">
+          <SegmentedControl
+            options={[
+              {
+                value: "normal",
+                label: gt("Threads", {
+                  $context: "the thread row layout for threads that are not pinned",
+                }),
+              },
+              {
+                value: "pinned",
+                label: gt("Pinned threads", {
+                  $context: "the thread row layout for pinned threads",
+                }),
+              },
+            ]}
+            selected={target}
+            onSelect={(next) => {
+              setFormKey(null);
+              setTarget(next);
+            }}
+            role="tab"
+          />
+          {target === "pinned" ? (
+            <Text textRole="footnote" className="px-2 text-foreground-muted">
+              {pinnedFollowsNormal
+                ? gt("Pinned threads look like other threads until you change this layout.")
+                : gt("Pinned threads have their own layout. Reset to match other threads again.")}
+            </Text>
+          ) : null}
+        </View>
         <SettingsSection
           title={gt("Preview", { $context: "sample of how thread rows look" })}
           trailing={
@@ -325,6 +384,7 @@ export function SettingsThreadRowsRouteScreen() {
           )}
         >
           <ThreadRowLayoutLanes
+            key={target}
             layout={layout}
             disabled={!ready}
             edit={edit}
@@ -356,12 +416,16 @@ export function SettingsThreadRowsRouteScreen() {
         </View>
         <View className="rounded-full bg-grouped-card">
           <Button
-            label={gt("Reset to default")}
+            label={
+              target === "pinned" ? gt("Reset to match other threads") : gt("Reset to default")
+            }
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
+            disabled={!ready || !canReset}
             onPress={() => {
-              void save({ threadRowLayout: {} });
+              void save(
+                target === "pinned" ? { pinnedThreadRowLayout: {} } : { threadRowLayout: {} },
+              );
             }}
           />
         </View>
