@@ -1,6 +1,6 @@
 import {
   CommandId,
-  type EnvironmentId,
+  EnvironmentId,
   MessageId,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
@@ -18,7 +18,7 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -34,6 +34,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -47,6 +48,7 @@ import {
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as EnvironmentHealth from "../cluster/EnvironmentHealth.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -64,6 +66,7 @@ const FOLLOW_MAX_DEFECTS = 3;
 /**
  * A task whose environment has not answered for this long fails here as lost, so it stops
  * holding back its parent; its follower keeps looking for the environment to come back.
+ * When the host registry already reports the environment down, it fails at once instead.
  */
 const LOST_AFTER = Duration.minutes(30);
 /** How a follower retries; tests step it by hand. */
@@ -164,6 +167,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
+  const health = yield* EnvironmentHealth.EnvironmentHealth;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -812,16 +816,33 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const since = silentSince.get(taskId) ?? now;
       silentSince.set(taskId, since);
-      if (now - since < Duration.toMillis(LOST_AFTER)) return;
       const { task } = yield* readTask(parentThreadId, taskId);
       if (task?.remoteChild === undefined || task.result !== null) return;
-      const label = task.remoteChild.label;
-      const minutes = Math.round((now - since) / 60_000);
+      const remote = task.remoteChild;
+      // Our own calls fail and the registry missed its heartbeat too: the host is down.
+      const down = yield* health.down(remote.environmentId);
+      if (down === null && now - since < Duration.toMillis(LOST_AFTER)) return;
+      const label = remote.label;
+      const resumed = down === null ? null : yield* health.resumedAs(remote.threadId);
+      const silence =
+        down === null
+          ? `has not answered for ${Math.round((now - since) / 60_000)} minutes (${error.message})`
+          : `is down: the host registry has not heard from it since ${DateTime.formatIso(DateTime.makeUnsafe(down.lastSeen))}, and it does not answer (${error.message})`;
+      const continued =
+        resumed === null
+          ? `Its thread there may still run. If ${label} answers again, a message tells you how the task ended there; cancel the task to stop it there instead.`
+          : `The cluster resumed its thread on ${resumed.label ?? "another host"} as ${formatThreadLink(
+              {
+                environmentId: EnvironmentId.make(resumed.environmentId),
+                threadId: ThreadId.make(resumed.threadId),
+              },
+              remote.title,
+            )} (environmentId ${resumed.environmentId}, threadId ${resumed.threadId}), from its branch as last pushed. That thread does not report to you: read it or t3_thread_wait on it, or delegate the rest again. If ${label} answers again, its old thread there is stopped and a message tells you how it ended.`;
       yield* complete(
         parentThreadId,
         taskId,
         "failed",
-        `Lost: ${label} has not answered for ${minutes} minutes (${error.message}), so this task no longer holds your turn. Its thread there may still run. If ${label} answers again, a message tells you how the task ended there; cancel the task to stop it there instead.`,
+        `Lost: ${label} ${silence}, so this task no longer holds your turn. ${continued}`,
         undefined,
         undefined,
         undefined,
