@@ -347,7 +347,11 @@ export const make = Effect.gen(function* () {
     query: string,
     indexed: ReadonlyArray<ProjectEntry>,
   ) {
-    const relativePath = query.trim().replaceAll("\\", "/");
+    // Like the index query, `./src/a.ts` names `src/a.ts`.
+    const relativePath = query
+      .trim()
+      .replaceAll("\\", "/")
+      .replace(/^(?:\.\/)+/, "");
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
