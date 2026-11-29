@@ -11,7 +11,10 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
   cwd: string;
 }) {
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
-  const links = new Map<string, NonNullable<ReturnType<typeof providers.resolveLink>>>();
+  const links = new Map<
+    string,
+    NonNullable<Effect.Success<ReturnType<typeof providers.resolveLink>>>
+  >();
   for (const match of input.message.matchAll(/https:\/\/[^\s<>"')\]`]+/gi)) {
     const candidate = match[0].replace(/[.,:;!?*]+$/, "");
     if (!URL.canParse(candidate)) continue;
@@ -19,7 +22,7 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
     url.hash = "";
     url.search = "";
     if (links.has(url.href)) continue;
-    const lookup = providers.resolveLink({ cwd: input.cwd, url });
+    const lookup = yield* providers.resolveLink({ cwd: input.cwd, url });
     if (!lookup) continue;
     links.set(url.href, lookup);
     if (links.size === 2) break;

@@ -25,18 +25,20 @@ it.effect(
         Effect.provide(
           layerRegistry({
             resolveLink: ({ url, cwd }) =>
-              url.host === "forge.test"
-                ? Effect.sync(() => {
-                    expect(cwd).toBe("/tmp/project");
-                    calls.push(url.href);
-                    // Change 1 puts an emoji across each limit; change 2 ends one inside it.
-                    const pad = url.pathname.endsWith("/1") ? 0 : 1;
-                    return {
-                      title: `${"t".repeat(299 - pad)}🚀${"t".repeat(100)}`,
-                      body: `${"b".repeat(1_199 - pad)}🚀${"b".repeat(800)}`,
-                    };
-                  })
-                : undefined,
+              Effect.succeed(
+                url.host === "forge.test"
+                  ? Effect.sync(() => {
+                      expect(cwd).toBe("/tmp/project");
+                      calls.push(url.href);
+                      // Change 1 puts an emoji across each limit; change 2 ends one inside it.
+                      const pad = url.pathname.endsWith("/1") ? 0 : 1;
+                      return {
+                        title: `${"t".repeat(299 - pad)}🚀${"t".repeat(100)}`,
+                        body: `${"b".repeat(1_199 - pad)}🚀${"b".repeat(800)}`,
+                      };
+                    })
+                  : undefined,
+              ),
           }),
         ),
       );
@@ -60,13 +62,15 @@ it.effect("keeps lookup failure out of generation and skips unlinked messages", 
     Effect.provide(
       layerRegistry({
         resolveLink: () =>
-          Effect.fail(
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("unknown"),
-              operation: "resolveLink",
-              cwd: "/tmp",
-              detail: "Unavailable",
-            }),
+          Effect.succeed(
+            Effect.fail(
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("unknown"),
+                operation: "resolveLink",
+                cwd: "/tmp",
+                detail: "Unavailable",
+              }),
+            ),
           ),
       }),
     ),

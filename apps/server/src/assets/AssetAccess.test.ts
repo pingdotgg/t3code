@@ -117,25 +117,36 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
 
 /** Only GitHub's driver, as with TanStack Source's feature flag off (the default). */
 const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-    {
-      driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
-      instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
-        pullRequests: null,
-        fetchMedia: (request) =>
-          TestClock.adjust(upstreamMillis()).pipe(
-            Effect.andThen(
-              Effect.sync(() =>
-                HttpClientResponse.fromWeb(
-                  HttpClientRequest.get(request.url),
-                  respond(request.url),
+  Layer.succeed(
+    BuiltInDrivers.SourceControlDrivers,
+    (() => {
+      const drivers = [
+        {
+          driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
+          instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
+            pullRequests: null,
+            fetchMedia: (request) =>
+              TestClock.adjust(upstreamMillis()).pipe(
+                Effect.andThen(
+                  Effect.sync(() =>
+                    HttpClientResponse.fromWeb(
+                      HttpClientRequest.get(request.url),
+                      respond(request.url),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      }),
-    },
-  ]);
+          }),
+        },
+      ];
+      return {
+        kinds: drivers.map(({ driver }) => driver.kind),
+        get: (kind) =>
+          Effect.succeed(drivers.find(({ driver }) => driver.kind === kind)?.instance ?? null),
+        loaded: () => drivers.map(({ instance }) => instance),
+      };
+    })(),
+  );
 
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
@@ -1505,22 +1516,22 @@ describe("AssetAccess", () => {
     }> = [];
     const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
     const media = sourceControlDefinitions.mediaUrl(url)!;
-    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-      {
-        driver: { kind: media.definition.kind, definition: media.definition },
-        instance: fakeSourceControlDriverInstance(media.definition.kind, {
-          pullRequests: null,
-          fetchMedia: (request) =>
-            Effect.sync(() => {
-              fetched.push(request);
-              return HttpClientResponse.fromWeb(
-                HttpClientRequest.get(request.url),
-                new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
-              );
-            }),
+    const instance = fakeSourceControlDriverInstance(media.definition.kind, {
+      pullRequests: null,
+      fetchMedia: (request) =>
+        Effect.sync(() => {
+          fetched.push(request);
+          return HttpClientResponse.fromWeb(
+            HttpClientRequest.get(request.url),
+            new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
+          );
         }),
-      },
-    ]);
+    });
+    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, {
+      kinds: [media.definition.kind],
+      get: (kind) => Effect.succeed(kind === media.definition.kind ? instance : null),
+      loaded: () => [instance],
+    });
     // Clients that predate `repository` get the checkout's.
     const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () =>
@@ -1612,10 +1623,20 @@ describe("AssetAccess", () => {
       const layerRealDrivers = Layer.effect(
         BuiltInDrivers.SourceControlDrivers,
         Effect.all([GitHubDriver.driver.make, TanStackSourceDriver.driver.make]).pipe(
-          Effect.map(([github, tanstack]) => [
-            { driver: GitHubDriver.driver, instance: github },
-            { driver: TanStackSourceDriver.driver, instance: tanstack },
-          ]),
+          Effect.map(([github, tanstack]) => {
+            const drivers = [
+              { driver: GitHubDriver.driver, instance: github },
+              { driver: TanStackSourceDriver.driver, instance: tanstack },
+            ];
+            return {
+              kinds: drivers.map(({ driver }) => driver.kind),
+              get: (kind) =>
+                Effect.succeed(
+                  drivers.find(({ driver }) => driver.kind === kind)?.instance ?? null,
+                ),
+              loaded: () => drivers.map(({ instance }) => instance),
+            };
+          }),
         ),
       ).pipe(
         Layer.provide(
