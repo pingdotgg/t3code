@@ -690,10 +690,8 @@ export function PullRequestDetailPanel({
     threadRef,
   );
   const authorProfileUrl =
-    detail?.author &&
-    repositoryUrl !== null &&
-    !(detail.author.isBot === true && detail.provider === "github")
-      ? hostClient.authorProfileUrl(detail.author.login, repositoryUrl)
+    detail?.author && repositoryUrl !== null
+      ? hostClient.authorProfileUrl(detail.author, repositoryUrl)
       : null;
   const checkoutCommand = handoffSummary
     ? pullRequestCheckoutCommand(

@@ -427,38 +427,6 @@ it("opens a comment author's profile through the link-target setting, not a popu
   expect(state.openLink).toHaveBeenCalledWith(href, { event: expect.anything() });
 });
 
-it("omits profile links for GitHub bot comment authors while keeping GitLab bot links", async () => {
-  setup();
-  const botComment = {
-    id: "1",
-    kind: "review" as const,
-    body: "Looks good",
-    author: { login: "macroscopeapp", isBot: true, name: null, avatarUrl: null },
-    createdAt: "2026-09-01T00:00:00Z",
-    url: null,
-    path: null,
-    reviewState: "APPROVED",
-  };
-  await using screen = await render({ ...detail, comments: [botComment], commentCount: 1 });
-  await expect.element(screen.getByRole("heading", { name: /macroscopeapp/ })).toBeVisible();
-  expect(screen.container.querySelector('a[href="https://github.com/macroscopeapp"]')).toBeNull();
-
-  await screen.rerender(
-    tab({
-      ...detail,
-      provider: SourceControlProviderKind.make("gitlab"),
-      url: "https://gitlab.com/owner/repo/-/merge_requests/1",
-      comments: [botComment],
-      commentCount: 1,
-    }),
-  );
-  await vi.waitFor(() => {
-    expect(
-      screen.container.querySelector('a[href="https://gitlab.com/macroscopeapp"]'),
-    ).not.toBeNull();
-  });
-});
-
 it("opens a thread's remaining replies through the link-target setting, not a popup", async () => {
   setup();
   await using screen = await render({
