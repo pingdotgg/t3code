@@ -2045,7 +2045,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
   let endsWithWord = false;
-  let afterUnspacedDescription = false;
+  let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
     const value = raw.slice(0, remaining).replaceAll("\0", "");
@@ -2143,7 +2143,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       // Resolve image boundaries here, after inline markup has been flattened.
       // Pending cell whitespace has already used its share of the output budget.
       if (
-        ((isImageDescription && endsWithWord) || afterUnspacedDescription) &&
+        ((isImageDescription && endsWithWord) || afterImageDescription) &&
         !(cellDepth > 0 && started && space) &&
         /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
       )
@@ -2176,7 +2176,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
           endsWithWord = /[\p{L}\p{M}\p{N}_]$/u.test(value.slice(Math.max(0, end - 2), end));
-          afterUnspacedDescription = isImageDescription && /\S/u.test(value[end - 1]!);
+          afterImageDescription = isImageDescription && /\S/u.test(value[end - 1]!);
         }
       }
       if (remaining === 0) throw new Truncation("Output budget");
