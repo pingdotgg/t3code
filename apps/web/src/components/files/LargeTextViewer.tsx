@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -23,6 +24,7 @@ function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boole
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
         maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
+        inputComplete: complete,
       }).rows
     : text
         .replace(/\r?\n$|\r$/, "")
@@ -70,6 +72,7 @@ export default function LargeTextViewer(props: {
   readonly name: string;
   readonly src?: string;
   readonly text?: string;
+  readonly truncated?: boolean;
   readonly sizeBytes?: number;
   readonly onRetry?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
@@ -80,6 +83,7 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -172,6 +176,7 @@ export default function LargeTextViewer(props: {
           type: "open",
           src: props.src,
           text: props.text,
+          truncated: props.truncated,
           sizeBytes: props.sizeBytes,
           delimiter: props.delimiter,
         },
@@ -193,7 +198,7 @@ export default function LargeTextViewer(props: {
     } else if (props.text !== undefined) {
       paintFirstScreen(
         props.text.slice(0, FIRST_SCREEN_BYTES),
-        props.text.length <= FIRST_SCREEN_BYTES,
+        !props.truncated && props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
     } else if (props.src) {
@@ -230,7 +235,7 @@ export default function LargeTextViewer(props: {
       worker.current = null;
       pending.current.clear();
     };
-  }, [props.src, props.text, props.delimiter, props.sizeBytes]);
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes]);
   useImperativeHandle(
     props.copyContents,
     () => () =>
@@ -268,14 +273,14 @@ export default function LargeTextViewer(props: {
           : props.delimiter
             ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
                 count: rowCount,
-                formatted: rowCount.toLocaleString(),
+                formatted: countFormat.format(rowCount),
               })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
                 count: columnCount,
-                formatted: columnCount.toLocaleString(),
+                formatted: countFormat.format(columnCount),
               })}`
             : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
                 count: meta.count,
-                formatted: meta.count.toLocaleString(),
+                formatted: countFormat.format(meta.count),
               })}
         {meta.complete && meta.sizeBytes !== undefined
           ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, messages)}`
@@ -295,6 +300,7 @@ export default function LargeTextViewer(props: {
         <VirtualTablePreview
           name={props.name}
           count={meta.count}
+          indexing={!meta.complete}
           columns={meta.columns}
           header={header}
           source={!props.delimiter}
