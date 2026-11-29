@@ -15,7 +15,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS, ProjectChip } from "./ThreadListRow.tsx";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -122,9 +123,12 @@ export function PendingTaskRow(props: {
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           {project === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
-              <ProjectChip
-                title={project.title}
-                icon={project.projectIcon}
+              <ProjectFavicon
+                environmentId={task.environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
                 size={PROJECT_ICON_SIZE}
               />
             </View>
