@@ -90,8 +90,18 @@ function downloadThemeFile(filename: string, contents: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-function ThemeVariantTooltip({ label, children }: { label: string; children: ReactElement }) {
-  return <SharedTooltipTrigger render={children} label={label} />;
+function ThemeVariantTooltip({
+  label,
+  children,
+  holdPositionOnExit = false,
+}: {
+  label: string;
+  children: ReactElement;
+  holdPositionOnExit?: boolean;
+}) {
+  return (
+    <SharedTooltipTrigger render={children} label={label} holdPositionOnExit={holdPositionOnExit} />
+  );
 }
 
 function ThemeLibraryCard({
@@ -265,6 +275,7 @@ function ThemeLibraryCard({
                             return (
                               <ThemeVariantTooltip
                                 key={option.label}
+                                holdPositionOnExit
                                 label={
                                   mode === "light"
                                     ? gt("Use {label} for light mode", { label: option.label })

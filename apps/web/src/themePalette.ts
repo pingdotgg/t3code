@@ -1746,6 +1746,8 @@ export function applyThemeColorPreview(
   }
   applyContextChipVariables(root, colors);
   applyThemeCss(css);
+  // A draft has no published wallpaper, so the stored theme's must not show under it.
+  applyThemeBackground(undefined);
   setThemePreviewAppearance(appearance);
 }
 

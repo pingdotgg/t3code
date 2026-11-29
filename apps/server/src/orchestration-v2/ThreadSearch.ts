@@ -37,6 +37,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
+  MARKDOWN_LINK,
   messageSearchText,
   nonPlaceholderMessageCondition,
 } from "./messageSearchIndex.ts";
@@ -195,14 +196,12 @@ function buildMessageSearch(
   };
 }
 
-// A thread shows a link as its text, so in-thread find cannot reach a match
-// in the address; messages are matched as they read.
-const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^)\s]*\)/g;
-
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+// Marks, joiners, presentation selectors and skin tones draw on the character before them.
+const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
 
 /**
  * Up to 240 characters starting a few words before the match at `matchStart`,
@@ -213,8 +212,12 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
-  // Cut between characters, not inside an emoji's surrogate pair.
-  if (isLowSurrogate(text.charCodeAt(start))) start++;
+  // Cut between characters, not inside an emoji's surrogate pair or before a detached mark.
+  while (
+    start < matchStart &&
+    (isLowSurrogate(text.charCodeAt(start)) || ATTACHED.test(text.slice(start, start + 2)))
+  )
+    start++;
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
   if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
@@ -594,8 +597,9 @@ export const make = Effect.gen(function* () {
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
     for (const row of rows) {
-      // Webhook URL tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$1"));
+      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
+      // tokens are withheld before matching, so a snippet cut inside the URL has none.
+      const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$2"));
       const match = matchMessage(text);
       if (match === null) continue;
       const hit = { row, text, ...match };
