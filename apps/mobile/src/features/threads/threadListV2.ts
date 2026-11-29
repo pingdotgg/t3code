@@ -93,19 +93,14 @@ function presetOptions(
   presets: ReadonlyArray<SnoozePresetSetting> | undefined,
   is24Hour?: boolean,
 ) {
-  const hourCycle = systemHourCycleOptions(is24Hour);
   return {
     ...(presets ? { presets } : {}),
-    ...(is24Hour === undefined
-      ? {}
-      : {
-          formatTime: (date: Date) =>
-            date.toLocaleTimeString(undefined, {
-              hour: "numeric",
-              minute: "2-digit",
-              ...hourCycle,
-            }),
-        }),
+    formatTime: (date: Date) =>
+      date.toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        ...systemHourCycleOptions(is24Hour),
+      }),
   };
 }
 

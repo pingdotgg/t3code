@@ -1,81 +1,43 @@
-import { requireNativeModule, requireOptionalNativeModule } from "expo";
+import { requireOptionalNativeModule } from "expo";
 import { useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
-type NativeClockControls = {
-  readonly is24HourFormat?: () => boolean;
-};
+type NativeClockControls = { readonly is24HourFormat?: () => boolean };
 
-type Listener = () => void;
-
-let cachedIs24Hour: boolean | undefined;
-const listeners = new Set<Listener>();
-let appStateSubscription: { remove: () => void } | null = null;
-
-function readNativeControls(): NativeClockControls | null {
-  try {
-    if (typeof requireOptionalNativeModule === "function") {
-      return requireOptionalNativeModule<NativeClockControls>("T3NativeControls");
-    }
-  } catch {
-    // Partial mocks may export only requireNativeModule.
-  }
-  try {
-    if (typeof requireNativeModule === "function") {
-      return requireNativeModule<NativeClockControls>("T3NativeControls");
-    }
-  } catch {
-    return null;
-  }
-  return null;
+// Undefined keeps the locale's own hour cycle, e.g. a native binary without the method.
+function readSystemUses24HourClock(): boolean | undefined {
+  return requireOptionalNativeModule<NativeClockControls>("T3NativeControls")?.is24HourFormat?.();
 }
 
-export function readSystemUses24HourClock(): boolean | undefined {
-  try {
-    const nativeControls = readNativeControls();
-    if (typeof nativeControls?.is24HourFormat !== "function") return undefined;
-    const value = nativeControls.is24HourFormat();
-    return typeof value === "boolean" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
+let snapshot: boolean | undefined;
+const listeners = new Set<() => void>();
+let subscription: { remove(): void } | null = null;
 
-function refreshSystemUses24HourClock() {
-  const next = readSystemUses24HourClock();
-  if (next === cachedIs24Hour) return;
-  cachedIs24Hour = next;
-  for (const listener of listeners) listener();
-}
-
-export function subscribeSystemUses24HourClock(onChange: Listener): () => void {
+function subscribe(onChange: () => void): () => void {
   if (listeners.size === 0) {
-    cachedIs24Hour = readSystemUses24HourClock();
-    if (typeof AppState?.addEventListener === "function") {
-      appStateSubscription = AppState.addEventListener("change", (state) => {
-        if (state === "active") refreshSystemUses24HourClock();
-      });
-    }
+    snapshot = readSystemUses24HourClock();
+    // The system setting can only change while the app is in the background.
+    subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const next = readSystemUses24HourClock();
+      if (next === snapshot) return;
+      snapshot = next;
+      for (const listener of listeners) listener();
+    });
   }
   listeners.add(onChange);
   return () => {
     listeners.delete(onChange);
-    if (listeners.size === 0) {
-      appStateSubscription?.remove();
-      appStateSubscription = null;
-      cachedIs24Hour = undefined;
-    }
+    if (listeners.size > 0) return;
+    subscription?.remove();
+    subscription = null;
   };
 }
 
-export function getSystemUses24HourClockSnapshot(): boolean | undefined {
-  return listeners.size > 0 ? cachedIs24Hour : readSystemUses24HourClock();
+function getSnapshot(): boolean | undefined {
+  return listeners.size > 0 ? snapshot : readSystemUses24HourClock();
 }
 
 export function useSystemUses24HourClock(): boolean | undefined {
-  return useSyncExternalStore(
-    subscribeSystemUses24HourClock,
-    getSystemUses24HourClockSnapshot,
-    getSystemUses24HourClockSnapshot,
-  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
