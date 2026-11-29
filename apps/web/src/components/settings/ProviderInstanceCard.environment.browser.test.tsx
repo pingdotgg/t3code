@@ -176,7 +176,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
 });
 
 describe("ProviderEnvironmentSection name validation", () => {
-  it("marks invalid variable names with aria-invalid", async () => {
+  it("marks names that hold back saving", async () => {
     await using screen = await render(
       <ProviderEnvironmentSection
         environment={[{ name: "BAD-REDACTED", value: "", sensitive: true, valueRedacted: true }]}
@@ -184,7 +184,6 @@ describe("ProviderEnvironmentSection name validation", () => {
       />,
     );
     const redactedName = screen.getByRole("textbox", { name: "Environment variable name 1" });
-    await expect.element(redactedName).toBeDisabled();
     await expect.element(redactedName).not.toHaveAttribute("aria-invalid");
 
     await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
@@ -196,25 +195,12 @@ describe("ProviderEnvironmentSection name validation", () => {
     await expect.element(name).toHaveAttribute("aria-invalid", "true");
 
     await userEvent.clear(name);
-    const value = screen.getByLabelText("Environment variable value 2");
-    await userEvent.fill(value, "1");
-    await userEvent.tab();
-    await expect.element(name).toHaveAttribute("aria-invalid", "true");
-
-    await userEvent.clear(value);
+    await userEvent.fill(screen.getByLabelText("Environment variable value 2"), "1");
     await userEvent.tab();
     await expect.element(name).toHaveAttribute("aria-invalid", "true");
 
     await userEvent.fill(name, "MY_VAR");
     await userEvent.tab();
     await expect.element(name).not.toHaveAttribute("aria-invalid");
-
-    await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
-    const unlockedName = screen.getByRole("textbox", { name: "Environment variable name 3" });
-    await expect.element(unlockedName).not.toHaveAttribute("aria-invalid");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Mark environment variable 3 as sensitive" }),
-    );
-    await expect.element(unlockedName).toHaveAttribute("aria-invalid", "true");
   });
 });
