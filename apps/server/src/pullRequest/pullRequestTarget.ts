@@ -114,13 +114,17 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     return yield* new PullRequestTargetIncompleteError({});
   }
   const named = input.repository.toLowerCase();
+  const namedHost = input.host?.toLowerCase();
   // The root's own remote, when it has one, stays the host: a selector carries no host.
   const tracked =
     addressed?.repositoryIdentity != null
       ? undefined
       : addressed?.trackedRepositories?.find(
           (identity) =>
-            sourceControlDefinitions.repositorySelector(identity)?.toLowerCase() === named,
+            sourceControlDefinitions.repositorySelector(identity)?.toLowerCase() === named &&
+            (namedHost === undefined ||
+              sourceControlDefinitions.changeRequestHost(identity, identity.provider) ===
+                namedHost),
         );
   const project =
     addressed === undefined || tracked === undefined
