@@ -353,8 +353,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
   const [usage] =
     sessionStart === undefined
       ? []
-      : yield* sql<{ size: number | null; fixed: number | null }>`
-        SELECT COALESCE(
+      : yield* sql<{ read: number | null; size: number | null; fixed: number | null }>`
+        SELECT json_extract(w.cache_measurement, '$.read') AS read, COALESCE(
           json_extract(w.cache_measurement, '$.read') + json_extract(w.cache_measurement, '$.written')
             + COALESCE(json_extract(w.cache_measurement, '$.input'), 0),
           w.context_tokens) AS size,
@@ -364,8 +364,15 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
             AND json_extract(f.cache_measurement, '$.read') >
               COALESCE(json_extract(w.cache_measurement, '$.read'), 0)) AS fixed
         FROM kin_wakeups w WHERE w.org_id = ${orgId} AND w.wakeup_id = ${sessionStart}`;
-  // The first read may be only the provider prefix, before Kin's marked block is warm.
-  const base = usage?.size == null ? usage?.fixed : Math.min(usage.size, usage.fixed ?? usage.size);
+  // The base is the shared part, which a warm first request reads exactly: a cold resume rewrites
+  // everything after it, the first briefing included. A first read short of the block finds the
+  // part's next larger read inside its own request.
+  const base =
+    usage?.fixed != null && (usage.size == null || usage.fixed <= usage.size)
+      ? usage.fixed
+      : usage?.read != null && usage.read > 0
+        ? usage.read
+        : usage?.size;
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;
