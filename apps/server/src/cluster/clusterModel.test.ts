@@ -132,7 +132,7 @@ describe("resumeCandidates", () => {
   });
 
   it("waits out a short outage: a host silent for a few minutes keeps its threads", () => {
-    // gerrit-pc lost its internet for about two minutes and had its working threads taken (#173).
+    // gerrit-pc lost its internet for about two minutes and had its working threads taken.
     const blip = { ...lost, lastSeen: NOW - 130_000 };
     const almost = { ...lost, lastSeen: NOW - RESUME_MIN_GONE_MS + 1 };
     for (const from of [blip, almost]) {

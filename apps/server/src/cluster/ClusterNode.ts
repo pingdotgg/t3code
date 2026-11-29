@@ -411,7 +411,7 @@ const make = Effect.gen(function* () {
           }),
         ),
         // Two minutes without a heartbeat and the registry counts this host as dead, so an outage
-        // must show in the log: it explains threads that other hosts take over (#173).
+        // must show in the log: it explains threads that other hosts take over.
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;

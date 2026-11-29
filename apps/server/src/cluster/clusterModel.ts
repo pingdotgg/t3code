@@ -43,7 +43,7 @@ const RESUME_HORIZON_MS = 24 * 3_600_000;
  * How long a host must have been silent before anyone resumes its threads. The registry calls a
  * host dead after two minutes without a heartbeat, but a host that loses its internet for that long
  * or reboots is not lost: resuming its threads then interrupts sessions that were working fine
- * (gerrit-pc, 2026-11-29, gils-studio/t3code#173).
+ * (gerrit-pc lost its internet for two minutes and had eight sessions taken).
  */
 export const RESUME_MIN_GONE_MS = 5 * 60_000;
 /** The best-placed survivor tries first; the others wait this much longer. */
