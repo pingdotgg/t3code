@@ -103,3 +103,34 @@ describe("UsageLimitsPooled next refill", () => {
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
 });
+
+describe("UsageLimitsPooled account chips", () => {
+  it("keeps astral Unicode email initials whole", async () => {
+    const account = (instanceId: string, email: string): ServerProvider => {
+      const { displayName: _, ...base } = managedChatGpt(instanceId, instanceId);
+      return {
+        ...base,
+        auth: { status: "authenticated", email },
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 40 }],
+        },
+      };
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: {
+            providers: [account("a", "𐐷@example.com"), account("b", "plain@example.com")],
+          },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+    await expect.element(screen.getByLabelText("Account 𐐏E").first()).toBeInTheDocument();
+  });
+});

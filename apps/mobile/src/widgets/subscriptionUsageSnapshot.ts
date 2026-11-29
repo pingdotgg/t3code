@@ -99,7 +99,7 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (!email?.includes("@"))
     return resolve(msg("Account", { $context: "an unnamed provider account" }));
   const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+  return `${[...local][0] ?? ""}${[...domain][0] ?? ""}`.toUpperCase();
 }
 
 function clockLabel(at: number, from: number) {

@@ -52,7 +52,7 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
 
 function emailInitials(email: string) {
   const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+  return `${[...local][0] ?? ""}${[...domain][0] ?? ""}`.toUpperCase();
 }
 
 function accountHue(email: string) {
