@@ -16,6 +16,7 @@ function harness(
     readonly saved?: ReadonlyArray<VoiceOutboxItem>;
     readonly speaker?: string;
     readonly steersActiveTurn?: VoiceHandoffTarget["steersActiveTurn"];
+    readonly now?: () => number;
   } = {},
 ) {
   const stored = new Map((options.saved ?? []).map((item) => [item.id, item]));
@@ -58,7 +59,7 @@ function harness(
     newId: () => `voice-${(sequence += 1)}`,
     language: () => "de",
     speaker: () => options.speaker,
-    now: () => sequence,
+    now: () => options.now?.() ?? sequence,
   });
   let draftText = "typed";
   const handoff = outbox.createHandoff({
@@ -577,6 +578,50 @@ describe("VoiceOutbox", () => {
     await h.outbox.dismiss("voice-1");
     expect(h.drafts.get("owner")).toBe("typed");
     expect(h.stored.size).toBe(0);
+  });
+
+  it("fails an upload the service never takes, then uploads it again on retry", async () => {
+    let clock = 0;
+    const h = harness({ now: () => clock });
+    await h.finish("send");
+    clock = 4 * 60_000;
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+
+    clock = 6 * 60_000;
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ phase: "failed", prefixText: "typed" });
+    expect(needsPhone(h.stored.get("voice-1")!)).toBe(false);
+
+    h.client.enqueueUpload.mockClear();
+    await h.outbox.retry("voice-1");
+    expect(h.client.retry).not.toHaveBeenCalled();
+    expect(h.client.enqueueUpload).toHaveBeenCalledOnce();
+    expect(h.stored.get("voice-1")).toMatchObject({ phase: "uploading", error: null });
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+  });
+
+  it("fails a stalled upload whose host answers with something that is not a job", async () => {
+    let clock = 0;
+    const h = harness({ saved: [item({ createdAt: 0 })], now: () => clock });
+    h.client.fetchJob.mockRejectedValue(new SyntaxError("Unexpected token '<'"));
+    await h.outbox.recover();
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+
+    clock = 6 * 60_000;
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("failed");
+  });
+
+  it("lets a recording be given up while it uploads", async () => {
+    const h = harness();
+    await h.finish("send");
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+    await h.outbox.dismiss("voice-1");
+    expect(h.stored.size).toBe(0);
+    expect(h.drafts.get("owner")).toBe("typed");
   });
 
   it("reports a recording whose file is gone and keeps the typed text", async () => {
