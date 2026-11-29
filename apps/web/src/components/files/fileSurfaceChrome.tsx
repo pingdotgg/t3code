@@ -167,7 +167,13 @@ export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
 
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
 export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
-  if (!isScopedSelectAllEvent(event)) return;
+  if (
+    !isScopedSelectAllEvent(event) ||
+    event.target instanceof HTMLInputElement ||
+    event.target instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
   event.preventDefault();
   window.getSelection()?.selectAllChildren(event.currentTarget);
 }
