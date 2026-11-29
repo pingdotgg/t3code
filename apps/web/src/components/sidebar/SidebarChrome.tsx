@@ -140,31 +140,27 @@ function HistoryNavigationButton({
     keybindings,
     direction === "back" ? "navigation.back" : "navigation.forward",
   );
+  const labelWithShortcut = shortcutLabel ? `${label} (${shortcutLabel})` : label;
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
   return (
     <SharedTooltipTrigger
-      render={
-        <Button
-          aria-label={label}
-          className={cn(
-            "[-webkit-app-region:no-drag]",
-            onBackdrop && "relative top-auto translate-y-0",
-          )}
-          disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
-          size="icon-sm"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
-        />
-      }
-      label={
-        <>
-          {label}
-          {shortcutLabel ? ` (${shortcutLabel})` : ""}
-        </>
-      }
+      render={<span className="inline-flex" />}
+      label={labelWithShortcut}
       side="bottom"
     >
-      <Icon className="size-3.5" />
+      <Button
+        aria-label={labelWithShortcut}
+        className={cn(
+          "[-webkit-app-region:no-drag]",
+          onBackdrop && "relative top-auto translate-y-0",
+        )}
+        disabled={!enabled}
+        onClick={() => navigateHistory(direction)}
+        size="icon-sm"
+        variant={onBackdrop ? "media-navigation" : "ghost"}
+      >
+        <Icon className="size-3.5" />
+      </Button>
     </SharedTooltipTrigger>
   );
 }
