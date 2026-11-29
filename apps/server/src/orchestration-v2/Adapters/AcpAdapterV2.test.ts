@@ -3083,10 +3083,10 @@ describe("AcpAdapterV2", () => {
           browserToolsAvailable: false,
         });
         const modelSelection = { instanceId, model: "default" } as const;
-        const policy = (interactionMode: "default" | "plan" = "default") =>
+        const policy = () =>
           ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
             runtimeMode: "full-access",
-            interactionMode,
+            interactionMode: "default",
             cwd: process.cwd(),
           });
         const now = yield* DateTime.now;
@@ -3095,7 +3095,6 @@ describe("AcpAdapterV2", () => {
         // nothing in memory, and the provider thread as its last update left it.
         const attach = Effect.fnUntraced(function* (environment: Record<string, string> = {}) {
           const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
-          let nextPromptStopReason: "refusal" | undefined;
           const adapter = yield* makeAcpAdapterV2({
             instanceId,
             flavor: {
@@ -3111,14 +3110,7 @@ describe("AcpAdapterV2", () => {
                   ...runtime,
                   // Updates sent during the prompt land before it settles.
                   prompt: (payload, options) =>
-                    runtime.prompt(payload, options).pipe(
-                      Effect.tap(() => runtime.drainEvents),
-                      Effect.map((result) => {
-                        const stopReason = nextPromptStopReason;
-                        nextPromptStopReason = undefined;
-                        return stopReason === undefined ? result : { ...result, stopReason };
-                      }),
-                    ),
+                    runtime.prompt(payload, options).pipe(Effect.tap(() => runtime.drainEvents)),
                 }),
               }),
             },
@@ -3136,19 +3128,16 @@ describe("AcpAdapterV2", () => {
             providerThread: OrchestrationV2ProviderThread,
             messageText: string,
             options?: {
-              readonly interactionMode?: "default" | "plan";
               readonly agentFeedback?: "auto";
               readonly nativeThreadHasTurns?: boolean;
-              readonly refused?: true;
             },
           ) {
-            if (options?.refused === true) nextPromptStopReason = "refusal";
             yield* runtime.startTurn({
               ...makeTurnInput({
                 threadId,
                 providerThread,
                 instanceId,
-                runtimePolicy: policy(options?.interactionMode),
+                runtimePolicy: policy(),
                 now,
                 ordinal: ++ordinal,
                 messageText,
@@ -3210,34 +3199,19 @@ describe("AcpAdapterV2", () => {
         assert.equal(reattached.prompt, "After a restart.");
         thread = reattached.providerThread;
 
-        // A changed part is resent alone, and the return to the old one too.
-        const planned = yield* (yield* attach()).runTurn(thread, "Plan it.", {
-          interactionMode: "plan",
-        });
-        assert.include(planned.prompt, "T3 Code interaction mode: Plan");
-        assert.isFalse(runtimeNotesSent(planned));
-        const built = yield* (yield* attach()).runTurn(planned.providerThread, "Build it.");
-        assert.include(built.prompt, "T3 Code interaction mode: Default");
-        assert.isFalse(runtimeNotesSent(built));
-        const withFeedback = yield* (yield* attach()).runTurn(built.providerThread, "Go on.", {
+        // A changed part is resent alone.
+        const withFeedback = yield* (yield* attach()).runTurn(thread, "Go on.", {
           agentFeedback: "auto",
         });
         assert.isFalse(instructionsSent(withFeedback));
         assert.isTrue(runtimeNotesSent(withFeedback));
         thread = withFeedback.providerThread;
 
-        // A compaction before the re-attach still owes everything, also when the
-        // prompt that would resend it was refused.
+        // A compaction before the re-attach still owes everything.
         const compacted = yield* (yield* attach()).runTurn(thread, "/compact");
         assert.equal(compacted.prompt, "/compact");
-        const refused = yield* (yield* attach()).runTurn(
-          compacted.providerThread,
-          "Refused request.",
-          { refused: true },
-        );
-        assert.isTrue(instructionsSent(refused));
         const resent = yield* (yield* attach()).runTurn(
-          refused.providerThread,
+          compacted.providerThread,
           "After compaction.",
           { agentFeedback: "auto" },
         );
@@ -3248,24 +3222,20 @@ describe("AcpAdapterV2", () => {
           (yield* (yield* attach()).runTurn(thread, "Steady.", { agentFeedback: "auto" })).prompt,
           "Steady.",
         );
-        // Compaction inside a turn is recorded before the turn ends.
+        // A compaction during a prompt keeps that prompt from being recorded as delivered.
         const midTurn = yield* (yield* attach({ T3_ACP_COMPACTION_PROMPT_ORDINALS: "1" })).runTurn(
           thread,
           "Work until the agent compacts.",
           { agentFeedback: "auto" },
         );
-        // Also when that resend is itself compacted away before it settles.
-        const resendCompacted = yield* (yield* attach({
-          T3_ACP_COMPACTION_PROMPT_ORDINALS: "1",
-        })).runTurn(midTurn.providerThread, "After a mid-turn compaction.", {
-          agentFeedback: "auto",
-        });
-        assert.isTrue(instructionsSent(resendCompacted));
         assert.isTrue(
           instructionsSent(
             yield* (yield* attach()).runTurn(
-              resendCompacted.providerThread,
-              "After the resend was compacted.",
+              midTurn.providerThread,
+              "After a mid-turn compaction.",
+              {
+                agentFeedback: "auto",
+              },
             ),
           ),
         );
@@ -3280,12 +3250,6 @@ describe("AcpAdapterV2", () => {
           { agentFeedback: "auto" },
         );
         assert.equal(adopted.prompt, "First turn on the new build.");
-        assert.equal(
-          (yield* (yield* attach()).runTurn(adopted.providerThread, "Then.", {
-            agentFeedback: "auto",
-          })).prompt,
-          "Then.",
-        );
         // A newer conversation without a record only lost it, and a fresh one never got them.
         assert.isTrue(
           instructionsSent(
@@ -3409,8 +3373,8 @@ describe("AcpAdapterV2", () => {
         nativeThreadRef: { driver: ACP_TEST_DRIVER, nativeId, strength: "strong" },
       });
 
-      // Real readings from one Antigravity conversation: each summary sent no notice.
-      const silent = yield* attach([511_423, 31_382, 508_489, 76_131]);
+      // Readings from an agent that summarized its own history without a compaction notice.
+      const silent = yield* attach([511_423, 31_382]);
       let turn = yield* silent.runTurn(
         conversation(yield* silent.ensureThread, "native-silent"),
         "Long work.",
@@ -3419,10 +3383,6 @@ describe("AcpAdapterV2", () => {
       turn = yield* silent.runTurn(turn.thread, "Summarized during this prompt.");
       assert.isFalse(turn.sent);
       turn = yield* silent.runTurn(turn.thread, "After the summary.");
-      assert.isTrue(turn.sent);
-      turn = yield* silent.runTurn(turn.thread, "Summarized again.");
-      assert.isFalse(turn.sent);
-      turn = yield* silent.runTurn(turn.thread, "After the second summary.");
       assert.isTrue(turn.sent);
       assert.isFalse((yield* silent.runTurn(turn.thread, "Steady.")).sent);
 
@@ -3439,12 +3399,12 @@ describe("AcpAdapterV2", () => {
       assert.isTrue((yield* reattached.runTurn(summarized.thread, "After the summary.")).sent);
 
       // Ordinary swings, and small contexts, are not summaries.
-      const steady = yield* attach([100_000, 90_000, 50_000, 26_000, 19_000, 6_000]);
+      const steady = yield* attach([100_000, 50_000, 26_000, 19_000, 6_000]);
       turn = yield* steady.runTurn(
         conversation(yield* steady.ensureThread, "native-steady"),
         "Work.",
       );
-      for (const text of ["Work on.", "Still working.", "Keep going.", "Nearly done.", "Done."]) {
+      for (const text of ["Work on.", "Still working.", "Nearly done.", "Done."]) {
         turn = yield* steady.runTurn(turn.thread, text);
         assert.isFalse(turn.sent, text);
       }

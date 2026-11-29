@@ -3452,8 +3452,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             turn === null || turn.finalized ? null : turn,
           );
         });
-        // Agents such as Antigravity summarize their own history (about 510K tokens to
-        // 30-75K) without a compaction notice; a reading under half the last one is that.
+        // Some agents summarize their own history without a compaction notice; a context
+        // reading under half the last one is taken as such a summary.
         const noteContextUsageDrop = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
