@@ -2699,7 +2699,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     function* () {
       yield* modifyManagerState((state) => {
         const inactiveSessions = [...state.sessions.values()].filter(
-          (session) => session.status !== "running",
+          (session) => session.status === "exited" || session.status === "error",
         );
         if (inactiveSessions.length <= maxRetainedInactiveSessions) {
           return [undefined, state] as const;
@@ -2845,7 +2845,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
   });
 
-  const stopProcess = Effect.fn("terminal.stopProcess")(function* (session: TerminalSessionState) {
+  const stopProcess = Effect.fn("terminal.stopProcess")(function* (
+    session: TerminalSessionState,
+    nextStatus: "starting" | "exited",
+  ) {
+    // A restart must stay registered while teardown and history persistence yield.
+    if (nextStatus === "starting") session.status = nextStatus;
     const process = session.process;
     if (!process) return;
 
@@ -2857,7 +2862,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.pid = null;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
-      session.status = "exited";
+      session.status = nextStatus;
       session.pendingHistoryControlSequence = "";
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
@@ -2988,7 +2993,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input: TerminalStartInput,
     eventType: "started" | "restarted",
   ) {
-    yield* stopProcess(session);
     yield* Effect.annotateCurrentSpan({
       "terminal.thread_id": session.threadId,
       "terminal.id": session.terminalId,
@@ -3178,7 +3182,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const session = yield* getSession(threadId, terminalId);
 
     if (Option.isSome(session)) {
-      yield* stopProcess(session.value);
+      yield* stopProcess(session.value, "exited");
       yield* unregisterTerminal({ threadId, terminalId });
       yield* persistHistory(threadId, terminalId, session.value.history);
     }
@@ -3532,40 +3536,32 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       runtimeEnvChanged ||
       liveSession.worktreePath !== nextWorktreePath;
 
-    if (launchContextChanged) {
-      yield* stopProcess(liveSession);
-      liveSession.cwd = input.cwd;
-      liveSession.worktreePath = nextWorktreePath;
-      liveSession.runtimeEnv = nextRuntimeEnv;
-      liveSession.history.clear();
-      liveSession.pendingHistoryControlSequence = "";
-      liveSession.pendingProcessEvents = [];
-      liveSession.pendingProcessEventIndex = 0;
-      liveSession.processEventDrainRunning = false;
-      yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
-    } else if (liveSession.status === "exited" || liveSession.status === "error") {
-      liveSession.runtimeEnv = nextRuntimeEnv;
-      liveSession.worktreePath = nextWorktreePath;
-      liveSession.history.clear();
-      liveSession.pendingHistoryControlSequence = "";
-      liveSession.pendingProcessEvents = [];
-      liveSession.pendingProcessEventIndex = 0;
-      liveSession.processEventDrainRunning = false;
-      yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
-    }
-
-    if (!liveSession.process) {
-      yield* startSession(
-        liveSession,
-        {
-          cwd: input.cwd,
-          worktreePath: liveSession.worktreePath,
-          cols: targetCols,
-          rows: targetRows,
-        },
-        "started",
-      );
-      return liveSession;
+    if (launchContextChanged || !liveSession.process) {
+      const resetHistory =
+        launchContextChanged || liveSession.status === "exited" || liveSession.status === "error";
+      return yield* Effect.gen(function* () {
+        yield* stopProcess(liveSession, "starting");
+        if (resetHistory) {
+          liveSession.runtimeEnv = nextRuntimeEnv;
+          liveSession.history.clear();
+          liveSession.pendingHistoryControlSequence = "";
+          liveSession.pendingProcessEvents = [];
+          liveSession.pendingProcessEventIndex = 0;
+          liveSession.processEventDrainRunning = false;
+          yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
+        }
+        yield* startSession(
+          liveSession,
+          {
+            cwd: input.cwd,
+            worktreePath: nextWorktreePath,
+            cols: targetCols,
+            rows: targetRows,
+          },
+          "started",
+        );
+        return liveSession;
+      }).pipe(Effect.uninterruptible);
     }
 
     if (liveSession.cols !== targetCols || liveSession.rows !== targetRows) {
