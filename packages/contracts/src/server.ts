@@ -32,6 +32,7 @@ import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
+import { HomeId } from "./home.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -823,10 +824,10 @@ export const ServerConfig = Schema.Struct({
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
-   * Folder behind Home, the fleet-wide agent thread. Present only on servers a
-   * desktop app hosts, which are the only ones that can run Home.
+   * The folder behind each Home, keyed by Home id. Present only on servers that
+   * can run Home, and then always with the default Home's.
    */
-  homeWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  homeFolders: Schema.optionalKey(Schema.Record(HomeId, TrimmedNonEmptyString)),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
