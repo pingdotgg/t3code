@@ -1,27 +1,27 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot generator and CI check; synchronous Node APIs keep it small.
 // Builds the catalog plugins_authoring_guide searches: replaceable component slots with their props
-// and one real call site, plus the app modules host.modules.load exposes with their exports.
+// and one real call site, plus the app modules host.modules.load exposes with their exports. Also
+// writes the module ids host.modules.ids() returns without loading the modules.
 // Usage: node scripts/plugin-catalog.ts [--check]
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { parseSync } from "oxc-parser";
+import { format } from "vite-plus/fmt";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "..");
 const WEB_SRC = NodePath.join(ROOT, "apps/web/src");
+const PLUGINS_SRC = NodePath.join(WEB_SRC, "plugins");
 const OUTPUT = NodePath.join(ROOT, "apps/server/src/plugins/authoringCatalog.json");
-const MAX_SIGNATURE = 280;
+const IDS_OUTPUT = NodePath.join(PLUGINS_SRC, "appModuleIds.json");
+const MAX_SIGNATURE = 200;
+const MAX_USAGE = 200;
 
-// Keep in sync with the globs in apps/web/src/plugins/data.ts.
-const MODULE_ROOTS = [
-  { dir: NodePath.join(WEB_SRC, "state"), prefix: "state/", recursive: true },
-  { dir: NodePath.join(WEB_SRC, "hooks"), prefix: "hooks/", recursive: true },
-  { dir: NodePath.join(WEB_SRC, "lib"), prefix: "lib/", recursive: true },
-  { dir: NodePath.join(ROOT, "packages/shared/src"), prefix: "@t3tools/shared/", recursive: false },
-  {
-    dir: NodePath.join(ROOT, "packages/client-runtime/src/state"),
-    prefix: "@t3tools/client-runtime/state/",
-    recursive: false,
-  },
+// The ids appModules.ts gives its globbed files.
+const MODULE_PREFIXES = [
+  { dir: NodePath.join(ROOT, "packages/shared/src/"), prefix: "@t3tools/shared/" },
+  { dir: NodePath.join(ROOT, "packages/client-runtime/src/"), prefix: "@t3tools/client-runtime/" },
+  { dir: `${WEB_SRC}/`, prefix: "" },
 ];
 
 type Node = { type: string; start: number; end: number; [key: string]: any };
@@ -38,10 +38,19 @@ function listFiles(dir: string, recursive: boolean, pattern: RegExp): string[] {
   });
 }
 
-const compact = (text: string) => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_SIGNATURE ? `${flat.slice(0, MAX_SIGNATURE - 1)}…` : flat;
-};
+const truncate = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** One line without comments: agents need the types, and the source is a module path away. */
+const compact = (text: string) =>
+  truncate(
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(/(^|\s)\/\/[^\n]*/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+    MAX_SIGNATURE,
+  );
 
 function parse(file: string) {
   const source = NodeFS.readFileSync(file, "utf8");
@@ -57,13 +66,16 @@ const declaredName = (statement: Node): string | undefined => {
   return undefined;
 };
 
-/** `(props: X) => …` or `function (props: X)`: the first parameter's source, which carries its type. */
+/** `(props: X) => …` or `function ({ a }: X)`: the first parameter's type, else its source. */
 function firstParameter(source: string, node: Node | undefined): string | undefined {
   let target = node;
   while (target?.type === "CallExpression") target = target.arguments.at(-1);
   const params: Node[] | undefined = target?.params;
   if (!params) return undefined;
-  return params.length === 0 ? "{}" : compact(source.slice(params[0]!.start, params[0]!.end));
+  if (params.length === 0) return "{}";
+  const param = params[0]!.type === "AssignmentPattern" ? params[0]!.left : params[0]!;
+  const shown: Node = param.typeAnnotation?.typeAnnotation ?? param;
+  return compact(source.slice(shown.start, shown.end));
 }
 
 function functionSignature(source: string, name: string, fn: Node): string {
@@ -102,16 +114,15 @@ function usageOf(name: string, definingFile: string): string | undefined {
       file !== definingFile &&
       new RegExp(`from "[^"]*/${moduleName}"`).test(parsed.get(file)?.source ?? ""),
   );
-  return (importer ?? sites.find(({ file }) => file === definingFile))?.site;
+  if (importer) return truncate(importer.site, MAX_USAGE);
+  // In its own module the path is the catalog key already.
+  const own = sites.find(({ file }) => file === definingFile)?.site;
+  return own && truncate(own.slice(own.indexOf(": ") + 2), MAX_USAGE);
 }
 
-const components: Array<{
-  slot: string;
-  name: string;
-  module: string;
-  props: string;
-  usage?: string;
-}> = [];
+// By module, then by component name for its `component:<module>/<Name>` slot or by the full slot.
+// Slots start lowercase, so a capitalized key is always a name.
+const components: Record<string, Record<string, [props: string, usage?: string]>> = {};
 for (const [file, { source, body }] of parsed) {
   const declarations = new Map(
     body.flatMap((statement) => {
@@ -143,71 +154,113 @@ for (const [file, { source, body }] of parsed) {
           ? originalDeclaration.declarations[0]?.init
           : originalDeclaration;
     }
+    const slot = slotArgument.value;
+    if (/^[A-Z]/.test(slot)) throw new Error(`Slot "${slot}" must start lowercase.`);
+    const module = NodePath.relative(WEB_SRC, file).replace(/\.tsx?$/, "");
     const usage = usageOf(name, file);
-    components.push({
-      slot: slotArgument.value,
-      name,
-      module: NodePath.relative(WEB_SRC, file).replace(/\.tsx?$/, ""),
-      props: firstParameter(source, originalNode) ?? "unknown",
-      ...(usage ? { usage } : {}),
-    });
+    const props = firstParameter(source, originalNode) ?? "unknown";
+    (components[module] ??= {})[slot === `component:${module}/${name}` ? name : slot] = usage
+      ? [props, usage]
+      : [props];
   }
 }
 
-// Modules: the value exports host.modules.load returns, with a call signature when it is a function.
-const modules = MODULE_ROOTS.flatMap(({ dir, prefix, recursive }) =>
-  listFiles(dir, recursive, /\.ts$/).map((file) => {
-    const { source, body } = parse(file);
-    const exports = body.flatMap((statement) => {
-      if (statement.type !== "ExportNamedDeclaration" || !statement.declaration) return [];
-      const declaration = statement.declaration;
-      if (declaration.type === "FunctionDeclaration" && declaration.id)
-        return [
-          {
-            name: declaration.id.name,
-            signature: functionSignature(source, declaration.id.name, declaration),
-          },
-        ];
-      if (declaration.type !== "VariableDeclaration") return [];
-      return (declaration.declarations as Node[]).flatMap((declarator) => {
-        const name: string | undefined = declarator.id?.name;
-        if (!name) return [];
-        const init = declarator.init;
-        const signature =
-          init && (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression")
-            ? functionSignature(source, name, init)
-            : declarator.id.typeAnnotation
-              ? compact(
-                  `${name}${source.slice(declarator.id.typeAnnotation.start, declarator.id.typeAnnotation.end)}`,
-                )
-              : name;
-        return [{ name, signature }];
-      });
-    });
-    return { id: prefix + NodePath.relative(dir, file).replace(/\.ts$/, ""), exports };
-  }),
-).filter((module) => module.exports.length > 0);
+// Modules: the files appModules.ts globs, each with its value exports. A signature starts with the
+// export's name and is only the name when the export is not a function.
+const globPatterns = [
+  ...(
+    NodeFS.readFileSync(NodePath.join(PLUGINS_SRC, "appModules.ts"), "utf8").match(
+      /import\.meta\.glob[^(]*\(\s*\[([\s\S]*?)\]/,
+    )?.[1] ?? ""
+  ).matchAll(/"([^"]+)"/g),
+].map((match) => match[1]!);
+if (globPatterns.length === 0)
+  throw new Error("Found no import.meta.glob patterns in appModules.ts.");
+const moduleFiles = NodeFS.globSync(
+  globPatterns.filter((pattern) => !pattern.startsWith("!")),
+  {
+    cwd: PLUGINS_SRC,
+    exclude: globPatterns
+      .filter((pattern) => pattern.startsWith("!"))
+      .map((pattern) => pattern.slice(1)),
+  },
+).map((file) => NodePath.resolve(PLUGINS_SRC, file));
 
-const byKey =
-  <T>(key: (value: T) => string) =>
-  (a: T, b: T) =>
-    key(a).localeCompare(key(b));
+function moduleId(file: string) {
+  const { dir, prefix } = MODULE_PREFIXES.find(({ dir }) => file.startsWith(dir))!;
+  return prefix + file.slice(dir.length).replace(/\.ts$/, "");
+}
+
+function exportSignatures(file: string): string[] {
+  const { source, body } = parse(file);
+  return body.flatMap((statement) => {
+    if (statement.type !== "ExportNamedDeclaration" || !statement.declaration) return [];
+    const declaration = statement.declaration;
+    if (declaration.type === "FunctionDeclaration" && declaration.id)
+      return [functionSignature(source, declaration.id.name, declaration)];
+    if (declaration.type !== "VariableDeclaration") return [];
+    return (declaration.declarations as Node[]).flatMap((declarator) => {
+      const name: string | undefined = declarator.id?.name;
+      if (!name) return [];
+      const init = declarator.init;
+      if (init && (init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression"))
+        return [functionSignature(source, name, init)];
+      const annotation: Node | undefined = declarator.id.typeAnnotation;
+      return [
+        annotation ? compact(`${name}${source.slice(annotation.start, annotation.end)}`) : name,
+      ];
+    });
+  });
+}
+
+const modules = moduleFiles
+  .map((file) => [moduleId(file), exportSignatures(file)] as const)
+  .toSorted(([a], [b]) => a.localeCompare(b));
+const sortedEntries = <T>(record: Record<string, T>) =>
+  Object.fromEntries(Object.entries(record).toSorted(([a], [b]) => a.localeCompare(b)));
 const catalog = {
-  components: components.toSorted(byKey((component) => component.slot)),
-  modules: modules.toSorted(byKey((module) => module.id)),
+  components: sortedEntries(
+    Object.fromEntries(
+      Object.entries(components).map(([module, slots]) => [module, sortedEntries(slots)]),
+    ),
+  ),
+  modules: Object.fromEntries(modules.filter(([, signatures]) => signatures.length > 0)),
 };
-const text = `${JSON.stringify(catalog)}\n`;
+const componentCount = Object.values(components).reduce(
+  (total, slots) => total + Object.keys(slots).length,
+  0,
+);
+
+// Written as the pre-commit formatter leaves them, so --check passes on the committed files.
+async function formatted(path: string, value: unknown) {
+  const result = await format(NodePath.basename(path), JSON.stringify(value));
+  if (result.errors.length > 0) throw new Error(`Could not format ${path}.`);
+  return result.code;
+}
+const outputs = [
+  [OUTPUT, await formatted(OUTPUT, catalog)],
+  [
+    IDS_OUTPUT,
+    await formatted(
+      IDS_OUTPUT,
+      modules.map(([id]) => id),
+    ),
+  ],
+] as const;
 
 if (process.argv.includes("--check")) {
-  const current = NodeFS.existsSync(OUTPUT) ? NodeFS.readFileSync(OUTPUT, "utf8") : "";
-  if (current !== text) {
-    console.error("The plugin authoring catalog is stale. Run `node scripts/plugin-catalog.ts`.");
+  const stale = outputs.filter(
+    ([path, text]) => !NodeFS.existsSync(path) || NodeFS.readFileSync(path, "utf8") !== text,
+  );
+  if (stale.length > 0) {
+    const paths = stale.map(([path]) => NodePath.relative(ROOT, path)).join(", ");
+    console.error(`Stale: ${paths}. Run \`vp run plugins:catalog\`.`);
     process.exit(1);
   }
   console.log("Plugin authoring catalog is current.");
 } else {
-  NodeFS.writeFileSync(OUTPUT, text);
+  for (const [path, text] of outputs) NodeFS.writeFileSync(path, text);
   console.log(
-    `Wrote ${catalog.components.length} components and ${catalog.modules.length} modules (${(text.length / 1024).toFixed(0)} KiB).`,
+    `Wrote ${componentCount} components and ${modules.length} modules (${(outputs[0][1].length / 1024).toFixed(0)} KiB).`,
   );
 }
