@@ -261,7 +261,9 @@ export const readLoginShellVariables = Effect.fn("readLoginShellVariables")(func
       ),
     ),
   );
-  return Option.isNone(output) ? {} : extractEnvironmentValues(output.value, names);
+  return Option.isNone(output)
+    ? {}
+    : extractEnvironmentValues(output.value, names, { preserveEmpty: true });
 });
 
 // Installers write PATH to the registry, which the server's launch-time PATH never sees again.

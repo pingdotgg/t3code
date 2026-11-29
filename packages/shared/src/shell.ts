@@ -277,13 +277,12 @@ export function buildEnvironmentCaptureCommand(
               "} else { $env.PATH? | default '' }"
             : `$env.${name}? | default ''`;
         const value =
-          `if $env.${name}? == null { '' } else if ` +
-          `$env.ENV_CONVERSIONS?.${name}?.to_string? != null { ` +
+          `if $env.ENV_CONVERSIONS?.${name}?.to_string? != null { ` +
           `$env.${name} | do $env.ENV_CONVERSIONS.${name}.to_string $env.${name} ` +
           `} else { ${defaultValue} }`;
         return [
           `print '${envCaptureStart(name)}'`,
-          `print (${value})`,
+          `if $env.${name}? != null { print (${value}) }`,
           `print '${envCaptureEnd(name)}'`,
         ].join("; ");
       }
@@ -347,7 +346,11 @@ function buildWindowsEnvironmentCaptureCommand(names: ReadonlyArray<string>): st
   ].join("; ");
 }
 
-function extractEnvironmentValue(output: string, name: string): string | undefined {
+function extractEnvironmentValue(
+  output: string,
+  name: string,
+  preserveEmpty = false,
+): string | undefined {
   const startMarker = envCaptureStart(name);
   const endMarker = envCaptureEnd(name);
   const startIndex = output.indexOf(startMarker);
@@ -357,22 +360,23 @@ function extractEnvironmentValue(output: string, name: string): string | undefin
   const endIndex = output.indexOf(endMarker, valueStartIndex);
   if (endIndex === -1) return undefined;
 
-  const value = output
-    .slice(valueStartIndex, endIndex)
-    .replace(/^\r?\n/, "")
-    .replace(/\r?\n$/, "");
+  const payload = output.slice(valueStartIndex, endIndex);
+  const value = payload.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
 
+  // An empty export prints a blank line; an unset variable prints no line between the markers.
+  if (preserveEmpty && /^\r?\n\r?\n$/.test(payload)) return "";
   return value.length > 0 ? value : undefined;
 }
 
-/** Reads the values `buildEnvironmentCaptureCommand` printed; unset or empty names are omitted. */
+/** Reads captured exports, skipping empty values unless requested. */
 export function extractEnvironmentValues(
   output: string,
   names: ReadonlyArray<string>,
+  options?: { readonly preserveEmpty?: boolean },
 ): Partial<Record<string, string>> {
   const environment: Partial<Record<string, string>> = {};
   for (const name of names) {
-    const value = extractEnvironmentValue(output, name);
+    const value = extractEnvironmentValue(output, name, options?.preserveEmpty);
     if (value !== undefined) {
       environment[name] = value;
     }
