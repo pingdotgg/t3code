@@ -102,7 +102,7 @@ const McpValueWrite = Schema.Union([
   Schema.String,
   Schema.Struct({ secretRef: SecretRef, prefix: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ stored: Schema.Literal(true) }),
-]);
+]).annotate({ identifier: "McpValue" });
 const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
   Schema.Struct({
     enabled: Schema.optionalKey(Schema.Boolean),
@@ -119,7 +119,7 @@ const mcpShared = {
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the MCP servers this environment gives agents, or with `projectId` that project's own entries. A secret shows as `{ stored }`.",
+    "List environment MCP servers or, with `projectId`, only project overrides. Secrets return `{ stored }`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -133,7 +133,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an MCP server this environment gives agents. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`). Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project only; there `{ enabled }` alone switches the environment's server.",
+    "Set an MCP server by command or URL. Send null to remove the entry. With projectId, {enabled:false} disables an inherited server and null restores inheritance. For secrets in env or headers, use `${ENV_VAR}`, a secretRef from request_secret, or {stored:true} to keep one. Live full-access or default callers only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
