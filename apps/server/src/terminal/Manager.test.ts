@@ -1609,6 +1609,157 @@ it.layer(
     }),
   );
 
+  it.effect.each([false, true])(
+    "evicts inactive history only after a durable write (failure: %s)",
+    (failWrite) =>
+      Effect.gen(function* () {
+        let readState: Effect.Effect<unknown> = Effect.void;
+        const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
+        using _capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
+          makeRef(value).pipe(
+            Effect.tap((ref) =>
+              Effect.sync(() => {
+                if (typeof value === "object" && value !== null && "sessions" in value)
+                  readState = SynchronizedRef.get(ref);
+              }),
+            ),
+          ),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        let failing = failWrite;
+        const writes = yield* Queue.unbounded<void>();
+        const { manager, ptyAdapter } = yield* createManager(5, { processKillGraceMs: 0 }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (path, data, options) =>
+              (failing
+                ? fs.writeFileString(`${path}/missing`, data)
+                : fs.writeFileString(path, data, options)
+              ).pipe(Effect.ensuring(Queue.offer(writes, undefined))),
+          }),
+        );
+        yield* manager.open(openInput());
+        const output = "hello\r\n\u001b[31mred\u001b[0m🚀\r\n";
+        const process = ptyAdapter.processes[0]!;
+        process.emitData(output);
+        const exited = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "exited"
+            ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitExit({ exitCode: 0, signal: 0 });
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(exited);
+        unsubscribe();
+        const snapshots: TerminalAttachStreamEvent[] = [];
+        const observe = () =>
+          manager.observeStream(openInput(), (event) =>
+            Effect.sync(() => {
+              snapshots.push(event);
+            }),
+          );
+        const stop = yield* observe();
+        stop();
+        const first = snapshots[0];
+        expect(first).toMatchObject({
+          type: "snapshot",
+          snapshot: { history: output, status: "exited" },
+        });
+        const retained = () =>
+          readState.pipe(
+            Effect.map(
+              (state) =>
+                [
+                  ...(state as { sessions: Map<string, { history: unknown }> }).sessions.values(),
+                ][0]!.history,
+            ),
+          );
+        expect(yield* retained()).toMatchObject({ _tag: failing ? "Resident" : "OnDisk" });
+        if (failing) {
+          yield* Queue.takeAll(writes);
+          failing = false;
+          yield* TestClock.adjust("5 seconds");
+          yield* Queue.take(writes);
+        }
+        const stopReload = yield* observe();
+        stopReload();
+        expect(snapshots.at(-1)).toEqual(first);
+        expect(yield* retained()).toEqual({ _tag: "OnDisk" });
+        for (const subscribe of [manager.attachStream, manager.resyncStream]) {
+          const stop = yield* subscribe(openInput(), (event) =>
+            Effect.sync(() => {
+              snapshots.push(event);
+            }),
+          );
+          stop();
+          expect(snapshots.at(-1)).toEqual(first);
+          expect(yield* retained()).toEqual({ _tag: "OnDisk" });
+        }
+        yield* manager.clear(openInput());
+        const stopClear = yield* observe();
+        stopClear();
+        expect(snapshots.at(-1)).toMatchObject({ type: "snapshot", snapshot: { history: "" } });
+        yield* manager.open(openInput());
+        expect(ptyAdapter.processes).toHaveLength(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["restart", "clear", "close"] as const)(
+    "keeps failed history retries from undoing %s",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let failing = true;
+        const { manager, ptyAdapter, logsDir } = yield* createManager(5, {
+          processKillGraceMs: 0,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (path, data, options) =>
+              failing
+                ? fs.writeFileString(`${path}/missing`, data)
+                : fs.writeFileString(path, data, options),
+          }),
+        );
+        yield* manager.open(openInput());
+        const exited = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "exited"
+            ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        ptyAdapter.processes[0]!.emitData("old");
+        ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(exited);
+        unsubscribe();
+        if (action === "restart") yield* manager.open(openInput());
+        else if (action === "clear") yield* manager.clear(openInput());
+        else yield* manager.close({ threadId: "thread-1", deleteHistory: true });
+        failing = false;
+        if (action === "restart") ptyAdapter.processes[1]!.emitData("new");
+        yield* TestClock.adjust("5 seconds");
+        const snapshots: TerminalAttachStreamEvent[] = [];
+        const stop = yield* manager.resyncStream(openInput(), (event) =>
+          Effect.sync(() => {
+            snapshots.push(event);
+          }),
+        );
+        stop();
+        if (action === "close") {
+          expect(snapshots).toEqual([
+            { type: "closed", threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
+          ]);
+          expect(yield* fs.exists(yield* historyLogPath(logsDir))).toBe(false);
+        } else {
+          expect(snapshots).toMatchObject([
+            { type: "snapshot", snapshot: { history: action === "restart" ? "new" : "" } },
+          ]);
+        }
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("releases delivered output while the process queue stays busy", () =>
     Effect.gen(function* () {
       // Observe retained payloads, since delivery and bounded history alone cannot detect a leak.

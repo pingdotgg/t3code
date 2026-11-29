@@ -75,6 +75,51 @@ const records = (result: Pick<Effect.Success<ReturnType<typeof readAntigravityUs
   result.files.flatMap((file) => file.records);
 
 describe("readAntigravityUsage", () => {
+  it.effect("bounds decoded databases without changing cross-file usage or time filtering", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      for (let index = 0; index < 10; index++) {
+        yield* seedDatabase(path.join(dir, `${index}.db`), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              antigravityGeneration(`r-${index % 3}`),
+            ]);
+          }),
+        );
+      }
+      const usageCache = makeAntigravityUsageCache();
+      const cache = usageCache.databases;
+      for (const since of [Number.MAX_SAFE_INTEGER, 0, 1780000000000]) {
+        const cached = yield* readAntigravityUsage(dir, since, usageCache);
+        assert.deepStrictEqual(cached, yield* readAntigravityUsage(dir, since));
+        assert.strictEqual(cache.size, 8);
+      }
+      const oldest = [...cache.keys()][0]!;
+      const hit = cache.get(oldest)!;
+      assert.strictEqual([...cache.keys()].at(-1), oldest);
+      cache.set("next", hit);
+      assert.strictEqual(cache.size, 8);
+      assert.strictEqual(cache.has(oldest), true);
+      cache.set("oversized", {
+        fingerprint: "oversized",
+        data: { candidates: [], models: new Map([[1, "x".repeat(8 * 1024 * 1024)]]) },
+      });
+      assert.strictEqual(cache.has("oversized"), false);
+      assert.strictEqual(cache.size, 8);
+      const large = {
+        ...hit,
+        data: { candidates: [], models: new Map([[1, "x".repeat(2 * 1024 * 1024)]]) },
+      };
+      cache.set("large-a", large);
+      cache.set("large-b", large);
+      assert.strictEqual(cache.size, 1);
+      assert.strictEqual(cache.has("large-b"), true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "deduplicates Antigravity generation and step usage while preserving retry model and token buckets",
     () =>
@@ -418,3 +463,16 @@ describe("readAntigravityUsage", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
+
+const antigravityGeneration = (responseId: string) =>
+  new Uint8Array(
+    protoBytes(1, [
+      ...protoBytes(4, [
+        ...protoNumber(2, 100),
+        ...protoNumber(3, 40),
+        ...protoText(11, responseId),
+      ]),
+      ...protoText(19, "Gemini 3 Pro"),
+      ...protoBytes(9, protoBytes(4, protoNumber(1, 1780000000))),
+    ]),
+  );

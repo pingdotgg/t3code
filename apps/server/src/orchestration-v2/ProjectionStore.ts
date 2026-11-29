@@ -49,6 +49,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShellSnapshot,
@@ -1608,6 +1609,18 @@ const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
+const TimelineThread = OrchestrationV2AppThreadJsonSchema.mapFields(
+  ({ id, createdAt, deletedAt, historyOrigin, forkedFrom, lineage }) => ({
+    id,
+    createdAt,
+    deletedAt,
+    historyOrigin,
+    forkedFrom: Schema.fromJsonString(forkedFrom),
+    lineage: Schema.fromJsonString(lineage),
+  }),
+);
+const decodeTimelineThread = Schema.decodeUnknownEffect(TimelineThread);
+
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
@@ -1791,7 +1804,9 @@ function renumberVisibleTurnItems(
 }
 
 function makeForkMarkerTurnItem(input: {
-  readonly targetProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
+  readonly targetProjection: {
+    readonly thread: Pick<OrchestrationV2AppThread, "id" | "createdAt">;
+  };
   readonly sourceThreadId: ThreadId;
   readonly sourceRunId: NonNullable<OrchestrationV2TurnItem["runId"]>;
 }): Extract<OrchestrationV2TurnItem, { type: "fork" }> {
@@ -1875,7 +1890,7 @@ export function forkInheritedRunOrdinals(
 }
 
 function forkMemberRunOrdinals(
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal">>,
   inheritedRunIds: ReadonlyArray<RunId>,
 ): Map<RunId, number> {
   const membership = new Set(inheritedRunIds);
@@ -2750,17 +2765,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly synthetic?: OrchestrationV2TurnItem;
     };
     type TimelineIndex = {
-      readonly records: ProjectionRecords<"runs" | "attempts">;
+      readonly records: {
+        readonly thread: typeof TimelineThread.Type;
+        readonly runs: ReadonlyArray<
+          Pick<OrchestrationV2Run, "id" | "status" | "ordinal" | "startedAt">
+        >;
+        readonly attempts: Parameters<
+          typeof createOrchestrationV2TurnItemVisibility
+        >[0]["attempts"];
+      };
       /** The thread and every fork source the index read. */
       readonly threadIds: ReadonlyArray<ThreadId>;
       readonly local: ReadonlyArray<TimelineIndexRow>;
       readonly visible: ReadonlyArray<TimelineIndexRow>;
     };
     // Least recently used first; a few cover clients scrolling side by side without pinning every thread.
-    const TIMELINE_INDEX_CACHE_LIMIT = 8;
+    const TIMELINE_INDEX_CACHE_LIMIT = 2;
+    const TIMELINE_INDEX_CACHE_BYTES = 4 * 1024 * 1024;
+    const timelineIndexBytes = (index: TimelineIndex) => {
+      let bytes =
+        JSON.stringify(index.records.thread).length * 4 +
+        (index.local.length + index.visible.length) * 8;
+      for (const records of [index.records.runs, index.records.attempts]) {
+        for (const record of records) {
+          bytes += 256;
+          for (const value of Object.values(record)) {
+            if (typeof value === "string") bytes += value.length * 2;
+          }
+          if (bytes > TIMELINE_INDEX_CACHE_BYTES) return bytes;
+        }
+      }
+      // Local visible rows share their objects with local. Inherited rows have their own wrappers.
+      for (const rows of [index.local, index.visible]) {
+        for (const row of rows) {
+          if (rows === index.visible && row.visibility === "local") continue;
+          bytes += 512;
+          for (const value of [row.sourceThreadId, row.sourceItemId, ...Object.values(row.item)]) {
+            if (typeof value === "string") bytes += value.length * 2;
+          }
+          if (bytes > TIMELINE_INDEX_CACHE_BYTES) return bytes;
+        }
+      }
+      return bytes;
+    };
     const timelineIndexes = new Map<
       string,
-      { readonly sequence: number; readonly index: TimelineIndex }
+      { readonly sequence: number; readonly index: TimelineIndex; readonly bytes: number }
     >();
 
     const apply: ProjectionStoreV2Shape["apply"] =
@@ -8451,6 +8501,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const timelineIndexCacheKey = (threadId: ThreadId, includeAttempts: boolean) =>
       `${includeAttempts ? "work" : "plain"}:${threadId}`;
+    const readTimelineThread = Effect.fn("ProjectionStore.readTimelineThread")(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{
+          id: string;
+          createdAt: string;
+          deletedAt: string | null;
+          historyOrigin: string | null;
+          forkedFrom: string;
+          lineage: string;
+        }>`SELECT thread_id AS id, created_at AS createdAt, deleted_at AS deletedAt,
+          json_extract(payload_json, '$.historyOrigin') AS historyOrigin,
+          COALESCE(json_extract(payload_json, '$.forkedFrom'), 'null') AS forkedFrom,
+          json_extract(payload_json, '$.lineage') AS lineage
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+        const row = rows[0];
+        if (row === undefined) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        const { historyOrigin, ...fields } = row;
+        return yield* decodeTimelineThread({
+          ...fields,
+          ...(historyOrigin === null ? {} : { historyOrigin }),
+        });
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
 
     const readTimelineIndex: (
       threadId: ThreadId,
@@ -8460,7 +8534,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.readTimelineIndex",
     )(
       function* (threadId: ThreadId, seen: ReadonlySet<ThreadId>, includeAttempts = false) {
-        const records = yield* getThreadRecords(threadId, ["runs", "attempts"]);
+        const thread = yield* readTimelineThread(threadId);
+        const [runs, attempts] = yield* Effect.all([
+          sql<{
+            id: RunId;
+            status: OrchestrationV2Run["status"];
+            ordinal: number;
+            started_at: string | null;
+          }>`
+            SELECT run_id AS id, status, ordinal, json_extract(payload_json, '$.startedAt') AS started_at
+            FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+            ORDER BY ordinal ASC, run_id ASC`,
+          sql<{ runId: RunId; rootNodeId: NodeId; status: OrchestrationV2RunAttempt["status"] }>`
+            SELECT run_id AS runId, root_node_id AS rootNodeId, status
+            FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId}`,
+        ]);
+        const records: TimelineIndex["records"] = {
+          thread,
+          runs: runs.map(({ started_at, ...run }) => ({
+            ...run,
+            startedAt: started_at === null ? null : DateTime.makeUnsafe(started_at),
+          })),
+          attempts,
+        };
         const rows = yield* sql<{
           turn_item_id: string;
           run_id: string | null;
@@ -8618,10 +8714,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? cached.sequence
             : yield* latestThreadEventSequence(threadId, index.threadIds);
         timelineIndexes.delete(key);
-        timelineIndexes.set(key, { sequence, index });
-        const oldest = timelineIndexes.keys().next();
-        if (timelineIndexes.size > TIMELINE_INDEX_CACHE_LIMIT && oldest.done !== true)
-          timelineIndexes.delete(oldest.value);
+        const bytes = index === cached?.index ? cached.bytes : timelineIndexBytes(index);
+        if (bytes <= TIMELINE_INDEX_CACHE_BYTES) {
+          timelineIndexes.set(key, { sequence, index, bytes });
+          let totalBytes = [...timelineIndexes.values()].reduce(
+            (sum, entry) => sum + entry.bytes,
+            0,
+          );
+          for (const [oldest, entry] of timelineIndexes) {
+            if (
+              timelineIndexes.size <= TIMELINE_INDEX_CACHE_LIMIT &&
+              totalBytes <= TIMELINE_INDEX_CACHE_BYTES
+            )
+              break;
+            timelineIndexes.delete(oldest);
+            totalBytes -= entry.bytes;
+          }
+        }
         return index;
       },
     );
@@ -8814,7 +8923,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
             AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`;
       if (ownRowsOnly.length === 0) return null;
-      const records = yield* getThreadRecords(threadId, []);
+      const records = { thread: yield* readTimelineThread(threadId) };
       if (inheritedRunFork(records.thread) !== null) return null;
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
@@ -11125,14 +11234,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
     const textEncoder = new TextEncoder();
+    const PULL_REQUEST_CACHE_LIMIT = 64;
+    const PULL_REQUEST_CACHE_BYTES = 1024 * 1024;
     const decodedPullRequestThreads = new Map<
       string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+      {
+        readonly digest: string;
+        readonly thread: ProjectionThreadPullRequests;
+        readonly bytes: number;
+      }
     >();
-    const pullRequestSweepIds = {
-      active: new Set<string>(),
-      includeArchived: new Set<string>(),
-    };
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
         function* (threadId, options) {
@@ -11155,6 +11266,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const cached = decodedPullRequestThreads.get(row.thread_id);
               if (cached?.digest === digest) {
                 cacheHits++;
+                decodedPullRequestThreads.delete(row.thread_id);
+                decodedPullRequestThreads.set(row.thread_id, cached);
                 return cached.thread;
               }
               return yield* decodeThreadPayload(row.payload_json).pipe(
@@ -11168,9 +11281,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   pullRequests: thread.pullRequests ?? [],
                 })),
                 Effect.tap((thread) =>
-                  Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
-                  ),
+                  Effect.sync(() => {
+                    decodedPullRequestThreads.delete(row.thread_id);
+                    const bytes = 512 + row.payload_json.length * 4;
+                    if (bytes > PULL_REQUEST_CACHE_BYTES) return;
+                    decodedPullRequestThreads.set(row.thread_id, { digest, thread, bytes });
+                    let totalBytes = [...decodedPullRequestThreads.values()].reduce(
+                      (sum, entry) => sum + entry.bytes,
+                      0,
+                    );
+                    for (const [oldest, entry] of decodedPullRequestThreads) {
+                      if (
+                        decodedPullRequestThreads.size <= PULL_REQUEST_CACHE_LIMIT &&
+                        totalBytes <= PULL_REQUEST_CACHE_BYTES
+                      )
+                        break;
+                      decodedPullRequestThreads.delete(oldest);
+                      totalBytes -= entry.bytes;
+                    }
+                  }),
                 ),
               );
             }),
@@ -11180,18 +11309,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             "orchestration_v2.decode_cache_hit_count": cacheHits,
             "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
-          if (threadId === undefined) {
-            pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
-              new Set(rows.map((row) => row.thread_id));
-            for (const id of decodedPullRequestThreads.keys()) {
-              if (
-                !pullRequestSweepIds.active.has(id) &&
-                !pullRequestSweepIds.includeArchived.has(id)
-              ) {
-                decodedPullRequestThreads.delete(id);
-              }
-            }
-          }
           return threads;
         },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

@@ -505,15 +505,77 @@ export interface AntigravityResolvedSnapshot {
 }
 
 export interface AntigravityUsageCache {
-  readonly databases: Map<string, CachedDatabase>;
+  readonly databases: ReturnType<typeof makeDatabaseCache>;
   resolved: AntigravityResolvedSnapshot | undefined;
   lastScannedAtMs: number;
   dirty: boolean;
 }
 
+const USAGE_CACHE_MAX_DATABASES = 8;
+const USAGE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+
+const makeDatabaseCache = () => {
+  const entries = new Map<string, { value: CachedDatabase; bytes: number }>();
+  let retainedBytes = 0;
+  const remove = (key: string) => {
+    const entry = entries.get(key);
+    if (entry === undefined) return;
+    retainedBytes -= entry.bytes;
+    entries.delete(key);
+  };
+  return {
+    get size() {
+      return entries.size;
+    },
+    keys: () => entries.keys(),
+    *[Symbol.iterator]() {
+      for (const [key, entry] of entries) yield [key, entry.value] as const;
+    },
+    clear: () => {
+      entries.clear();
+      retainedBytes = 0;
+    },
+    has: (key: string) => entries.has(key),
+    delete: remove,
+    get: (key: string) => {
+      const entry = entries.get(key);
+      if (entry === undefined) return;
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry.value;
+    },
+    set: (key: string, value: CachedDatabase) => {
+      remove(key);
+      // Allow two bytes per code unit and overhead for maps, arrays, records and their properties.
+      let bytes = 256 + 2 * (key.length + value.fingerprint.length);
+      if (value.data !== null) {
+        for (const model of value.data.models.values()) bytes += 128 + 2 * (model?.length ?? 0);
+        for (const candidate of value.data.candidates) {
+          bytes += 1024;
+          for (const key of candidate.keys) bytes += 64 + 2 * key.length;
+          for (const field of Object.values(candidate.record)) {
+            if (typeof field === "string") bytes += 64 + 2 * field.length;
+          }
+        }
+      }
+      if (bytes > USAGE_CACHE_MAX_BYTES) return;
+      for (const oldest of entries.keys()) {
+        if (
+          entries.size < USAGE_CACHE_MAX_DATABASES &&
+          retainedBytes + bytes <= USAGE_CACHE_MAX_BYTES
+        )
+          break;
+        remove(oldest);
+      }
+      entries.set(key, { value, bytes });
+      retainedBytes += bytes;
+    },
+  };
+};
+
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
-  databases: new Map(),
+  databases: makeDatabaseCache(),
   resolved: undefined,
   lastScannedAtMs: 0,
   dirty: false,
