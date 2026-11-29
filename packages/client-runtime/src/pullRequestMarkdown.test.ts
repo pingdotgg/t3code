@@ -262,6 +262,7 @@ describe("pull request body segmentation", () => {
     ["no list marker", "\t~~~", ""],
     ["complete example", "Intro\n\n\t- ~~~\n\t  https://example.com/a.mp4\n\t  ~~~", ""],
     ["BOM before prose", "\uFEFFIntro\n\n\t- ~~~", "   "],
+    ["BOM before example", "\uFEFF\t~~~", ""],
   ])("lifts a video after a tab-indented example with %s", (_, code, indent) => {
     const segments = splitPullRequestBody(
       `${code}\n\n${indent}https://example.com/demo.mp4`,
