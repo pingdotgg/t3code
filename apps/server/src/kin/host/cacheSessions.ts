@@ -25,6 +25,8 @@ import type {
 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { KinServer } from "../KinServer.ts";
 import { instructionVersion } from "../lead/instructions.ts";
+import { sdkCostOf, totalsOf, type SessionUsage } from "./sessionUsage.ts";
+import { storedRoster } from "./sessionRoster.ts";
 import { recordUse, type CachePart, type CacheUsage } from "./cacheParts.ts";
 
 export const CACHE_LIFETIME_MS = 60 * 60_000;
@@ -43,6 +45,8 @@ interface Observation {
   readonly usage: CacheUsage | undefined;
 }
 
+type SessionTotals = SessionUsage & { readonly sessionId: string };
+
 interface Prepared {
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly block: LeadingBlock;
@@ -56,6 +60,7 @@ interface Prepared {
   observed: Observation | undefined;
   offeredAt: number | undefined;
   fresh: boolean;
+  totals?: SessionTotals;
 }
 
 interface Lease extends ObservedList {
@@ -72,6 +77,7 @@ interface WarmSession extends ObservedList {
   readonly modelsJson: string;
   readonly configHash: string;
   readonly expiresAt: number;
+  readonly totals?: SessionTotals;
 }
 
 const configHash = (settings: ServerSettings) => hash(JSON.stringify(settings.providerInstances));
@@ -186,6 +192,12 @@ const make = () => {
         messages: query.messages.pipe(
           Stream.tap((message) =>
             Effect.sync(() => {
+              if (message.type === "result")
+                entry.totals = {
+                  sessionId: message.session_id,
+                  counts: totalsOf(message),
+                  cost: sdkCostOf(message.total_cost_usd),
+                };
               if (entry.offeredAt === undefined || entry.observed !== undefined) return;
               const usage = measure(message);
               if (usage === undefined) return;
@@ -265,9 +277,18 @@ const make = () => {
         block: entry.block,
         modelsJson: lead.modelsJson,
         configHash: entry.configHash,
+        ...(entry.totals === undefined ? {} : { totals: entry.totals }),
         expiresAt: row.lastRequestAt + CACHE_LIFETIME_MS,
       });
     }),
+    roster: (threadId: ThreadId) => {
+      const launch = prepared.get(threadId);
+      const list = lists.get(threadId);
+      const mcp = launch?.options.mcpServers?.["t3-code"];
+      return list?.authHash === launch?.authHash && list !== undefined && mcp?.type === "http"
+        ? storedRoster(list.scope, mcp.url, list.sha)
+        : undefined;
+    },
     current: (part: CachePart, modelsJson: string, settings: ServerSettings) => {
       const current = sessions.get(slot(part));
       return current?.modelsJson === modelsJson && current.configHash === configHash(settings)

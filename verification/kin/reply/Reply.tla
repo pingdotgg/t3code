@@ -627,14 +627,15 @@ PerChatPolicy == PerChat \/ Broken \in
 
 ThreadFor(chat) == IF Broken = "carry-across-chats" /\ chat \in Rooms THEN "room A" ELSE chat
 
-NoScope == [chat |-> "none", readers |-> {}, view |-> "none", seat |-> "none"]
+NoScope == [chat |-> "none", readers |-> {}, view |-> "none", seat |-> "none", roles |-> "none", visibility |-> "none"]
 NoTurn == [scope |-> NoScope, tools |-> "none", carried |-> FALSE, kind |-> "none",
-           outside |-> FALSE]
+           outside |-> FALSE, summaryChat |-> "none"]
 NoTranscript == [status |-> "none", scope |-> NoScope, tools |-> "none",
-                 outsideMarked |-> FALSE, approved |-> FALSE, labels |-> {}]
+                 outsideMarked |-> FALSE, approved |-> FALSE, labels |-> {},
+                 heat |-> "warm", summarized |-> FALSE]
 
 SessionInit == [checking |-> TRUE, slots |-> [chat \in Chats |-> NoTranscript],
-                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, sends |-> 0]
+                active |-> NoTurn, joinedChat |-> "none", demoted |-> FALSE, widened |-> FALSE, sends |-> 0]
 
 Scope(chat) ==
   [chat |-> chat,
@@ -647,6 +648,8 @@ Scope(chat) ==
               [] chat = "co-owner chat" /\ ~session.demoted -> "owner facts"
               [] chat \in Rooms -> "room view"
               [] OTHER -> "shared",
+   roles |-> IF chat = "room A" /\ session.demoted THEN "member" ELSE "original",
+   visibility |-> IF chat = "room A" /\ session.widened THEN "wider" ELSE "original",
    seat |-> CASE chat = "owner chat" /\ session.joinedChat # chat -> "owner"
               [] chat = "confined chat" -> "confined"
               [] OTHER -> "shared"]
@@ -677,14 +680,16 @@ OtherChatText == {"hand-off answer", "mixed chats"}
 
 Previous(chat) == session.slots[ThreadFor(chat)]
 PolicyAllows(scope) ==
-  IF PerChatPolicy THEN scope.chat \notin {"team room", "confined chat"}
+  IF PerChatPolicy THEN scope.chat \in Chats
   ELSE scope.chat = "owner chat" /\ scope.seat = "owner" /\ scope.readers = {"Rhea"}
 
 SameAudience(scope, prior) ==
-  /\ (scope.readers = prior.scope.readers \/ Broken = "carry-after-join")
+  /\ (scope.readers = prior.scope.readers \/ Broken \in {"carry-after-join", "join-continued-room"})
   /\ (scope.view = prior.scope.view \/ Broken = "carry-after-demotion")
+  /\ (scope.roles = prior.scope.roles \/ Broken = "role-demoted-mid-session")
+  /\ (scope.visibility = prior.scope.visibility \/ Broken = "visibility-widens")
 
-MayCarry(scope, kind, prior) ==
+Entitled(scope, kind, prior) ==
   /\ PolicyAllows(scope)
   /\ kind \notin {"hand-off answer", "mixed chats", "changed briefing", "approved draft"}
   /\ ThreadFor(scope.chat) = ThreadFor(prior.scope.chat)
@@ -695,25 +700,56 @@ MayCarry(scope, kind, prior) ==
   /\ (~prior.outsideMarked \/ Broken = "carry-after-outside")
   /\ (prior.labels \cap OtherChatText = {} \/ Broken = "carry-after-handoff")
 
-StartSession(scope, kind, carried) ==
+MayCarry(scope, kind, prior) ==
+  /\ Entitled(scope, kind, prior)
+  /\ ~prior.summarized
+  /\ (prior.heat # "cold large" \/ Broken = "resume-large-cold")
+
+MayReadSummary(scope, kind, prior) ==
+  /\ Entitled(scope, kind, prior)
+  /\ scope.chat = prior.scope.chat
+  /\ prior.summarized
+
+StartSession(scope, kind, carried, summaryChat) ==
   session' = [session EXCEPT !.active =
     [scope |-> scope, tools |-> Tools(kind), carried |-> carried, kind |-> kind,
-     outside |-> kind = "mail"], !.sends = @ + 1]
-
-Fresh(scope, kind) == StartSession(scope, kind, FALSE)
-Carry(scope, kind) == StartSession(scope, kind, TRUE)
+     outside |-> kind = "mail", summaryChat |-> summaryChat], !.sends = @ + 1]
 
 ClaimSession ==
   /\ SessionStep
   /\ session.active = NoTurn /\ session.sends < SessionTurnLimit
   /\ \E chat \in Chats : \E kind \in WakeKinds(chat) :
        LET scope == Scope(chat)
-       IN IF MayCarry(scope, kind, Previous(chat)) THEN Carry(scope, kind)
-          ELSE Fresh(scope, kind)
+           prior == Previous(chat)
+       IN CASE Broken = "summary-other-chat" /\ chat = "room A" /\ Previous("owner chat").summarized
+                 -> StartSession(scope, kind, FALSE, "owner chat")
+            [] MayReadSummary(scope, kind, prior) -> StartSession(scope, kind, FALSE, chat)
+            [] MayCarry(scope, kind, prior) -> StartSession(scope, kind, TRUE, "none")
+            [] OTHER -> StartSession(scope, kind, FALSE, "none")
+
+AgeOwnerSession ==
+  /\ SessionStep
+  /\ session.active = NoTurn
+  /\ LET prior == Previous("owner chat")
+     IN /\ prior.status = "completed" /\ ~prior.summarized
+        /\ \E next \in CASE prior.heat = "warm" -> {"cold small", "warm large"}
+                          [] prior.heat = "warm large" -> {"cold large"}
+                          [] OTHER -> {} :
+             session' = [session EXCEPT !.slots["owner chat"].heat = next]
+
+CompactOwnerSession ==
+  /\ SessionStep
+  /\ session.active = NoTurn
+  /\ LET prior == Previous("owner chat")
+     IN /\ prior.heat = "warm large" /\ ~prior.summarized
+        /\ (Entitled(Scope("owner chat"), "chat", prior) \/
+             (Broken = "compact-marked" /\ prior.outsideMarked))
+        /\ session' = [session EXCEPT !.slots["owner chat"].summarized = TRUE]
 
 CurrentText(request) ==
   LET own == NewLabels(request.kind, request.outside)
-  IN IF request.carried THEN Previous(request.scope.chat).labels \cup own ELSE Briefing(request.scope) \cup own
+  IN IF request.carried THEN Previous(request.scope.chat).labels \cup own
+     ELSE Briefing(request.scope) \cup own \cup (IF request.summaryChat = "none" THEN {} ELSE {"summary"})
 
 ReadOutside ==
   /\ SessionStep
@@ -727,7 +763,7 @@ Close(request, status) ==
   IN [session EXCEPT !.slots[ThreadFor(request.scope.chat)] =
        [status |-> status, scope |-> request.scope, tools |-> request.tools,
         outsideMarked |-> request.outside \/ (request.carried /\ Previous(request.scope.chat).outsideMarked),
-        approved |-> request.kind = "approved draft", labels |-> labels],
+        approved |-> request.kind = "approved draft", labels |-> labels, heat |-> "warm", summarized |-> FALSE],
        !.active = NoTurn]
 
 CompleteSession ==
@@ -753,28 +789,38 @@ JoinSessionChat ==
 DemoteSessionReader ==
   /\ SessionStep
   /\ ~session.demoted
-  /\ (Previous("co-owner chat") # NoTranscript \/ session.active.scope.chat = "co-owner chat")
-  /\ session' = [InterruptIn("co-owner chat") EXCEPT !.demoted = TRUE]
+  /\ \E chat \in {"room A", "co-owner chat"} :
+       /\ (Previous(chat) # NoTranscript \/ session.active.scope.chat = chat)
+       /\ session' = [InterruptIn(chat) EXCEPT !.demoted = TRUE]
 
-RestartSessions ==
+WidenSessionVisibility ==
   /\ SessionStep
-  /\ session.active = NoTurn
-  /\ \E chat \in Chats : Previous(chat) # NoTranscript
-  /\ session' = [session EXCEPT !.slots = SessionInit.slots]
+  /\ ~session.widened /\ session.active = NoTurn
+  /\ Previous("room A").status = "completed"
+  /\ session' = [session EXCEPT !.widened = TRUE]
 
+(* A host restart leaves these completed SQLite slots unchanged. *)
 SessionOnlyToEntitled ==
   IF ~session.checking THEN TRUE
   ELSE LET request == session.active
-       IN IF ~request.carried THEN TRUE
-          ELSE LET prior == Previous(request.scope.chat)
-               IN /\ prior.status # "aborted"
-                  /\ \A label \in prior.labels :
-                       /\ label \notin {"outside"} \cup OtherChatText
-                       /\ request.scope.chat = prior.scope.chat
-                       /\ request.scope.readers \subseteq prior.scope.readers
-                       /\ request.scope.view = prior.scope.view
-                       /\ request.scope.seat = prior.scope.seat
-                       /\ request.tools = prior.tools
+           prior == Previous(request.scope.chat)
+       IN /\ \A chat \in Chats : Previous(chat).summarized => ~Previous(chat).outsideMarked
+          /\ request.summaryChat # "none" =>
+               /\ request.summaryChat = request.scope.chat
+               /\ request.scope = prior.scope
+               /\ prior.summarized
+          /\ request.carried =>
+               /\ prior.heat # "cold large"
+               /\ prior.status # "aborted"
+               /\ \A label \in prior.labels :
+                    /\ label \notin {"outside"} \cup OtherChatText
+                    /\ request.scope.chat = prior.scope.chat
+                    /\ request.scope.readers \subseteq prior.scope.readers
+                    /\ request.scope.view = prior.scope.view
+                    /\ request.scope.seat = prior.scope.seat
+                    /\ request.scope.roles = prior.scope.roles
+                    /\ request.scope.visibility = prior.scope.visibility
+                    /\ request.tools = prior.tools
 
 Init == ReplyInit /\ session \in {ReplyBranch, SessionInit}
 Next ==
@@ -785,7 +831,7 @@ Next ==
   \/ Skip \/ RunEnds \/ Flush \/ ReplyHeldBack
   \/ Nudge \/ RunCompletes \/ RunFails \/ RunStopped \/ Restart
   \/ ClaimSession \/ ReadOutside \/ CompleteSession \/ AbortSession
-  \/ JoinSessionChat \/ DemoteSessionReader \/ RestartSessions
+  \/ JoinSessionChat \/ DemoteSessionReader \/ WidenSessionVisibility \/ AgeOwnerSession \/ CompactOwnerSession
 
 Fair == WF_replyVars(Claim) /\ WF_replyVars(RunEnds) /\ WF_replyVars(Flush) /\ WF_replyVars(ReplyHeldBack)
         /\ WF_replyVars(Nudge)

@@ -140,8 +140,16 @@ describe("KinStop", () => {
           assert.include(ThreadManagement.ACTIVE_RUN_STATUSES, yield* live(dreamThread));
           assert.include(ThreadManagement.ACTIVE_RUN_STATUSES, yield* live(localThread));
 
+          yield* sql`INSERT INTO kin_chats (org_id, chat_id, kind, last_seq, created_at)
+            VALUES (${orgId}, 'pause-room', 'team_group', 0, '2026-11-09T00:00:00.000Z')`;
+          yield* sql`UPDATE kin_agent_threads SET chat_id = 'pause-room' WHERE thread_id = ${localThread}`;
+          yield* sql`INSERT INTO kin_session_seen (org_id, agent_id, thread_id, chat_id, wakeup_id,
+            provider_thread_id, native_session_id, snapshot_json)
+            VALUES (${orgId}, ${agentId}, ${leadThread}, 'owner-chat', ${running!.wakeupId}, 'owner', 'native-owner', '{}'),
+              (${orgId}, ${agentId}, ${localThread}, 'pause-room', ${running!.wakeupId}, 'room', 'native-room', '{"audience":"stamp"}')`;
           const paused = yield* stop.pause(owner, { orgId, reason: "Testing" });
           assert.include(paused, { paused: true, pausedBy: owner[0]!.personId, reason: "Testing" });
+          assert.isEmpty(yield* sql`SELECT * FROM kin_session_seen WHERE org_id = ${orgId}`);
           yield* worker.drain();
           yield* Fiber.join(wakeup);
 

@@ -201,6 +201,21 @@ export const variants = [
     what: "the audience fingerprint leaves out a co-owner's access level",
   },
   {
+    name: "join-continued-room",
+    breaks: "SessionOnlyToEntitled",
+    what: "a new member joins a continued room",
+  },
+  {
+    name: "role-demoted-mid-session",
+    breaks: "SessionOnlyToEntitled",
+    what: "a reader's role is demoted during a room session",
+  },
+  {
+    name: "visibility-widens",
+    breaks: "SessionOnlyToEntitled",
+    what: "the room's visibility widens but the old session is reused",
+  },
+  {
     name: "carry-across-chats",
     breaks: "SessionOnlyToEntitled",
     what: "two rooms of the same lead share the same session key",
@@ -219,6 +234,21 @@ export const variants = [
     name: "carry-aborted",
     breaks: "SessionOnlyToEntitled",
     what: "an aborted turn is accepted as the source of a carried session",
+  },
+  {
+    name: "summary-other-chat",
+    breaks: "SessionOnlyToEntitled",
+    what: "a chat reads a different chat's summary",
+  },
+  {
+    name: "compact-marked",
+    breaks: "SessionOnlyToEntitled",
+    what: "a session that read outside text is compacted",
+  },
+  {
+    name: "resume-large-cold",
+    breaks: "SessionOnlyToEntitled",
+    what: "a large cold session is resumed",
   },
 ];
 
