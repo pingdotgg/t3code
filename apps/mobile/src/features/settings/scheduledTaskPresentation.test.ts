@@ -13,12 +13,22 @@ describe("formatNextScheduledTaskRun", () => {
 
   it("formats future-day run times with the given 24-hour clock preference", () => {
     const now = new Date(2026, 10, 3, 10, 0, 0).getTime();
-    const tomorrowAfternoon = new Date(2026, 10, 4, 15, 7, 0).toISOString();
-    expect(formatNextScheduledTaskRun(tomorrowAfternoon, now, undefined, true)).toMatch(
-      /^Next run tomorrow at 15[:.]07$/,
+    const tomorrowAfternoon = new Date(2026, 10, 4, 15, 7, 0);
+    const expected24 = tomorrowAfternoon.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    const expected12 = tomorrowAfternoon.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      hourCycle: "h12",
+    });
+    expect(formatNextScheduledTaskRun(tomorrowAfternoon.toISOString(), now, undefined, true)).toBe(
+      `Next run tomorrow at ${expected24}`,
     );
-    expect(formatNextScheduledTaskRun(tomorrowAfternoon, now, undefined, false)).toMatch(
-      /^Next run tomorrow at 3[:.]07\s?(?:pm|p\.m\.)$/i,
+    expect(formatNextScheduledTaskRun(tomorrowAfternoon.toISOString(), now, undefined, false)).toBe(
+      `Next run tomorrow at ${expected12}`,
     );
   });
 });

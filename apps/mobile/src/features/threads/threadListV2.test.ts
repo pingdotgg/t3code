@@ -106,6 +106,7 @@ describe("resolveThreadListV2SnoozePresets", () => {
 
   it("formats preset wake times according to the system 24-hour preference", () => {
     const now = new Date(2026, 4, 8, 19, 15).toISOString();
+    const wakeAt = new Date(2026, 4, 8, 20, 15);
     const presets24 = resolveThreadListV2SnoozePresets({
       secondary: "snooze",
       now,
@@ -119,9 +120,19 @@ describe("resolveThreadListV2SnoozePresets", () => {
       is24Hour: false,
     });
 
-    expect(presets24.find((preset) => preset.id === "after:60")?.whenLabel).toMatch(/^20[:.]15$/);
-    expect(presets12.find((preset) => preset.id === "after:60")?.whenLabel).toMatch(
-      /^8[:.]15\s?(?:pm|p\.m\.)$/i,
+    expect(presets24.find((preset) => preset.id === "after:60")?.whenLabel).toBe(
+      wakeAt.toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }),
+    );
+    expect(presets12.find((preset) => preset.id === "after:60")?.whenLabel).toBe(
+      wakeAt.toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        hourCycle: "h12",
+      }),
     );
   });
 });

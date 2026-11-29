@@ -213,7 +213,8 @@ describe("subscription widget snapshots", () => {
   });
   it("records the system hour cycle and applies it to widget reset times", () => {
     const afternoonCheckedAt = new Date(2026, 8, 5, 14, 0).toISOString();
-    const afternoonResetAt = new Date(2026, 8, 5, 15, 7).toISOString();
+    const afternoonResetDate = new Date(2026, 8, 5, 15, 7);
+    const afternoonResetAt = afternoonResetDate.toISOString();
     const input = presentations([
       provider({
         usageLimits: {
@@ -222,21 +223,33 @@ describe("subscription widget snapshots", () => {
         },
       }),
     ]);
+    const resetLabel = (hourCycle: "h23" | "h12") =>
+      `Next reset ${afternoonResetDate.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        hourCycle,
+      })}`;
+    const accountClock = (hourCycle: "h23" | "h12") =>
+      afternoonResetDate.toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        hourCycle,
+      });
 
     const snapshotDefault = buildSubscriptionUsageSnapshot(input, deepLink);
     expect("hourCycle" in snapshotDefault).toBe(false);
 
     const snapshot24 = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, true);
     expect(snapshot24.hourCycle).toBe("h23");
-    expect(snapshot24.providers[0]?.windows[0]?.reset).toMatch(/15[:.]07/);
-    expect(snapshot24.providers[0]?.windows[0]?.accounts?.[0]?.reset).toMatch(/^15[:.]07$/);
+    expect(snapshot24.providers[0]?.windows[0]?.reset).toBe(resetLabel("h23"));
+    expect(snapshot24.providers[0]?.windows[0]?.accounts?.[0]?.reset).toBe(accountClock("h23"));
 
     const snapshot12 = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, false);
     expect(snapshot12.hourCycle).toBe("h12");
-    expect(snapshot12.providers[0]?.windows[0]?.reset).toMatch(/3[:.]07\s?(?:pm|p\.m\.)/i);
-    expect(snapshot12.providers[0]?.windows[0]?.accounts?.[0]?.reset).toMatch(
-      /^3[:.]07\s?(?:pm|p\.m\.)$/i,
-    );
+    expect(snapshot12.providers[0]?.windows[0]?.reset).toBe(resetLabel("h12"));
+    expect(snapshot12.providers[0]?.windows[0]?.accounts?.[0]?.reset).toBe(accountClock("h12"));
   });
 });
 
