@@ -56,6 +56,7 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { ProviderInstanceIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
@@ -1094,11 +1095,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
+  const is24Hour = useSystemUses24HourClock();
   const snoozePresets = resolveThreadListV2SnoozePresets(
     {
       secondary: swipeActions.secondary,
       now: props.snoozePresetMinute || snoozeGateNow,
       presets: props.snoozePresets,
+      is24Hour,
     },
     m,
   );

@@ -39,6 +39,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadMoveAvailability } from "./threadOrder";
 
+import { systemHourCycleOptions } from "../../lib/hourCycle";
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -75,16 +76,37 @@ export function resolveThreadListV2SnoozePresets(
     readonly secondary: "snooze" | null;
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly is24Hour?: boolean | undefined;
   },
   resolve: MessageResolver = m,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
-    ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
+    ? resolveSnoozePresets(
+        new Date(input.now),
+        presetOptions(input.presets, input.is24Hour),
+        resolve,
+      )
     : [];
 }
 
-function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
-  return presets ? { presets } : {};
+function presetOptions(
+  presets: ReadonlyArray<SnoozePresetSetting> | undefined,
+  is24Hour?: boolean,
+) {
+  const hourCycle = systemHourCycleOptions(is24Hour);
+  return {
+    ...(presets ? { presets } : {}),
+    ...(is24Hour === undefined
+      ? {}
+      : {
+          formatTime: (date: Date) =>
+            date.toLocaleTimeString(undefined, {
+              hour: "numeric",
+              minute: "2-digit",
+              ...hourCycle,
+            }),
+        }),
+  };
 }
 
 export function resolveThreadListV2SnoozeMenuSelection(input: {

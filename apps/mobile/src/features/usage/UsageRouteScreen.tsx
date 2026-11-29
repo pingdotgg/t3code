@@ -33,6 +33,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
@@ -477,6 +478,7 @@ function ChartCard(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const locale = useLocale();
+  const is24Hour = useSystemUses24HourClock();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -517,12 +519,17 @@ function ChartCard(props: {
         <View className="flex-row items-center justify-between">
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone, is24Hour)
               : usageAxisDayLabel(props.sinceDay, locale)}
           </Text>
           <Text className="text-xs text-foreground-tertiary">
             {props.isPast24Hours
-              ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+              ? usageAxisHourLabel(
+                  props.days[props.days.length - 1] ?? "",
+                  locale,
+                  props.timeZone,
+                  is24Hour,
+                )
               : usageAxisDayLabel(props.untilDay, locale)}
           </Text>
         </View>

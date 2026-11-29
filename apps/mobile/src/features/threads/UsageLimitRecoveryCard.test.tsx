@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 type ButtonProps = { label: string; disabled?: boolean; onPress: () => void };
 
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 vi.mock("react-native", () => ({
+  AppState: { addEventListener: () => ({ remove() {} }) },
   Linking: { openURL: vi.fn() },
   Pressable: ({ children, disabled, onPress }: ButtonProps & { children: ReactNode }) => (
     <button type="button" disabled={disabled} onClick={onPress}>

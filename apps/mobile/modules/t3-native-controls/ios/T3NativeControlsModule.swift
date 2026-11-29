@@ -106,6 +106,8 @@ public final class T3NativeControlsModule: Module {
       viewer.present(urls: urls, titles: titles, selectedIndex: selectedIndex, from: presenter)
     }.runOnQueue(.main)
 
+    Function("is24HourFormat") { Self.is24HourFormat() }
+
     // A tap can reach JS before the old viewer's close does; this tells it whether that viewer is gone.
     // A presentation main has not started yet reads as still open.
     Function("isFilePreviewFinished") { (identifier: String) -> Bool in
@@ -340,6 +342,21 @@ public final class T3NativeControlsModule: Module {
   private func dismissFilePresentation(identifier: String) {
     if filePresentation?.identifier == identifier { filePresentation?.dismiss() }
     if imageViewer?.identifier == identifier { imageViewer?.dismiss() }
+  }
+
+  private static func is24HourFormat(locale: Locale = .current) -> Bool {
+    guard let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) else {
+      return false
+    }
+    var inQuotes = false
+    for character in format {
+      if character == "'" {
+        inQuotes.toggle()
+      } else if !inQuotes && (character == "H" || character == "k") {
+        return true
+      }
+    }
+    return false
   }
 
   private static func saveImageToLibrary(url: URL, mimeType: String, name: String, promise: Promise) {

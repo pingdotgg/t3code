@@ -1,3 +1,5 @@
+import { systemHourCycleOptions } from "../../lib/hourCycle";
+
 // Formatters pin the default zone when built, and Hermes keeps Date's local offset until a cold
 // start (react/react-native#59131), so formatting and day checks follow the zone Intl reports.
 function buildFormatters(timeZone: string, locale?: string, is24Hour?: boolean) {
@@ -7,7 +9,7 @@ function buildFormatters(timeZone: string, locale?: string, is24Hour?: boolean) 
       hour: "numeric",
       minute: "2-digit",
       timeZone,
-      ...(is24Hour === undefined ? {} : { hourCycle: is24Hour ? "h23" : "h12" }),
+      ...systemHourCycleOptions(is24Hour),
     }),
     date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone }),
     dateWithYear: new Intl.DateTimeFormat(locale, {

@@ -103,6 +103,27 @@ describe("resolveThreadListV2SnoozePresets", () => {
     // The evening preset is gone by 19:15; a reading from 10:00 would still offer it.
     expect(presets.map((preset) => preset.id)).not.toContain("at:today:18:00");
   });
+
+  it("formats preset wake times according to the system 24-hour preference", () => {
+    const now = new Date(2026, 4, 8, 19, 15).toISOString();
+    const presets24 = resolveThreadListV2SnoozePresets({
+      secondary: "snooze",
+      now,
+      presets: [{ kind: "after", minutes: 60 }],
+      is24Hour: true,
+    });
+    const presets12 = resolveThreadListV2SnoozePresets({
+      secondary: "snooze",
+      now,
+      presets: [{ kind: "after", minutes: 60 }],
+      is24Hour: false,
+    });
+
+    expect(presets24.find((preset) => preset.id === "after:60")?.whenLabel).toMatch(/^20[:.]15$/);
+    expect(presets12.find((preset) => preset.id === "after:60")?.whenLabel).toMatch(
+      /^8[:.]15\s?(?:pm|p\.m\.)$/i,
+    );
+  });
 });
 
 describe("layoutThreadListV2RowMenuActions", () => {

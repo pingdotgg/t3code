@@ -62,6 +62,8 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
+import { systemHourCycleOptions } from "../../lib/hourCycle";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import {
   commandHighlightLanguage,
   withVisibleControlCharacters,
@@ -895,6 +897,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const is24Hour = useSystemUses24HourClock();
   const openLinkedThread = useOpenLinkedThread();
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
@@ -922,6 +925,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);
+    const hourCycle = systemHourCycleOptions(is24Hour);
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
@@ -930,6 +934,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           day: "numeric",
           hour: "numeric",
           minute: "2-digit",
+          ...hourCycle,
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
@@ -974,7 +979,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={timestamp.toLocaleString(undefined, hourCycle)}
               className="shrink-0 text-xs text-foreground-muted"
             >
               {timestamp.toLocaleString(undefined, {
@@ -982,6 +987,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 day: "numeric",
                 hour: "numeric",
                 minute: "2-digit",
+                ...hourCycle,
               })}
             </Text>
           </View>

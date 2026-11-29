@@ -15,6 +15,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { systemHourCycleOptions } from "../../lib/hourCycle";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -249,10 +251,11 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
+  const is24Hour = useSystemUses24HourClock();
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString()}
+        {new Date(record.timestamp).toLocaleString(undefined, systemHourCycleOptions(is24Hour))}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

@@ -23,7 +23,9 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
   },
 }));
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 vi.mock("react-native", () => ({
+  AppState: { addEventListener: () => ({ remove() {} }) },
   Platform: { OS: "ios" },
   View: Children,
   TextInput: () => null,

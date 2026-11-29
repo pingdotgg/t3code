@@ -43,5 +43,7 @@ describe("custom snooze calendar conversion", () => {
       date: test.dateLabel,
       time: "14:30",
     });
+    expect(snoozePickerLabels(date, "en-US", false).time).toMatch(/^2:30\spm$/i);
+    expect(snoozePickerLabels(date, "en-US", undefined).time).toMatch(/^2:30\spm$/i);
   });
 });

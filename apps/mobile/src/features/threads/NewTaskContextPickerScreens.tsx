@@ -33,6 +33,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { systemHourCycleOptions } from "../../lib/hourCycle";
+import { useSystemUses24HourClock } from "../../lib/systemClock";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
@@ -66,11 +68,15 @@ function EnvironmentPickerRow(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const is24Hour = useSystemUses24HourClock();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
+  const retryAtLabel = state.retryAt
+    ? new Date(state.retryAt).toLocaleTimeString(undefined, systemHourCycleOptions(is24Hour))
+    : null;
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt("Offline"));
@@ -130,10 +136,10 @@ function EnvironmentPickerRow(props: {
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
-          {state.retryAt ? (
+          {retryAtLabel ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+                Next reconnect at <Var>{retryAtLabel}</Var>
               </T>
             </Text>
           ) : null}

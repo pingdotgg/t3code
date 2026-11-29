@@ -211,6 +211,33 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
+  it("records the system hour cycle and applies it to widget reset times", () => {
+    const afternoonCheckedAt = new Date(2026, 8, 5, 14, 0).toISOString();
+    const afternoonResetAt = new Date(2026, 8, 5, 15, 7).toISOString();
+    const input = presentations([
+      provider({
+        usageLimits: {
+          checkedAt: afternoonCheckedAt,
+          windows: [{ ...window, resetsAt: afternoonResetAt }],
+        },
+      }),
+    ]);
+
+    const snapshotDefault = buildSubscriptionUsageSnapshot(input, deepLink);
+    expect("hourCycle" in snapshotDefault).toBe(false);
+
+    const snapshot24 = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, true);
+    expect(snapshot24.hourCycle).toBe("h23");
+    expect(snapshot24.providers[0]?.windows[0]?.reset).toMatch(/15[:.]07/);
+    expect(snapshot24.providers[0]?.windows[0]?.accounts?.[0]?.reset).toMatch(/^15[:.]07$/);
+
+    const snapshot12 = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, false);
+    expect(snapshot12.hourCycle).toBe("h12");
+    expect(snapshot12.providers[0]?.windows[0]?.reset).toMatch(/3[:.]07\s?(?:pm|p\.m\.)/i);
+    expect(snapshot12.providers[0]?.windows[0]?.accounts?.[0]?.reset).toMatch(
+      /^3[:.]07\s?(?:pm|p\.m\.)$/i,
+    );
+  });
 });
 
 describe("subscription widget expiry", () => {
