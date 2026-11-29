@@ -5719,5 +5719,11 @@
   "3ab002fe08aee2bf": "Steg {current}/{total}",
   "d3d88b57e60bcc26": "Steg {current} av {total}: {step}",
   "7342bfc328008926": "Pågående",
-  "353b08f4363dbb2c": "Väntar"
+  "353b08f4363dbb2c": "Väntar",
+  "cb17fafa0411fe90": "Misslyckades",
+  "251ca8cfb8abb0af": "Överhoppat",
+  "4002125178aa9216": "Fel {current}/{total}",
+  "3e52fa00e66bdcdc": "Klart {current}/{total}",
+  "ac6ca14e97c5d0de": "Steg {current} av {total}: {step} ({status})",
+  "70a90661aff45644": "{step} ({status})"
 }

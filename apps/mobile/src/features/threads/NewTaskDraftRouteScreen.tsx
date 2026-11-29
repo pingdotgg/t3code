@@ -33,6 +33,7 @@ import {
   makeNewTaskBranchCheckouts,
 } from "./new-task-branch-checkout";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "./new-task-flow-state";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../components/ui/AppBar";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 
@@ -200,11 +201,18 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   };
   const preparingBranch = checkoutPending || (needsPreparation && result?._tag !== "Success");
 
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <>
       {preparingBranch ? (
         <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
-          <View className="flex-1 items-center justify-center bg-screen">
+          <View
+            className={
+              hasAmbient
+                ? "flex-1 items-center justify-center"
+                : "flex-1 items-center justify-center bg-screen"
+            }
+          >
             <Text className="text-foreground">
               <T>Switching branch...</T>
             </Text>

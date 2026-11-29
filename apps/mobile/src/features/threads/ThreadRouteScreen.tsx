@@ -6,6 +6,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -190,6 +191,7 @@ function ThreadUnavailableScreen(props: {
   readonly onAction: () => void;
 }) {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <ThreadRouteFallbackLayout>
       <ScrollView
@@ -200,7 +202,7 @@ function ThreadUnavailableScreen(props: {
           paddingHorizontal: 24,
           paddingVertical: 32,
         }}
-        className="bg-screen flex-1 android:bg-transparent"
+        className={hasAmbient ? "flex-1" : "bg-screen flex-1 android:bg-transparent"}
       >
         <EmptyState
           title={gt("Thread unavailable")}

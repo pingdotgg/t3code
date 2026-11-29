@@ -42,6 +42,7 @@ import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
@@ -489,7 +490,14 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
   const stockDark = useMobileStockDark();
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, stockDark);
+  const hasAmbient = useHasAmbientBackdrop();
+  const rowAppearance = getThreadListV2RowAppearance(
+    theme,
+    sidebarPane,
+    selected,
+    stockDark,
+    hasAmbient,
+  );
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -871,7 +879,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const stockDark = useMobileStockDark();
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, stockDark);
+  const hasAmbient = useHasAmbientBackdrop();
+  const rowAppearance = getThreadListV2RowAppearance(
+    theme,
+    sidebarPane,
+    selected,
+    stockDark,
+    hasAmbient,
+  );
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);

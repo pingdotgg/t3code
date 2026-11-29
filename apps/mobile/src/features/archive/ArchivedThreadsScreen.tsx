@@ -12,6 +12,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -405,9 +406,10 @@ export function ArchivedThreadsScreen(props: {
     );
   }, [gt, isFiltered, isInitialLoad]);
 
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <View collapsable={false} className={hasAmbient ? "flex-1" : "flex-1 bg-sheet"}>
       <ArchivedThreadsHeader
         environments={props.environments}
         searchQuery={props.searchQuery}

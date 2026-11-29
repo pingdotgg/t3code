@@ -2,7 +2,7 @@ import { msg } from "gt-react-native";
 import { StyleSheet, type ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { themeColorWithAlpha, type MobileThemeVariables } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
 export const THREAD_LIST_V2_ROW_DIVIDERS = false;
@@ -34,13 +34,25 @@ export function getThreadListV2RowAppearance(
   sidebarPane: boolean,
   selected: boolean,
   stockDark: boolean,
+  ambientBackground = stockDark,
 ) {
   const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
-  const rowColor = selected
+  const solidRowColor = selected
     ? theme["--color-thread-selected"]
     : stockDark
       ? theme["--color-card"]
       : backgroundColor;
+  const rowColor = selected
+    ? stockDark && ambientBackground
+      ? themeColorWithAlpha(theme["--color-thread-selected"], 0.88)
+      : theme["--color-thread-selected"]
+    : stockDark
+      ? ambientBackground
+        ? themeColorWithAlpha(theme["--color-card"], 0.68)
+        : theme["--color-card"]
+      : ambientBackground
+        ? "transparent"
+        : backgroundColor;
   const style: ViewStyle = {
     backgroundColor: rowColor,
     borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
@@ -73,7 +85,7 @@ export function getThreadListV2RowAppearance(
     style,
     cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
-    swipeBackgroundColor: backgroundColor,
-    providerIconSurfaceColor: rowColor,
+    swipeBackgroundColor: ambientBackground ? "transparent" : backgroundColor,
+    providerIconSurfaceColor: solidRowColor,
   };
 }

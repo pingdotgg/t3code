@@ -20,6 +20,7 @@ import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-co
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -167,12 +168,13 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const resolveLabel = thread?.isResolved
     ? gt("Unresolve", { $context: "review thread" })
     : gt("Resolve", { $context: "review thread" });
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={detail.data}>
       <KeyboardAvoidingView
         automaticOffset
         behavior="height"
-        className="flex-1 bg-screen"
+        className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}
         // Any touch, such as replying or loading replies, ends the wait to reposition the link.
         onTouchStart={() => {
           pendingTop.current = null;

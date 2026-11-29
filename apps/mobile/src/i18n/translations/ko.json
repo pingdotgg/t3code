@@ -5697,5 +5697,11 @@
   "3ab002fe08aee2bf": "단계 {current}/{total}",
   "d3d88b57e60bcc26": "전체 {total}단계 중 {current}단계: {step}",
   "7342bfc328008926": "진행 중",
-  "353b08f4363dbb2c": "대기 중"
+  "353b08f4363dbb2c": "대기 중",
+  "cb17fafa0411fe90": "실패",
+  "251ca8cfb8abb0af": "건너뜀",
+  "4002125178aa9216": "실패 {current}/{total}",
+  "3e52fa00e66bdcdc": "완료 {current}/{total}",
+  "ac6ca14e97c5d0de": "전체 {total}단계 중 {current}단계: {step}({status})",
+  "70a90661aff45644": "{step}({status})"
 }

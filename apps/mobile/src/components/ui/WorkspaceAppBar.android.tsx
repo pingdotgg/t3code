@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Pressable, View } from "react-native";
 
+import { useHasAmbientBackdrop } from "./AmbientSurfaceContext";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
@@ -132,6 +133,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { search, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
+  const hasAmbient = useHasAmbientBackdrop();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const filterMenu = filter ? (
@@ -164,7 +166,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
     </AndroidAnchoredMenu>
   ) : null;
   return (
-    <View className="bg-header" style={{ paddingTop, paddingBottom }}>
+    <View className={hasAmbient ? undefined : "bg-header"} style={{ paddingTop, paddingBottom }}>
       {searching ? (
         <View
           className="flex-row items-center gap-1"

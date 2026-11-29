@@ -23,6 +23,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -97,6 +98,7 @@ function RunRow(props: {
   const m = useMessages();
   const state = workflowRunState(props.node, m);
   const stockDark = useMobileStockDark();
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <Pressable
       accessibilityRole="button"
@@ -104,7 +106,10 @@ function RunRow(props: {
       className={cn(
         "gap-1 px-5 py-3 active:bg-subtle",
         stockDark
-          ? "mx-3 my-1 rounded-2xl border border-focus/15 bg-card"
+          ? cn(
+              "mx-3 my-1 rounded-2xl border border-focus/15",
+              hasAmbient ? "bg-card/70" : "bg-card",
+            )
           : "border-b border-border-subtle",
       )}
       onPress={props.onOpen}

@@ -12,6 +12,7 @@ import { currentWorkspaceSelections } from "../layout/workspace/workspace-select
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
@@ -43,9 +44,10 @@ export function SettingsRouteScreen() {
 /** The Settings list inside a workspace shell that draws its bar, title and search itself. */
 export function WorkspaceSettingsList() {
   const list = useSettingsListPlacement();
+  const hasAmbient = useHasAmbientBackdrop();
   return (
     <SettingsSidebarContext value={list.sidebar ? { selected: list.selected } : null}>
-      <View className="flex-1 bg-screen">
+      <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
         <SettingsListContent />
       </View>
     </SettingsSidebarContext>
@@ -75,11 +77,12 @@ export function SettingsListScreen(props: {
   readonly selected: string | null;
 }) {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   const workspace = useWorkspaceTabs();
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
-      <View className="flex-1 bg-screen">
+      <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
         <SettingsScreen
           title={gt("Settings")}
           workspaceRoot={props.sidebar}
@@ -168,10 +171,12 @@ function environmentsRow(label: string, count: number): SettingsListRow {
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
   const gt = useGT();
   const m = useMessages();
-  // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
-  // the sidebar's surface so the bar doesn't darken over content at rest.
+  const hasAmbient = useHasAmbientBackdrop();
+  const sidebarContext = use(SettingsSidebarContext);
+  // UIKit's scroll-edge material takes the scroll view's own color in light mode; like the chat
+  // list, match the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
-  const listSurface = use(SettingsSidebarContext) ? "bg-drawer" : "bg-screen";
+  const listSurface = hasAmbient ? "" : sidebarContext ? " bg-drawer" : " bg-screen";
   const insets = useSafeAreaInsets();
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
@@ -195,7 +200,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        className={`flex-1 ${listSurface}`}
+        className={`flex-1${listSurface}`}
         contentContainerClassName="gap-4 px-5 pt-4"
         contentContainerStyle={{
           // The workspace's clearance keeps the last row above its search field and keyboard.

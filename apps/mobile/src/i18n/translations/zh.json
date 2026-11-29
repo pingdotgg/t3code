@@ -5700,5 +5700,11 @@
   "3ab002fe08aee2bf": "第 {current}/{total} 步",
   "d3d88b57e60bcc26": "第 {current} 步，共 {total} 步：{step}",
   "7342bfc328008926": "进行中",
-  "353b08f4363dbb2c": "待处理"
+  "353b08f4363dbb2c": "待处理",
+  "cb17fafa0411fe90": "失败",
+  "251ca8cfb8abb0af": "已跳过",
+  "4002125178aa9216": "失败 {current}/{total}",
+  "3e52fa00e66bdcdc": "完成 {current}/{total}",
+  "ac6ca14e97c5d0de": "第 {current} 步，共 {total} 步：{step}（{status}）",
+  "70a90661aff45644": "{step}（{status}）"
 }

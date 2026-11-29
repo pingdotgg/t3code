@@ -5793,5 +5793,11 @@
   "3ab002fe08aee2bf": "Шаг {current}/{total}",
   "d3d88b57e60bcc26": "Шаг {current} из {total}: {step}",
   "7342bfc328008926": "В процессе",
-  "353b08f4363dbb2c": "В ожидании"
+  "353b08f4363dbb2c": "В ожидании",
+  "cb17fafa0411fe90": "Ошибка",
+  "251ca8cfb8abb0af": "Пропущен",
+  "4002125178aa9216": "Ошибка {current}/{total}",
+  "3e52fa00e66bdcdc": "Готово {current}/{total}",
+  "ac6ca14e97c5d0de": "Шаг {current} из {total}: {step} ({status})",
+  "70a90661aff45644": "{step} ({status})"
 }

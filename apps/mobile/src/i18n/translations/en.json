@@ -5721,5 +5721,11 @@
   "3ab002fe08aee2bf": "Step {current}/{total}",
   "d3d88b57e60bcc26": "Step {current} of {total}: {step}",
   "7342bfc328008926": "Running",
-  "353b08f4363dbb2c": "Pending"
+  "353b08f4363dbb2c": "Pending",
+  "cb17fafa0411fe90": "Failed",
+  "251ca8cfb8abb0af": "Skipped",
+  "4002125178aa9216": "Failed {current}/{total}",
+  "3e52fa00e66bdcdc": "Completed {current}/{total}",
+  "ac6ca14e97c5d0de": "Step {current} of {total}: {step} ({status})",
+  "70a90661aff45644": "{step} ({status})"
 }

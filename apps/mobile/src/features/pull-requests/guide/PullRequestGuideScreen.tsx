@@ -5,6 +5,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 import { Pressable, View } from "react-native";
+import { useHasAmbientBackdrop } from "../../../components/ui/AmbientSurfaceContext";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -130,9 +131,10 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
     (guide.headSha !== route.params.guideHeadSha ||
       guide.generatedAt !== route.params.guideGeneratedAt);
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
+  const hasAmbient = useHasAmbientBackdrop();
   const notes = stop ? letterStopNotes(stop).lettered : [];
   return (
-    <View className="flex-1 bg-screen">
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"}>
       <AppBar
         title={gt("Stop {position} of {total}", {
           position: route.params.position + 1,

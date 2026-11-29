@@ -3,6 +3,7 @@ import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
 import { useToolbarLayout } from "./useToolbarLayout";
+import { useHasAmbientBackdrop } from "./AmbientSurfaceContext";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
@@ -82,6 +83,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeVariables } = useAppearancePreferences();
+  const hasAmbient = useHasAmbientBackdrop();
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
@@ -175,7 +177,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     props.embedded || props.sheet ? null : (
       <NativeStackScreenOptions
         options={{
-          ...(props.matchSearchSurface
+          ...(props.matchSearchSurface && !hasAmbient
             ? { contentStyle: { backgroundColor: themeVariables["--color-header"] } }
             : undefined),
           headerShown: false,
@@ -253,7 +255,11 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       {options}
       {searching ? (
         <View
-          className="border-b border-header-border bg-header"
+          className={
+            hasAmbient
+              ? "border-b border-header-border/40"
+              : "border-b border-header-border bg-header"
+          }
           // Match Material TopAppBar's 4dp icon inset so buttons stay where the bar drew them.
           style={{
             paddingTop,

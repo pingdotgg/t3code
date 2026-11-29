@@ -2,6 +2,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { useHasAmbientBackdrop } from "../../components/ui/AmbientSurfaceContext";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -190,11 +191,12 @@ function PickerSurface(props: { readonly children: ReactNode }) {
 
 export function NewTaskEnvironmentPickerRouteScreen() {
   const gt = useGT();
+  const hasAmbient = useHasAmbientBackdrop();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-sheet"} collapsable={false}>
       <AppBar title={gt("Environment")} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
@@ -390,8 +392,9 @@ export function NewTaskRepositoriesPickerRouteScreen() {
         </View>
       </View>
     );
+  const hasAmbient = useHasAmbientBackdrop();
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-sheet"} collapsable={false}>
       <AppBar title={gt("Repositories")} hideBottomBorder onBack={() => navigation.goBack()} />
       <ScreenContent>
         {choices === null || choices.length === 0 ? (
@@ -408,7 +411,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
             renderScrollComponent={NativeScrollView}
             alwaysBounceVertical={false}
             automaticallyAdjustsScrollIndicatorInsets
-            className="flex-1 bg-sheet android:bg-sheet-solid"
+            className={hasAmbient ? "flex-1" : "flex-1 bg-sheet android:bg-sheet-solid"}
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{
               paddingBottom: Math.max(insets.bottom, 16) + 16,
@@ -520,10 +523,11 @@ export function BranchPickerScreen(props: {
     </View>
   ) : null;
 
+  const hasAmbient = useHasAmbientBackdrop();
   const branchContent =
     props.branches.length === 0 ? (
       <ScrollView
-        className="flex-1 bg-sheet android:bg-sheet-solid"
+        className={hasAmbient ? "flex-1" : "flex-1 bg-sheet android:bg-sheet-solid"}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 16 }}
         scrollEnabled={false}
@@ -559,7 +563,7 @@ export function BranchPickerScreen(props: {
         alwaysBounceVertical={false}
         automaticallyAdjustsScrollIndicatorInsets
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-        className="flex-1 bg-sheet android:bg-sheet-solid"
+        className={hasAmbient ? "flex-1" : "flex-1 bg-sheet android:bg-sheet-solid"}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={branchListContentStyle}
         data={props.branches}
@@ -584,7 +588,7 @@ export function BranchPickerScreen(props: {
     );
 
   return (
-    <View className="flex-1 bg-sheet" collapsable={false}>
+    <View className={hasAmbient ? "flex-1" : "flex-1 bg-sheet"} collapsable={false}>
       <AppBar
         title={props.title}
         hideBottomBorder

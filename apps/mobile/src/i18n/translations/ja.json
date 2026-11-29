@@ -5690,5 +5690,11 @@
   "3ab002fe08aee2bf": "ステップ {current}/{total}",
   "d3d88b57e60bcc26": "全 {total} ステップのうち {current} 番目：{step}",
   "7342bfc328008926": "進行中",
-  "353b08f4363dbb2c": "保留中"
+  "353b08f4363dbb2c": "保留中",
+  "cb17fafa0411fe90": "失敗",
+  "251ca8cfb8abb0af": "スキップ済み",
+  "4002125178aa9216": "失敗 {current}/{total}",
+  "3e52fa00e66bdcdc": "完了 {current}/{total}",
+  "ac6ca14e97c5d0de": "全{total}ステップ中の{current}番目：{step}（{status}）",
+  "70a90661aff45644": "{step}（{status}）"
 }

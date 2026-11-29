@@ -4,6 +4,7 @@ import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
+import { useHasAmbientBackdrop } from "./AmbientSurfaceContext";
 import type { AppSymbolName } from "./AppSymbol";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { IconButton } from "./IconButton";
@@ -51,6 +52,7 @@ export function AndroidScreenHeader(props: {
 }) {
   const gt = useGT();
   const { colors } = useControlTheme();
+  const hasAmbient = useHasAmbientBackdrop();
   const titleTypography = useScaledTextRole("title");
   const subtitleTypography = useScaledTextRole("label");
   const inFormSheet = use(RoutedFormSheetContext);
@@ -64,7 +66,9 @@ export function AndroidScreenHeader(props: {
   return (
     <View
       onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
-      className="border-b border-header-border bg-header"
+      className={
+        hasAmbient ? "border-b border-header-border/40" : "border-b border-header-border bg-header"
+      }
       style={{
         paddingTop,
         paddingBottom,

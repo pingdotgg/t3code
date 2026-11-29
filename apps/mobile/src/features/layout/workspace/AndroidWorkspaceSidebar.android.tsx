@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { FLOATING_TABS } from "./floating-workspace-tabs";
 import { View } from "react-native";
+import { useHasAmbientBackdrop } from "../../../components/ui/AmbientSurfaceContext";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
@@ -25,6 +26,7 @@ import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.and
 /** The Home route in the sidebar column: the selected tab's list. */
 export function AndroidWorkspaceSidebar() {
   const floatingTabsEnabled = useAndroidFloatingTabs();
+  const hasAmbient = useHasAmbientBackdrop();
   const workspace = useWorkspaceTabs()!;
   const enabled = useEnabledNavigationTabs();
   const insets = useSafeAreaInsets();
@@ -52,14 +54,14 @@ export function AndroidWorkspaceSidebar() {
               <WorkspaceThreadSidebar />
             </AndroidHomeFabLayout>
           ) : tab === "usage" || tab === "workflows" ? (
-            <View className="flex-1 bg-screen" />
+            <View className={hasAmbient ? "flex-1" : "flex-1 bg-screen"} />
           ) : tab === "issues" ? (
             <WorkspaceTabsContext value={context}>
               <IssuesScreen
                 sidebar
                 selectedIssueKey={selectedIssue}
                 renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-header">
+                  <View className={hasAmbient ? "flex-1" : "flex-1 bg-header"}>
                     <ListSearchToolbar
                       tab="issues"
                       filters={filters}
@@ -76,7 +78,7 @@ export function AndroidWorkspaceSidebar() {
                 sidebar
                 selectedPullRequestKey={selectedPullRequest}
                 renderFrame={(filters, list) => (
-                  <View className="flex-1 bg-header">
+                  <View className={hasAmbient ? "flex-1" : "flex-1 bg-header"}>
                     <ListSearchToolbar
                       tab="pullRequests"
                       filters={filters}
