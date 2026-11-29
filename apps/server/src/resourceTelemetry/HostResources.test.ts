@@ -273,6 +273,7 @@ const quiet: HostResources.PressureSample = {
   cpuSome: 0,
   ioFull: 0,
   loadPerCpu: null,
+  cpuIdle: null,
   diskFreeBytes: 500 * GiB,
   diskTotalBytes: 1000 * GiB,
 };
@@ -284,6 +285,7 @@ const unread: HostResources.PressureSample = {
   cpuSome: null,
   ioFull: null,
   loadPerCpu: null,
+  cpuIdle: null,
   diskFreeBytes: null,
   diskTotalBytes: null,
 };
@@ -396,8 +398,26 @@ describe("pressure levels", () => {
     {
       name: "a load average three times the CPUs, without PSI",
       previous: {},
-      sample: { ...unread, loadPerCpu: 3.2 },
+      sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.02 },
       expected: { cpu: "severe" },
+    },
+    {
+      name: "a load average three times the CPUs while they sit mostly idle",
+      previous: {},
+      sample: { ...unread, loadPerCpu: 3.2, cpuIdle: 0.85 },
+      expected: {},
+    },
+    {
+      name: "an overload easing while the CPUs stay busy",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.3, cpuIdle: 0.2 },
+      expected: { cpu: "severe" },
+    },
+    {
+      name: "an overload whose CPUs went mostly idle, as on macOS under memory pressure",
+      previous: { cpu: "severe" },
+      sample: { ...unread, loadPerCpu: 1.2, cpuIdle: 0.85 },
+      expected: {},
     },
     {
       name: "storage stalling every task",
@@ -482,6 +502,42 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(Effect.provide(pressured({}))),
   );
 
+  it.effect("stamps when each severe episode began, so a new one is told apart", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const starts: Array<number | undefined> = [];
+      for (let sample = 0; sample < 4; sample++) {
+        yield* TestClock.adjust("5 seconds");
+        starts.push((yield* hostResources.readPressure).severeSince?.cpu);
+      }
+      expect(starts).toEqual([5_000, 5_000, undefined, 20_000]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": [
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("starts a new episode after a gap nobody sampled", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      yield* TestClock.adjust("5 seconds");
+      const first = (yield* hostResources.readPressure).severeSince?.cpu;
+      yield* TestClock.adjust("1 minute");
+      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
+      expect([first, afterGap]).toEqual([5_000, 65_000]);
+    }).pipe(Effect.provide(pressured({}))),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       setup();
@@ -563,7 +619,24 @@ const answersOnce = (level: number) => {
   });
 };
 
-describe("HostResources memory pressure on macOS", () => {
+const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+  HostResources.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FileSystem.layerNoop({}),
+        layerConfig,
+        // Under pressure a new process may never start, so sampling must not spawn one.
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
+        ),
+      ),
+    ),
+  );
+
+describe("HostResources pressure on macOS", () => {
   it.effect("reads the level from the running sidecar instead of spawning sysctl", () =>
     Effect.gen(function* () {
       setup();
@@ -580,26 +653,19 @@ describe("HostResources memory pressure on macOS", () => {
         "severe",
         "none",
       ]);
-    }).pipe(
-      Effect.provide(
-        HostResources.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              NativeTelemetryClient.layerTest({
-                memoryPressureLevel: answersOnce(4),
-              }),
-              Layer.succeed(HostProcess.Platform, "darwin"),
-              FileSystem.layerNoop({}),
-              layerConfig,
-              // Under pressure a new process may never start, so sampling must not spawn one.
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerDarwin(answersOnce(4)))),
+  );
+
+  it.effect("reads a high load average as overload only while the CPUs are busy", () =>
+    Effect.gen(function* () {
+      setup(0.15);
+      host.load = 32;
+      const hostResources = yield* HostResources.HostResources;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("none");
+      host.busy = 0.98;
+      yield* hostResources.readPressure;
+      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
   );
 });
