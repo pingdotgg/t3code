@@ -52,7 +52,7 @@ const PROBE_TIMEOUT_MS = 60_000;
 // seconds, and agents that load many skills on startup can advertise commands as late.
 // The probe session is deleted afterwards, so anything later is lost until a turn runs.
 const COMMAND_ADVERTISEMENT_GRACE = "5 seconds";
-const MODEL_ADVERTISEMENT_GRACE_MS = 5_000;
+const MODEL_ADVERTISEMENT_GRACE = "5 seconds";
 const PROBE_SESSION_DELETE_TIMEOUT = "5 seconds";
 const MODEL_DISCOVERY_BATCH_TIMEOUT = "30 seconds";
 // Large catalogs list well over a hundred models; batches let the picker fill in as they finish.
@@ -676,20 +676,19 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       }),
     );
     return yield* Effect.gen(function* () {
-      const [setupDuration, { started, runtime }] = yield* Effect.timed(openSession);
+      const { started, runtime } = yield* openSession;
       const hasInitialModels = acpRegistryAdvertisesModelCatalog(
         started.sessionSetupResult.configOptions,
         started.sessionSetupResult.models,
       );
 
-      const remainingSetupMs = Math.max(0, probeTimeoutMs - Duration.toMillis(setupDuration));
-      // Commands can still be loading after a slow but successful session setup.
+      // Models and commands can still be loading after a slow but successful session setup.
       yield* Effect.all(
         [
           hasInitialModels
             ? Effect.void
             : Deferred.await(modelsAdvertised).pipe(
-                Effect.timeoutOption(Math.min(remainingSetupMs, MODEL_ADVERTISEMENT_GRACE_MS)),
+                Effect.timeoutOption(MODEL_ADVERTISEMENT_GRACE),
               ),
           Deferred.await(commandsAdvertised).pipe(
             Effect.timeoutOption(COMMAND_ADVERTISEMENT_GRACE),
