@@ -128,6 +128,7 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
+const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
@@ -2078,9 +2079,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const closedSessionKeys = new Set<string>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
-  const metadataQueues = new Set<Queue.Queue<TerminalMetadataChange>>();
+  const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
-    for (const queue of metadataQueues) Queue.offerUnsafe(queue, change);
+    for (const listener of metadataListeners) listener(change);
   };
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
@@ -3684,9 +3685,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
     Effect.sync(() => {
-      terminalEventListeners.add(listener);
+      const registration = (event: TerminalEvent) => listener(event);
+      terminalEventListeners.add(registration);
       const stop = () => {
-        terminalEventListeners.delete(listener);
+        terminalEventListeners.delete(registration);
       };
       // Transfer ownership before an interrupt can discard the returned handle.
       registerCleanup?.(stop);
@@ -3900,12 +3902,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const subscribeMetadata: TerminalManager["Service"]["subscribeMetadata"] = (listener) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const queue = yield* Queue.unbounded<TerminalMetadataChange>();
+        const queue = yield* Queue.dropping<TerminalMetadataChange>(
+          MAX_PENDING_TERMINAL_METADATA_CHANGES,
+        );
+        let needsSnapshot = false;
+        const offer = (change: TerminalMetadataChange) => {
+          if (!Queue.offerUnsafe(queue, change)) needsSnapshot = true;
+        };
         const stop = () => {
-          metadataQueues.delete(queue);
+          metadataListeners.delete(offer);
           Queue.shutdownUnsafe(queue);
         };
-        metadataQueues.add(queue);
+        metadataListeners.add(offer);
 
         // Buffer changes during snapshot delivery and drain them before later arrivals.
         const snapshot = listMetadata.pipe(
@@ -3913,19 +3921,36 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         );
 
         yield* restore(snapshot).pipe(Effect.onError(() => Effect.sync(stop)));
-        const delivery = Queue.take(queue).pipe(
-          Effect.flatMap(({ type, threadId, terminalId }) =>
-            getSession(threadId, terminalId).pipe(
-              Effect.flatMap((session) => {
-                if (type === "removed") {
-                  return Option.isNone(session)
-                    ? listener({ type: "remove", threadId, terminalId })
-                    : Effect.void;
-                }
-                return Option.isSome(session)
-                  ? listener({ type: "upsert", terminal: summary(session.value) })
+        const recover = Queue.clear(queue).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              // Drops before this point are covered by the snapshot. Later drops require another.
+              needsSnapshot = false;
+              return snapshot;
+            }),
+          ),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              needsSnapshot = true;
+            }),
+          ),
+        );
+        const deliverChange = ({ type, threadId, terminalId }: TerminalMetadataChange) =>
+          getSession(threadId, terminalId).pipe(
+            Effect.flatMap((session) => {
+              if (type === "removed") {
+                return Option.isNone(session)
+                  ? listener({ type: "remove", threadId, terminalId })
                   : Effect.void;
-              }),
+              }
+              return Option.isSome(session)
+                ? listener({ type: "upsert", terminal: summary(session.value) })
+                : Effect.void;
+            }),
+          );
+        const delivery = Queue.take(queue).pipe(
+          Effect.flatMap((change) =>
+            (needsSnapshot ? recover : deliverChange(change)).pipe(
               Effect.ignoreCause({ log: true }),
             ),
           ),
