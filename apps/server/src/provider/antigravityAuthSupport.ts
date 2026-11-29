@@ -297,10 +297,7 @@ export function antigravityUsageEnvironment(
 
 class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkError>()(
   "AntigravitySkillLinkError",
-  {
-    link: Schema.String,
-    cause: Schema.Defect(),
-  },
+  { link: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `Could not link Antigravity user configuration at ${this.link}.`;
