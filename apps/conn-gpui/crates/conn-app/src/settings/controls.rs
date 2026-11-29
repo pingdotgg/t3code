@@ -282,6 +282,21 @@ pub(crate) fn settings_row(
     tokens: &Tokens,
     geometry: &ShellGeometry,
 ) -> AnyElement {
+    let slug = title.to_ascii_lowercase().replace(' ', "-");
+    settings_row_with_id(&slug, title, description, trailing, tokens, geometry)
+}
+
+/// Same as [`settings_row`], using an explicit `row_id` slug for the element ID and AccessKit
+/// group ID so dynamic rows (nodes, instances, linked environments) never collide across sections.
+#[must_use]
+pub(crate) fn settings_row_with_id(
+    row_id: &str,
+    title: &str,
+    description: Option<&str>,
+    trailing: AnyElement,
+    tokens: &Tokens,
+    geometry: &ShellGeometry,
+) -> AnyElement {
     let fg = hsla(tokens.foreground);
     let muted_raised = hsla(tokens.muted_foreground_raised);
 
@@ -310,11 +325,10 @@ pub(crate) fn settings_row(
         );
     }
 
-    let slug = title.to_ascii_lowercase().replace(' ', "-");
     div()
-        .id(SharedString::from(format!("settings-row-{slug}")))
+        .id(SharedString::from(format!("settings-row-{row_id}")))
         .a11y_group(
-            SharedString::from(format!("settings.row.{slug}")),
+            SharedString::from(format!("settings.row.{row_id}")),
             title.to_owned(),
         )
         .flex()

@@ -37,7 +37,7 @@ use crate::orbit_sync::{OrbitSettingsInfo, OrbitSyncStatus};
 use crate::shell::{DIVIDER_WIDTH_PX, INNER_BORDER_PX};
 use crate::theme::{hsla, hsla_alpha};
 
-use self::controls::{kbd_cap, pill_switch, settings_row, settings_section};
+use self::controls::{kbd_cap, pill_switch, settings_row, settings_row_with_id, settings_section};
 pub(crate) use self::scheduled_tasks::{
     ScheduledTaskProjectOption, ScheduledTasksInit, ScheduledTasksView,
 };
@@ -1243,7 +1243,8 @@ impl SettingsModal {
             .unwrap_or_else(|| "Active server".to_owned());
 
         let rows = vec![
-            settings_row(
+            settings_row_with_id(
+                "connections-active-server",
                 &server_label,
                 Some(&url_label),
                 status_pill.into_any_element(),
@@ -1269,7 +1270,7 @@ impl SettingsModal {
         let primary_agent_id =
             conn_desktop::orbit::select_primary_agent_node(&self.orbit.fleet.nodes, None)
                 .map(|node| node.server_id.clone());
-        for node in &self.orbit.fleet.nodes {
+        for (idx, node) in self.orbit.fleet.nodes.iter().enumerate() {
             let sid = node.server_id.clone();
             let is_active = self.orbit.active_server_id.as_deref() == Some(sid.as_str());
             let is_connecting = self.orbit.connecting_server_id.as_deref() == Some(sid.as_str());
@@ -1295,9 +1296,9 @@ impl SettingsModal {
             } else {
                 "Connect"
             };
-            let btn_ax_id = SharedString::from(format!("settings.orbit.node.{sid}"));
+            let btn_ax_id = SharedString::from(format!("settings.orbit.node.{idx}.{sid}"));
             let mut btn = div()
-                .id(SharedString::from(format!("conn-orbit-node-{sid}")))
+                .id(SharedString::from(format!("conn-orbit-node-{idx}-{sid}")))
                 .a11y_button(btn_ax_id, format!("{btn_label} {}", node.display_title()))
                 .px(px(10.0))
                 .py(px(5.0))
@@ -1323,6 +1324,7 @@ impl SettingsModal {
                     }));
             }
             node_rows.push(orbit_node_row(
+                &format!("orbit-node-{idx}-{sid}"),
                 &title,
                 orbit_node_role_badge(node, primary_agent_id.as_deref()),
                 &subtitle,
@@ -1341,7 +1343,7 @@ impl SettingsModal {
             .len()
             .saturating_sub(running_count);
         let mut instance_rows: Vec<AnyElement> = Vec::new();
-        for inst in &self.orbit.fleet.instances {
+        for (idx, inst) in self.orbit.fleet.instances.iter().enumerate() {
             let awake = inst.is_awake();
             if !awake && !self.show_stopped_instances {
                 continue;
@@ -1366,9 +1368,9 @@ impl SettingsModal {
                 ("Wake", muted)
             };
 
-            let btn_ax_id = SharedString::from(format!("settings.orbit.instance.{sid}"));
+            let btn_ax_id = SharedString::from(format!("settings.orbit.instance.{idx}.{sid}"));
             let mut btn = div()
-                .id(SharedString::from(format!("conn-orbit-inst-{sid}")))
+                .id(SharedString::from(format!("conn-orbit-inst-{idx}-{sid}")))
                 .a11y_button(btn_ax_id, format!("{btn_label} {title}"))
                 .px(px(10.0))
                 .py(px(5.0))
@@ -1411,7 +1413,7 @@ impl SettingsModal {
             let link_entity = cx.entity();
             let link_sid = sid.clone();
             let link_switch = pill_switch(
-                SharedString::from(format!("conn-settings-link-{sid}")),
+                SharedString::from(format!("conn-settings-link-{idx}-{sid}")),
                 is_linked,
                 &self.tokens,
                 move |_window, cx| {
@@ -1430,7 +1432,8 @@ impl SettingsModal {
                     });
                 },
             );
-            instance_rows.push(settings_row(
+            instance_rows.push(settings_row_with_id(
+                &format!("orbit-instance-{idx}-{sid}"),
                 &title,
                 Some(&format!(
                     "{subtitle} · {}",
@@ -1597,7 +1600,7 @@ impl SettingsModal {
                         "conn-orbit-profile-{idx}-{profile_id}"
                     )))
                     .a11y_button(
-                        SharedString::from(format!("settings.orbit.profile.{profile_id}")),
+                        SharedString::from(format!("settings.orbit.profile.{idx}.{profile_id}")),
                         format!("Bind Orbit profile {}", profile.name),
                     )
                     .aria_selected(active)
@@ -1889,7 +1892,8 @@ impl SettingsModal {
         };
 
         let operator_rows = vec![
-            settings_row(
+            settings_row_with_id(
+                "operator-status",
                 "Status",
                 Some("Automatically reads Operator's local control.json token on this Mac."),
                 div()
@@ -1911,7 +1915,8 @@ impl SettingsModal {
                 &self.tokens,
                 &self.geometry,
             ),
-            settings_row(
+            settings_row_with_id(
+                "operator-local-api-url",
                 "Local API URL",
                 Some("Operator local HTTP endpoint on this Mac (default http://127.0.0.1:12321)."),
                 div()
@@ -2035,7 +2040,7 @@ impl SettingsModal {
             };
             let entity = cx.entity();
             let switch = pill_switch(
-                SharedString::from(format!("conn-settings-linked-env-{}", environment.id)),
+                SharedString::from(format!("conn-settings-linked-env-{idx}-{}", environment.id)),
                 environment.enabled,
                 &self.tokens,
                 move |_window, cx| {
@@ -2052,7 +2057,8 @@ impl SettingsModal {
                     });
                 },
             );
-            linked_rows.push(settings_row(
+            linked_rows.push(settings_row_with_id(
+                &format!("linked-env-{idx}-{}", environment.id),
                 &environment.label,
                 Some(&state_text),
                 switch.into_any_element(),
@@ -2299,6 +2305,7 @@ fn orbit_node_role_badge(
 /// Renders an Orbit Node row inside `Settings › Connections`, placing a subtle Conn-styled
 /// `Agent` / `Primary agent` pill badge next to the node label.
 fn orbit_node_row(
+    row_id: &str,
     title: &str,
     role_badge: Option<OrbitNodeRoleBadge>,
     description: &str,
@@ -2369,11 +2376,10 @@ fn orbit_node_row(
                 .child(description.to_owned()),
         );
 
-    let slug = title.to_ascii_lowercase().replace(' ', "-");
     div()
-        .id(SharedString::from(format!("settings-row-{slug}")))
+        .id(SharedString::from(format!("settings-row-{row_id}")))
         .a11y_group(
-            SharedString::from(format!("settings.row.{slug}")),
+            SharedString::from(format!("settings.row.{row_id}")),
             title.to_owned(),
         )
         .flex()
@@ -2447,5 +2453,120 @@ mod tests {
 
         assert_eq!(PrimaryAgent.label(), "Primary agent");
         assert_eq!(Agent.label(), "Agent");
+    }
+
+    #[gpui_kit::test]
+    fn connections_page_renders_overlapping_names_without_duplicate_a11y_ids(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use conn_desktop::orbit::{OrbitFleet, OrbitTargetKind, OrbitTargetStatus};
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, Bounds, Point, WindowBounds, WindowOptions, px, size};
+
+        use super::{SettingsConnectionInfo, SettingsModal, SettingsPage};
+        use crate::orbit_sync::{LinkedEnvironmentInfo, LinkedEnvironmentState, OrbitSettingsInfo};
+
+        let tokens = conn_theme::Tokens::derive(
+            &conn_theme::theme_by_id("dark-ocean").expect("dark-ocean built-in theme missing"),
+        );
+
+        let mut orbit = OrbitSettingsInfo {
+            fleet: OrbitFleet {
+                nodes: vec![
+                    node_target("mini", &["agent"], true),
+                    node_target("nick-vm", &[], false),
+                ],
+                instances: vec![conn_desktop::orbit::OrbitServerTarget {
+                    server_id: "inst-mini".to_owned(),
+                    label: "mini".to_owned(),
+                    url: "http://10.44.0.9:3773".to_owned(),
+                    server_version: Some("0.5.10".to_owned()),
+                    registered_by: Some("mini".to_owned()),
+                    status: OrbitTargetStatus::Registered,
+                    cleanup_pending: false,
+                    kind: OrbitTargetKind::Instance {
+                        instance_id: 7,
+                        instance_name: "mini".to_owned(),
+                        project_id: None,
+                        project_name: None,
+                        project_slug: None,
+                        node_name: Some("mini".to_owned()),
+                        instance_url: None,
+                        power_state: None,
+                    },
+                }],
+                local_node_name: Some("nick".to_owned()),
+            },
+            active_server_id: Some("node-mini".to_owned()),
+            linked_environments: vec![
+                LinkedEnvironmentInfo {
+                    id: "env-mini".to_owned(),
+                    label: "mini".to_owned(),
+                    enabled: true,
+                    state: LinkedEnvironmentState::Connected,
+                    thread_count: 4,
+                },
+                LinkedEnvironmentInfo {
+                    id: "env-nick-vm".to_owned(),
+                    label: "nick-vm".to_owned(),
+                    enabled: true,
+                    state: LinkedEnvironmentState::Offline,
+                    thread_count: 1,
+                },
+            ],
+            ..OrbitSettingsInfo::default()
+        };
+        orbit.linked_instance_ids.push("inst-mini".to_owned());
+
+        let connection = SettingsConnectionInfo {
+            server_label: Some("mini".to_owned()),
+            server_url: Some("http://10.44.0.8:3773".to_owned()),
+            status: Some(conn_client::ConnectionStatus::Connected),
+        };
+
+        let (window, modal) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_kit_theme(&tokens, cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        size(px(1200.0), px(840.0)),
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| {
+                        let mut m = SettingsModal::new(
+                            "dark-ocean",
+                            tokens.clone(),
+                            false,
+                            false,
+                            connection,
+                            None,
+                            Vec::new(),
+                            (None, String::new()),
+                            orbit,
+                            &[],
+                            window,
+                            cx,
+                        );
+                        m.select_page(SettingsPage::Connections, cx);
+                        m
+                    })
+                },
+            )
+            .expect("failed opening settings test window")
+        });
+
+        // Rendering Settings -> Connections with identical titles ("mini", "nick-vm") across
+        // Active server, Orbit Nodes, Linked environments, and Orbit Instances must not panic
+        // on duplicate AccessKit node IDs.
+        cx.update_window(window, |_, w, cx| w.render_frame(cx))
+            .expect("Settings -> Connections render frame failed");
+        let _ = modal;
     }
 }
