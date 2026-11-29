@@ -264,6 +264,50 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
+it("blocks visual When builder edits while the expression cannot be parsed", async () => {
+  await using screen = await render(<KeybindingsSettingsPanel />);
+  await screen.getByRole("button", { name: "Edit when clause for Terminal: Close" }).click();
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+  const addCondition = screen.getByRole("button", { name: "Condition", exact: true });
+  const addGroup = screen.getByRole("button", { name: "Group", exact: true });
+  const negate = screen.getByRole("button", { name: "Negate terminalFocus" });
+  await expect.element(expression).toHaveValue("terminalFocus");
+  const negateElement = negate.element();
+
+  await expression.fill("terminalFocus &&");
+  const overlay = screen.getByText("Fix the expression above to continue editing visually.");
+  await expect.element(overlay).toBeVisible();
+  await expect.element(addCondition).toBeDisabled();
+  await expect.element(addGroup).toBeDisabled();
+
+  // Clicking where the Not toggle sits behind the overlay must hit the overlay, not edit the draft.
+  const visualBuilder = overlay.element().parentElement!;
+  const builderRect = visualBuilder.getBoundingClientRect();
+  const negateRect = negateElement.getBoundingClientRect();
+  await userEvent.click(visualBuilder, {
+    position: {
+      x: negateRect.left + negateRect.width / 2 - builderRect.left,
+      y: negateRect.top + negateRect.height / 2 - builderRect.top,
+    },
+  });
+  await expect.element(expression).toHaveValue("terminalFocus &&");
+
+  // Fixing the expression unlocks visual editing again.
+  await expression.fill("terminalFocus");
+  await expect.element(overlay).not.toBeInTheDocument();
+  await expect.element(addCondition).toBeEnabled();
+  await expect.element(addGroup).toBeEnabled();
+  await negate.click();
+  await expect.element(expression).toHaveValue("!terminalFocus");
+
+  // Keyboard Tab from an invalid expression must skip the locked visual controls.
+  await expression.fill("!terminalFocus &&");
+  await expect.element(overlay).toBeVisible();
+  const lockedVisualBuilder = overlay.element().parentElement!;
+  await userEvent.tab();
+  expect(lockedVisualBuilder.contains(document.activeElement)).toBe(false);
+});
+
 it("filters actions and allows additional shortcuts for assigned commands", async () => {
   await using screen = await render(<KeybindingsSettingsPanel />);
   await screen.getByRole("button", { name: "Add keybinding" }).click();
