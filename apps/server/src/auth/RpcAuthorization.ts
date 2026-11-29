@@ -244,6 +244,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.homeEnable]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeDisable]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeStartFresh]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeWatch]: AuthOrchestrationOperateScope,
+  [WS_METHODS.homeUnwatch]: AuthOrchestrationOperateScope,
   // Home acts with the user's reach, which orchestration:operate already grants.
   [WS_METHODS.fleetInvoke]: AuthOrchestrationOperateScope,
   [WS_METHODS.fleetConnect]: AuthOrchestrationOperateScope,

@@ -157,10 +157,9 @@ describe("sidebar visible threads", () => {
     });
 
     expect(
-      filterSidebarV2VisibleThreads([current, older, sameIdElsewhere], null, new Set(), {
-        environmentId,
-        threadId: homeThreadId,
-      }).map((thread) => `${thread.environmentId}:${thread.id}`),
+      filterSidebarV2VisibleThreads([current, older, sameIdElsewhere], null, new Set(), [
+        { environmentId, threadId: homeThreadId },
+      ]).map((thread) => `${thread.environmentId}:${thread.id}`),
     ).toEqual([`${environmentId}:home:older`, `${otherEnvironmentId}:${homeThreadId}`]);
   });
 });

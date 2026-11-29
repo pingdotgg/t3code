@@ -6,8 +6,8 @@ import { isHomeFolderProject } from "./homeFolder";
 const desktop = EnvironmentId.make("desktop");
 const miniPc = EnvironmentId.make("mini-pc");
 const roots = new Map([
-  [desktop, "/Users/me/Home"],
-  [miniPc, "/srv/home"],
+  [desktop, ["/Users/me/Home"]],
+  [miniPc, ["/srv/home", "/srv/homes/automations"]],
 ]);
 
 describe("isHomeFolderProject", () => {
@@ -17,6 +17,15 @@ describe("isHomeFolderProject", () => {
     );
     expect(
       isHomeFolderProject({ environmentId: desktop, workspaceRoot: "/Users/me/Home" }, roots),
+    ).toBe(true);
+  });
+
+  it("matches the folder of any Home in the environment, groups included", () => {
+    expect(
+      isHomeFolderProject(
+        { environmentId: miniPc, workspaceRoot: "/srv/homes/automations" },
+        roots,
+      ),
     ).toBe(true);
   });
 

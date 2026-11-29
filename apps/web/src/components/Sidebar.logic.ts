@@ -610,7 +610,7 @@ export function filterSidebarV2VisibleThreads<
   threads: readonly T[],
   scopedProjectKeys: ReadonlySet<string> | null,
   delegatedUnderParent: ReadonlySet<string>,
-  homeThread: { readonly environmentId: string; readonly threadId: string } | null = null,
+  homeThreads: ReadonlyArray<{ readonly environmentId: string; readonly threadId: string }> = [],
 ): T[] {
   return threads.filter(
     (thread) =>
@@ -620,10 +620,8 @@ export function filterSidebarV2VisibleThreads<
         thread.lineage,
         delegatedUnderParent,
       ) &&
-      !(
-        homeThread !== null &&
-        thread.environmentId === homeThread.environmentId &&
-        thread.id === homeThread.threadId
+      !homeThreads.some(
+        (home) => thread.environmentId === home.environmentId && thread.id === home.threadId,
       ) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),

@@ -10,9 +10,10 @@ import {
   type FleetActor,
   type FleetRequest,
   FleetResults,
-  type HomeSettings,
+  type HomeWatchSet,
   type HomeWatchEvent,
   isHomeThreadId,
+  watchedByAnyHome,
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadStatus,
   type RunId,
@@ -108,7 +109,7 @@ export function diffWatchedThreads(input: {
   readonly reads: ReadonlyMap<string, ThreadRead>;
   /** The environments whose list was read this pass. */
   readonly listed: ReadonlySet<EnvironmentId>;
-  readonly home: HomeSettings;
+  readonly home: HomeWatchSet;
   /** Watches that existed when the watcher started; only they are silently baselined. */
   readonly knownWatchKeys: ReadonlySet<string>;
   readonly labelFor: (environmentId: EnvironmentId) => string | undefined;
@@ -354,11 +355,13 @@ const make = Effect.gen(function* () {
   });
 
   const pass = Effect.gen(function* () {
-    const { home: homeSettings } = yield* settings.getSettings;
+    // Every Home's watches are read once; HomeService.report wakes each Home for its own.
+    const homeSettings = watchedByAnyHome((yield* settings.getSettings).homes);
     const homeThreadId = homeSettings.threadId;
     if (homeThreadId === null) return yield* Ref.set(state, IDLE);
     const last = yield* Ref.get(state);
-    const sameHome = last.homeThreadId === homeThreadId;
+    // A Home turned on, off or started fresh while another stays on keeps the others' state.
+    const sameHome = last.homeThreadId !== null;
     const knownWatchKeys = sameHome
       ? last.knownWatchKeys
       : new Set(homeSettings.watches.map((watch) => watchKey(watch.environmentId, watch.threadId)));

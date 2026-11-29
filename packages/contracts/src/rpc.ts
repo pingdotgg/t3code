@@ -376,9 +376,13 @@ import {
   FleetHostRequest,
   FleetHostResponse,
   FleetInvokeInput,
+  HomeCreateInput,
+  HomeCreateResult,
   HomeEnableInput,
+  HomeTarget,
   HomeThreadResult,
   HomeUnavailableError,
+  HomeWatchInput,
   HomeWatchReport,
 } from "./home.ts";
 import { OrchestratorMcpFailure } from "./orchestratorMcp.ts";
@@ -601,6 +605,10 @@ export const WS_METHODS = {
   homeEnable: "home.enable",
   homeDisable: "home.disable",
   homeStartFresh: "home.startFresh",
+  homeCreate: "home.create",
+  homeRemove: "home.remove",
+  homeWatch: "home.watch",
+  homeUnwatch: "home.unwatch",
   fleetInvoke: "fleet.invoke",
   fleetConnect: "fleet.connect",
   fleetRespond: "fleet.respond",
@@ -2128,13 +2136,36 @@ const WsHomeEnableRpc = Rpc.make(WS_METHODS.homeEnable, {
 });
 
 const WsHomeDisableRpc = Rpc.make(WS_METHODS.homeDisable, {
-  payload: Schema.Struct({}),
+  payload: HomeTarget,
   error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
 });
 
 const WsHomeStartFreshRpc = Rpc.make(WS_METHODS.homeStartFresh, {
-  payload: Schema.Struct({}),
+  payload: HomeTarget,
   success: HomeThreadResult,
+  error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Creates a group: a Home of its own for one area of work, turned on. */
+const WsHomeCreateRpc = Rpc.make(WS_METHODS.homeCreate, {
+  payload: HomeCreateInput,
+  success: HomeCreateResult,
+  error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Turns a group off and forgets it. Its folder and notes stay. Not for the default Home. */
+const WsHomeRemoveRpc = Rpc.make(WS_METHODS.homeRemove, {
+  payload: HomeTarget,
+  error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsHomeWatchRpc = Rpc.make(WS_METHODS.homeWatch, {
+  payload: HomeWatchInput,
+  error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsHomeUnwatchRpc = Rpc.make(WS_METHODS.homeUnwatch, {
+  payload: HomeWatchInput,
   error: Schema.Union([HomeUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -2893,6 +2924,10 @@ export const CloudWsRpcGroup = RpcGroup.make(
   WsHomeEnableRpc,
   WsHomeDisableRpc,
   WsHomeStartFreshRpc,
+  WsHomeCreateRpc,
+  WsHomeRemoveRpc,
+  WsHomeWatchRpc,
+  WsHomeUnwatchRpc,
   WsFleetInvokeRpc,
   WsFleetConnectRpc,
   WsFleetRespondRpc,

@@ -48,6 +48,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
+  type HomeId,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
@@ -246,6 +247,30 @@ it.effect("resends late editors without rolling back updates already sent", () =
       assert.deepEqual(second.config.availableEditors, ["file-manager"]);
       assert.equal(second.config.shellRevealInFileManagerKind, "file-explorer");
       assert.deepEqual(second.config.settings, { enableProviderUpdateChecks: false } as never);
+    }
+  }),
+);
+
+it.effect("resends the config when a new Home's folder appears, and only then", () =>
+  Effect.gen(function* () {
+    const before = { home: "/t3/home" } as Record<HomeId, string>;
+    const after = { ...before, automations: "/t3/homes/automations" } as Record<HomeId, string>;
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({ homeFolders: before }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.make(before, after, after),
+    ).pipe(Stream.runCollect);
+
+    const snapshots = Array.from(events).filter((event) => event.type === "snapshot");
+    assert.equal(snapshots.length, 1);
+    if (snapshots[0]?.type === "snapshot") {
+      assert.deepEqual(snapshots[0].config.homeFolders, after);
     }
   }),
 );
@@ -1067,8 +1092,12 @@ it.effect.each([
       const keybindingsChanges = keybindings.subscribeChanges.pipe(
         Effect.tap(() => Deferred.succeed(keybindingsSubscribed, undefined)),
       );
+      let settingsSubscriptions = 0;
       const settingsChanges = settings.subscribeChanges.pipe(
-        Effect.tap(() => Deferred.succeed(settingsSubscribed, undefined)),
+        Effect.tap(() => {
+          settingsSubscriptions += 1;
+          return Deferred.succeed(settingsSubscribed, undefined);
+        }),
       );
       const initialKeybindings = (yield* keybindings.getSnapshot).keybindings;
       const discoveryStarted = yield* Deferred.make<void>();
@@ -1226,6 +1255,8 @@ it.effect.each([
       yield* acknowledge;
       yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
+      // Home is unavailable here, so its folders need no second, unread subscription.
+      assert.equal(settingsSubscriptions, 1);
 
       // Later updates expose a dropped buffered event as a value mismatch, not a timeout.
       const latestSettings = yield* settings.updateSettings({ enableProviderUpdateChecks: false });

@@ -4,7 +4,8 @@ import {
   EnvironmentId as makeEnvironmentId,
   type ExecutionEnvironmentDescriptor,
   type FleetInvokeInput,
-  type HomeSettings,
+  DEFAULT_HOME_ID,
+  type HomeWatchSet,
   type HomeWatch,
   type HomeWatchEvent,
   HomeUnavailableError,
@@ -77,7 +78,7 @@ const watch = (
   reason: HomeWatch["reason"] = "requested",
 ): HomeWatch => ({ environmentId, threadId: ThreadId.make(threadId), reason });
 
-const settings = (watches: ReadonlyArray<HomeWatch>, watchAll = false): HomeSettings => ({
+const settings = (watches: ReadonlyArray<HomeWatch>, watchAll = false): HomeWatchSet => ({
   threadId: home,
   watchAll,
   watches,
@@ -125,7 +126,7 @@ const watcher = (known: ReadonlyArray<HomeWatch>) => {
     known.map((w) => HomeWatcher.watchKey(w.environmentId, w.threadId)),
   );
   return (input: {
-    readonly home: HomeSettings;
+    readonly home: HomeWatchSet;
     readonly reads: ReadonlyArray<readonly [string, HomeWatcher.ThreadRead]>;
     /** The environments whose list was read; none by default. */
     readonly listed?: ReadonlyArray<EnvironmentId>;
@@ -291,7 +292,9 @@ const harness = Effect.fn(function* (
   watchAll = false,
 ) {
   const settingsContext = yield* Layer.build(
-    ServerSettings.layerTest({ home: { threadId: home, watchAll, watches } }),
+    ServerSettings.layerTest({
+      homes: [{ id: DEFAULT_HOME_ID, name: "Home", threadId: home, watchAll, watches }],
+    }),
   );
   const serverSettings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
   const attempts = yield* Queue.unbounded<ReadonlyArray<HomeWatchEvent>>();
@@ -380,19 +383,23 @@ const harness = Effect.fn(function* (
               Effect.flatMap(() =>
                 serverSettings
                   .updateSettings({
-                    home: {
-                      threadId: home,
-                      watchAll,
-                      watches: watches.filter(
-                        (w) =>
-                          !events.some(
-                            (e) =>
-                              e.kind === "ended" &&
-                              e.environmentId === w.environmentId &&
-                              e.threadId === w.threadId,
-                          ),
-                      ),
-                    },
+                    homes: [
+                      {
+                        id: DEFAULT_HOME_ID,
+                        name: "Home",
+                        threadId: home,
+                        watchAll,
+                        watches: watches.filter(
+                          (w) =>
+                            !events.some(
+                              (e) =>
+                                e.kind === "ended" &&
+                                e.environmentId === w.environmentId &&
+                                e.threadId === w.threadId,
+                            ),
+                        ),
+                      },
+                    ],
                   })
                   .pipe(Effect.orDie),
               ),

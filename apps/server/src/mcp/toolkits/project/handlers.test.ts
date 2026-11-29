@@ -4,7 +4,8 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  type HomeSettings,
+  DEFAULT_HOME_ID,
+  type Home,
   isHomeLaunchedThreadId,
   GitCommandError,
   ProjectId,
@@ -73,7 +74,13 @@ it.effect("makes Home name a project and watches the thread before launching it"
     } as OrchestrationV2ThreadShell;
     const steps: Array<string> = [];
     const launched: Array<unknown> = [];
-    let home = { threadId: homeThreadId, watchAll: false, watches: [] } as HomeSettings;
+    let home: Home = {
+      id: DEFAULT_HOME_ID,
+      name: "Home",
+      threadId: homeThreadId,
+      watchAll: false,
+      watches: [],
+    };
     const dependencies = Layer.mergeAll(
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
@@ -81,7 +88,7 @@ it.effect("makes Home name a project and watches the thread before launching it"
       Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
       Layer.mock(HomeService.HomeService)({
         available: true,
-        isHome: () => Effect.succeed(true),
+        homeOf: () => Effect.succeedSome(home),
         updateWatches: (_homeThreadId, update) => {
           home = update(home);
           steps.push(`watch ${home.watches.map((watch) => watch.threadId).join()}`);

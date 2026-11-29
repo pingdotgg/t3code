@@ -7,7 +7,7 @@ import {
   type ScopedProjectRef,
   isHomeThreadId,
 } from "@t3tools/contracts";
-import { isHomeFolderProject, type HomeWorkspaceRoots } from "./homeFolder";
+import { isHomeFolderProject, type HomeFolders } from "./homeFolder";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
 type ComposerModelSelectionState = Pick<
@@ -84,9 +84,9 @@ export function defaultNewThreadProjectRef(
     readonly id: ProjectId;
     readonly workspaceRoot: string;
   }>,
-  homeWorkspaceRoots: HomeWorkspaceRoots,
+  homeFolders: HomeFolders,
 ): ScopedProjectRef | null {
-  const project = projects.find((candidate) => !isHomeFolderProject(candidate, homeWorkspaceRoots));
+  const project = projects.find((candidate) => !isHomeFolderProject(candidate, homeFolders));
   return project ? scopeProjectRef(project.environmentId, project.id) : null;
 }
 

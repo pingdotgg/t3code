@@ -10,6 +10,7 @@ import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
   EnvironmentId,
+  HomeId,
   PreviewAutomationUnavailableError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -45,6 +46,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { refreshHomeAgents } from "../../apps/server/src/project/ManagedProjectFolders.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -773,6 +775,35 @@ it("lists link tools only while a case turns the beta on, and sends chips as T3 
     projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
   );
   assert.include(prompt?.text, "environmentId: environment-vps");
+});
+
+it("gives a Home case that Home's AGENTS.md and tools, and other cases neither", () => {
+  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const on = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    home: true,
+  });
+  const watch = "mcp__t3-code__t3_thread_watch";
+  assert.notInclude(
+    off.t3.map((tool) => tool.name),
+    watch,
+  );
+  assert.include(
+    on.t3.map((tool) => tool.name),
+    watch,
+  );
+  assert.notInclude(
+    on.t3.map((tool) => tool.name),
+    "mcp__t3-code__t3_fleet_invoke",
+  );
+
+  const home = { id: HomeId.make("releases"), name: "Releases", owns: "Release branches." };
+  const testCase: McpToolUseCase = { ...childCase, setup: { role: "top", home }, prompt: "Hi" };
+  const reminders = buildMessages(makeSample(testCase, on))[0]?.content.map((b) => String(b.text));
+  assert.isTrue(
+    reminders?.some((value) => value.includes(refreshHomeAgents(null, home, home.owns)!)),
+  );
 });
 
 it("replays earlier capability results with the model under test as the caller", () => {

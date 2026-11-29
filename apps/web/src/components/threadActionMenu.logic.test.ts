@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import { ICON_PATHS } from "../contextMenuFallback";
+import {
+  buildThreadActionMenuItems,
+  type ThreadActionMenuId,
+  type ThreadActionMenuState,
+  threadActionRequiresOperate,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -98,5 +104,62 @@ describe("buildThreadActionMenuItems", () => {
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  });
+
+  it("lists groups to join and one removal per group already watching", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      groups: {
+        addTo: [{ id: "harness", name: "Harness changes" }],
+        removeFrom: [{ id: "automations", name: "Automations" }],
+      },
+    });
+    const add = items.find((item) => item.id === "add-to-group");
+    expect(add?.children?.map((child) => [child.id, child.label])).toEqual([
+      ["add-to-group:harness", "Harness changes"],
+    ]);
+    expect(items.find((item) => item.id === "remove-from-group:automations")?.label).toBe(
+      "Remove from Automations",
+    );
+  });
+
+  it("has no group entries when no group applies, and disables them without permission", () => {
+    expect(
+      buildThreadActionMenuItems({ ...baseState, groups: { addTo: [], removeFrom: [] } }).map(
+        (item) => item.id,
+      ),
+    ).not.toContain("add-to-group");
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      groups: {
+        addTo: [{ id: "harness", name: "Harness" }],
+        removeFrom: [{ id: "automations", name: "Automations" }],
+      },
+    });
+    const add = readOnly.find((item) => item.id === "add-to-group");
+    expect(add?.disabled).toBe(true);
+    expect(add?.children?.every((child) => child.disabled)).toBe(true);
+    expect(readOnly.find((item) => item.id === "remove-from-group:automations")?.disabled).toBe(
+      true,
+    );
+    for (const id of ["add-to-group", "add-to-group:harness", "remove-from-group:automations"]) {
+      expect(threadActionRequiresOperate(id as ThreadActionMenuId)).toBe(true);
+    }
+  });
+
+  it("gives every group entry an icon the context menu can draw", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      groups: {
+        addTo: [{ id: "harness", name: "Harness" }],
+        removeFrom: [{ id: "automations", name: "Automations" }],
+      },
+    });
+    for (const id of ["add-to-group", "remove-from-group:automations"]) {
+      const icon = items.find((item) => item.id === id)?.icon;
+      expect(icon).toBeDefined();
+      expect(ICON_PATHS).toHaveProperty([icon!]);
+    }
   });
 });

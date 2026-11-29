@@ -56,6 +56,7 @@ import * as SidebarCloud from "../cloud/sidebarCloud";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
+import { useThreadGroupActions } from "./useThreadGroupActions";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
@@ -104,6 +105,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const { readGroups, runGroupAction } = useThreadGroupActions();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -160,6 +162,7 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      groups: readGroups(threadRef),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -177,6 +180,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
+      if (await runGroupAction(action, threadRef)) return;
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"

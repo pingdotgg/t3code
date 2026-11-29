@@ -1,12 +1,14 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_HOME_ID, EnvironmentId, HomeId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveHomeEnvironmentId } from "./home";
 
 const id = (value: string) => EnvironmentId.make(value);
 const config = (offersHome: boolean, isOn: boolean) => ({
-  ...(offersHome ? { homeWorkspaceRoot: "/home" } : {}),
-  settings: { home: { threadId: isOn ? ThreadId.make("home:thread") : null } },
+  ...(offersHome ? { homeFolders: { [DEFAULT_HOME_ID]: "/home" } } : {}),
+  settings: {
+    homes: [{ id: DEFAULT_HOME_ID, threadId: isOn ? ThreadId.make("home:thread") : null }],
+  },
 });
 const on = config(true, true);
 const off = config(true, false);
@@ -61,6 +63,23 @@ describe("resolveHomeEnvironmentId", () => {
         ]),
       ),
     ).toBe("mini-pc");
+  });
+
+  it("counts a group that is on as Home being on while the default Home is off", () => {
+    const groupOnly = {
+      homeFolders: { [DEFAULT_HOME_ID]: "/home" },
+      settings: {
+        homes: [
+          { id: DEFAULT_HOME_ID, threadId: null },
+          { id: HomeId.make("automations"), threadId: ThreadId.make("home:group") },
+        ],
+      },
+    };
+    const configs = new Map([
+      [id("primary"), off],
+      [id("mini-pc"), groupOnly],
+    ]);
+    expect(resolveHomeEnvironmentId(id("primary"), configs)).toBe("mini-pc");
   });
 
   it("is null when no environment offers Home", () => {

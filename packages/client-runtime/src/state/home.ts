@@ -9,7 +9,7 @@ import {
 } from "./runtime.ts";
 
 /**
- * Home, the fleet-wide agent thread a desktop hub runs, and the relay the
+ * Homes, the fleet-wide agent threads a desktop hub runs, and the relay the
  * desktop renderer provides for its calls to other environments.
  */
 export function createHomeEnvironmentAtoms<R, E>(
@@ -37,6 +37,30 @@ export function createHomeEnvironmentAtoms<R, E>(
     startFresh: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:home:start-fresh",
       tag: WS_METHODS.homeStartFresh,
+      scheduler: lifecycleScheduler,
+      concurrency: serialPerEnvironment,
+    }),
+    create: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:home:create",
+      tag: WS_METHODS.homeCreate,
+      scheduler: lifecycleScheduler,
+      concurrency: serialPerEnvironment,
+    }),
+    remove: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:home:remove",
+      tag: WS_METHODS.homeRemove,
+      scheduler: lifecycleScheduler,
+      concurrency: serialPerEnvironment,
+    }),
+    watch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:home:watch",
+      tag: WS_METHODS.homeWatch,
+      scheduler: lifecycleScheduler,
+      concurrency: serialPerEnvironment,
+    }),
+    unwatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:home:unwatch",
+      tag: WS_METHODS.homeUnwatch,
       scheduler: lifecycleScheduler,
       concurrency: serialPerEnvironment,
     }),

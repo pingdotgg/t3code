@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   type EnvironmentId,
-  type HomeSettings,
+  type HomeWatchSet,
   type HomeWatchEvent,
   isHomeThreadId,
   type ThreadId,
@@ -34,7 +34,7 @@ const UNSEEN = { attention: null, completion: null, ended: false };
 export function diffWatchedThreads(input: {
   readonly previous: ReadonlyMap<string, WatchedThreadState>;
   readonly shells: ReadonlyArray<EnvironmentThreadShell>;
-  readonly home: HomeSettings;
+  readonly home: HomeWatchSet;
   readonly knownWatchKeys: ReadonlySet<string>;
   readonly liveEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly labelFor: (environmentId: EnvironmentId) => string | undefined;

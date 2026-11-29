@@ -26,6 +26,9 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
+  | "add-to-group"
+  | `add-to-group:${string}`
+  | `remove-from-group:${string}`
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -95,6 +98,12 @@ export function buildDraftActionMenuItems(
   ];
 }
 
+/** A group Home the thread can be added to or taken out of. */
+export interface ThreadGroupChoice {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** The thread's machine is gone for good; it can still be settled or deleted on this device. */
@@ -130,6 +139,11 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
+  /** Groups the thread can join, and groups watching it now. */
+  readonly groups?: {
+    readonly addTo: ReadonlyArray<ThreadGroupChoice>;
+    readonly removeFrom: ReadonlyArray<ThreadGroupChoice>;
+  };
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
 }
@@ -260,6 +274,24 @@ export function buildThreadActionMenuItems(
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
+    ...(state.groups && state.groups.addTo.length > 0
+      ? [
+          {
+            id: "add-to-group" as const,
+            label: resolve(msg("Add to group")),
+            icon: "folder-plus",
+            children: state.groups.addTo.map((group) => ({
+              id: `add-to-group:${group.id}` as const,
+              label: group.name,
+            })),
+          },
+        ]
+      : []),
+    ...(state.groups?.removeFrom ?? []).map((group) => ({
+      id: `remove-from-group:${group.id}` as const,
+      label: resolve(msg("Remove from {group}", { group: group.name })),
+      icon: "folder-minus",
+    })),
     ...(state.projectFilter
       ? [
           {

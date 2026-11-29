@@ -1,13 +1,13 @@
 import { isHomeProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-/** Each connected environment's Home folder, for every environment that advertises one. */
-export type HomeWorkspaceRoots = ReadonlyMap<EnvironmentId, string>;
+/** Every Home folder of each connected environment that advertises any. */
+export type HomeFolders = ReadonlyMap<EnvironmentId, ReadonlyArray<string>>;
 
-/** Home's folder belongs to Home alone, in whichever environment it lives. */
+/** A Home's folder belongs to that Home alone, in whichever environment it lives. */
 export function isHomeFolderProject(
   project: { readonly environmentId: EnvironmentId; readonly workspaceRoot: string },
-  homeWorkspaceRoots: HomeWorkspaceRoots,
+  homeFolders: HomeFolders,
 ): boolean {
-  return isHomeProject(project, homeWorkspaceRoots.get(project.environmentId));
+  return isHomeProject(project, homeFolders.get(project.environmentId) ?? []);
 }
