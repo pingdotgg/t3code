@@ -1,9 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import type { NativeReviewDiffRow } from "../../diffs/nativeReviewDiffSurface";
-import { guideFocusedRows } from "./guideDiffFocus";
+import { guideFocusedRows } from "./reviewGuideTour";
 
 it("focuses a range that crosses diff sides in either direction", () => {
-  const rows: NativeReviewDiffRow[] = [
+  const rows = [
     { kind: "file", id: "file", fileId: "f" },
     { kind: "line", id: "a", fileId: "f", oldLineNumber: 12 },
     { kind: "line", id: "b", fileId: "f", oldLineNumber: 13 },

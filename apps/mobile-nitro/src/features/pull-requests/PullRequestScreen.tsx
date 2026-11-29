@@ -12,9 +12,14 @@ import {
   maintainerEditsChoiceInForce,
   type MaintainerEditsChoice,
 } from "@t3tools/client-runtime/pull-request-editing";
+import { reviewGuideState, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestActivity, PullRequestDetail } from "@t3tools/contracts";
+import type {
+  PullRequestActivity,
+  PullRequestDetail,
+  PullRequestReviewGuideStop,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
@@ -73,6 +78,19 @@ import { canPerformPullRequestAction } from "./pullRequestPresentation.ts";
 import { pullRequestActivityEvents, type ActivityEvent } from "./pullRequestTimeline.ts";
 import { ActivityEventRow, ActivityFilters } from "./PullRequestTimeline.tsx";
 import { DiffStats, SectionHeading } from "./PullRequestUI.tsx";
+import {
+  type GuideNotice,
+  GuideNoticeCard,
+  GuideOutlineHeader,
+  GuideStartRow,
+  GuideStopRow,
+} from "./guide/PullRequestGuide.tsx";
+import {
+  type GuideNoticeInput,
+  guideNoticeState,
+  useReviewGuide,
+  useReviewGuidesEnabled,
+} from "./guide/useReviewGuide.ts";
 
 type Rows = {
   loading: Record<string, never>;
@@ -95,12 +113,33 @@ type Rows = {
     readonly nowMs: number;
   };
   note: { readonly message: string };
+  guideNotice: {
+    readonly notice: GuideNotice;
+    readonly compact: boolean;
+    readonly canWrite: boolean;
+    readonly startedAt: string | null;
+  };
+  guideOutline: {
+    readonly stopCount: number;
+    readonly fileCount: number;
+    readonly summary: string;
+  };
+  guideStop: {
+    readonly stop: PullRequestReviewGuideStop;
+    readonly position: number;
+    readonly last: boolean;
+    readonly paths: ReadonlyArray<string>;
+  };
+  guideStart: { readonly canRewrite: boolean };
 };
 
 type ScreenActions = {
   readonly setFilter: (filter: ActivityFilter) => void;
   readonly openFile: (path: string) => void;
   readonly loadMoreFiles: () => void;
+  readonly guideNoticeAction: () => void;
+  readonly openGuideStop: (position: number) => void;
+  readonly rewriteGuide: () => void;
 };
 
 const ActionsContext = createContext<ScreenActions | null>(null);
@@ -211,6 +250,31 @@ function FilesMore(props: Rows["filesMore"]) {
   return <TextButton label="Load more files" busy={props.busy} onPress={loadMoreFiles} />;
 }
 
+function GuideNoticeRow(props: Rows["guideNotice"]) {
+  const { guideNoticeAction } = useScreenActions();
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
+      <GuideNoticeCard {...props} onAction={guideNoticeAction} />
+    </View>
+  );
+}
+
+function GuideStop(props: Rows["guideStop"]) {
+  const { openGuideStop } = useScreenActions();
+  return <GuideStopRow {...props} onOpen={() => openGuideStop(props.position)} />;
+}
+
+function GuideStart(props: Rows["guideStart"]) {
+  const { openGuideStop, rewriteGuide } = useScreenActions();
+  return (
+    <GuideStartRow
+      canRewrite={props.canRewrite}
+      onStart={() => openGuideStop(0)}
+      onRewrite={rewriteGuide}
+    />
+  );
+}
+
 const renderers: ListRenderers<Rows> = {
   loading: () => <PullRequestOverviewLoading />,
   message: ({ item }) => <ListMessage {...item.data} />,
@@ -224,7 +288,65 @@ const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => <FiltersRow {...item.data} />,
   event: ({ item }) => <EventRow {...item.data} />,
   note: ({ item }) => <Note message={item.data.message} />,
+  guideNotice: ({ item }) => <GuideNoticeRow {...item.data} />,
+  guideOutline: ({ item }) => <GuideOutlineHeader {...item.data} />,
+  guideStop: ({ item }) => <GuideStop {...item.data} />,
+  guideStart: ({ item }) => <GuideStart {...item.data} />,
 };
+
+/** The Guide tab's rows: its notice, then the outline of the written guide. */
+function guideListItems(state: GuideNoticeInput): Array<ListItem<Rows>> {
+  const items: Array<ListItem<Rows>> = [];
+  const { guide, stale } = reviewGuideState(state.data);
+  const notice = guideNoticeState(state);
+  if (notice.kind !== "ready")
+    items.push({
+      type: "guideNotice",
+      key: "guide-notice",
+      data: {
+        notice,
+        compact: guide !== null,
+        canWrite: state.canWrite,
+        startedAt: state.data?.run?._tag === "Running" ? state.data.run.startedAt : null,
+      },
+    });
+  if (guide === null) return items;
+  items.push({
+    type: "guideOutline",
+    key: `guide-outline:${guide.headSha}:${guide.generatedAt}`,
+    data: {
+      stopCount: guide.stops.length,
+      fileCount: new Set(guide.stops.flatMap(stopFilePaths)).size,
+      summary: guide.stops[0]?.summary ?? "",
+    },
+  });
+  guide.stops.forEach((stop, position) =>
+    items.push({
+      type: "guideStop",
+      key: `guide-stop:${guide.generatedAt}:${position}`,
+      data: {
+        stop,
+        position,
+        last: position === guide.stops.length - 1,
+        paths: stopFilePaths(stop),
+      },
+    }),
+  );
+  if (guide.stops.length > 0)
+    items.push({
+      type: "guideStart",
+      key: "guide-start",
+      data: {
+        canRewrite:
+          state.canWrite &&
+          !state.running &&
+          !stale &&
+          state.startError === null &&
+          state.error === null,
+      },
+    });
+  return items;
+}
 
 const NO_CHECKS = Atom.make(AsyncResult.initial<null, never>(false));
 
@@ -304,7 +426,10 @@ export function PullRequestScreen() {
   const connected = permissions.connected;
   const action = usePullRequestAction(params, pr, permissions);
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
-  const [section, setSection] = useState<Section>("overview");
+  const [chosenSection, setSection] = useState<Section>("overview");
+  const guidesEnabled = useReviewGuidesEnabled(params);
+  const section = chosenSection === "guide" && !guidesEnabled ? "overview" : chosenSection;
+  const guide = useReviewGuide(params, section === "guide");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const visibility = useAtomValue(activityVisibility);
   const [view, setView] = useState({
@@ -335,6 +460,20 @@ export function PullRequestScreen() {
       ? formatQueryError(activityResult.cause)
       : null;
   const term = changeRequestTerm(pr?.provider);
+
+  const { data: guideData, canWrite: canWriteGuide, running: guideRunning } = guide;
+  const { startError: guideStartError, error: guideError } = guide;
+  const guideRows = useMemo(
+    () =>
+      guideListItems({
+        data: guideData,
+        canWrite: canWriteGuide,
+        running: guideRunning,
+        startError: guideStartError,
+        error: guideError,
+      }),
+    [guideData, canWriteGuide, guideRunning, guideStartError, guideError],
+  );
 
   const [rows] = useState(() => createListDataSource<Rows>());
   // The native List owns its rows outside React.
@@ -405,6 +544,8 @@ export function PullRequestScreen() {
           },
         });
       }
+    } else if (section === "guide") {
+      items.push(...guideRows);
     } else if (activity === null) {
       items.push({
         type: "note",
@@ -445,6 +586,7 @@ export function PullRequestScreen() {
     diff.pending,
     expanded,
     filter,
+    guideRows,
     pr,
     rows,
     section,
@@ -595,6 +737,7 @@ export function PullRequestScreen() {
     action,
     section,
     selectSection: setSection,
+    guidesEnabled,
     expanded,
     toggleExpanded: (key) =>
       setExpanded((current) => {
@@ -611,6 +754,21 @@ export function PullRequestScreen() {
     },
     openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
     loadMoreFiles: diff.loadMore,
+    guideNoticeAction: () => {
+      if (guideNoticeState(guide).kind === "unavailable") guide.refresh();
+      else void guide.write();
+    },
+    openGuideStop: (position) => {
+      const written = guide.data?.guide;
+      if (written)
+        navigation.push("PullRequestGuideStop", {
+          ...params,
+          position,
+          guideHeadSha: written.headSha,
+          guideGeneratedAt: written.generatedAt,
+        });
+    },
+    rewriteGuide: () => void guide.write(),
   };
 
   return (

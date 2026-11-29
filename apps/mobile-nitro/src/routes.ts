@@ -68,6 +68,18 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly path?: string;
     /** A draft line comment written on an older head; the next line pressed moves it there. */
     readonly replacingDraftId?: string;
+    /** Lines of `path` drawn selected, as a review guide excerpt opens them. */
+    readonly focus?: {
+      readonly side: "old" | "new";
+      readonly start: number;
+      readonly end: number;
+    };
+  };
+  /** One stop of the pull request's review guide, from the guide it was opened in. */
+  PullRequestGuideStop: DetailRoutes["PullRequest"] & {
+    readonly position: number;
+    readonly guideHeadSha: string;
+    readonly guideGeneratedAt: string;
   };
   /** A draft line comment of the pending review: new on `position`, or `draftId` edited. */
   PullRequestInlineComment: DetailRoutes["PullRequest"] & {

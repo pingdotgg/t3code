@@ -66,6 +66,8 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   return {
     parsed,
+    /** Each loaded page's raw patch, for code excerpts. */
+    pages,
     pending,
     error,
     nextCursor,

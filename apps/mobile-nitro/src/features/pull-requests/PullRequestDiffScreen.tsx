@@ -24,6 +24,7 @@ import {
   usePullRequestFilesViewed,
   withoutTestFiles,
 } from "./pullRequestDiff.ts";
+import { guideFocusedRows } from "@t3tools/client-runtime/review-guide-tour";
 import { annotatePullRequestDiff, reviewPosition } from "./pullRequestDiffComments.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 
@@ -129,6 +130,10 @@ export function PullRequestDiffScreen() {
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
     .map((file) => file.id);
+  const focusedRowIds = useMemo(
+    () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
+    [data.rows, target?.id, params.focus],
+  );
 
   const loadMoreNearEnd = (fileId: string | null) => {
     const index = data.files.findIndex((file) => file.id === fileId);
@@ -197,6 +202,7 @@ export function PullRequestDiffScreen() {
           data={data}
           contentResetKey={`pr:${params.repository}:${params.number}:${hideTests}`}
           collapsedFileIds={collapsedIds}
+          selectedRowIds={focusedRowIds}
           viewedFileIds={viewedIds}
           initialFileId={target?.id ?? ""}
           wordWrap={wordWrap}
