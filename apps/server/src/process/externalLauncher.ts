@@ -492,7 +492,7 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 ) {
   const platform = yield* HostProcess.Platform;
   const env = yield* readBrowserLaunchEnv;
-  return buildBrowserLaunch(target, platform, env);
+  return { launch: buildBrowserLaunch(target, platform, env), env };
 });
 
 // Editors and the file manager open on the desktop session, so a boot-started
@@ -924,7 +924,7 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
-  const launch = yield* resolveBrowserLaunch(target);
+  const { launch, env } = yield* resolveBrowserLaunch(target);
   const spawnBrowser = (browser: ProcessLaunch) =>
     launchProcess(
       browser,
@@ -947,7 +947,7 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
           return Effect.fail(error);
         }
         const launchFromPath = spawnBrowser({ ...launch, command: WSL_POWERSHELL_COMMAND });
-        return toHostDrivePath(resolvePowerShellPath()).pipe(
+        return toHostDrivePath(resolvePowerShellPath(env)).pipe(
           Effect.flatMap((command) =>
             command.startsWith("/") && command !== launch.command
               ? spawnBrowser({ ...launch, command }).pipe(
