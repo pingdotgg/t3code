@@ -496,7 +496,7 @@ if (!oldCommands || !newCommands || !handled) {
   list("removed", removed.map(mark));
   const dead = [...handled].filter((t) => !newCommands.has(t)).sort();
   list("handled but gone from the contract (cargo test engine_commands fails)", dead);
-  if (dead.length) act(`Engine commands handled here but gone upstream: ${dead.join(", ")}. Follow the rename in commands.rs.`);
+  if (dead.length) act(`Engine commands handled here but gone upstream: ${dead.join(", ")}. Follow the rename in commands/mod.rs.`);
   list("not handled (refused)", [...newCommands].filter((t) => !handled.has(t)).sort(), 60);
 }
 

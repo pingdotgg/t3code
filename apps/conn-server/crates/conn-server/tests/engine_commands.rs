@@ -1,6 +1,6 @@
 //! Every command type the engine handles still exists in the contract.
 //!
-//! The engine dispatches commands on their `type` string (`conn-engine/src/commands.rs`,
+//! The engine dispatches commands on their `type` string (`conn-engine/src/commands/mod.rs`,
 //! `fn handler`), so a command that upstream renames or removes would stay handled under a
 //! dead name without a compile error. This test reads the handled types from that match and
 //! asks the generated contract union about each one. The match stays non-exhaustive on
@@ -10,13 +10,13 @@
 use conn_contract::OrchestrationV2Command;
 use serde_json::json;
 
-const COMMANDS_RS: &str = include_str!("../../conn-engine/src/commands.rs");
+const COMMANDS_RS: &str = include_str!("../../conn-engine/src/commands/mod.rs");
 
 /// The string patterns of the `match command_type` in `fn handler`.
 fn handled_types() -> Vec<String> {
     let start = COMMANDS_RS
         .find("fn handler(command_type: &str)")
-        .expect("fn handler in conn-engine/src/commands.rs");
+        .expect("fn handler in conn-engine/src/commands/mod.rs");
     let body = &COMMANDS_RS[start..];
     let end = body
         .find("_ => return None")

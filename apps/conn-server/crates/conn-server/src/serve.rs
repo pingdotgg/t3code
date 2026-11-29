@@ -4,7 +4,7 @@
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,7 +17,7 @@ use crate::{
     cli::{self, Command, ServeArgs},
     environment::Environment,
     home::{self, OwnershipError, RuntimeState},
-    host::Host,
+    host::{EngineHooks, Host},
     method_table,
     methods::{Deps, vcs::VcsShared},
     router,
@@ -274,18 +274,12 @@ pub async fn serve_with_instances(
     )));
     let vcs = VcsShared::default();
     let terminals = crate::methods::terminal::manager(Some(&environment));
-    let host = Arc::new(Host {
-        mcp: OnceLock::new(),
-        files: files.clone(),
-        vcs: vcs.clone(),
-        terminals: terminals.clone(),
-        environment: environment.clone(),
-        features: OnceLock::new(),
-        settlement_wake: Arc::default(),
-        idle_compaction: OnceLock::new(),
-        worktree_cleanup: OnceLock::new(),
-        settle_cleanups: Arc::default(),
-    });
+    let host = Arc::new(Host::new(
+        environment.clone(),
+        files.clone(),
+        vcs.clone(),
+        terminals.clone(),
+    ));
 
     // A state folder the T3 server used: its threads and projects, once (`t3_import.rs`).
     // It takes minutes on a large T3 home and the server listens only after it, as the T3
@@ -393,8 +387,6 @@ pub async fn serve_with_instances(
     ));
     let engine: Arc<dyn Engine> = sqlite_engine.clone();
     let features = feature_services(&state_dir, &environment, &engine, inert).await;
-    // The host is older than the engine, so it gets them here: before any effect runs.
-    let _ = host.features.set(features.clone());
     let mut deps = Deps {
         features,
         engine: Some(engine.clone()),
@@ -414,16 +406,32 @@ pub async fn serve_with_instances(
         provider_status: crate::methods::provider::ProviderStatus::with_notifier(status_notifier),
         ..Deps::default()
     };
-    start_agent_tools(&mut deps, &host, &sqlite_engine, addr);
+    deps.mcp = crate::routes::mcp::service(&deps, addr);
+    // An inert rehearsal copy compacts and removes nothing: its threads belong to the original.
+    let idle_compaction = (!inert).then(|| {
+        crate::idle_compaction::IdleCompaction::new(sqlite_engine.clone(), environment.clone())
+    });
+    let worktree_cleanup = (!inert).then(|| {
+        crate::worktree_cleanup::WorktreeCleanup::new(
+            sqlite_engine.clone(),
+            environment.clone(),
+            terminals.clone(),
+            crate::methods::pull_requests::merge_lookup(&deps),
+        )
+    });
+    start_effects(
+        &host,
+        &sqlite_engine,
+        EngineHooks {
+            mcp: deps.mcp.clone(),
+            features: deps.features.clone(),
+            idle_compaction,
+            worktree_cleanup: worktree_cleanup.clone(),
+        },
+    );
     // After the MCP service, which settled threads' cleanup uses: the first sweep may settle.
-    // An inert rehearsal copy settles and compacts nothing: its threads belong to the original.
+    // An inert rehearsal copy settles nothing.
     let settlement = (!inert).then(|| {
-        let _ = host
-            .idle_compaction
-            .set(crate::idle_compaction::IdleCompaction::new(
-                sqlite_engine.clone(),
-                environment.clone(),
-            ));
         crate::settlement::start(
             sqlite_engine.clone(),
             environment.clone(),
@@ -467,7 +475,6 @@ pub async fn serve_with_instances(
     println!("providers: {provider_names}");
     // Probes spawn provider CLIs; T3 starts them once the server is ready, too.
     // An inert copy starts none of these: each can start a turn or act on another host.
-    let mut worktree_cleanup = None;
     if !inert {
         crate::methods::provider::start_status_refresh(&state.deps);
         // Tasks in linked environments: their followers, again after a restart.
@@ -480,17 +487,10 @@ pub async fn serve_with_instances(
         if let Some(peers) = &state.deps.peers {
             peers.start_upkeep();
         }
-        // Worktree cleanup: at start, hourly, and on rule changes and deletions, as T3's
-        // `StorageCleanup`.
-        let cleanup = crate::worktree_cleanup::WorktreeCleanup::new(
-            sqlite_engine.clone(),
-            environment.clone(),
-            terminals.clone(),
-            crate::methods::pull_requests::merge_lookup(&state.deps),
-        );
-        worktree_cleanup = Some(cleanup.start());
-        let _ = host.worktree_cleanup.set(cleanup);
     }
+    // Worktree cleanup: at start, hourly, and on rule changes and deletions, as T3's
+    // `StorageCleanup`.
+    let worktree_cleanup = worktree_cleanup.map(|cleanup| cleanup.start());
     // `spawn` starts nothing when the engine has attention events off.
     let managed_server = match provision {
         Some(provision) => {
@@ -590,7 +590,8 @@ async fn stop_in_order(
         settlement.abort();
         let _ = settlement.await;
     }
-    if let Some(idle) = host.idle_compaction.get() {
+    let hooks = host.hooks();
+    if let Some(idle) = hooks.and_then(|h| h.idle_compaction.as_ref()) {
         idle.shutdown().await;
     }
     // No removal starts once the server stops; one under way ends before terminals and
@@ -609,7 +610,7 @@ async fn stop_in_order(
     }
     engine.shutdown().await;
     // The feature services with something to stop, after the engine's sessions that used them.
-    let features = host.features.get();
+    let features = hooks.map(|h| &h.features);
     if let Some(preview) = features.and_then(|f| f.preview.as_ref()) {
         preview.shutdown().await;
     }
@@ -661,18 +662,13 @@ async fn feature_services(
     }
 }
 
-/// Gives the engine's agents `/mcp` at `listen`, and only then starts the effects the engine
-/// held, the ones its recovery replays too. A resumed session keeps the credential it opens
-/// with, so its URL must already be the one this server answers on.
-pub(crate) fn start_agent_tools(
-    deps: &mut Deps,
-    host: &Host,
-    engine: &SqliteEngine,
-    listen: SocketAddr,
-) {
-    deps.mcp = crate::routes::mcp::service(deps, listen);
-    if let Some(mcp) = &deps.mcp {
-        let _ = host.mcp.set(mcp.clone());
+/// Gives the host its services built on the engine, then starts the effects the engine held,
+/// the ones its recovery replays too: no effect finds a service missing. A resumed session
+/// keeps the `/mcp` credential it opens with, so `hooks.mcp` must already answer on the address
+/// this server listens on.
+pub(crate) fn start_effects(host: &Host, engine: &SqliteEngine, hooks: EngineHooks) {
+    if host.attach(hooks).is_err() {
+        eprintln!("conn-server: the engine host's services were already attached");
     }
     engine.start_effects();
 }
