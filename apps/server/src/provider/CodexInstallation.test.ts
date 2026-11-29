@@ -165,12 +165,6 @@ it.effect.each(["0.156.0", "0.156.1", "0.156.2", "0.157.0"])(
         version,
       });
       yield* h.installation.acquire().pipe(Effect.scoped);
-      // A native instance already checked its own PATH; it must not fall back to the host's CLI.
-      expect(
-        Exit.isFailure(
-          yield* h.installation.acquire({ managedOnly: true }).pipe(Effect.scoped, Effect.exit),
-        ),
-      ).toBe(true);
       expect(h.downloads()).toBe(0);
       expect(yield* h.fs.exists(h.installation.managedDirectory)).toBe(false);
       expect((yield* h.fs.readFileString(h.probeLog)).trim().split("\n")).toEqual([

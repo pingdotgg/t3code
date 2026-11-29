@@ -1,6 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
-import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -214,17 +213,6 @@ export const CodexDriver: ProviderDriver<
       environment,
       yield* HostProcess.Environment,
     );
-    const configuredBinary = expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory);
-    // Keep a lease while this instance uses the managed binary so an update cannot prune it.
-    const binaryPath =
-      enabled &&
-      configuredBinary === "codex" &&
-      !(yield* resolveCommandPath(configuredBinary, { env: processEnv }))
-        ? yield* installation.acquire({ managedOnly: true }).pipe(
-            Effect.map((executable) => executable.executablePath),
-            Effect.catchTags({ CodexInstallationError: () => Effect.succeed(configuredBinary) }),
-          )
-        : configuredBinary;
     const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampIdentity = withInstanceIdentity({
@@ -248,7 +236,7 @@ export const CodexDriver: ProviderDriver<
     const effectiveConfig = {
       ...config,
       enabled,
-      binaryPath,
+      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
@@ -278,7 +266,7 @@ export const CodexDriver: ProviderDriver<
         accentColor,
         environment,
         enabled,
-        config: { ...config, binaryPath },
+        config,
       },
       {
         enableComputerUse: true,

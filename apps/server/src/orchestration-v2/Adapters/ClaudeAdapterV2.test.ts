@@ -90,7 +90,6 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { ClaudeSettingsLaunchArgError } from "../../provider/Drivers/ClaudeLaunchSettings.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
@@ -1724,7 +1723,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
   );
 
   // regression: #15073 the SDK replaced the --settings launch argument with T3's settings
-  it.effect.each(["inline JSON", "a file", "a file with inline account overrides"])(
+  it.effect.each(["inline JSON", "a file"])(
     "merges --settings %s beneath T3's settings",
     (source) =>
       Effect.scoped(
@@ -1732,8 +1731,6 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
           const fileSystem = yield* FileSystem.FileSystem;
           const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-settings-" });
           const launchSettings = {
-            apiKeyHelper: "project-key-helper",
-            env: { KEEP: "project", ANTHROPIC_AUTH_TOKEN: "project-token" },
             skillOverrides: { lint: "off" },
             showThinkingSummaries: false,
             enabledPlugins: {
@@ -1744,18 +1741,10 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               "tracedecay@local": true,
             },
           };
-          const accountOverrides = {
-            forceLoginMethod: "claudeai",
-            apiKeyHelper: "",
-            env: { ANTHROPIC_AUTH_TOKEN: "" },
-          };
           const launchArgs =
             source === "inline JSON"
               ? `--settings '${JSON.stringify(launchSettings)}'`
-              : "--settings user-settings.json" +
-                (source === "a file with inline account overrides"
-                  ? ` --settings ${JSON.stringify(JSON.stringify(accountOverrides))}`
-                  : "");
+              : "--settings user-settings.json";
           yield* fileSystem.writeFileString(
             NodePath.join(cwd, "user-settings.json"),
             JSON.stringify(launchSettings),
@@ -1796,13 +1785,6 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               },
             });
             assert.isUndefined(opened[0]!.extraArgs?.["settings"]);
-            if (source === "a file with inline account overrides") {
-              const settings = opened[0]!.settings;
-              assert.isObject(settings);
-              if (typeof settings !== "object") return assert.fail("Expected composed settings");
-              assert.deepInclude(settings, { forceLoginMethod: "claudeai", apiKeyHelper: "" });
-              assert.deepInclude(settings.env, { KEEP: "project", ANTHROPIC_AUTH_TOKEN: "" });
-            }
           }
         }).pipe(
           Effect.provide(
@@ -1892,15 +1874,15 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     [
       "--settings missing.json",
       (cwd: string) =>
-        new ClaudeSettingsLaunchArgError({
+        new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({
           path: NodePath.join(cwd, "missing.json"),
         }).message,
     ],
-    ["--settings '{not json}'", () => new ClaudeSettingsLaunchArgError({}).message],
+    ["--settings '{not json}'", () => new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({}).message],
     // Without a closing brace this must not become a file path that echoes the secret.
     [
       `--settings '{"env":{"ANTHROPIC_API_KEY":"secret-settings-key"},'`,
-      () => new ClaudeSettingsLaunchArgError({}).message,
+      () => new ClaudeAdapterV2.ClaudeSettingsLaunchArgError({}).message,
     ],
   ] as const)("fails the turn before opening Claude for %s", ([launchArgs, expectedMessage]) =>
     Effect.gen(function* () {

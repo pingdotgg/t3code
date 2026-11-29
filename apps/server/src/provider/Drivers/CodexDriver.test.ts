@@ -64,13 +64,6 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
     Layer.mock(CodexInstallation.CodexInstallation)({
       managedDirectory: "unused-managed-installation",
       checkForUpdate: Effect.void,
-      acquire: () =>
-        Effect.fail(
-          new CodexInstallation.CodexInstallationError({
-            operation: "resolve",
-            detail: "The fixture has no managed installation",
-          }),
-        ),
     }),
   ),
   Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({})),
@@ -119,85 +112,6 @@ const noSpawn = ChildProcessSpawner.make(() =>
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.layer(layerTest)("CodexDriver", (it) => {
-  it.effect.each(["managed", "local", "custom", "disabled"] as const)(
-    "keeps the native %s executable available for its provider lifetime",
-    (kind) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-native-runtime-" });
-        const bin = NodePath.join(root, "bin");
-        yield* fs.makeDirectory(bin);
-        const localBinary = NodePath.join(bin, windowsHost ? "codex.exe" : "codex");
-        if (kind === "local") yield* fs.writeFileString(localBinary, "fixture", { mode: 0o755 });
-        const managedBinary = NodePath.join(root, "managed", "bin", "codex");
-        const configuredBinary = kind === "custom" ? NodePath.join(root, "custom-codex") : "codex";
-        const expectedBinary = kind === "managed" ? managedBinary : configuredBinary;
-        const installation = yield* CodexInstallation.CodexInstallation;
-        const launches: Array<
-          Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
-        > = [];
-        let leases = 0;
-        yield* Effect.gen(function* () {
-          const instance = yield* CodexDriver.create({
-            instanceId: ProviderInstanceId.make("native-runtime"),
-            displayName: undefined,
-            enabled: kind !== "disabled",
-            environment: [{ name: "PATH", value: bin, sensitive: false }],
-            config: {
-              ...CodexDriver.defaultConfig(),
-              binaryPath: configuredBinary,
-              homePath: NodePath.join(root, "home"),
-            },
-          });
-          expect(leases).toBe(kind === "managed" ? 1 : 0);
-          yield* instance.orchestrationAdapter
-            .openSession({
-              threadId: ThreadId.make("native-runtime-thread"),
-              providerSessionId: ProviderSessionId.make("native-runtime-session"),
-              modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
-              runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: root,
-              }),
-            })
-            .pipe(Effect.scoped, Effect.exit);
-          expect(launches).toHaveLength(1);
-          expect(launches[0]!.settings.binaryPath).toBe(expectedBinary);
-          expect(leases).toBe(kind === "managed" ? 1 : 0);
-        }).pipe(
-          Effect.provideService(CodexInstallation.CodexInstallation, {
-            ...installation,
-            acquire: (options?: { readonly managedOnly?: boolean }) => {
-              expect(kind).toBe("managed");
-              expect(options?.managedOnly).toBe(true);
-              return Effect.acquireRelease(
-                Effect.sync(() => {
-                  leases++;
-                  return {
-                    executablePath: managedBinary,
-                    managedVersionDirectory: NodePath.dirname(NodePath.dirname(managedBinary)),
-                    source: "managed" as const,
-                    version: "0.166.0",
-                  };
-                }),
-                () => Effect.sync(() => void leases--),
-              );
-            },
-          }),
-          Effect.provideService(CodexAdapterV2.CodexAppServerClientFactory, {
-            open: (launch) =>
-              Effect.sync(() => launches.push(launch)).pipe(
-                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
-              ),
-          }),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-          Effect.scoped,
-        );
-        expect(leases).toBe(0);
-      }),
-  );
-
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");

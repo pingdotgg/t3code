@@ -34,7 +34,6 @@ import {
   type SDKUserMessage,
   type SettingSource,
   type SpawnOptions as ClaudeSpawnOptions,
-  type Settings as ClaudeSdkSettings,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -49,7 +48,6 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
-import { readClaudeLaunchArgSettings } from "./Drivers/ClaudeLaunchSettings.ts";
 import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
@@ -278,7 +276,6 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
   readonly spawnVia: "env" | "launcher-thread" | undefined;
-  readonly launchSettings?: ClaudeSdkSettings;
 }): ClaudeQueryOptions {
   return {
     ...(input.spawnVia === "env" ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughEnv } : {}),
@@ -290,7 +287,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     abortController: input.abortController,
     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
     // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
-    settings: claudePrivateSettings({ ...input.launchSettings, disableAllHooks: true }),
+    settings: claudePrivateSettings({ disableAllHooks: true }),
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
     mcpServers: {},
@@ -504,13 +501,6 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
-    const launchSettings = yield* readClaudeLaunchArgSettings({
-      settings: claudeSettings,
-      cwd: cwd ?? null,
-      fileSystem: yield* FileSystem.FileSystem,
-      path: yield* Path.Path,
-      skipMissingRelativeFiles: includeStatus !== false,
-    });
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -521,7 +511,6 @@ const probeClaudeCapabilities = (
       ? claudeGatewayDiscoveryGraceMs({
           ...claudeEnvironment,
           ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
-          ...launchSettings?.env,
         })
       : 0;
     const platform = yield* HostProcess.Platform;
@@ -545,7 +534,6 @@ const probeClaudeCapabilities = (
             cwd,
             managedMcpConfig,
             spawnVia,
-            ...(launchSettings === undefined ? {} : { launchSettings }),
           }),
         });
         const init = await q.initializationResult();
