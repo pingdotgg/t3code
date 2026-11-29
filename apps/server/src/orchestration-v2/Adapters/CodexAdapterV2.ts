@@ -1281,7 +1281,6 @@ export const resolveCodexForkBoundary = Effect.fn("CodexAdapterV2.resolveForkBou
 const CodexThreadHistoryMetadata = Schema.Struct({
   thread: Schema.Struct({
     historyMode: Schema.optionalKey(Schema.Literals(["legacy", "paginated"])),
-    modelProvider: Schema.optionalKey(Schema.String),
     status: Schema.optionalKey(Schema.Struct({ type: Schema.String })),
   }),
 });
@@ -1304,7 +1303,6 @@ const readCodexThreadHistoryMetadata = Effect.fn("CodexAdapterV2.readThreadHisto
     );
     return {
       historyMode: metadata.thread.historyMode,
-      modelProvider: metadata.thread.modelProvider,
       loaded: metadata.thread.status?.type !== "notLoaded",
     };
   },
@@ -2515,13 +2513,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }),
             ),
             Effect.map(({ config }) => ({
-              modelProvider: config.model_provider ?? "openai",
               stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
             })),
             Effect.catch((error) =>
               optional
                 ? Effect.logDebug("Codex config read failed.").pipe(
-                    Effect.as({ modelProvider: "openai", stdioMcpServers: [] }),
+                    Effect.as({ stdioMcpServers: [] }),
                   )
                 : Effect.fail(error),
             ),
@@ -8619,11 +8616,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeSavedThread = Effect.fn("CodexAdapterV2.resumeSavedThread")(function* (
           providerThread: OrchestrationV2ProviderThread,
           threadId: string,
-          modelProvider?: string,
         ) {
           const { stdioMcpServers } = yield* readThreadConfig(null, true);
           return yield* resumeNativeThread(threadId, stdioMcpServers, {
-            ...(modelProvider === undefined ? {} : { modelProvider }),
             excludeTurns: true,
             ...codexThreadRuntimeParams({
               environment: {},
@@ -8873,12 +8868,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              const { modelProvider, stdioMcpServers } = yield* readThreadConfig(
-                threadInput.runtimePolicy,
-              );
+              const { stdioMcpServers } = yield* readThreadConfig(threadInput.runtimePolicy);
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
-                modelProvider,
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   environment: yield* threadEnvironment(threadInput.runtimePolicy),
@@ -9894,7 +9886,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   cause: `Cannot roll back Codex thread ${threadId}: no recorded native turn IDs are available for the turns being removed.`,
                 });
               }
-              const { historyMode, loaded, modelProvider } = yield* ensureInitialized.pipe(
+              const { historyMode, loaded } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
               if (historyMode !== "paginated") {
@@ -9906,7 +9898,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               if (!loaded) {
-                yield* resumeSavedThread(threadInput.providerThread, threadId, modelProvider);
+                yield* resumeSavedThread(threadInput.providerThread, threadId);
               }
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(
@@ -9949,12 +9941,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
-              const { modelProvider, stdioMcpServers } = yield* readThreadConfig(
-                threadInput.runtimePolicy,
-              );
+              const { stdioMcpServers } = yield* readThreadConfig(threadInput.runtimePolicy);
               const fork = client.request("thread/fork", {
                 threadId,
-                modelProvider,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({

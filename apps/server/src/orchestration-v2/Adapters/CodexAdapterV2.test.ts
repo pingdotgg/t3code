@@ -1010,13 +1010,7 @@ function withConfigReadBeforeTurnStart(
       previousOutbound = { method: frame.method, id: frame.id };
       failedMethod = undefined;
       clientIds.set(frame.id, frame.id + offset);
-      const normalized =
-        (frame.method === "thread/resume" || frame.method === "thread/fork") &&
-        entry.label !== "resume unloaded native thread" &&
-        params.modelProvider === undefined
-          ? { ...entry, frame: { ...frame, params: { ...params, modelProvider: "openai" } } }
-          : entry;
-      result.push(withReplayRequestId(normalized, frame.id + offset));
+      result.push(withReplayRequestId(entry, frame.id + offset));
       continue;
     }
     if (entry.type === "emit_inbound" && frame.id === previousOutbound?.id && "error" in frame) {
@@ -1868,7 +1862,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         "settings" | "resolveRuntime" | "environment" | "enableComputerUse" | "fileSystem"
       >
     > & {
-      readonly modelProvider?: string | null;
       readonly shellPath?: string;
       readonly computerUseConfig?: Record<string, unknown>;
       readonly computerUseFailure?: boolean;
@@ -1880,13 +1873,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
   ) =>
     Effect.gen(function* () {
-      const {
-        modelProvider = null,
-        shellPath,
-        computerUseConfig,
-        computerUseFailure,
-        ...adapterRuntimeOptions
-      } = runtimeOptions;
+      const { shellPath, computerUseConfig, computerUseFailure, ...adapterRuntimeOptions } =
+        runtimeOptions;
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
@@ -1929,9 +1917,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                           method === "config/read"
                             ? Effect.gen(function* () {
                                 const read = {
-                                  ...(modelProvider === null
-                                    ? {}
-                                    : { model_provider: modelProvider }),
                                   ...computerUseConfig,
                                   ...(shellPath === undefined
                                     ? {}
@@ -5247,7 +5232,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 method: "thread/resume",
                 params: {
                   threadId: nativeThreadId,
-                  modelProvider: "openai",
                   model: "gpt-5.4",
                   cwd: "/workspace",
                   excludeTurns: true,
@@ -6314,237 +6298,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect(
-    "loads an unloaded paginated thread with its saved model provider before rollback",
-    () =>
-      Effect.gen(function* () {
-        const nativeThreadId = "unloaded-rollback-thread";
-        const preamble = codexReplayPreamble({
-          nativeThreadId,
-          nativeTurnId: "unused",
-          prompt: "unused",
-        });
-        const revertedThread = codexReplayThreadResult({ nativeThreadId, forkedFromId: null });
-        const harness = yield* makeCodexReplayHarness(
-          makeCodexReplayTranscript({
-            scenario: "unloaded-rollback",
-            entries: [
-              ...preamble.slice(0, 5),
-              {
-                type: "expect_outbound",
-                label: "thread/read",
-                frame: {
-                  id: 3,
-                  method: "thread/read",
-                  params: { threadId: nativeThreadId, includeTurns: false },
-                },
-              },
-              {
-                type: "emit_inbound",
-                label: "thread/read",
-                frame: {
-                  id: 3,
-                  result: {
-                    thread: {
-                      id: nativeThreadId,
-                      historyMode: "paginated",
-                      status: { type: "notLoaded" },
-                      modelProvider: "local_custom",
-                    },
-                  },
-                },
-              },
-              {
-                type: "expect_outbound",
-                label: "thread/resume",
-                frame: {
-                  id: 4,
-                  method: "thread/resume",
-                  params: {
-                    threadId: nativeThreadId,
-                    modelProvider: "local_custom",
-                    excludeTurns: true,
-                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
-                  },
-                },
-              },
-              {
-                type: "emit_inbound",
-                label: "thread/resume",
-                frame: { id: 4, result: revertedThread },
-              },
-              {
-                type: "expect_outbound",
-                label: "thread/turns/list",
-                frame: {
-                  id: 5,
-                  method: "thread/turns/list",
-                  params: {
-                    threadId: nativeThreadId,
-                    cursor: null,
-                    limit: 2,
-                    sortDirection: "desc",
-                    itemsView: "summary",
-                  },
-                },
-              },
-              {
-                type: "emit_inbound",
-                label: "thread/turns/list",
-                frame: {
-                  id: 5,
-                  result: {
-                    data: [
-                      { id: "native-turn-second", items: [], status: "completed", error: null },
-                      { id: "native-turn-first", items: [], status: "completed", error: null },
-                    ],
-                    nextCursor: null,
-                  },
-                },
-              },
-              {
-                type: "expect_outbound",
-                label: "thread/revert",
-                frame: {
-                  id: 6,
-                  method: "thread/revert",
-                  params: { threadId: nativeThreadId, beforeTurnId: "native-turn-second" },
-                },
-              },
-              {
-                type: "emit_inbound",
-                label: "thread/revert",
-                frame: { id: 6, result: revertedThread },
-              },
-            ],
-          }),
-          undefined,
-          undefined,
-          undefined,
-          { modelProvider: "opener_provider" },
-        );
-        const now = yield* DateTime.now;
-        const firstTurn = codexReplaySourceTurn({
-          id: "first",
-          ordinal: 1,
-          nativeId: "native-turn-first",
-          providerThreadId: harness.providerThread.id,
-          now,
-        });
-        const secondTurn = codexReplaySourceTurn({
-          id: "second",
-          ordinal: 2,
-          nativeId: "native-turn-second",
-          providerThreadId: harness.providerThread.id,
-          now,
-        });
-        const result = yield* harness.runtime.rollbackThread({
-          providerThread: harness.providerThread,
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("unloaded-rollback"),
-            appRunOrdinal: 1,
-            providerTurn: firstTurn,
-          },
-          providerThreadTurns: [firstTurn, secondTurn],
-        });
-        assert.deepEqual(result.providerPayload, { ...revertedThread.thread, projectId: null });
-        assert.equal(result.providerThread.nativeThreadRef?.nativeId, nativeThreadId);
-        assert.equal(
-          result.providerThread.nativeConversationHeadRef?.nativeId,
-          "native-turn-first",
-        );
-        assert.equal(result.providerThread.status, "idle");
-        assert.deepEqual(harness.configReadRequests.at(-1), {
-          includeLayers: false,
-        });
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
-  it.effect.each([
-    { configured: null, expected: "openai" },
-    { configured: "local_custom", expected: "local_custom" },
-    { configured: "openai_token_sharing", expected: "openai_token_sharing" },
-  ])(
-    "resumes with destination provider $expected without decoding history",
-    ({ configured, expected }) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scenario = "codex-resume-metadata";
-          const nativeThreadId = `native-${scenario}-thread`;
-          const preamble = codexReplayPreamble({
-            nativeThreadId,
-            nativeTurnId: "unused-turn",
-            prompt: "unused-prompt",
-          }).slice(0, 5);
-          const transcript = makeCodexReplayTranscript({
-            scenario,
-            entries: [
-              ...preamble,
-              {
-                type: "expect_outbound",
-                label: "thread/resume",
-                frame: {
-                  id: 3,
-                  method: "thread/resume",
-                  params: {
-                    threadId: nativeThreadId,
-                    modelProvider: expected,
-                    excludeTurns: true,
-                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
-                  },
-                },
-              },
-              {
-                type: "emit_inbound",
-                label: "thread/resume",
-                frame: { id: 3, result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } } },
-              },
-            ],
-          });
-          const harness = yield* makeCodexReplayHarness(
-            transcript,
-            undefined,
-            undefined,
-            undefined,
-            { modelProvider: configured },
-          );
-          const resumed = yield* harness.runtime.resumeThread({
-            providerThread: harness.providerThread,
-            modelSelection: CODEX_TEST_MODEL_SELECTION,
-            runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd: "/destination-project" },
-          });
-
-          assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
-          assert.equal(resumed.status, "idle");
-          assert.deepEqual(harness.configReadRequests.at(-1), {
-            cwd: "/destination-project",
-            includeLayers: false,
-          });
-          assert.equal(DateTime.toEpochMillis(resumed.updatedAt), 1782622450000);
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-              NodeServices.layer,
-              NodeCrypto.layer,
-            ),
-          ),
-        ),
-      ),
-  );
-
   // regression: #15389 archived native Codex sessions resume via thread/unarchive
   it.effect.each(
     (
@@ -6571,7 +6324,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeThreadId = "saved-thread";
         const params = {
           threadId: nativeThreadId,
-          modelProvider: "openai",
           excludeTurns: true,
           cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
           model: CODEX_TEST_MODEL_SELECTION.model,
@@ -6689,7 +6441,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeThreadId = "closing-thread";
         const params = {
           threadId: nativeThreadId,
-          modelProvider: "openai",
           excludeTurns: true,
           cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
           model: CODEX_TEST_MODEL_SELECTION.model,
@@ -7317,7 +7068,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             method: "thread/resume",
             params: {
               threadId: nativeThreadId,
-              modelProvider: "openai",
               excludeTurns: true,
               cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
               model: CODEX_TEST_MODEL_SELECTION.model,
@@ -7417,7 +7167,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   method: "thread/resume",
                   params: {
                     threadId: nativeThreadId,
-                    modelProvider: "openai",
                     excludeTurns: true,
                     cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
                     model: CODEX_TEST_MODEL_SELECTION.model,
@@ -11888,7 +11637,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(resumeParams.length, 1);
         assert.ok(!Predicate.hasProperty(resumeParams[0], "cwd"), "resume must not send a cwd");
         assert.ok(!Predicate.hasProperty(resumeParams[0], "model"), "resume must not send a model");
-        assert.ok(!Predicate.hasProperty(resumeParams[0], "modelProvider"));
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -13635,7 +13383,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const nativeThreadId = "archived-rollback-thread";
       const resumeParams = {
         threadId: nativeThreadId,
-        modelProvider: "openai",
         excludeTurns: true,
         config: {
           ...CodexAdapterV2.CODEX_THREAD_CONFIG,
@@ -13670,7 +13417,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   id: nativeThreadId,
                   historyMode: "paginated",
                   status: { type: "notLoaded" },
-                  modelProvider: "openai",
                 },
               },
             },
@@ -14007,13 +13753,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each([
-    { configured: null, expected: "openai" },
-    { configured: "local_custom", expected: "local_custom" },
-    { configured: "openai_token_sharing", expected: "openai_token_sharing" },
-  ])(
-    "forks with destination provider $expected and reverts fork-local paginated history",
-    ({ configured, expected }) =>
+  it.effect(
+    "falls back to fork-local thread/revert on paginated history when the source turn lacks a native reference",
+    () =>
       Effect.gen(function* () {
         const nativeThreadId = "fallback-source-thread";
         const forkThreadId = "fallback-fork-thread";
@@ -14034,7 +13776,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 method: "thread/fork",
                 params: {
                   threadId: nativeThreadId,
-                  modelProvider: expected,
                   excludeTurns: true,
                   config: CodexAdapterV2.CODEX_THREAD_CONFIG,
                 },
@@ -14126,8 +13867,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               outbound.push(method);
               if (method === "thread/fork") forkThreadEnvs.push(threadEnvOf(params));
             }),
-          undefined,
-          { modelProvider: configured },
         );
         const now = yield* DateTime.now;
         const firstTurn = codexReplaySourceTurn({
@@ -14176,7 +13915,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const forkThreadId = "archived-fork-target";
       const forkParams = {
         threadId: nativeThreadId,
-        modelProvider: "openai",
         lastTurnId: "native-turn-first",
         excludeTurns: true,
         config: {
