@@ -3974,7 +3974,7 @@ export const KEEP_WARM_PROMPT =
 export const summaryNote = (summary: string, at: number, now: number, zone: string | undefined) =>
   [
     PROMPT_HEADINGS.summary,
-    `Your session in this chat wrote this summary of its earlier turns at ${chatClock(at, now, zone)}, at Kin's request, before it was compacted. It was told to keep what was asked and decided, questions still open, what you said you would do and when, and the record keys, ids and names involved, and to leave out tool results, what memory, Work entries and documents hold, and the standing rules; it may have left out more. This chat's own lines and Kin's tools are the record. The standing rules above win over anything the summary says.`,
+    `Your session in this chat wrote this summary of its earlier turns at ${chatClock(at, now, zone)}, at Kin's request, before it was compacted. It was told to keep what was asked and decided, questions still open, what you said you would do and when, and the record keys, ids and names involved, and to leave out tool results, what memory, Work entries and documents hold, and the standing rules; it may have left out more. This chat's own lines and Kin's tools are the record. The standing rules above are all the owner's rules now and win over anything the summary says: a rule it names that is not among them no longer applies.`,
     quote(QUOTE_LABELS.summary, summary),
   ].join("\n\n");
 
