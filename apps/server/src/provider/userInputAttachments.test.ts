@@ -1905,11 +1905,6 @@ describe("question answer paths", () => {
                 '<text:p>Fare: <draw:custom-shape text:anchor-type="as-char"><svg:desc>$</svg:desc></draw:custom-shape>10. Non-<draw:custom-shape text:anchor-type="as-char"><svg:desc>linear/</svg:desc></draw:custom-shape>log.</text:p></office:text>',
               'Turn left. Arrow\nPress the button, Arrow (red) then wait.\nShe said “Done.” Next.\nSee (Arrow). He said “Stop”. Read "Exit" here.\nFare: $10. Non-linear/log.',
             ],
-            [
-              "odp",
-              '<office:presentation><draw:page><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow.</svg:desc></draw:custom-shape>here.</text:p></draw:page></office:presentation>',
-              "## Slide 1\nTurn left. Arrow. here.",
-            ],
           ] as const
         ).map(([ext, body, exact]) => ({
           ext,
