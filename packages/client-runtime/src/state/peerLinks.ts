@@ -205,7 +205,7 @@ type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
-  handoff == null || handoff.state === "failed" || handoff.state === "proposed";
+  handoff == null || handoff.state === "failed";
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,
