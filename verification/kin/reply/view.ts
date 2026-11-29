@@ -126,6 +126,11 @@ export const variants = [
     what: "a join expires the asks waiting in the chat and posts no line (no `stoppedLines`)",
   },
   {
+    name: "join-drops-running-ask",
+    breaks: "EveryMessageAnswered",
+    what: "a join stops the running turn and expires its claimed ask without a failure line",
+  },
+  {
     name: "posts-mid-turn",
     breaks: "HeldToTheEnd",
     what: "reply text posts as the agent writes it, while its run still works (the code before this change)",
@@ -371,10 +376,12 @@ export const step = (action: string, from: Vars, to: Vars) => {
       return "The floor closes";
     case "SomeoneJoins":
       return "Someone joins the chat while the agent works";
-    case "JoinStops":
-      return from["wake"] === "running"
-        ? "Someone else joins; the agent's turn is stopped and the chat is told once"
-        : "Someone else joins; the chat is told once your waiting message won't be answered";
+    case "JoinStops": {
+      const stopped = from["wake"] === "running" ? "; the agent's turn is stopped" : "";
+      const notice =
+        Number(first(to, "fails")) > Number(first(from, "fails")) ? "; the chat is told once" : "";
+      return `Someone else joins${stopped}${notice}`;
+    }
     case "MadeMember":
       return "You are made a member while the agent works; its turn is stopped";
     case "ReplyHeldBack":
@@ -383,7 +390,9 @@ export const step = (action: string, from: Vars, to: Vars) => {
         : "Its reply is held back for the join; the chat is told once";
     case "RunCompletes":
       if (from["aborted"] === true)
-        return "The turn ends; a message it had not answered goes to a fresh turn";
+        return first(from, "ev") === "claimed" && first(to, "ev") === "queued"
+          ? "The turn ends; the unanswered message goes to a fresh turn"
+          : "The aborted turn ends; nothing more is said";
       if (from["noticed"] === true) return "The turn ends; nothing more is said";
       return Number(first(to, "fails")) > Number(first(from, "fails"))
         ? "The turn ends; asked once more, no reply: “didn't reply”"
@@ -394,7 +403,9 @@ export const step = (action: string, from: Vars, to: Vars) => {
             : "The turn ends";
     case "RunFails":
       if (from["aborted"] === true)
-        return "The turn fails; a message it had not answered goes to a fresh turn";
+        return first(from, "ev") === "claimed" && first(to, "ev") === "queued"
+          ? "The turn fails; the unanswered message goes to a fresh turn"
+          : "The aborted turn fails; nothing more is said";
       if (Number(first(to, "notes")) > Number(first(from, "notes")))
         return "The turn fails before what the reply promised: one line names it";
       if (first(to, "ev") === "done")

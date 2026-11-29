@@ -384,9 +384,10 @@ Owed == {m \in Claimed : ~covered[m]}
 
 (* Every join, in its transaction (chat/KinGroups.ts shareWith → lead/ChatSharing.ts
    onPersonJoined): each ask waiting in the chat, or claimed unanswered by a turn aborted for its
-   audience, expires, and stoppedLines gives the chat one line per agent ("didn't reply" / "didn't
-   finish its reply"), which tellStopped posts after commit. The model counts that line on each
-   expired ask. *)
+   audience, expires if it is below the new reader's history floor. The same transaction stores
+   the plain failure line once for each unanswered message; tellStopped publishes after commit.
+   In this reply branch the join advances the floor; a return that preserves the floor can requeue
+   an eligible event. *)
 Expire(exp) ==
   /\ Ev([m \in Msgs |-> IF m \in exp THEN "expired" ELSE ev[m]])
   /\ fails' = [m \in Msgs |-> IF m \in exp /\ Broken # "join-expires-silently" THEN fails[m] + 1
@@ -419,6 +420,7 @@ JoinStops ==
      IN /\ Ev([m \in Msgs |-> IF m \in exp THEN "expired"
                                 ELSE IF ev[m] = "claimed" THEN "done" ELSE ev[m]])
         /\ fails' = [m \in Msgs |-> IF m \in exp /\ Broken # "join-expires-silently"
+                                   /\ ~(Broken = "join-drops-running-ask" /\ ev[m] = "claimed")
                                    THEN fails[m] + 1 ELSE fails[m]]
   /\ IF wake = "running" THEN joined' = TRUE /\ aborted' = TRUE ELSE UNCHANGED <<joined, aborted>>
   /\ UNCHANGED <<wake, covered, replies, answered, promise, notes, thought, nudged,
