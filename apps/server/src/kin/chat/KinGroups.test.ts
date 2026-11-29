@@ -853,27 +853,27 @@ it.effect(
           .map((row) => row.state),
         ["expired"],
       );
-      // What it was asked goes unanswered, and the chat hears it once, where Sam reads too.
-      const told = "A message sent just before someone joined went unanswered. Send it again.";
+      // The join expires three asks but posts one line, visible to Sam without the dropped count.
+      const told = "What was sent just before someone joined went unanswered. Send it again.";
       const lines = sql<{ messageId: KinMessageId; body: string }>`SELECT message_id AS
         "messageId", body FROM kin_messages WHERE chat_id = ${chatId} AND author_kind = 'system'
         ORDER BY seq`;
       assert.deepStrictEqual(
         (yield* lines).map((row) => row.body),
-        [told, told, told],
+        [told],
       );
       assert.deepStrictEqual(
         (yield* chats.history([sam], { chatId, beforeSeq: 1000, limit: 50 })).messages.map(
           (message) => message.body,
         ),
-        [told, told, told],
+        [told],
       );
       // The join handled again, or its line retried, posts nothing more.
       const again = yield* sql.withTransaction(
         ChatSharing.onPersonJoined({ orgId, chatId, personId: sam.personId }),
       );
       assert.deepStrictEqual(again.stopped, []);
-      assert.lengthOf(yield* lines, 3);
+      assert.lengthOf(yield* lines, 1);
       yield* queue.finish({ orgId, wakeupId: running.wakeupId, status: "completed" });
       // Said after Sam joined, and a tap there on the card from before: only the first is his.
       const after = yield* say(sam, chatId, "Invented-sam-question");
@@ -882,7 +882,7 @@ it.effect(
         WHERE message_id = ${tap.messageId}`;
       const turn = yield* wake(tech);
       yield* sql`UPDATE kin_wakeups SET audience = 'shared' WHERE wakeup_id = ${turn.wakeupId}`;
-      assert.deepStrictEqual(yield* seen(turn), [told, told, told, "Invented-sam-question"]);
+      assert.deepStrictEqual(yield* seen(turn), [told, "Invented-sam-question"]);
       assert.deepStrictEqual(
         (yield* chats.read(turn, { chatId, afterSeq: after.seq - 1, limit: 1 })).map(
           (message) => message.messageId,
@@ -898,19 +898,19 @@ it.effect.each([
     joiner: "member",
     before: "a tool call",
     lines: [
-      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
   {
     joiner: "member",
     before: "still queued",
-    lines: ["A message sent just before someone joined went unanswered. Send it again."],
+    lines: ["What was sent just before someone joined went unanswered. Send it again."],
   },
   // `historyFloor` exempts only the chat's own owner member: a co-owner's join moves it too.
   {
     joiner: "co_owner",
     before: "nothing",
-    lines: ["A message sent just before someone joined went unanswered. Send it again."],
+    lines: ["What was sent just before someone joined went unanswered. Send it again."],
   },
 ] as const)(
   "a join that leaves a person's question unanswered says so in the chat once ($joiner, $before)",
@@ -1007,7 +1007,7 @@ it.effect.each([
   {
     unanswered: true,
     lines: [
-      "A reply was interrupted when someone joined. Work already done stays. Send the message again for an answer.",
+      "A reply was interrupted when someone joined. Work already done stays. Send it again for an answer.",
     ],
   },
 ] as const)(
@@ -1124,8 +1124,7 @@ it.effect(
           (message) => message.body,
         ),
         [
-          "A message sent just before someone joined went unanswered. Send it again.",
-          "A message sent just before someone joined went unanswered. Send it again.",
+          "What was sent just before someone joined went unanswered. Send it again.",
           "Invented-priya-is-back",
         ],
       );

@@ -1232,7 +1232,7 @@ describe("WakeupRunner", () => {
       const notices = sql<{ body: string }>`SELECT body FROM kin_messages
           WHERE org_id = ${orgId} AND chat_id = ${chatId} AND author_kind = 'system' ORDER BY seq`;
       const expected = joinFirst
-        ? "A message sent just before someone joined went unanswered. Send it again."
+        ? "What was sent just before someone joined went unanswered. Send it again."
         : "Lead took too long and was stopped. Nothing it hadn't finished was sent. Ask again to start fresh.";
       if (joinFirst) {
         yield* join;
