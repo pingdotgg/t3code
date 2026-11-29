@@ -2215,10 +2215,10 @@ export async function extractDocumentText(path: string, extension: string): Prom
             else {
               const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
               if (closer === undefined) continue;
-              // A straight quote after a digit can mark inches, even across inline runs.
+              // A straight quote after a word or number can close a quotation or mark inches.
               const preceding =
                 value[match.index - 1] ?? (isImageDescription ? "" : previousCharacter);
-              if (mark === '"' && /\p{Nd}/u.test(preceding)) continue;
+              if (mark === '"' && /[\p{L}\p{M}\p{N}_]/u.test(preceding)) continue;
               closers.push(closer);
               endsWithOpeningQuote = match.index === end - 1;
             }
