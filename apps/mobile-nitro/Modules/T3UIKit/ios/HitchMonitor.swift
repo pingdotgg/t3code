@@ -2,7 +2,7 @@ internal import QuartzCore
 internal import ReactNitroRenderer
 internal import UIKit
 
-/// Records frames that miss their vsync, with the list binds that ran inside them. Off by default:
+/// Records frames that miss their vsync, with the list binds and applies that ran inside them. Off by default:
 /// a running display link keeps ProMotion at its top rate, so it costs battery while on.
 @MainActor
 final class HitchMonitor: NSObject {
@@ -90,7 +90,7 @@ final class HitchMonitor: NSObject {
       }
     }
     if !byType.isEmpty {
-      lines.append("Row binds inside hitches:")
+      lines.append("Work inside hitches (row binds, list applies):")
       for (type, stats) in byType.sorted(by: { $0.value.total > $1.value.total }) {
         lines.append(
           "  \(type): \(stats.count)×, \(String(format: "%.1f", stats.total)) ms total, max \(String(format: "%.1f", stats.max)) ms")

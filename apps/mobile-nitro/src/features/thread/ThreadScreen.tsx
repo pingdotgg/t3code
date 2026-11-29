@@ -352,6 +352,7 @@ export function ThreadScreen() {
           // The flipped timeline can't drive the bar's scroll edge effect, so the bar keeps
           // UIKit's material background instead.
           materialBackground
+          minimization="automatic"
           title={{
             text: shell?.title ?? params.title,
             // A running git action shows here, like apps/mobile's progress toast.

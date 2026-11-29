@@ -70,7 +70,7 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
     view.materialBackground = value ?? false;
   },
   minimization: (view, value) => {
-    view.minimization = value ?? "automatic";
+    view.minimization = value ?? "never";
   },
   statusTitle: (view, value) => {
     view.statusTitle = value;
@@ -148,7 +148,10 @@ export function NavigationBar(props: {
   readonly railCompose?: boolean;
   /** UIKit's material bar background in every scroll state, for flipped lists. */
   readonly materialBackground?: boolean;
-  /** How the bar hides on scroll (iOS 27); "automatic" lets iOS decide, as apps/mobile does. */
+  /**
+   * How the bar hides on scroll (iOS 27). "never" by default: like apps/mobile on the Duo, only the
+   * thread minimizes; on lists the shrinking safe area fought the bar and stuttered every frame.
+   */
   readonly minimization?: "automatic" | "scrollUp" | "never";
 }) {
   const { search, filters, actions, title, menu } = props;
@@ -200,8 +203,10 @@ export function NavigationBar(props: {
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
-      minimization={props.minimization ?? "automatic"}
-      {...(title?.status === undefined ? {} : { statusTitle: title.status.label })}
+      minimization={props.minimization ?? "never"}
+      {...(title?.status === undefined || title.status.label === ""
+        ? {}
+        : { statusTitle: title.status.label })}
       statusProgress={title?.status?.progress ?? false}
       statusColor={theme.muted}
       statusIconColor={theme.iconMuted}
