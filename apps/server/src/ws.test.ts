@@ -1092,8 +1092,12 @@ it.effect.each([
       const keybindingsChanges = keybindings.subscribeChanges.pipe(
         Effect.tap(() => Deferred.succeed(keybindingsSubscribed, undefined)),
       );
+      let settingsSubscriptions = 0;
       const settingsChanges = settings.subscribeChanges.pipe(
-        Effect.tap(() => Deferred.succeed(settingsSubscribed, undefined)),
+        Effect.tap(() => {
+          settingsSubscriptions += 1;
+          return Deferred.succeed(settingsSubscribed, undefined);
+        }),
       );
       const initialKeybindings = (yield* keybindings.getSnapshot).keybindings;
       const discoveryStarted = yield* Deferred.make<void>();
@@ -1251,6 +1255,8 @@ it.effect.each([
       yield* acknowledge;
       yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
+      // Home is unavailable here, so its folders need no second, unread subscription.
+      assert.equal(settingsSubscriptions, 1);
 
       // Later updates expose a dropped buffered event as a value mismatch, not a timeout.
       const latestSettings = yield* settings.updateSettings({ enableProviderUpdateChecks: false });

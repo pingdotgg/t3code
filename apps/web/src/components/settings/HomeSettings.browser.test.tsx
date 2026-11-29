@@ -11,6 +11,7 @@ const model = { instanceId: "codex", model: "gpt-5" };
 
 const state = vi.hoisted(() => ({
   homes: [] as Array<Home>,
+  providers: true,
   create: vi.fn(),
   remove: vi.fn(),
   navigate: vi.fn(),
@@ -40,9 +41,8 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
 }));
 vi.mock(import("../../providerInstances"), async (original) => ({
   ...(await original()),
-  providerInstanceEntriesFor: (() => [
-    { instanceId: "codex", enabled: true, isAvailable: true },
-  ]) as never,
+  providerInstanceEntriesFor: (() =>
+    state.providers ? [{ instanceId: "codex", enabled: true, isAvailable: true }] : []) as never,
 }));
 vi.mock(import("../chat/ProviderModelPicker"), () => ({
   ProviderModelPicker: (() => <span>model picker</span>) as never,
@@ -61,6 +61,7 @@ const home = (id: string, name: string, threadId: string | null): Home => ({
 function setup(homes: Array<Home>) {
   initializeI18n(() => {});
   state.homes = homes;
+  state.providers = true;
   state.create.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { homeId: "automations", threadId: "home:automations" },
@@ -119,4 +120,42 @@ it("removes a group but offers no removal for the default Home", async () => {
     input: { homeId: "automations" },
   });
   expect(screen.getByRole("button", { name: "Remove" }).elements()).toHaveLength(1);
+});
+
+it("offers a group that is off its removal even with no provider to turn it on", async () => {
+  setup([home(DEFAULT_HOME_ID, "Home", null), home("automations", "Automations", null)]);
+  state.providers = false;
+  await using screen = await render(
+    <RegistryProvider>
+      <HomeSettings />
+    </RegistryProvider>,
+  );
+
+  await expect.element(screen.getByText("No providers available.").first()).toBeVisible();
+  await screen.getByRole("button", { name: "Remove" }).click();
+  expect(state.remove).toHaveBeenCalledWith({
+    environmentId,
+    input: { homeId: "automations" },
+  });
+});
+
+it("titles the default Home's first row like a group's, and says what turning a group off did", async () => {
+  setup([
+    home(DEFAULT_HOME_ID, "Home", "home:default"),
+    home("automations", "Automations", "home:automations"),
+    home("harness", "Harness", null),
+  ]);
+  await using screen = await render(
+    <RegistryProvider>
+      <HomeSettings />
+    </RegistryProvider>,
+  );
+
+  await expect.element(screen.getByText("Coordinator chat").first()).toBeVisible();
+  expect(screen.getByText("Coordinator chat").elements()).toHaveLength(2);
+  await expect
+    .element(
+      screen.getByText("Turning it off let go of the chats you added to it.", { exact: false }),
+    )
+    .toBeVisible();
 });

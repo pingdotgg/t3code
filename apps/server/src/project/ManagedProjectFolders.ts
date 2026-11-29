@@ -153,6 +153,12 @@ export class ManagedProjectFolders extends Context.Service<
       { readonly projectId: ProjectId; readonly workspaceRoot: string },
       NamedProjectError
     >;
+    /**
+     * Deletes a Home's T3 project and its threads so it leaves every project
+     * picker. The folder and its notes stay; `ensureHomeProject` makes a new
+     * project over them. Nothing happens when the Home has no project.
+     */
+    readonly removeHomeProject: (homeId: HomeId) => Effect.Effect<void, NamedProjectError>;
   }
 >()("t3/project/ManagedProjectFolders") {}
 
@@ -684,6 +690,36 @@ const make = Effect.gen(function* () {
     return { projectId: bootstrapped.project.id, workspaceRoot };
   });
 
+  const removeHomeProject: ManagedProjectFolders["Service"]["removeHomeProject"] = Effect.fn(
+    "ManagedProjectFolders.removeHomeProject",
+  )(function* (homeId) {
+    const workspaceRoot = homeFolder(homeId);
+    // A Home that never started has no folder, and so no project to find.
+    const hasFolder = yield* fileSystem
+      .exists(workspaceRoot)
+      .pipe(
+        Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
+      );
+    if (!hasFolder) return;
+    const project = yield* projects
+      .getByWorkspaceRoot(workspaceRoot)
+      .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
+    if (Option.isNone(project)) return;
+    const id = yield* random
+      .uuidV4()
+      .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
+    yield* projects
+      .delete({
+        commandId: CommandId.make(`home-project-remove:${id}`),
+        projectId: project.value.id,
+        force: true,
+      })
+      .pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
+      );
+  });
+
   return ManagedProjectFolders.of({
     scratchRoot,
     ensureScratchProject,
@@ -700,6 +736,7 @@ const make = Effect.gen(function* () {
       );
     }),
     ensureHomeProject,
+    removeHomeProject,
   });
 });
 

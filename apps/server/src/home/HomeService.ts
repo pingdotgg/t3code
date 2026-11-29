@@ -61,7 +61,7 @@ export class HomeService extends Context.Service<
     readonly create: (
       input: HomeCreateInput,
     ) => Effect.Effect<HomeCreateResult, HomeUnavailableError>;
-    /** Turns a group off and forgets it. Its folder stays, so recreating it restores its notes. */
+    /** Turns a group off and forgets it, deleting its project. Its folder stays, so recreating it restores its notes. */
     readonly remove: (input: HomeTarget) => Effect.Effect<void, HomeUnavailableError>;
     /** The user adds a chat to a Home's watches, or takes it out. */
     readonly watch: (input: HomeWatchInput) => Effect.Effect<void, HomeUnavailableError>;
@@ -377,7 +377,16 @@ const make = Effect.gen(function* () {
 
     remove: Effect.fn("HomeService.remove")(function* ({ homeId }) {
       if (homeId === DEFAULT_HOME_ID) return yield* fail("Home itself cannot be removed.");
-      return yield* withLock(requireAvailable.pipe(Effect.andThen(turnOff(homeId, true))));
+      return yield* withLock(
+        Effect.gen(function* () {
+          yield* requireAvailable;
+          yield* turnOff(homeId, true);
+          // The folder and notes stay; only the project goes, so no picker lists it.
+          yield* folders
+            .removeHomeProject(homeId)
+            .pipe(Effect.mapError((error) => fail(error.message)));
+        }),
+      );
     }),
 
     watch: Effect.fn("HomeService.watch")(function* ({ homeId, environmentId, threadId }) {

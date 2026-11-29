@@ -3,6 +3,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  DEFAULT_HOME_ID,
+  HomeId,
   ProjectId,
   ThreadId,
   VcsProcessSpawnError,
@@ -130,6 +132,41 @@ it.effect("knows which paths are Home's folder or inside it", () =>
       assert.isTrue(yield* folders.isInHomeFolder(path.join(home, "..notes")));
       assert.isFalse(yield* folders.isInHomeFolder(`${home}work`));
       assert.isFalse(yield* folders.isInHomeFolder(baseDir));
+    }),
+  ),
+);
+
+it.effect("removing a group's project keeps its folder and notes for a re-created group", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const group = { id: HomeId.make("automations"), name: "Automations" };
+      const folder = path.resolve(baseDir, "homes", group.id);
+      const first = yield* folders.ensureHomeProject(group, "Owns the schedules.");
+      yield* fileSystem.writeFileString(path.join(folder, "notes.md"), "keep me");
+      assert.isTrue(Option.isSome(yield* projects.getByWorkspaceRoot(folder)));
+
+      yield* folders.removeHomeProject(group.id);
+      assert.isTrue(Option.isNone(yield* projects.getByWorkspaceRoot(folder)));
+      assert.isFalse((yield* projects.snapshot).projects.some((p) => p.workspaceRoot === folder));
+      // Nothing to remove the second time, and the default Home has none yet.
+      yield* folders.removeHomeProject(group.id);
+      yield* folders.removeHomeProject(DEFAULT_HOME_ID);
+
+      const again = yield* folders.ensureHomeProject(group, "A new description.");
+      assert.notStrictEqual(again.projectId, first.projectId);
+      assert.isTrue(Option.isSome(yield* projects.getByWorkspaceRoot(folder)));
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(folder, "notes.md")),
+        "keep me",
+      );
+      assert.include(
+        yield* fileSystem.readFileString(path.join(folder, "AGENTS.md")),
+        "Owns the schedules.",
+      );
     }),
   ),
 );

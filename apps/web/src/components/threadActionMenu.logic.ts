@@ -150,14 +150,12 @@ export interface ThreadActionMenuState {
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
-  if (action.startsWith("add-to-group:") || action.startsWith("remove-from-group:")) return false;
   return ![
     "find",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
     "share-guest",
-    "add-to-group",
     "copy",
     "copy-path",
     "copy-branch",

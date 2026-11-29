@@ -169,10 +169,16 @@ export const HOME_REPORT_MESSAGE_ID_PREFIX = "home-report:";
 export const isHomeReportMessageId = (messageId: string): boolean =>
   messageId.startsWith(HOME_REPORT_MESSAGE_ID_PREFIX);
 
-export const HomeEnableInput = Schema.Struct({ homeId: HomeId, modelSelection: ModelSelection });
+/** Clients from before groups send no `homeId`; they mean the default Home. */
+const homeIdOrDefault = HomeId.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_HOME_ID)));
+
+export const HomeEnableInput = Schema.Struct({
+  homeId: homeIdOrDefault,
+  modelSelection: ModelSelection,
+});
 export type HomeEnableInput = typeof HomeEnableInput.Type;
 
-export const HomeTarget = Schema.Struct({ homeId: HomeId });
+export const HomeTarget = Schema.Struct({ homeId: homeIdOrDefault });
 export type HomeTarget = typeof HomeTarget.Type;
 
 export const HomeCreateInput = Schema.Struct({

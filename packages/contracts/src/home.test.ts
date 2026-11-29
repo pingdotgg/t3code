@@ -6,7 +6,9 @@ import {
   DEFAULT_HOME_ID,
   defaultHome,
   type Home,
+  HomeEnableInput,
   HomeId,
+  HomeTarget,
   homesOn,
   migrateLegacyHomeSettings,
   watchedByAnyHome,
@@ -14,6 +16,8 @@ import {
 import { ServerSettings } from "./settings.ts";
 
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+const decodeTarget = Schema.decodeSync(HomeTarget);
+const decodeEnable = Schema.decodeSync(HomeEnableInput);
 const environmentId = EnvironmentId.make("hub");
 
 const home = (id: string, name: string, threadId: string | null, watches: Home["watches"] = []) =>
@@ -62,6 +66,19 @@ describe("migrateLegacyHomeSettings", () => {
     const { homes } = decodeSettings(migrateLegacyHomeSettings({}));
     expect(homes).toEqual([]);
     expect(defaultHome(homes)).toMatchObject({ id: DEFAULT_HOME_ID, threadId: null });
+  });
+});
+
+describe("Home RPC inputs from before groups", () => {
+  it("mean the default Home when they send no homeId", () => {
+    expect(decodeTarget({})).toEqual({ homeId: DEFAULT_HOME_ID });
+    const modelSelection = { instanceId: "codex", model: "gpt-5" };
+    expect(decodeEnable({ modelSelection })).toMatchObject({
+      homeId: DEFAULT_HOME_ID,
+    });
+    expect(decodeTarget({ homeId: "automations" })).toEqual({
+      homeId: "automations",
+    });
   });
 });
 

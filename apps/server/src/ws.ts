@@ -3689,7 +3689,10 @@ export const layerWsRpc = (
               // Buffer changes through discovery and the initial snapshot's send.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
-              const homeSettingsChanges = yield* serverSettings.subscribeChanges;
+              // Only a Home-capable server reads these; any other would buffer them unread.
+              const homeSettingsChanges = home.available
+                ? yield* serverSettings.subscribeChanges
+                : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3826,9 +3829,7 @@ export const layerWsRpc = (
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
-                home.available
-                  ? homeSettingsChanges.pipe(Stream.mapEffect((next) => homeFoldersFor(next.homes)))
-                  : Stream.empty,
+                homeSettingsChanges.pipe(Stream.mapEffect((next) => homeFoldersFor(next.homes))),
               );
               return Stream.concat(
                 rpcInitialItems([

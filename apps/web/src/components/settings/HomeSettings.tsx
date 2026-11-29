@@ -233,30 +233,32 @@ function HomeOffRows({ environmentId, home }: { environmentId: EnvironmentId; ho
   return (
     <SettingsRow
       {...(isDefault ? searchableSetting("home") : {})}
-      title={isDefault ? undefined : gt("Off")}
+      title={gt("Off")}
       description={
         isDefault
           ? messages(HOME_DESCRIPTION)
-          : gt("Its folder and notes are kept while it is off.")
+          : gt("Its folder and notes are kept. Turning it off let go of the chats you added to it.")
       }
       control={
-        selection === null ? (
-          <span className="text-sm text-muted-foreground">
-            <T>No providers available.</T>
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {picker}
-            <Button size="sm" disabled={pending} onClick={() => void turnOn()}>
-              {isDefault ? (
-                <T>Turn on Home</T>
-              ) : (
-                <T context="button, turns on a Home group">Turn on</T>
-              )}
-            </Button>
-            {isDefault ? null : <RemoveGroupButton environmentId={environmentId} home={home} />}
-          </div>
-        )
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {selection === null ? (
+            <span className="text-sm text-muted-foreground">
+              <T>No providers available.</T>
+            </span>
+          ) : (
+            <>
+              {picker}
+              <Button size="sm" disabled={pending} onClick={() => void turnOn()}>
+                {isDefault ? (
+                  <T>Turn on Home</T>
+                ) : (
+                  <T context="button, turns on a Home group">Turn on</T>
+                )}
+              </Button>
+            </>
+          )}
+          {isDefault ? null : <RemoveGroupButton environmentId={environmentId} home={home} />}
+        </div>
       }
     />
   );
@@ -345,7 +347,7 @@ function HomeOnRows(props: {
     <>
       <SettingsRow
         {...(isDefault ? searchableSetting("home") : {})}
-        title={isDefault ? undefined : gt("Coordinator chat")}
+        title={gt("Coordinator chat")}
         description={
           isDefault ? messages(HOME_DESCRIPTION) : gt("Its own chat, notes and watched threads.")
         }
