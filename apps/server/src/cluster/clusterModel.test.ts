@@ -1,5 +1,6 @@
 import type { ClusterHostReport, ClusterThreadReport } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
 import {
   type ClusterHost,
@@ -8,7 +9,9 @@ import {
   RESUME_FALLBACK_DELAY_MS,
   resumeCandidates,
   resumedElsewhere,
+  resumedOnOtherEnvironment,
   resumeLeaseName,
+  stoppedResumeCandidates,
 } from "./clusterModel.ts";
 
 const GIB = 1024 ** 3;
@@ -172,5 +175,55 @@ describe("nextPlacement and clusterHosts", () => {
         NOW,
       )?.environmentId,
     ).toBe("pc");
+  });
+});
+
+describe("settling threads another host resumed", () => {
+  const shell = (
+    id: string,
+    overrides: Partial<Parameters<typeof stoppedResumeCandidates>[0]["threads"][number]> = {},
+  ) => ({
+    id: id as never,
+    activeRunId: null,
+    status: "interrupted" as const,
+    archivedAt: null,
+    settledOverride: null,
+    ...overrides,
+  });
+
+  it("checks only stopped, listed, unchecked threads", () => {
+    expect(
+      stoppedResumeCandidates({
+        threads: [
+          shell("stopped"),
+          shell("cancelled", { status: "cancelled" }),
+          shell("working", { activeRunId: "run" as never, status: "running" }),
+          shell("done", { status: "completed" }),
+          shell("kept", { settledOverride: "active" }),
+          shell("archived", { archivedAt: DateTime.makeUnsafe(NOW) }),
+          shell("seen"),
+        ],
+        checked: new Set(["seen"]),
+      }),
+    ).toEqual(["stopped", "cancelled"]);
+  });
+
+  it("settles when another environment resumed it and nobody went on here since", () => {
+    const record = { toEnvironmentId: "pc", toThreadId: "t2", at: NOW };
+    const before = DateTime.makeUnsafe(NOW - 1_000);
+    const after = DateTime.makeUnsafe(NOW + 1_000);
+    const settles = (latestUserMessageAt: DateTime.Utc | null, selfEnvironmentId = "pop-os") =>
+      resumedOnOtherEnvironment({ record, selfEnvironmentId, latestUserMessageAt });
+    expect(settles(before)).toBe(true);
+    expect(settles(null)).toBe(true);
+    expect(settles(after)).toBe(false);
+    expect(settles(before, "pc")).toBe(false);
+    expect(
+      resumedOnOtherEnvironment({
+        record: "garbage",
+        selfEnvironmentId: "pop-os",
+        latestUserMessageAt: null,
+      }),
+    ).toBe(false);
   });
 });
