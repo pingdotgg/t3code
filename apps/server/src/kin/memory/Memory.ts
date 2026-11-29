@@ -330,7 +330,14 @@ export class Memory extends Context.Service<
     readonly readRulesBook: (
       orgId: KinOrgId,
       head: string,
-    ) => Effect.Effect<KinMemoryRules, MemoryFailure>;
+    ) => Effect.Effect<
+      {
+        readonly book: KinMemoryRules;
+        readonly present: boolean;
+        readonly oversizedBytes?: number;
+      },
+      MemoryFailure
+    >;
     /**
      * With `admit`, only the items it admits exist: they are judged and returned from one
      * snapshot, so what was checked is what is returned, and what it hides changes nothing.
@@ -385,6 +392,8 @@ interface Snapshot extends MemorySyncSnapshot {
   readonly files: ReadonlyMap<string, string>;
   /** Blob id of each memory file, to tell a shadow branch's own changes from inherited ones. */
   readonly blobIds: ReadonlyMap<string, string>;
+  readonly rulesPresent?: boolean;
+  readonly rulesBytes?: number;
   index?: string;
 }
 
@@ -514,7 +523,14 @@ const make = Effect.gen(function* () {
   const lastSynced = new Map<KinOrgId, number>();
   const lastAttempt = new Map<KinOrgId, number>();
   const syncFailures = new Map<KinOrgId, MemoryFailure>();
-  const syncFlights = new Map<KinOrgId, Deferred.Deferred<void, MemoryFailure>>();
+  const integrity = new Map<KinOrgId, Result.Result<void, MemoryFailure>>();
+  const syncFlights = new Map<
+    KinOrgId,
+    {
+      readonly full: boolean;
+      readonly done: Deferred.Deferred<void, MemoryFailure>;
+    }
+  >();
   const historyGenerations = new Map<KinOrgId, number>();
   const mainBranch = config.defaultBranch ?? "main";
   // Keyed by `snapshotKey`: each branch a lead reads has its own snapshot and blob cache.
@@ -991,11 +1007,16 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("Duplicate memory id", { orgId, branch, id });
     }
     if (explicitHead === undefined) duplicateWarnings.set(key, duplicateIds);
+    const rules = entries.find(({ relative }) => relative === "rules.md");
     const snapshot: Snapshot = {
       head,
       branch,
       items,
       files,
+      rulesPresent: verifiedEntries.some(
+        ({ relative }) => relative === "rules.md" || relative.startsWith("rules.md/"),
+      ),
+      ...(rules !== undefined && Number.isFinite(rules.size) ? { rulesBytes: rules.size } : {}),
       blobIds: new Map(entries.map((entry) => [entry.relative, entry.sha])),
       duplicateIds,
       ...(previous?.head === head && previous.index !== undefined ? { index: previous.index } : {}),
@@ -1586,6 +1607,7 @@ const make = Effect.gen(function* () {
     lastSynced.delete(orgId);
     lastAttempt.delete(orgId);
     syncFailures.delete(orgId);
+    integrity.delete(orgId);
     forgetSnapshots(orgId);
   });
 
@@ -1675,17 +1697,15 @@ const make = Effect.gen(function* () {
     ]);
   });
 
-  // Callers have run `ensureCheckouts`. A head fetched before the lock was taken is merged as it
-  // is; the lander skips `fsck`, which the periodic sync and a wake-up's own sync still run.
+  // Callers have run `ensureCheckouts`; merge the exact head fetched before taking the writer lock.
   const sync = Effect.fn("Memory.sync")(function* (
     orgId: KinOrgId,
     fetched: Fetched,
-    options: { readonly fsck: boolean; readonly preserveConflict: boolean },
+    preserveConflict: boolean,
   ) {
     const paths = yield* pathsFor(orgId);
     yield* refuseUnfinishedOperation(orgId, paths.writer);
     yield* validateWriter(orgId, paths);
-    if (options.fsck) yield* checkIntegrity(orgId, paths.writer);
     const branch = config.defaultBranch ?? "main";
     let head = yield* anchor(orgId, branch);
     if (
@@ -1733,7 +1753,7 @@ const make = Effect.gen(function* () {
                 : uniqueMergeBase(localAncestors, remoteAncestors);
             if (!mergeBase) {
               yield* reportRemoteConflict(orgId, remote, "No unique verified merge base");
-              if (!options.preserveConflict) return undefined;
+              if (!preserveConflict) return undefined;
               preserveAfterSync.set(orgId, head);
               return yield* new MemorySyncConflict({
                 orgId,
@@ -1931,19 +1951,22 @@ const make = Effect.gen(function* () {
   const checkedSync = Effect.fn("Memory.checkedSync")(function* (
     orgId: KinOrgId,
     prefetched: Fetched,
-    fsck: boolean,
+    preserveConflict: boolean,
   ) {
-    const remote = yield* sync(orgId, prefetched, { fsck, preserveConflict: fsck });
+    const remote = yield* sync(orgId, prefetched, preserveConflict);
     if (remote !== undefined) lastSynced.set(orgId, yield* Clock.currentTimeMillis);
     return remote;
   });
 
-  const syncCheckout = Effect.fn("Memory.syncCheckout")(function* (orgId: KinOrgId) {
+  const syncCheckout = Effect.fn("Memory.syncCheckout")(function* (orgId: KinOrgId, full: boolean) {
     const result = yield* withRemoteSyncLock(
       orgId,
       Effect.gen(function* () {
         const prefetched = yield* prefetch(orgId);
         if (prefetched === undefined) return;
+        const { writer } = yield* pathsFor(orgId);
+        // The poll audits fetched objects too, but does not hold the writer lock during fsck.
+        const checked = full ? yield* checkIntegrity(orgId, writer).pipe(Effect.result) : undefined;
         yield* withWriterLock(
           orgId,
           locked(
@@ -1951,6 +1974,11 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               if (prefetched.generation !== (historyGenerations.get(orgId) ?? 0)) return;
               yield* ensureCheckouts(orgId);
+              if (checked !== undefined) integrity.set(orgId, checked);
+              const audited = integrity.get(orgId);
+              // The first local pin or startup poll must audit the repository before a quick sync can adopt a head.
+              if (audited === undefined) return;
+              if (audited._tag === "Failure") return yield* audited.failure;
               const fetched = prefetched.fetched;
               if (
                 fetched._tag === "Failure" &&
@@ -1989,19 +2017,29 @@ const make = Effect.gen(function* () {
     return yield* Effect.fromResult(result);
   });
 
-  const syncInBackground = Effect.fn("Memory.syncInBackground")(function* (orgId: KinOrgId) {
+  const syncInBackground = Effect.fn("Memory.syncInBackground")(function* (
+    orgId: KinOrgId,
+    full: boolean,
+  ) {
     const existing = syncFlights.get(orgId);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined && (!full || existing.full)) return existing;
     const done = Deferred.makeUnsafe<void, MemoryFailure>();
-    syncFlights.set(orgId, done);
-    yield* syncCheckout(orgId).pipe(
-      Effect.exit,
-      Effect.flatMap((exit) => Deferred.done(done, exit)),
-      Effect.ensuring(Effect.sync(() => syncFlights.delete(orgId))),
+    const flight = { full, done };
+    syncFlights.set(orgId, flight);
+    const previous =
+      existing === undefined ? Effect.void : Deferred.await(existing.done).pipe(Effect.ignore);
+    yield* previous.pipe(
+      Effect.andThen(syncCheckout(orgId, full)),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (syncFlights.get(orgId) === flight) syncFlights.delete(orgId);
+        }).pipe(Effect.andThen(Deferred.done(done, exit)), Effect.asVoid),
+      ),
+      Effect.ignore,
       Effect.interruptible,
       Effect.forkIn(scope),
     );
-    return done;
+    return flight;
   }, Effect.uninterruptible);
 
   const isAncestor = (orgId: KinOrgId, writer: string, older: string, newer: string) =>
@@ -2032,6 +2070,8 @@ const make = Effect.gen(function* () {
     orgId: KinOrgId,
     fetched: Fetched,
   ) {
+    const audited = integrity.get(orgId);
+    if (audited?._tag === "Failure") return yield* audited.failure;
     yield* ensureCheckouts(orgId);
     const { writer } = yield* pathsFor(orgId);
     const remote = yield* checkedSync(orgId, fetched, false);
@@ -2057,16 +2097,18 @@ const make = Effect.gen(function* () {
   });
 
   const prepare = Effect.fn("Memory.prepare")(function* (orgId: KinOrgId, view?: LeadView) {
-    const wasPrepared = pinnedHeads.has(orgId);
     const paths = yield* ensureCheckouts(orgId, false, true);
     yield* refuseUnfinishedOperation(orgId, paths.writer);
     yield* validateWriter(orgId, yield* pathsFor(orgId));
     const failure = syncFailures.get(orgId);
     if (failure !== undefined && !(failure._tag === "MemoryError" && failure.operation === "git"))
       return yield* failure;
-    if (!wasPrepared || failure !== undefined) {
-      yield* checkIntegrity(orgId, paths.writer);
-      syncFailures.delete(orgId);
+    const audited = integrity.get(orgId);
+    if (audited?._tag === "Failure") return yield* audited.failure;
+    if (audited === undefined) {
+      const first = yield* checkIntegrity(orgId, paths.writer).pipe(Effect.result);
+      integrity.set(orgId, first);
+      yield* Effect.fromResult(first);
     }
     const branch = config.defaultBranch ?? "main";
     const head = yield* anchor(orgId, branch);
@@ -2231,6 +2273,7 @@ const make = Effect.gen(function* () {
     lastSynced.delete(orgId);
     lastAttempt.delete(orgId);
     syncFailures.delete(orgId);
+    integrity.delete(orgId);
     skipWarnedHeads.delete(orgId);
     for (const key of checkoutBranches.keys())
       if (key.startsWith(`${orgId}\u0000`)) checkoutBranches.delete(key);
@@ -2347,21 +2390,23 @@ const make = Effect.gen(function* () {
       );
       if (now - last >= 30_000) {
         lastAttempt.set(orgId, now);
-        const sync = yield* syncInBackground(orgId);
-        yield* Deferred.await(sync).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Kin could not refresh memory before a turn", {
-              orgId,
-              errorTag: error._tag,
-            }),
-          ),
-          Effect.timeoutOption("1500 millis"),
-        );
+        const flight = yield* syncInBackground(orgId, false);
+        if (!flight.full)
+          yield* Deferred.await(flight.done).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Kin could not refresh memory before a turn", {
+                orgId,
+                errorTag: error._tag,
+              }),
+            ),
+            Effect.timeoutOption("1500 millis"),
+          );
       }
       return yield* withWriterLock(orgId, locked(orgId, prepare(orgId, view)));
     }),
     syncCheckout: Effect.fn("Memory.awaitSync")(function* (orgId) {
-      yield* Deferred.await(yield* syncInBackground(orgId));
+      const { done } = yield* syncInBackground(orgId, true);
+      yield* Deferred.await(done);
     }),
     changedItems: Effect.fn("Memory.changedItems")((orgId, from, to, options) =>
       locked(
@@ -2559,7 +2604,12 @@ const make = Effect.gen(function* () {
               if (source.tree === change.tree) [revision, date, name] = yield* logRule(authored);
             }
           }
-          if (text === undefined && revision)
+          const present = snapshot.rulesPresent === true;
+          const oversizedBytes =
+            snapshot.rulesBytes !== undefined && snapshot.rulesBytes > maxBlobBytes
+              ? snapshot.rulesBytes
+              : undefined;
+          if (text === undefined && present && oversizedBytes === undefined)
             return yield* new MemoryError({
               orgId,
               operation: "readRulesBook",
@@ -2568,12 +2618,16 @@ const make = Effect.gen(function* () {
           const stamp = date === undefined ? undefined : DateTime.make(Number(date) * 1000);
           const syncedAt = lastSynced.get(orgId);
           return {
-            text: text ?? "",
-            revision: revision || null,
-            changedAt: stamp && stamp._tag === "Some" ? DateTime.formatIso(stamp.value) : null,
-            changedBy: name || null,
-            lastSyncedAt:
-              syncedAt === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(syncedAt)),
+            present,
+            ...(oversizedBytes === undefined ? {} : { oversizedBytes }),
+            book: {
+              text: text ?? "",
+              revision: revision || null,
+              changedAt: stamp && stamp._tag === "Some" ? DateTime.formatIso(stamp.value) : null,
+              changedBy: name || null,
+              lastSyncedAt:
+                syncedAt === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(syncedAt)),
+            },
           };
         }),
       ),

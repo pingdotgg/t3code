@@ -12,6 +12,8 @@ import * as MemoryCache from "./MemoryCache.ts";
 import {
   KinChatError,
   KinMemoryRulesChanged,
+  type KinMemoryRulesPairAgain,
+  KinMemoryRulesTooLarge,
   type KinMemoryRules,
   type KinMemorySaveRulesInput,
   MemoryItemFrontMatter,
@@ -241,11 +243,20 @@ export class MemoryWriter extends Context.Service<
       wakeupId: string,
       outcome: "completed" | "failed",
     ) => Effect.Effect<{ commit: string }, Failure>;
-    readonly readRulesBook: (orgId: KinOrgId) => Effect.Effect<KinMemoryRules, Failure>;
+    readonly readRulesBook: (
+      orgId: KinOrgId,
+    ) => Effect.Effect<KinMemoryRules, Failure | KinMemoryRulesTooLarge>;
     readonly saveRulesBook: (
       input: KinMemorySaveRulesInput,
-      authenticate: Effect.Effect<string, KinChatError>,
-    ) => Effect.Effect<KinMemoryRules, Failure | KinChatError | KinMemoryRulesChanged>;
+      authenticate: Effect.Effect<string, KinChatError | KinMemoryRulesPairAgain>,
+    ) => Effect.Effect<
+      KinMemoryRules,
+      | Failure
+      | KinChatError
+      | KinMemoryRulesChanged
+      | KinMemoryRulesPairAgain
+      | KinMemoryRulesTooLarge
+    >;
     readonly dreamBase: (
       orgId: KinOrgId,
     ) => Effect.Effect<{ head: string; files: ReadonlyMap<string, Buffer> }, Failure>;
@@ -671,6 +682,13 @@ const make = Effect.gen(function* () {
     const paths = yield* memory.ensureCheckouts(orgId);
     return paths;
   });
+  const oversizedRules = (revision: KinMemoryRules["revision"], sizeBytes: number) =>
+    new KinMemoryRulesTooLarge({
+      revision,
+      sizeBytes,
+      maxBytes: maxBlobBytes,
+      message: `The saved standing rules are ${sizeBytes} bytes, above the ${maxBlobBytes}-byte limit; replace them with a shorter rulebook.`,
+    });
   const existingRulesCheckout = Effect.fn("MemoryWriter.existingRulesCheckout")(function* (
     orgId: KinOrgId,
   ) {
@@ -1387,7 +1405,10 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* existingRulesCheckout(orgId);
           const head = yield* memory.anchor(orgId, config.defaultBranch ?? "main");
-          return yield* memory.readRulesBook(orgId, head);
+          const { book, oversizedBytes } = yield* memory.readRulesBook(orgId, head);
+          return oversizedBytes === undefined
+            ? book
+            : yield* oversizedRules(book.revision, oversizedBytes);
         }),
       ),
     ),
@@ -1412,15 +1433,27 @@ const make = Effect.gen(function* () {
           yield* refuseDuringPurge(orgId);
           const branch = config.defaultBranch ?? "main";
           const head = yield* branchHead(orgId, writer, branch);
-          const current = yield* memory.readRulesBook(orgId, head);
+          const {
+            book: current,
+            present,
+            oversizedBytes,
+          } = yield* memory.readRulesBook(orgId, head);
           yield* authenticate;
-          if (revision !== current.revision)
+          if (revision !== current.revision) {
+            if (oversizedBytes !== undefined)
+              return yield* oversizedRules(current.revision, oversizedBytes);
             return yield* new KinMemoryRulesChanged({
               message: "Standing rules changed since you opened them.",
               current,
             });
-          if (current.text === text && revision !== null) return current;
-          if (mainWrites === "refused") return yield* refuseMainWrite(orgId);
+          }
+          if (present && oversizedBytes === undefined && current.text === text) return current;
+          if (mainWrites === "refused")
+            return yield* new KinChatError({
+              reason: "invalid_state",
+              message:
+                "Standing rules can’t be saved on this host because memory has no way to publish; ask the host administrator to set up memory publishing.",
+            });
           const findings = yield* scanner.scan({
             orgId,
             files: [{ path: "rules.md", content: bytes }],
@@ -1440,7 +1473,7 @@ const make = Effect.gen(function* () {
             "Update standing rules in Kin\n",
             author,
           );
-          const result = yield* memory.readRulesBook(orgId, commit);
+          const { book: result } = yield* memory.readRulesBook(orgId, commit);
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               yield* authenticate;

@@ -5,6 +5,8 @@ import {
   KinMemoryChangeCard,
   KinMessageId,
   KinMemoryRulesChanged,
+  KinMemoryRulesPairAgain,
+  type KinMemoryRulesTooLarge,
   type KinMemoryReadRulesInput,
   type KinMemoryRules,
   type KinMemorySaveRulesInput,
@@ -151,11 +153,17 @@ export class KinMemoryChanges extends Context.Service<
     readonly readRules: (
       session: AuthenticatedSession,
       input: KinMemoryReadRulesInput,
-    ) => Effect.Effect<KinMemoryRules, KinChatError>;
+    ) => Effect.Effect<
+      KinMemoryRules,
+      KinChatError | KinMemoryRulesPairAgain | KinMemoryRulesTooLarge
+    >;
     readonly saveRules: (
       session: AuthenticatedSession,
       input: KinMemorySaveRulesInput,
-    ) => Effect.Effect<KinMemoryRules, KinChatError | KinMemoryRulesChanged>;
+    ) => Effect.Effect<
+      KinMemoryRules,
+      KinChatError | KinMemoryRulesChanged | KinMemoryRulesPairAgain | KinMemoryRulesTooLarge
+    >;
     /** The owner's switch for team memory in chats with teammates; owner level only. */
     readonly setTeamMemory: (
       people: ReadonlyArray<PersonIdentity>,
@@ -290,15 +298,22 @@ const make = Effect.gen(function* () {
       return yield* ownerOnly;
     const now = DateTime.formatIso(yield* DateTime.now);
     // Only the pairing exchange records this provenance. Issued keys and agent MCP sessions do not.
-    const [person] = yield* sql<{ name: string }>`SELECT p.display_name AS name
+    const [person] = yield* sql<{ name: string; via: string; admitted: number }>`
+      SELECT p.display_name AS name, paired.via,
+        paired.via IN ('one-time-token', 'desktop-bootstrap') AS admitted
       FROM auth_sessions s
       JOIN kin_auth_paired_sessions paired ON paired.session_id = s.session_id
       JOIN kin_people p ON p.org_id = ${orgId} AND p.person_id = ${owner.personId}
       WHERE s.session_id = ${session.sessionId} AND s.subject = ${session.subject}
         AND s.method = ${session.method} AND s.revoked_at IS NULL AND s.expires_at > ${now}
-        AND paired.via IN ('one-time-token', 'desktop-bootstrap')
         AND p.access = 'owner' AND p.removed_at IS NULL`.pipe(Effect.mapError(() => ownerOnly));
-    if (person === undefined) return yield* ownerOnly;
+    if (person?.admitted !== 1)
+      return yield* person?.via === "migration"
+        ? new KinMemoryRulesPairAgain({
+            message:
+              "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+          })
+        : ownerOnly;
     return person.name;
   });
   const ownerOf = Effect.fn("KinMemoryChanges.ownerOf")(function* (
@@ -686,9 +701,11 @@ const make = Effect.gen(function* () {
     readRules: Effect.fn("KinMemoryChanges.readRules")(function* (session, input) {
       yield* rulesOwner(session, input.orgId);
       if (port?.readRulesBook === undefined) return yield* unavailable;
-      const book = yield* port.readRulesBook(input.orgId).pipe(Effect.mapError(() => unavailable));
+      const book = yield* port.readRulesBook(input.orgId).pipe(Effect.result);
       yield* rulesOwner(session, input.orgId);
-      return book;
+      return yield* Effect.fromResult(book).pipe(
+        Effect.mapError((error) => (error._tag === "KinMemoryRulesTooLarge" ? error : unavailable)),
+      );
     }),
     saveRules: Effect.fn("KinMemoryChanges.saveRules")(function* (session, input) {
       const check = rulesOwner(session, input.orgId);
@@ -698,7 +715,10 @@ const make = Effect.gen(function* () {
         .saveRulesBook(input, check)
         .pipe(
           Effect.mapError((error) =>
-            error._tag === "KinMemoryRulesChanged" || error._tag === "KinChatError"
+            error._tag === "KinMemoryRulesChanged" ||
+            error._tag === "KinMemoryRulesPairAgain" ||
+            error._tag === "KinMemoryRulesTooLarge" ||
+            error._tag === "KinChatError"
               ? error
               : unavailable,
           ),

@@ -44,7 +44,10 @@ export const layer = Layer.effect(
             ? undefined
             : {
                 id: failure,
-                body: `${MEMORY_WRITE_OPERATION_WORDS[operation]} ${MEMORY_WRITE_FAILURE_WORDS[failure]}${link === undefined ? "" : ` ${link}`}`,
+                body:
+                  failure === "direct-push-refused"
+                    ? MEMORY_WRITE_FAILURE_WORDS[failure]
+                    : `${MEMORY_WRITE_OPERATION_WORDS[operation]} ${MEMORY_WRITE_FAILURE_WORDS[failure]}${link === undefined ? "" : ` ${link}`}`,
                 scope: "cause",
                 silentDuringQuietHours: true,
               },

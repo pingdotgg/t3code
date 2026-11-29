@@ -1,5 +1,5 @@
 import * as Queue from "effect/Queue";
-import { MemoryLanderHooks } from "./MemoryLander.ts";
+import { MemoryLander, MemoryLanderHooks } from "./MemoryLander.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import { memoryGit } from "./git.ts";
 import * as NodeZlib from "node:zlib";
@@ -54,6 +54,10 @@ it.live.each([
   "recovery-after-other-commit",
   "prompt-snapshot-stale-head",
   "owner-rules-cas",
+  "owner-rules-missing",
+  "owner-rules-oversized",
+  "owner-rules-no-publication",
+  "journal-protected-push",
   "journal-push-race",
   "journal-push-conflict",
   "journal-push-rewritten",
@@ -303,6 +307,7 @@ it.live.each([
     );
     const notices: Writer.WriterNotice[] = [];
     const ownerNotices: string[] = [];
+    const publishEpisodes: Array<string | undefined> = [];
     const landingSettled = yield* Queue.unbounded<void>();
     const landerHooks = Layer.succeed(MemoryLanderHooks, {
       settled: () => Queue.offer(landingSettled, undefined).pipe(Effect.asVoid),
@@ -311,7 +316,7 @@ it.live.each([
       baseDirectory: root,
       credentialHelper: "fixture-server-helper",
       sshCommand: "ssh -i /fixture/kin-memory-key",
-      directMainPush: true,
+      directMainPush: scenario !== "owner-rules-no-publication",
       repositories: [{ orgId, repoUrl: remote, path: "state" }],
     });
     const synced: Array<ReadonlyArray<MemoryItemHead>> = [];
@@ -366,6 +371,7 @@ it.live.each([
                   scenario === "conflict" ||
                   scenario === "B5-journal" ||
                   scenario.startsWith("journal-push-") ||
+                  scenario === "journal-protected-push" ||
                   scenario === "read-during-record" ||
                   scenario.startsWith("deferral-")
                     ? "L1"
@@ -419,7 +425,15 @@ it.live.each([
     const layer = Writer.layer.pipe(
       Layer.provide(landerHooks),
       Layer.provideMerge(memoryLayer),
-      Layer.provide(Layer.succeed(Memory.MemoryRecoveryHooks, { notify: () => Effect.void })),
+      Layer.provide(
+        Layer.succeed(Memory.MemoryRecoveryHooks, {
+          notify: () => Effect.void,
+          writeEpisode: (_org, operation, failure) =>
+            Effect.sync(() => {
+              if (operation === "online-copy") publishEpisodes.push(failure);
+            }),
+        }),
+      ),
       Layer.provide(config),
       Layer.provide(hooks),
       Layer.provide(auth),
@@ -634,6 +648,86 @@ it.live.each([
         expect(journal).not.toContain(Writer.RESTART_JOURNAL_LINE);
         return;
       }
+      if (scenario === "owner-rules-no-publication") {
+        const book = yield* writer.readRulesBook(orgId);
+        const result = yield* writer
+          .saveRulesBook(
+            { orgId, revision: book.revision, text: "Use the gray ledger." },
+            Effect.succeed("Quill Vale"),
+          )
+          .pipe(Effect.flip);
+        expect(result).toMatchObject({
+          _tag: "KinChatError",
+          reason: "invalid_state",
+          message:
+            "Standing rules can’t be saved on this host because memory has no way to publish; ask the host administrator to set up memory publishing.",
+        });
+        expect(yield* memory.anchor(orgId, "main")).toBe(original);
+        return;
+      }
+      if (scenario === "owner-rules-missing" || scenario === "owner-rules-oversized") {
+        const oversized = scenario === "owner-rules-oversized";
+        if (oversized)
+          yield* fs.writeFileString(`${source}/rules.md`, "x".repeat(Memory.maxBlobBytes + 1));
+        else yield* fs.remove(`${source}/rules.md`);
+        yield* git(source, ["add", "-A", "--", "rules.md"]);
+        yield* commit(source);
+        const revision = yield* git(source, ["rev-parse", "HEAD"]);
+        yield* git(source, ["push", "--", remote, "main"]);
+        yield* memory.syncCheckout(orgId);
+        const auth = Effect.succeed("Quill Vale");
+        if (oversized) {
+          const tooLarge = {
+            _tag: "KinMemoryRulesTooLarge",
+            revision,
+            sizeBytes: Memory.maxBlobBytes + 1,
+            maxBytes: Memory.maxBlobBytes,
+          };
+          expect(yield* writer.readRulesBook(orgId).pipe(Effect.flip)).toMatchObject(tooLarge);
+          expect(
+            yield* writer
+              .saveRulesBook({ orgId, revision: original, text: "Not a repair." }, auth)
+              .pipe(Effect.flip),
+          ).toMatchObject(tooLarge);
+        } else {
+          expect(yield* writer.readRulesBook(orgId)).toMatchObject({ text: "", revision });
+          const pin = yield* memory.prepareWakeup(orgId, "wake1");
+          expect(yield* memory.readPromptSnapshot(orgId, pin.head).pipe(Effect.flip)).toMatchObject(
+            {
+              reason: "Missing committed prompt rules",
+            },
+          );
+        }
+        expect(yield* memory.anchor(orgId, "main")).toBe(revision);
+        expect(
+          yield* writer.saveRulesBook({ orgId, revision, text: "Use the new ledger." }, auth),
+        ).toMatchObject({
+          text: "Use the new ledger.",
+          changedBy: "Quill Vale",
+        });
+        return;
+      }
+      if (scenario === "journal-protected-push") {
+        const hook = `${remote}/hooks/pre-receive`;
+        yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+        yield* fs.chmod(hook, 0o755);
+        const local = yield* writer.commitWakeup(orgId, "wake1", "completed");
+        yield* Queue.take(landingSettled);
+        expect(refusedPushes).toBe(1);
+        expect(publishEpisodes).toEqual(["direct-push-refused"]);
+        expect(yield* memory.anchor(orgId, "main")).toBe(local.commit);
+        expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(original);
+        const lander = yield* MemoryLander;
+        yield* lander.sweep(orgId);
+        yield* Queue.take(landingSettled);
+        expect(publishEpisodes).toEqual(["direct-push-refused", "direct-push-refused"]);
+        yield* fs.remove(hook);
+        yield* lander.sweep(orgId);
+        yield* Queue.take(landingSettled);
+        expect(publishEpisodes.at(-1)).toBeUndefined();
+        expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(local.commit);
+        return;
+      }
       if (scenario === "owner-rules-cas") {
         const sql = yield* SqlClient.SqlClient;
         const at = "2026-11-08T00:00:00.000Z";
@@ -694,6 +788,10 @@ it.live.each([
         );
         expect(withdrawn.text).toBe("");
         expect((yield* writer.readRulesBook(orgId)).text).toBe("");
+        const emptyPin = yield* memory.prepareWakeup(orgId, "wake3", view);
+        expect(
+          (yield* memory.readPromptSnapshot(orgId, emptyPin.head, view, emptyPin.rulesHead)).rules,
+        ).toBe("");
         return;
       }
       if (scenario === "journal-push-rewritten") {
