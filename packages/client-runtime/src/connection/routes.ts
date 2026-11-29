@@ -171,13 +171,13 @@ export function insertRoute(
   { aheadOfSameKind = false }: { readonly aheadOfSameKind?: boolean } = {},
 ): ReadonlyArray<ConnectionRoute> {
   const kind = connectionRouteKind(route);
-  const rank = connectionRouteRank(route);
+  const rank = aheadOfSameKind ? ROUTE_KIND_RANK[kind] : connectionRouteRank(route);
   const index = routes.findIndex((existing) => {
-    const existingRank = connectionRouteRank(existing);
-    return (
-      existingRank > rank ||
-      (aheadOfSameKind && existingRank === rank && connectionRouteKind(existing) === kind)
-    );
+    const existingKind = connectionRouteKind(existing);
+    const existingRank = aheadOfSameKind
+      ? ROUTE_KIND_RANK[existingKind]
+      : connectionRouteRank(existing);
+    return existingRank > rank || (aheadOfSameKind && existingKind === kind);
   });
   return index === -1
     ? [...routes, route]

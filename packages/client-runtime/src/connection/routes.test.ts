@@ -149,7 +149,12 @@ describe("connection routes", () => {
     const http = direct("tailnet-http", "http://desk.tail1234.ts.net:3773/");
     expect(insertRoute([LAN, http, RELAY], TAILNET)).toEqual([LAN, TAILNET, http, RELAY]);
     expect(insertRoute([LAN, TAILNET, RELAY], http)).toEqual([LAN, TAILNET, http, RELAY]);
-    expect(upsertRoute([LAN, TAILNET, RELAY], http)).toEqual([LAN, TAILNET, http, RELAY]);
+  });
+
+  it("tries the fresh credential when explicitly pairing a new HTTP address", () => {
+    const http = direct("tailnet-http", "http://desk.tail1234.ts.net:3773/");
+    const vpn = direct("vpn", "http://100.101.102.103:3773/");
+    expect(upsertRoute([LAN, vpn, TAILNET, RELAY], http)).toEqual([LAN, vpn, http, TAILNET, RELAY]);
   });
 
   it("preserves a manual preference for Tailscale HTTP when refreshing saved routes", () => {
