@@ -64,11 +64,17 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   while (lines[start]?.trim().length === 0) {
     start += 1;
   }
-  if (nextHeading?.index === start && nextHeading.text.toLowerCase() === "summary") {
+  if (headingText(lines[start] ?? "")?.toLowerCase() === "summary") {
+    start += 1;
+  } else if (
+    nextHeading?.index === start &&
+    nextHeading.end > start &&
+    nextHeading.text.toLowerCase() === "summary"
+  ) {
     start = nextHeading.end + 1;
-    while (lines[start]?.trim().length === 0) {
-      start += 1;
-    }
+  }
+  while (lines[start]?.trim().length === 0) {
+    start += 1;
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {

@@ -128,6 +128,7 @@ it("reads an underlined heading as the plan title", () => {
 it.each([
   ["# Release plan\r\n\r\n  sUmMaRy\r\n  ---\r\n\r\n# Deploy\r\n\r\nRun", "# Deploy\n\nRun"],
   ["Release plan\n============\n\nSummary\n=======", ""],
-])("strips an underlined Summary immediately after the plan title in %j", (plan, body) => {
+  ["# Release plan\n\n## Summary #\u00a0", ""],
+])("strips the Summary immediately after the plan title in %j", (plan, body) => {
   expect(stripDisplayedPlanMarkdown(plan)).toBe(body);
 });
