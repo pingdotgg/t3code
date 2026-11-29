@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import { type Config, whisperTool } from "./config.ts";
 import { type Engine, recognizeInOrder } from "./engines.ts";
 import type { Job, JobStore } from "./jobStore.ts";
+import type { ProgressTracker } from "./progress.ts";
 import { correctTranscript, readVocabulary } from "./vocabulary.ts";
 import type { SpeechSegment } from "./whisperServer.ts";
 import { type ThreadSender, type Transcriber, UnclearRecordingError } from "./worker.ts";
@@ -149,25 +150,31 @@ export class WhisperTranscriber implements Transcriber {
   private readonly store: JobStore;
   private readonly engines: ReadonlyArray<Engine>;
   private readonly log: (message: string) => void;
+  private readonly progress: ProgressTracker | null;
 
   constructor(
     config: Config,
     store: JobStore,
     engines: ReadonlyArray<Engine>,
     log: (message: string) => void,
+    progress: ProgressTracker | null = null,
   ) {
     this.config = config;
     this.store = store;
     this.engines = engines;
     this.log = log;
+    this.progress = progress;
   }
 
   async transcribe(job: Job): Promise<string> {
     const wav = this.store.workPath(job.id, "audio.wav");
     try {
+      // The length is guessed from the upload until the WAV says it exactly.
+      this.progress?.transcriptionStarted(job.id, await this.uploadedSeconds(job.id));
       await decodeToWav(this.config, this.store.audioPath(job.id), wav);
       const { size } = await NodeFSP.stat(wav);
       const audioSeconds = size / 32_000;
+      this.progress?.audioMeasured(job.id, audioSeconds);
       // Generous: a slow run is fine, only a hung process must not block the queue forever.
       const timeoutMillis = transcriptionTimeoutMillis(audioSeconds);
       const startedAt = Date.now();
@@ -183,7 +190,11 @@ export class WhisperTranscriber implements Transcriber {
           timeoutMillis,
         },
         this.log,
+        (engine) => this.progress?.engineStarted(job.id, engine),
       );
+      void this.progress
+        ?.learn(recognition.engine, audioSeconds, recognition.engineMillis)
+        .catch((error: unknown) => this.log(`saving the engine speed failed: ${String(error)}`));
       this.log(
         `transcribed ${Math.round(audioSeconds)} s of audio with ${recognition.engine} in ${Date.now() - startedAt} ms`,
       );
@@ -192,8 +203,15 @@ export class WhisperTranscriber implements Transcriber {
       }
       return correctTranscript(singleLine(recognition.text));
     } finally {
+      this.progress?.transcriptionEnded(job.id);
       await NodeFSP.rm(wav, { force: true });
     }
+  }
+
+  /** The phone's AAC comes to about 6 kB a second; close enough until the WAV is decoded. */
+  private async uploadedSeconds(id: string): Promise<number> {
+    const { size } = await NodeFSP.stat(this.store.audioPath(id)).catch(() => ({ size: 0 }));
+    return size / 6_000;
   }
 }
 

@@ -187,6 +187,10 @@ export function chooseVoiceEnvironment(threadEnvironmentId: string | null): stri
 export const useVoiceOutboxItems = () =>
   useSyncExternalStore(voiceOutbox.subscribe, voiceOutbox.getSnapshot);
 
+/** Only the status of this recording renders again when its progress moves. */
+export const useVoiceProgress = (id: string) =>
+  useSyncExternalStore(voiceOutbox.subscribeProgress, () => voiceOutbox.getProgress(id));
+
 /** A primitive snapshot, so a chat row only renders again when its own status changes. */
 export const useThreadVoiceStatus = (threadKey: string) =>
   useSyncExternalStore(voiceOutbox.subscribe, () =>

@@ -9,6 +9,7 @@ import { CloudEngine, type Engine, engineOrder, LocalEngine } from "./engines.ts
 import { createHttpServer } from "./httpServer.ts";
 import { JobStore } from "./jobStore.ts";
 import { LiveTranscriber } from "./live.ts";
+import { ProgressTracker } from "./progress.ts";
 import { correctTranscript, readVocabulary } from "./vocabulary.ts";
 import { VocabularyClient, VocabularyConflictError } from "./vocabularySync.ts";
 import { closeLeftoverProcess, WhisperServer } from "./whisperServer.ts";
@@ -49,9 +50,11 @@ async function serve(): Promise<void> {
     );
   await pullVocabulary();
   setInterval(() => void pullVocabulary(), VOCABULARY_PULL_INTERVAL_MILLIS).unref();
+  const progress = new ProgressTracker({ file: NodePath.join(dataDirectory(), "speed.json") });
+  await progress.load();
   const worker = new Worker({
     store,
-    transcriber: new WhisperTranscriber(config, store, engines, log),
+    transcriber: new WhisperTranscriber(config, store, engines, log, progress),
     sender: new T3CliSender(config),
     log,
   });
@@ -89,6 +92,7 @@ async function serve(): Promise<void> {
     },
     live,
     log,
+    progress,
   });
   server.requestTimeout = 0;
   server.listen(config.port, "127.0.0.1", () => {

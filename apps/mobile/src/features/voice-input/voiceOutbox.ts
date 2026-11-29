@@ -13,9 +13,32 @@ const POLL_INTERVAL_MS = 1_000;
 const BACKGROUND_POLL_LIMIT_MS = 30 * 60_000;
 /** Long enough for a full upload of a long recording on a slow network. */
 const UPLOAD_STALL_MS = 5 * 60_000;
+const UPLOAD_ALIVE_REFRESH_MS = 30_000;
+
+/** How far the service got; missing from services before progress reports. */
+export type VoiceProgress =
+  | { readonly stage: "uploading"; readonly fraction: number }
+  | {
+      readonly stage: "transcribing";
+      /** An estimate from the engine's usual speed: transcription itself reports nothing. */
+      readonly fraction: number;
+      readonly remainingSeconds: number;
+      readonly engine: "cloud" | "local" | null;
+      readonly audioSeconds: number;
+    };
+
+/** What a recording's status shows besides its phase; `unreachable` comes from this phone. */
+export type VoiceItemProgress = VoiceProgress | { readonly stage: "unreachable" };
+
+/** A job the service is still receiving: the upload has not finished yet. */
+export type VoiceUploadReport = {
+  readonly status: "receiving";
+  readonly progress: VoiceProgress;
+};
 
 export type VoiceJob = {
   readonly status: "queued" | "transcribing" | "sending" | "done" | "failed";
+  readonly progress?: VoiceProgress;
   readonly transcript: string | null;
   readonly queuePosition: number | null;
   readonly lastError: string | null;
@@ -93,8 +116,8 @@ export type VoiceOutboxStore = {
 export type VoiceServerClient = {
   /** Idempotent: an upload already scheduled for this id is left alone. */
   enqueueUpload(item: VoiceOutboxItem): void;
-  /** Null until the server has the audio. */
-  fetchJob(id: string): Promise<VoiceJob | null>;
+  /** Null until the server has the audio, or how much of it arrived while it is uploading. */
+  fetchJob(id: string): Promise<VoiceJob | VoiceUploadReport | null>;
   acknowledge(id: string): Promise<void>;
   retry(id: string): Promise<void>;
   /** The service sends the job; "too-late" once it started sending, "missing" before the upload. */
@@ -165,6 +188,9 @@ export class VoiceOutbox {
   private readonly items = new Map<string, VoiceOutboxItem>();
   private readonly listeners = new Set<() => void>();
   private snapshot: ReadonlyArray<VoiceOutboxItem> = [];
+  /** Changes every poll, so it stays in memory and never costs a disk write. */
+  private readonly progress = new Map<string, VoiceItemProgress>();
+  private readonly progressListeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private foreground = false;
@@ -180,6 +206,13 @@ export class VoiceOutbox {
   };
 
   readonly getSnapshot = () => this.snapshot;
+
+  readonly subscribeProgress = (listener: () => void) => {
+    this.progressListeners.add(listener);
+    return () => void this.progressListeners.delete(listener);
+  };
+
+  readonly getProgress = (id: string): VoiceItemProgress | null => this.progress.get(id) ?? null;
 
   /** Recordings cut off by a crash are as valuable as finished ones: they become draft text. */
   recover(): Promise<void> {
@@ -452,11 +485,22 @@ export class VoiceOutbox {
     const item = await this.releaseLegacySteer(stored);
     let job: VoiceJob | null;
     try {
-      job = await client.fetchJob(item.id);
+      const answer = await client.fetchJob(item.id);
+      this.setProgress(item.id, answer?.progress ?? null);
+      job = answer?.status === "receiving" ? null : answer;
     } catch (error) {
       // A host without the voice service answers with its web page, which never parses.
       if (await this.failStalledUpload(item)) return;
+      this.setProgress(item.id, { stage: "unreachable" });
       throw error;
+    }
+    // Bytes arriving prove the upload alive, however long a slow network takes for it.
+    if (!job && this.progress.get(item.id)?.stage === "uploading" && item.phase === "uploading") {
+      const now = this.dependencies.now();
+      if (now - (item.uploadingSince ?? item.createdAt) > UPLOAD_ALIVE_REFRESH_MS) {
+        await this.persist({ ...item, uploadingSince: now });
+      }
+      return;
     }
     if (
       job?.mode !== undefined &&
@@ -602,7 +646,16 @@ export class VoiceOutbox {
   private async forget(id: string): Promise<void> {
     await this.dependencies.store.remove(id);
     this.items.delete(id);
+    this.setProgress(id, null);
     this.publish();
+  }
+
+  private setProgress(id: string, progress: VoiceItemProgress | null): void {
+    const current = this.progress.get(id) ?? null;
+    if (JSON.stringify(current) === JSON.stringify(progress)) return;
+    if (progress) this.progress.set(id, progress);
+    else this.progress.delete(id);
+    for (const listener of this.progressListeners) listener();
   }
 
   private publish(): void {
