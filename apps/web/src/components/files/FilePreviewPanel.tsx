@@ -593,10 +593,12 @@ function WorkspaceDocumentPreview(props: {
   );
 }
 
+/** Clamps to the file's last line; null while a file still loading has not reached the line. */
 function resolveRevealLine(contents: string | undefined, line: number | null, complete = true) {
-  if (line === null || !contents) return line !== null && contents === "" && complete ? 1 : null;
-  const trim = !complete && (contents.endsWith("\n") || contents.endsWith("\r"));
-  const end = contents.length - (trim ? (contents.endsWith("\r\n") ? 2 : 1) : 0);
+  if (line === null || contents === undefined) return null;
+  // A loading file's trailing line break ends its last line; the next one has not arrived.
+  const trim = complete ? 0 : contents.endsWith("\r\n") ? 2 : /[\r\n]$/.test(contents) ? 1 : 0;
+  const end = contents.length - trim;
   let lineCount = 1;
   for (let index = 0; index < end && lineCount < line; index += 1) {
     const character = contents.charCodeAt(index);
