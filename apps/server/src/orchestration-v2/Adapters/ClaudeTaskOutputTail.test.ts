@@ -101,6 +101,34 @@ describe("tailClaudeTaskOutput", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps a U+FEFF that a skip-ahead lands on", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { root, tasks, file } = yield* makeTaskFile;
+      yield* fileSystem.makeDirectory(tasks, { recursive: true });
+      // The skip lands exactly on the EF BB BF bytes after "HEAD".
+      yield* fileSystem.writeFile(
+        file,
+        Buffer.concat([
+          Buffer.from("HEAD"),
+          Buffer.from("\uFEFFVISIBLE"),
+          Buffer.alloc(256 * 1024 - 10, 120),
+        ]),
+      );
+      const chunks: Array<string> = [];
+      const stop = yield* Deferred.make<void>();
+      yield* Deferred.succeed(stop, undefined);
+      yield* tailClaudeTaskOutput({
+        root,
+        sessionId: SESSION_ID,
+        taskId: TASK_ID,
+        stop,
+        onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+      });
+      assert.equal(chunks[0]?.slice(0, 9), "\n\uFEFFVISIBLE");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reads what was written last when the tool result stops it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

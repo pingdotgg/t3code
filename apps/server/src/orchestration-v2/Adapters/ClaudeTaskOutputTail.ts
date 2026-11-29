@@ -107,7 +107,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         let first = 0;
         if (skipped) {
           // Reset partial UTF-8 bytes, and skip the rest of a code point the cut landed inside.
-          decoder = new TextDecoder("utf-8", { fatal: false });
+          // Mid-file, a U+FEFF is output, not a BOM.
+          decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
           while (((bytes.value[first] ?? 0) & 0xc0) === 0x80) first += 1;
         }
         offset = start + bytes.value.byteLength;
