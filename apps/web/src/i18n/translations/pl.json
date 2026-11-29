@@ -5743,6 +5743,7 @@
   "0e573160f73e19bc": "Plik jest niedostępny.",
   "6ad6c8fbb630657d": "Plik jest niedostępny.",
   "9450d1827ef336a1": "Trwa już inne kopiowanie.",
+  "a0f7092265ddd953": "Plik jest gotowy do skopiowania. Ponownie użyj polecenia „Kopiuj”.",
   "8f48999eb6d9e2e3": "{count, plural, one {{formatted} linia} few {{formatted} linie} many {{formatted} linii} other {{formatted} linii}}",
   "13b14784f8707ddd": "0 bajtów",
   "b75105bef8f564a4": "Wyświetlanie pierwszych 1024 kolumn. Opcje Źródło i Zapisz zachowują każdą kolumnę.",
