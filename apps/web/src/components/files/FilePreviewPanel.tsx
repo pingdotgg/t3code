@@ -101,6 +101,7 @@ import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
+import { MissingFileSearch } from "./MissingFileSearch";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -166,7 +167,7 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, line?: number) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
@@ -1641,6 +1642,57 @@ function FilePreviewPanelContent({
     );
   }
 
+  const recoverableFileFailure =
+    relativePath !== null &&
+    file.data === null &&
+    file.readError?.failure === "operation_failed" &&
+    file.readError.operation !== "realpath-workspace-root";
+  const fileReadFailure =
+    relativePath !== null && file.error !== null ? (
+      <div
+        role="alert"
+        className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto"
+      >
+        <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-xs leading-relaxed">
+          <p className="text-destructive">
+            {file.readError ? filePreviewReadErrorMessage(file.readError, m) : file.error}
+          </p>
+          {attemptedPath ? (
+            <p className="text-muted-foreground">
+              <T>
+                Attempted path
+                <code className="block break-all font-mono text-foreground select-all">
+                  <Var>{attemptedPath}</Var>
+                </code>
+              </T>
+            </p>
+          ) : null}
+          {!isHostFile ? (
+            <p className="text-muted-foreground">
+              <T>
+                Workspace folder:{" "}
+                <code className="break-all font-mono select-all">
+                  <Var>{file.readError?.cwd ?? cwd}</Var>
+                </code>
+                . Check the link's path or locate the file in Files.
+              </T>
+            </p>
+          ) : null}
+          {canReadFiles &&
+          openInShortcutEnabled &&
+          file.readError?.failure === "operation_failed" &&
+          file.readError.operation !== "realpath-workspace-root" ? (
+            <MissingFileSearch
+              key={JSON.stringify([environmentId, cwd, relativePath, revealLine, revealRequestId])}
+              environmentId={environmentId}
+              cwd={cwd}
+              path={relativePath}
+              onOpen={(path) => onOpenFile(path, revealLine ?? undefined)}
+            />
+          ) : null}
+        </div>
+      </div>
+    ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {breadcrumbPath !== null && breadcrumbTrail !== null ? (
@@ -1801,6 +1853,8 @@ function FilePreviewPanelContent({
               htmlRender={attachment.htmlRender === true}
               threadRef={threadRef}
             />
+          ) : recoverableFileFailure ? (
+            fileReadFailure
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
               key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
@@ -1882,37 +1936,7 @@ function FilePreviewPanelContent({
               refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && file.error && file.data === null ? (
-            <div
-              role="alert"
-              className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto"
-            >
-              <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-xs leading-relaxed">
-                <p className="text-destructive">
-                  {file.readError ? filePreviewReadErrorMessage(file.readError, m) : file.error}
-                </p>
-                {attemptedPath ? (
-                  <p className="text-muted-foreground">
-                    <T>
-                      Attempted path
-                      <code className="block break-all font-mono text-foreground select-all">
-                        <Var>{attemptedPath}</Var>
-                      </code>
-                    </T>
-                  </p>
-                ) : null}
-                {!isHostFile ? (
-                  <p className="text-muted-foreground">
-                    <T>
-                      Workspace folder:{" "}
-                      <code className="break-all font-mono select-all">
-                        <Var>{file.readError?.cwd ?? cwd}</Var>
-                      </code>
-                      . Check the link's path or locate the file in Files.
-                    </T>
-                  </p>
-                ) : null}
-              </div>
-            </div>
+            fileReadFailure
           ) : relativePath && file.data === null ? (
             <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
               <Spinner size="lg" />

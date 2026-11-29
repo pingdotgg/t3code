@@ -165,6 +165,128 @@ export function pickProjectLinkMatch(
   return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
 }
 
+/**
+ * Resolve a literal link without creating an index. A local path (even a directory)
+ * wins; only a missing or unreadable literal permits an alternative exact path.
+ */
+export async function findLiteralWorkspaceLink(input: {
+  readonly relativePath: string;
+  readonly cwd: string;
+  readonly otherRoots: ReadonlyArray<string>;
+  readonly agentRoots: ReadonlyArray<string>;
+  readonly metadata: (
+    paths: ReadonlyArray<string>,
+  ) => Promise<ReadonlyArray<{ readonly kind: string } | null> | undefined>;
+  readonly isCurrent: () => boolean;
+}): Promise<string | null> {
+  const { relativePath, cwd, metadata, isCurrent } = input;
+  if (!isCurrent() || workspaceLinkLookupQuery(relativePath, cwd) === null) return null;
+  const original = resolveWorkspaceFilePath(relativePath, cwd);
+  const first = await metadata([original]);
+  if (!isCurrent() || first?.[0] !== null) return null;
+  const stripped = stripRepeatedWorkspacePrefix(relativePath, cwd);
+  if (stripped !== null) {
+    const local = await metadata([resolveWorkspaceFilePath(stripped, cwd)]);
+    if (!isCurrent() || local === undefined) return null;
+    if (local[0]?.kind === "file") return stripped;
+  }
+  const paths = [
+    ...new Set(
+      [...input.otherRoots, ...input.agentRoots]
+        .filter((root) => root !== cwd)
+        .flatMap((root) => {
+          const stripped = stripRepeatedWorkspacePrefix(relativePath, root);
+          return [relativePath, ...(stripped === null ? [] : [stripped])].map((candidate) =>
+            resolveWorkspaceFilePath(candidate, root),
+          );
+        }),
+    ),
+  ].filter((path) => path !== original);
+  // Narrow means bounded metadata checks, not a recursive search.
+  if (paths.length > FILESYSTEM_METADATA_BATCH_LIMIT || paths.length === 0) return null;
+  const found = await metadata(paths);
+  if (!isCurrent() || found === undefined) return null;
+  const matches = paths.filter((_, index) => found[index]?.kind === "file");
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+export function broaderWorkspaceLinkQuery(path: string, cwd: string): string | null {
+  const trimmed = path.trim();
+  if (!trimmed || /[\\/]$/.test(trimmed) || trimmed === "." || trimmed === "..") return null;
+  // An explicit search may recover an absolute path from a different checkout.
+  return workspaceLinkLookupQuery(trimmed, cwd) === null
+    ? basenameOfPath(trimmed) || null
+    : trimmed;
+}
+
+/** Explicit recovery uses the existing path index and matching rules, not a new index API. */
+export async function findBroaderWorkspaceLink(input: {
+  readonly relativePath: string;
+  readonly cwd: string;
+  readonly roots: ReadonlyArray<string>;
+  readonly environmentId: string;
+  readonly isCurrent: () => boolean;
+  readonly search: (root: string, query: string) => Promise<ReadonlyArray<WorkspaceEntryCandidate>>;
+}): Promise<string | null> {
+  const { relativePath, cwd, environmentId, isCurrent } = input;
+  const searchRoot = (root: string) => {
+    const query = workspaceLinkLookupQuery(relativePath, root);
+    if (query === null) return Promise.resolve({ root, entries: [] });
+    return searchWorkspaceLinkRoot(
+      environmentId,
+      root,
+      async () => ({
+        root,
+        entries: await input.search(root, query),
+      }),
+      isCurrent,
+    );
+  };
+  const own = await searchRoot(cwd);
+  if (!isCurrent()) return null;
+  const match = pickWorkspaceLinkMatch(relativePath, cwd, own.entries);
+  if (match !== null) return match;
+  const others = await Promise.all(
+    [...new Set(input.roots)].filter((root) => root !== cwd).map(searchRoot),
+  );
+  return isCurrent() ? pickProjectLinkMatch(relativePath, [own, ...others]) : null;
+}
+
+// A missing link can search every project. Bound all link lookups per environment,
+// including overlapping clicks, and skip queued searches whose link was superseded.
+const WORKSPACE_LINK_SEARCH_CONCURRENCY = 2;
+const workspaceLinkSearchQueues = new Map<string, { active: number; waiting: Array<() => void> }>();
+
+export async function searchWorkspaceLinkRoot(
+  environmentId: string,
+  root: string,
+  search: () => Promise<{
+    readonly root: string;
+    readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
+  }>,
+  isCurrent: () => boolean,
+): Promise<{ readonly root: string; readonly entries: ReadonlyArray<WorkspaceEntryCandidate> }> {
+  if (!isCurrent()) return { root, entries: [] };
+  let queue = workspaceLinkSearchQueues.get(environmentId);
+  if (!queue) {
+    queue = { active: 0, waiting: [] };
+    workspaceLinkSearchQueues.set(environmentId, queue);
+  }
+  const state = queue;
+  if (state.active < WORKSPACE_LINK_SEARCH_CONCURRENCY) {
+    state.active++;
+  } else {
+    await new Promise<void>((resolve) => state.waiting.push(resolve));
+  }
+  try {
+    return isCurrent() ? await search() : { root, entries: [] };
+  } finally {
+    const next = state.waiting.shift();
+    if (next) next();
+    else if (--state.active === 0) workspaceLinkSearchQueues.delete(environmentId);
+  }
+}
+
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 
 /**

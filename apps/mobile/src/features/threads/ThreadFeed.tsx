@@ -289,13 +289,10 @@ import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/a
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { readEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { filesystemEnvironment } from "../../state/filesystem";
 import {
   agentWorkingDirectories,
-  findAgentDirectoryMatch,
-  needsWorkspaceBasenameLookup,
-  pickProjectLinkMatch,
-  pickWorkspaceLinkMatch,
-  WORKSPACE_BASENAME_LOOKUP_LIMIT,
+  findLiteralWorkspaceLink,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import {
@@ -3362,98 +3359,44 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) {
       return relativePath ?? path;
     }
-    const workspaceRoot = props.workspaceRoot;
-    const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
-    const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
-    const queryOptions = { signal, reportFailure: false, reportDefect: false };
-    const searchRoot = (root: string) =>
-      executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.searchEntries({
-          environmentId: props.environmentId,
-          input: {
-            cwd: root,
-            query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
-            kind: "file",
-            limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
-          },
-        }),
-        queryOptions,
-      ).then((result) => ({
-        root,
-        entries: result._tag === "Success" ? result.value.entries : [],
-      }));
-    const metadataOf = (target: string) =>
-      executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.fileMetadata({
-          environmentId: props.environmentId,
-          input: { path: target },
-        }),
-        queryOptions,
-      );
-    const lookup = async () => {
-      const own = await searchRoot(workspaceRoot);
-      let match = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
-      const otherProject = match === null;
-      if (otherProject) {
-        const threadProjectId = appAtomRegistry.get(
-          environmentThreadShells.threadShellAtom(
-            scopeThreadRef(props.environmentId, props.threadId),
-          ),
-        )?.projectId;
-        const otherRoots = appAtomRegistry
+    const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+    const projectId = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom(threadRef),
+    )?.projectId;
+    const agentRoots =
+      reply === undefined
+        ? []
+        : agentWorkingDirectories(
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
+              .visibleTurnItems ?? [],
+            reply,
+          );
+    return (
+      (await findLiteralWorkspaceLink({
+        relativePath,
+        cwd: props.workspaceRoot,
+        otherRoots: appAtomRegistry
           .get(environmentProjects.projectsAtom)
           .flatMap((project) =>
-            project.environmentId === props.environmentId &&
-            project.id !== threadProjectId &&
-            project.workspaceRoot !== workspaceRoot
+            project.environmentId === props.environmentId && project.id !== projectId
               ? [project.workspaceRoot]
               : [],
+          ),
+        agentRoots,
+        isCurrent: () => !signal.aborted,
+        metadata: async (paths) => {
+          const result = await executeAtomQuery(
+            appAtomRegistry,
+            filesystemEnvironment.getMetadata({
+              environmentId: props.environmentId,
+              input: { paths: [...paths] },
+            }),
+            { signal, reportFailure: false, reportDefect: false, refresh: true },
           );
-        if (otherRoots.length > 0) {
-          const projectSearches = await Promise.all(otherRoots.map(searchRoot));
-          match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
-        }
-      }
-      if (match === null && reply !== undefined && !signal.aborted) {
-        // An unresolved project lookup falls back to the agent's working directories.
-        const agentRoots = agentWorkingDirectories(
-          appAtomRegistry.get(
-            environmentThreadDetails.quietThreadAtom(
-              scopeThreadRef(props.environmentId, props.threadId),
-            ),
-          )?.projection.visibleTurnItems ?? [],
-          reply,
-        ).filter((root) => root !== workspaceRoot);
-        const agentPaths = agentRoots.map((root) => resolveWorkspaceFilePath(root, relativePath));
-        if (agentPaths.length === 0) return relativePath;
-        const [original, ...found] = await Promise.all(
-          [originalPath, ...agentPaths].map(metadataOf),
-        );
-        if (original?._tag !== "Success" || original.value !== null) return relativePath;
-        const index = found.findIndex(
-          (result) => result._tag === "Success" && result.value?.kind === "file",
-        );
-        const literal = agentPaths[index];
-        if (literal !== undefined || !basenameLookup) {
-          return literal ?? relativePath;
-        }
-        return (
-          (await findAgentDirectoryMatch(relativePath, agentRoots, searchRoot)) ?? relativePath
-        );
-      }
-      if (!match || match === relativePath || signal.aborted) return relativePath;
-      const metadata = await metadataOf(originalPath);
-      // Another project's file never replaces a thread-local file the search missed.
-      return metadata._tag === "Success" &&
-        (basenameLookup && !otherProject
-          ? metadata.value?.kind !== "directory"
-          : metadata.value === null)
-        ? match
-        : relativePath;
-    };
-    return lookup().catch(() => relativePath);
+          return result._tag === "Success" ? result.value.entries : undefined;
+        },
+      }).catch(() => null)) ?? relativePath
+    );
   };
   const onMarkdownLinkPress = (
     href: string,

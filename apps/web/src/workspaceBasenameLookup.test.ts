@@ -3,9 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentWorkingDirectories,
   findAgentDirectoryMatch,
+  findLiteralWorkspaceLink,
+  findBroaderWorkspaceLink,
+  broaderWorkspaceLinkQuery,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
+  searchWorkspaceLinkRoot,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 
@@ -274,5 +278,187 @@ describe("findAgentDirectoryMatch", () => {
       await findAgentDirectoryMatch("config.test.yaml", ["/work/repo-b", "/work/repo-c"], found),
     ).toBe("/work/repo-c/etc/config.test.yaml");
     expect(await findAgentDirectoryMatch("config.test.yaml", ["/work/repo-b"], found)).toBeNull();
+  });
+});
+
+describe("searchWorkspaceLinkRoot", () => {
+  it("bounds overlapping searches and skips superseded queued clicks", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const started: number[] = [];
+    const release: Array<() => void> = [];
+    let revision = 0;
+    let latestStarted!: () => void;
+    const latest = new Promise<void>((resolve) => {
+      latestStarted = resolve;
+    });
+    const clicks = Array.from({ length: 10 }, (_, i) => {
+      revision = i;
+      return searchWorkspaceLinkRoot(
+        "test-env",
+        "/repo",
+        async () => {
+          started.push(i);
+          active++;
+          maxActive = Math.max(maxActive, active);
+          await new Promise<void>((resolve) => {
+            release.push(resolve);
+            if (i === 9) latestStarted();
+          });
+          active--;
+          return { root: "/repo", entries: [] };
+        },
+        () => revision === i,
+      );
+    });
+    expect(started).toEqual([0, 1]);
+    release[0]!();
+    release[1]!();
+    // The newest click starts after the obsolete queued work is skipped.
+    await latest;
+    await Promise.all(clicks.slice(0, 9));
+    expect(started).toEqual([0, 1, 9]);
+    release[2]!();
+    await clicks[9];
+    expect(maxActive).toBe(2);
+  });
+
+  it("preserves all current searches, and releases permits on failure", async () => {
+    const roots = ["/a", "/b", "/c", "/d"];
+    const results = await Promise.allSettled(
+      roots.map((root) =>
+        searchWorkspaceLinkRoot(
+          "test-env",
+          root,
+          async () => {
+            if (root === "/a") throw new Error("failed");
+            return { root, entries: [{ path: "file.ts", kind: "file" }] };
+          },
+          () => true,
+        ),
+      ),
+    );
+    expect(results.map((result) => result.status)).toEqual([
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(
+      await searchWorkspaceLinkRoot(
+        "test-env",
+        "/e",
+        async () => ({
+          root: "/e",
+          entries: [],
+        }),
+        () => true,
+      ),
+    ).toEqual({ root: "/e", entries: [] });
+  });
+});
+
+describe("narrow file link lookup", () => {
+  const resolve = (files: string[], relativePath = "src/file.ts", roots = ["/other"]) => {
+    const reads: string[][] = [];
+    return {
+      reads,
+      result: findLiteralWorkspaceLink({
+        relativePath,
+        cwd: "/repo",
+        otherRoots: roots,
+        agentRoots: ["/agent"],
+        isCurrent: () => true,
+        metadata: async (paths) => {
+          reads.push([...paths]);
+          return paths.map((path) => (files.includes(path) ? { kind: "file" } : null));
+        },
+      }),
+    };
+  };
+  it("prefers an existing literal path and checks no other roots", async () => {
+    const lookup = resolve(["/repo/src/file.ts", "/other/src/file.ts"]);
+    expect(await lookup.result).toBeNull();
+    expect(lookup.reads).toEqual([["/repo/src/file.ts"]]);
+  });
+  it("checks a repeated repository prefix without indexing", async () => {
+    const lookup = resolve(["/repo/src/file.ts"], "repo/src/file.ts");
+    expect(await lookup.result).toBe("src/file.ts");
+    expect(lookup.reads).toEqual([["/repo/repo/src/file.ts"], ["/repo/src/file.ts"]]);
+  });
+  it("checks exact alternatives in a single batch, and rejects ambiguity", async () => {
+    const lookup = resolve(["/agent/src/file.ts"]);
+    expect(await lookup.result).toBe("/agent/src/file.ts");
+    expect(lookup.reads).toEqual([
+      ["/repo/src/file.ts"],
+      ["/other/src/file.ts", "/agent/src/file.ts"],
+    ]);
+    expect(await resolve(["/agent/src/file.ts", "/other/src/file.ts"]).result).toBeNull();
+  });
+  it("does not search beyond the metadata batch limit", async () => {
+    const lookup = resolve(
+      [],
+      "file.ts",
+      Array.from({ length: 65 }, (_, i) => `/repo${i}`),
+    );
+    expect(await lookup.result).toBeNull();
+    expect(lookup.reads).toEqual([["/repo/file.ts"]]);
+  });
+  it("stops after the metadata check if the click is superseded", async () => {
+    let current = true;
+    const reads: string[][] = [];
+    expect(
+      await findLiteralWorkspaceLink({
+        relativePath: "file.ts",
+        cwd: "/repo",
+        otherRoots: ["/other"],
+        agentRoots: [],
+        isCurrent: () => current,
+        metadata: async (paths) => {
+          reads.push([...paths]);
+          current = false;
+          return [null];
+        },
+      }),
+    ).toBeNull();
+    expect(reads).toEqual([["/repo/file.ts"]]);
+  });
+});
+
+describe("explicit broader file search", () => {
+  it("finds an exact suffix in the current workspace before searching others", async () => {
+    const calls: string[] = [];
+    const match = await findBroaderWorkspaceLink({
+      relativePath: "src/file.ts",
+      cwd: "/repo",
+      roots: ["/other"],
+      environmentId: "test",
+      isCurrent: () => true,
+      search: async (root) => {
+        calls.push(root);
+        return [{ path: "packages/a/src/file.ts", kind: "file" }];
+      },
+    });
+    expect(match).toBe("packages/a/src/file.ts");
+    expect(calls).toEqual(["/repo"]);
+  });
+  it("finds a cross-project path or leaves ambiguous matches unresolved", async () => {
+    const resolve = (roots: string[]) =>
+      findBroaderWorkspaceLink({
+        relativePath: "src/file.ts",
+        cwd: "/repo",
+        roots,
+        environmentId: "test",
+        isCurrent: () => true,
+        search: async (root) =>
+          root === "/repo" ? [] : [{ path: "packages/a/src/file.ts", kind: "file" }],
+      });
+    expect(await resolve(["/other", "/other"])).toBe("/other/packages/a/src/file.ts");
+    expect(await resolve(["/other", "/third"])).toBeNull();
+  });
+  it("permits explicit recovery of an absolute filename", () => {
+    expect(broaderWorkspaceLinkQuery("/old/repo/file.ts", "/repo")).toBe("file.ts");
+    expect(broaderWorkspaceLinkQuery("src/file.ts", "/repo")).toBe("src/file.ts");
+    expect(broaderWorkspaceLinkQuery("/old/repo/", "/repo")).toBeNull();
   });
 });

@@ -170,14 +170,9 @@ import {
 import { previewEnvironment } from "../state/preview";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { projectEnvironment } from "../state/projects";
 import { filesystemEnvironment } from "../state/filesystem";
 import {
-  findAgentDirectoryMatch,
-  needsWorkspaceBasenameLookup,
-  pickProjectLinkMatch,
-  pickWorkspaceLinkMatch,
-  WORKSPACE_BASENAME_LOOKUP_LIMIT,
+  findLiteralWorkspaceLink,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
@@ -647,9 +642,6 @@ function useChatMarkdownState(
     reportFailure: false,
     refresh: true,
   });
-  const searchProjectEntries = useAtomQueryRunner(projectEnvironment.searchEntries, {
-    reportFailure: false,
-  });
   const getFilesystemMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
     reportFailure: false,
     refresh: true,
@@ -894,9 +886,13 @@ function useChatMarkdownState(
       openPreview,
     });
   };
-  const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
+  const findWorkspaceFileMatch = async (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    isCurrent = () => true,
+  ) => {
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
     if (
+      !isCurrent() ||
       !workspaceRelativePath ||
       !cwd ||
       environmentId === null ||
@@ -904,67 +900,22 @@ function useChatMarkdownState(
     ) {
       return null;
     }
-    const query = workspaceLinkLookupQuery(workspaceRelativePath, cwd);
-    if (query === null) return null;
-    const basenameLookup = needsWorkspaceBasenameLookup(workspaceRelativePath);
-    // Search can be truncated or still scanning, so it cannot rule out the literal
-    // path. A path with a folder opens as written whenever it exists.
-    if (!basenameLookup) {
-      const metadata = await getFilesystemMetadata({
-        environmentId,
-        input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
-      });
-      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
-    }
-    const searchRoot = async (root: string) => {
-      const rootQuery = workspaceLinkLookupQuery(workspaceRelativePath, root);
-      if (rootQuery === null) return { root, entries: [] };
-      const result = await searchProjectEntries({
-        environmentId,
-        input: {
-          cwd: root,
-          query: rootQuery,
-          limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
-          kind: "file",
-        },
-      });
-      return { root, entries: result._tag === "Success" ? result.value.entries : [] };
-    };
-    const own = await searchRoot(cwd);
-    const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
-    if (ownMatch !== null) return ownMatch;
     const threadProjectId = threadRef ? readThreadShell(threadRef)?.projectId : undefined;
-    const otherRoots = projects.flatMap((project) =>
-      project.environmentId === environmentId &&
-      project.id !== threadProjectId &&
-      project.workspaceRoot !== cwd
-        ? [project.workspaceRoot]
-        : [],
-    );
-    const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
-    // Another project's file never replaces a thread-local file the search missed.
-    if (basenameLookup) {
-      const metadata = await getFilesystemMetadata({
-        environmentId,
-        input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
-      });
-      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
-    }
-    const projectSearches = await Promise.all(otherRoots.map(searchRoot));
-    const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
-    // An unresolved project lookup falls back to the agent's working directories.
-    const agentPaths = agentRoots.map((root) =>
-      resolveWorkspaceFilePath(workspaceRelativePath, root),
-    );
-    const metadata = await getFilesystemMetadata({ environmentId, input: { paths: agentPaths } });
-    if (metadata._tag !== "Success") return null;
-    const literal = agentPaths.find((_, index) => metadata.value.entries[index]?.kind === "file");
-    if (literal !== undefined || !basenameLookup) {
-      return literal ?? null;
-    }
-    return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
+    return findLiteralWorkspaceLink({
+      relativePath: workspaceRelativePath,
+      cwd,
+      otherRoots: projects.flatMap((project) =>
+        project.environmentId === environmentId && project.id !== threadProjectId
+          ? [project.workspaceRoot]
+          : [],
+      ),
+      agentRoots: agentDirectories?.() ?? [],
+      isCurrent,
+      metadata: async (paths) => {
+        const result = await getFilesystemMetadata({ environmentId, input: { paths: [...paths] } });
+        return result._tag === "Success" ? result.value.entries : undefined;
+      },
+    });
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
@@ -999,12 +950,11 @@ function useChatMarkdownState(
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
     void (async () => {
-      const match = await findWorkspaceFileMatch(fileLinkMeta);
-      if (
-        scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
-        useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
-      )
-        return;
+      const isCurrent = () =>
+        scopedThreadKey(rightPanelHostRef(threadRef)) === panelKey &&
+        useRightPanelStore.getState().getUserActionRevision(panelRef) === userActionRevision;
+      const match = await findWorkspaceFileMatch(fileLinkMeta, isCurrent);
+      if (!isCurrent()) return;
       openAt(match ?? panelPath);
     })();
   };
