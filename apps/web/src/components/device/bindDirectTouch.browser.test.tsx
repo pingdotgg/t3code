@@ -1,5 +1,6 @@
 import "~/index.css";
 import type { DesktopDirectTouchEvent, DesktopDirectTouchRegion } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AlertDialog, AlertDialogPopup, AlertDialogTitle } from "~/components/ui/alert-dialog";
@@ -134,6 +135,7 @@ it("presses an enabled control over the canvas once, only for a still single-fin
   await touch("begin", 3, button);
   await touch("begin", 4, canvas);
   await touch("end", 3, button);
+  await touch("end", 4, canvas);
   await touch("begin", 5, button);
   await touch("cancel", 5, button);
   await touch("end", 5, button);
@@ -153,7 +155,13 @@ it("presses an enabled control over the canvas once, only for a still single-fin
 it("opens a menu from a tapped trigger, and pauses capture while a popup or dialog is open", async () => {
   const { bridge, regions, interaction, touch } = setup();
   using _bridge = bridge;
-  await using screen = await render(<Panel />, { router: false });
+  const view = (overlay?: ReactNode) => (
+    <>
+      <Panel />
+      {overlay}
+    </>
+  );
+  await using screen = await render(view(), { router: false });
   const canvas = screen.container.querySelector("canvas")!;
   const binding = bindDirectTouch(canvas, interaction)!;
   const registered = regions.at(-1)!.rect;
@@ -168,31 +176,29 @@ it("opens a menu from a tapped trigger, and pauses capture while a popup or dial
   expect(regions.at(-1)!.rect).toEqual(registered);
 
   await screen.rerender(
-    <>
-      <Panel />
+    view(
       <Dialog open>
         <DialogPopup>
           <DialogTitle>Settings</DialogTitle>
         </DialogPopup>
-      </Dialog>
-    </>,
+      </Dialog>,
+    ),
   );
   expect(regions.at(-1)!.rect).toBeNull();
-  await screen.rerender(<Panel />);
+  await screen.rerender(view());
   await expect.poll(() => regions.at(-1)!.rect).toEqual(registered);
 
   await screen.rerender(
-    <>
-      <Panel />
+    view(
       <AlertDialog open>
         <AlertDialogPopup>
           <AlertDialogTitle>Erase device?</AlertDialogTitle>
         </AlertDialogPopup>
-      </AlertDialog>
-    </>,
+      </AlertDialog>,
+    ),
   );
   expect(regions.at(-1)!.rect).toBeNull();
-  await screen.rerender(<Panel />);
+  await screen.rerender(view());
   await expect.poll(() => regions.at(-1)!.rect).toEqual(registered);
   binding.dispose();
 });
