@@ -4,7 +4,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -47,7 +46,9 @@ it.effect.each(["disconnect", "remove"] as const)(
           Effect.as({
             version: 1,
             type: "snapshot",
-            config: { directEndpoints: [{ kind: "tailnet", httpBaseUrl }] } as ServerConfig,
+            config: {
+              directEndpoints: [{ kind: "tailnet", httpBaseUrl }],
+            } as unknown as ServerConfig,
           } satisfies ServerConfigStreamEvent),
         ),
       ).pipe(
@@ -74,7 +75,7 @@ it.effect.each(["disconnect", "remove"] as const)(
             ),
         }),
         Layer.mock(ConnectionProfileStore)({
-          get: () => Effect.succeed(Option.none()),
+          get: () => Effect.succeedNone,
           put: () =>
             Ref.updateAndGet(attempts, (count) => count + 1).pipe(
               Effect.flatMap((count) =>
@@ -92,7 +93,10 @@ it.effect.each(["disconnect", "remove"] as const)(
         Layer.mock(PullRequestRoutingPermissions)({ forget: () => Effect.void }),
         Layer.mock(SshEnvironmentGateway)({}),
         CredentialStore.layerMemory(),
-        Layer.succeed(Connectivity, { status: Effect.succeed("online"), changes: Stream.never }),
+        Layer.succeed(Connectivity, {
+          status: Effect.succeed("online" as const),
+          changes: Stream.never,
+        }),
         Layer.succeed(ConnectionWakeups, { changes: Stream.never }),
         Layer.mock(ConnectionDriver)({
           connect: () =>
