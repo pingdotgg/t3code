@@ -606,6 +606,56 @@ it.live("answers content searches with git grep while a slow content index build
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+// Git stops at 100 lines per file, so lines that only contain the word must not use them up.
+it.live(
+  "finds a whole word past many longer words in one file while the content index builds",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-warmup-word-" });
+      yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "a.ts"),
+        `${Array.from({ length: 150 }, (_, index) => `const needleSuffix${index} = 1;`).join("\n")}\nneedle();\n`,
+      );
+      const grep = vi.fn();
+      vi.spyOn(FileFinder, "create").mockReturnValueOnce({
+        ok: true,
+        value: {
+          destroy: vi.fn(),
+          waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
+          getScanProgressAsync: async () => ({
+            ok: true as const,
+            value: { isScanning: true, isWarmupComplete: false },
+          }),
+          watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+          grepAsync: grep,
+        } as unknown as FileFinder,
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const result = yield* searchIndex.searchContents({
+        query: "needle",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: true,
+        useRegex: false,
+      });
+
+      expect(result.matches).toEqual([
+        {
+          path: "a.ts",
+          lineNumber: 151,
+          lineContent: "needle();",
+          matchRanges: [{ start: 0, end: 6 }],
+        },
+      ]);
+      expect(grep).not.toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 function fakeSymlinkFinder(
   directories: ReadonlyArray<string>,
   options: {
