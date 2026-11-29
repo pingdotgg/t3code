@@ -3143,6 +3143,11 @@ describe("UsageService", () => {
         const original = yield* service.readSummary(WINDOW);
         assert.strictEqual(original.buckets[0]?.costUsd, 0);
         assert.strictEqual(original.buckets[0]?.unpricedRecords, 1);
+        const metered = { model: "example-model", totals: original.buckets[0]!.totals };
+        const price = (reportedCostUsd: number | null) =>
+          service.priceAggregatedUsage([{ ...metered, reportedCostUsd }]);
+        assert.deepStrictEqual(yield* price(null), [null]);
+        assert.deepStrictEqual(yield* price(0.002), [0.002]);
 
         yield* settingsService.updateSettings({
           usagePriceOverrides: {
@@ -3154,6 +3159,8 @@ describe("UsageService", () => {
         assert.strictEqual(overridden.buckets[0]?.costSource, "modelPriced");
         assert.strictEqual(overridden.buckets[0]?.unpricedRecords, 0);
         assert.deepStrictEqual(overridden.buckets[0]?.totals, original.buckets[0]?.totals);
+        assert.deepStrictEqual(yield* price(null), [overridden.buckets[0]!.costUsd]);
+        assert.deepStrictEqual(yield* price(0.002), [overridden.buckets[0]!.costUsd]);
 
         yield* settingsService.updateSettings({
           usagePriceOverrides: {
@@ -3162,6 +3169,15 @@ describe("UsageService", () => {
         });
         const edited = yield* service.readSummary(WINDOW);
         assert.closeTo(edited.buckets[0]?.costUsd ?? -1, 0.00012, 1e-12);
+        yield* settingsService.updateSettings({
+          usageModelAliases: { "fixture-alias": "example-model" },
+        });
+        assert.deepStrictEqual(
+          yield* service.priceAggregatedUsage([
+            { ...metered, model: "fixture-alias", reportedCostUsd: null },
+          ]),
+          [edited.buckets[0]!.costUsd],
+        );
 
         yield* settingsService.updateSettings({ usagePriceOverrides: { "example-model": null } });
         const restored = yield* service.readSummary(WINDOW);

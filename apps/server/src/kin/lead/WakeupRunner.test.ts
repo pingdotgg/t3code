@@ -1,3 +1,4 @@
+import * as UsageService from "../../usage/UsageService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as ServerConfig from "../../config.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -6948,6 +6949,7 @@ describe("WakeupRunner", () => {
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
             Layer.mock(ProjectService.ProjectService)({}),
             Layer.mock(ServerSettings.ServerSettingsService)({}),
+            Layer.mock(UsageService.UsageService)({}),
             Layer.mock(KinIssuedTokens.KinIssuedTokens)({}),
             Layer.mock(KinLeadPrompt)({ build: () => Effect.succeed("unused") }),
             Layer.mock(DocumentText.DocumentText)({}),

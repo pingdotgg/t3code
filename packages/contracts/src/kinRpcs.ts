@@ -302,7 +302,7 @@ export const KIN_RPC_SCOPES = {
 /**
  * Who may call each Kin method, from the caller's stored kind (`kin_people.access`): `person` is
  * anyone in the org, the service deciding the rest; `owner_level` the owner or a co-owner;
- * `org_owner` the owner alone. Every Kin method takes the Kin session scope, so this is the gate
+ * `org_owner` the owner alone. In addition to the method’s scope, this is the gate
  * the server applies before the handler and the clients read to offer a control.
  */
 export type KinRpcAccess = "person" | "owner_level" | "org_owner";
@@ -556,6 +556,7 @@ const KIN_RPC_ACCESS = {
   // What Kin suggested to the owner and his answers: his alone, as the cards are.
   "kin.recommendations.list": "org_owner",
   "kin.recommendations.askAgain": "org_owner",
+  "kin.host.cacheDaily": "org_owner",
   "kin.host.status": "owner_level",
   "kin.host.freeSpace": "owner_level",
   "kin.host.backUpNow": "owner_level",
@@ -690,6 +691,7 @@ export const KIN_RPC_AGGREGATES = {
   "kin.billSenders.readSince": "kin-work",
   "kin.recommendations.list": "kin-recommendations",
   "kin.recommendations.askAgain": "kin-recommendations",
+  "kin.host.cacheDaily": "kin-host",
   "kin.host.status": "kin-host",
   "kin.host.freeSpace": "kin-host",
   "kin.host.backUpNow": "kin-host",
