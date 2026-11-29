@@ -26,6 +26,9 @@ workers stay out of the thread list.
   webhook fires, and it sets up a routine. Each run wakes the Bot, which hands the work to a
   worker and tells you only what matters. The Bot's panel lists its routines, where you can pause,
   run or delete them.
+- The Bot's panel lists the MCP servers and skills it can use. Switch one off there and the Bot
+  goes without it, and so do the workers it starts afterwards. Servers come from your settings; see
+  [MCP servers and skills](./tools.md).
 - Bots and their workers run in Auto or Full Access, so they can work without stopping for
   approvals.
 - The panel beside a Bot's conversation holds its avatar, instructions and notes, which you can

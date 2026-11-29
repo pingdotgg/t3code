@@ -23,7 +23,9 @@ import {
   type BotNoteSummary,
   type ScheduledTask,
   type ScopedThreadRef,
+  type ThreadToolOverrides,
 } from "@t3tools/contracts";
+import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -50,7 +52,7 @@ import { botFilesEnvironment } from "../../state/botFiles";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
@@ -69,7 +71,7 @@ function alertOnFailure(title: string, result: AtomCommandResult<unknown, unknow
   if (message !== null) Dialog.alert(title, message);
 }
 
-/** A Bot's panel: its avatar, worker muting, instructions, notes and workers. */
+/** A Bot's panel: its avatar, worker muting, instructions, notes, routines, tools and workers. */
 export function BotInspectorPane(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenThread: (threadRef: ScopedThreadRef) => void;
@@ -198,6 +200,7 @@ function BotOverview(props: {
           </>
         )}
         <RoutinesSection botRef={props.threadRef} />
+        <ToolsSection botRef={props.threadRef} />
         <WorkersSection botRef={props.threadRef} onOpen={props.onOpenThread} />
       </PaneScroll>
     </SheetPane>
@@ -368,6 +371,87 @@ function NotesSection(props: {
 }
 
 /** Scheduled tasks that post into this Bot's chat: what wakes it on its own. */
+/** What the Bot may use; each switch reads the live shell, the list only its last fetch. */
+function ToolsSection(props: { readonly botRef: ScopedThreadRef }) {
+  const gt = useGT();
+  const { environmentId, threadId } = props.botRef;
+  const tools = useEnvironmentQuery(
+    serverEnvironment.toolsList({ environmentId, input: { threadId } }),
+  ).data;
+  const overrides = useQuietThreadShell(props.botRef)?.source.toolOverrides;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const setOverrides = useAtomCommand(threadEnvironment.setToolOverrides, {
+    label: "bot tool overrides",
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  if (tools == null || tools.mcpServers.length + tools.skills.length === 0) return null;
+  const isOn = (kind: keyof ThreadToolOverrides, name: string, settingsEnabled: boolean) => {
+    const switches = overrides?.[kind] ?? {};
+    if (kind === "mcpServers") return switches[name] ?? settingsEnabled;
+    const key = Object.keys(switches).find((entry) => entry.toLowerCase() === name.toLowerCase());
+    return key === undefined ? settingsEnabled : switches[key]!;
+  };
+  const toggle = async (
+    kind: keyof ThreadToolOverrides,
+    name: string,
+    on: boolean,
+    settingsEnabled: boolean,
+  ) => {
+    setBusy(true);
+    const result = await setOverrides({
+      environmentId,
+      input: {
+        threadId,
+        toolOverrides: withThreadToolOverride(overrides, kind, name, on, settingsEnabled),
+      },
+    });
+    setBusy(false);
+    alertOnFailure(gt("Could not change the Bot's tools"), result);
+  };
+  const skillsOn = tools.skills.filter((skill) =>
+    isOn("skills", skill.name, skill.settingsEnabled),
+  ).length;
+  return (
+    <ListSection title={gt("Tools")}>
+      {tools.mcpServers.map((server) => (
+        <ListToggleRow
+          key={`server:${server.name}`}
+          label={server.name}
+          description={server.summary}
+          value={isOn("mcpServers", server.name, server.settingsEnabled)}
+          disabled={!canOperate || busy}
+          onValueChange={(on) => void toggle("mcpServers", server.name, on, server.settingsEnabled)}
+        />
+      ))}
+      {tools.skills.length === 0 ? null : (
+        <ListActionRow
+          icon={skillsOpen ? "chevron.down" : "chevron.right"}
+          label={
+            skillsOpen
+              ? gt("Skills")
+              : gt("Skills · {on} of {total}", { on: skillsOn, total: tools.skills.length })
+          }
+          onPress={() => setSkillsOpen(!skillsOpen)}
+        />
+      )}
+      {skillsOpen
+        ? tools.skills.map((skill) => (
+            <ListToggleRow
+              key={`skill:${skill.name}`}
+              label={skill.name}
+              {...(skill.description === undefined ? {} : { description: skill.description })}
+              value={isOn("skills", skill.name, skill.settingsEnabled)}
+              disabled={!canOperate || busy}
+              onValueChange={(on) => void toggle("skills", skill.name, on, skill.settingsEnabled)}
+            />
+          ))
+        : null}
+    </ListSection>
+  );
+}
+
 function RoutinesSection(props: { readonly botRef: ScopedThreadRef }) {
   const gt = useGT();
   const messages = useMessages();

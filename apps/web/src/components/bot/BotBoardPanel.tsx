@@ -19,6 +19,7 @@ import {
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { BotNotes } from "./BotNotes";
 import { BotRoutines, useBotRoutines } from "./BotRoutines";
+import { BotTools, useBotTools } from "./BotTools";
 import { useBotBoard } from "./useBotBoard";
 
 const STATUS_DOT = {
@@ -117,7 +118,7 @@ function BotWorkers(props: {
   );
 }
 
-/** A Bot's page panel: its instructions and notes, its routines, then its workers. */
+/** A Bot's page panel: its instructions and notes, routines, tools, then its workers. */
 export function BotBoardPanel(
   props: Pick<ComponentProps<typeof ThreadDetailsCard>, "anchor" | "handle"> & {
     threadRef: ScopedThreadRef;
@@ -127,6 +128,7 @@ export function BotBoardPanel(
   const navigate = useNavigate();
   const board = useBotBoard(props.threadRef);
   const routines = useBotRoutines(props.threadRef);
+  const tools = useBotTools(props.threadRef);
   const open = (threadRef: ScopedThreadRef) =>
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   const workerCount = board.needsYou.length + board.working.length + board.done.length;
@@ -145,6 +147,11 @@ export function BotBoardPanel(
           {routines.length === 0 ? null : (
             <ThreadDetailsSection headingId="bot-board-routines" title={gt("Routines")}>
               <BotRoutines threadRef={props.threadRef} routines={routines} />
+            </ThreadDetailsSection>
+          )}
+          {tools === null || tools.mcpServers.length + tools.skills.length === 0 ? null : (
+            <ThreadDetailsSection headingId="bot-board-tools" title={gt("Tools")}>
+              <BotTools threadRef={props.threadRef} tools={tools} />
             </ThreadDetailsSection>
           )}
           {workerCount === 0 ? null : (
