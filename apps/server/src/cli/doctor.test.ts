@@ -206,7 +206,8 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
     ] as const;
     const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const path = yield* Path.Path;
-    yield* runDoctor(
+    let deletedEventCount = 0;
+    const reclaim = runDoctor(
       {
         dbPath: path.join(stateDir, "statev2.sqlite"),
         serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
@@ -240,7 +241,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
                 return {
                   beforeBytes: 12.8 * 1024 ** 3,
                   afterBytes: 12.8 * 1024 ** 3,
-                  deletedEventCount: 0,
+                  deletedEventCount,
                   deletedReceiptCount: 0,
                 };
               }),
@@ -255,6 +256,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
         },
       }),
     );
+    yield* reclaim;
 
     const paused = output.indexOf("<pause>");
     const resumed = output.indexOf("<resume>");
@@ -272,5 +274,18 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
       ["0:00", "1:05", "12:46", "12:47"],
       "each compaction step must print one line with the elapsed time as it starts",
     );
+    assert.include(output, "Done in 12:48: 12.80 GiB -> 12.80 GiB, 0 superseded events removed.");
+    for (const [count, label] of [
+      [1, "event"],
+      [2, "events"],
+    ] as const) {
+      output.length = 0;
+      deletedEventCount = count;
+      yield* reclaim;
+      assert.include(
+        output,
+        `Done in 12:48: 12.80 GiB -> 12.80 GiB, ${count} superseded ${label} removed.`,
+      );
+    }
   }).pipe(Effect.provide(layerHost)),
 );
