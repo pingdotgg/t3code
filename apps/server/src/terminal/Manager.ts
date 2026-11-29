@@ -388,6 +388,13 @@ interface TerminalManagerState {
   killFibers: Map<PtyAdapter.PtyProcess, Fiber.Fiber<void, never>>;
 }
 
+type TerminalEvictionEvent = {
+  readonly type: "evicted";
+  readonly threadId: string;
+  readonly terminalId: string;
+};
+type TerminalManagerEvent = TerminalEvent | TerminalEvictionEvent;
+
 function truncateTerminalWireLabel(value: string): string {
   if (value.length <= MAX_TERMINAL_LABEL_LENGTH) return value;
   return value.slice(0, MAX_TERMINAL_LABEL_LENGTH).replace(/\p{Surrogate}$/u, "");
@@ -2067,7 +2074,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Keep close markers in memory so unknown IDs recover after a server restart.
   const closedSessionKeys = new Set<string>();
   const threadLocks = yield* KeyedLock.make<string>();
-  const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+  const terminalEventListeners = new Set<(event: TerminalManagerEvent) => Effect.Effect<void>>();
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
@@ -2095,7 +2102,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
-    Effect.fnUntraced(function* (event: TerminalEvent) {
+    Effect.fnUntraced(function* (event: TerminalManagerEvent) {
       for (const listener of terminalEventListeners) {
         yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
       }
@@ -2696,12 +2703,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const evictInactiveSessionsIfNeeded = Effect.fn("terminal.evictInactiveSessionsIfNeeded")(
     function* () {
-      yield* modifyManagerState((state) => {
+      const evicted = yield* modifyManagerState((state) => {
         const inactiveSessions = [...state.sessions.values()].filter(
           (session) => session.status !== "running",
         );
         if (inactiveSessions.length <= maxRetainedInactiveSessions) {
-          return [undefined, state] as const;
+          return [null, state] as const;
         }
 
         inactiveSessions.sort(
@@ -2713,15 +2720,23 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         const sessions = new Map(state.sessions);
 
-        const toEvict = inactiveSessions.length - maxRetainedInactiveSessions;
-        for (const session of inactiveSessions.slice(0, toEvict)) {
+        const evicted = inactiveSessions.slice(
+          0,
+          inactiveSessions.length - maxRetainedInactiveSessions,
+        );
+        for (const session of evicted) {
           const key = toSessionKey(session.threadId, session.terminalId);
           sessions.delete(key);
           closedSessionKeys.add(key);
         }
 
-        return [undefined, { ...state, sessions }] as const;
+        return [evicted, { ...state, sessions }] as const;
       });
+
+      if (evicted === null) return;
+      for (const { threadId, terminalId } of evicted) {
+        yield* publishEvent({ type: "evicted", threadId, terminalId });
+      }
     },
   );
 
@@ -3668,7 +3683,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.map((session) => (Option.isSome(session) ? summary(session.value) : null)),
     );
 
-  const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
+  const subscribeManagerEvents = (
+    listener: (event: TerminalManagerEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) =>
     Effect.sync(() => {
       terminalEventListeners.add(listener);
       const stop = () => {
@@ -3678,6 +3696,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       registerCleanup?.(stop);
       return stop;
     });
+
+  const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
+    subscribeManagerEvents(
+      (event) => (event.type === "evicted" ? Effect.void : listener(event)),
+      registerCleanup,
+    );
 
   // Subscribe after taking the lock so contention cannot accumulate an unbounded replay.
   // Snapshot listeners run under that lock and must not block.
@@ -3884,8 +3908,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   const metadataEventFromTerminalEvent = (
-    event: TerminalEvent,
+    event: TerminalManagerEvent,
   ): Effect.Effect<TerminalMetadataStreamEvent | null> => {
+    if (event.type === "evicted") {
+      const { threadId, terminalId } = event;
+      // A buffered eviction can reach a subscriber after the same terminal was reopened.
+      return getSession(threadId, terminalId).pipe(
+        Effect.map((session) =>
+          Option.isNone(session) ? { type: "remove", threadId, terminalId } : null,
+        ),
+      );
+    }
+
     if (!shouldPublishTerminalMetadataEvent(event)) {
       return Effect.succeed(null);
     }
@@ -3915,7 +3949,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const offerMetadataEvent = (
     listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
-    event: TerminalEvent,
+    event: TerminalManagerEvent,
   ) =>
     metadataEventFromTerminalEvent(event).pipe(
       Effect.flatMap((metadataEvent) => (metadataEvent ? listener(metadataEvent) : Effect.void)),
@@ -3925,10 +3959,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     let unsubscribe: (() => void) | null = null;
 
     return Effect.gen(function* () {
-      const bufferedEvents: TerminalEvent[] = [];
+      const bufferedEvents: TerminalManagerEvent[] = [];
       let deliverLive = false;
 
-      unsubscribe = yield* subscribe((event) => {
+      unsubscribe = yield* subscribeManagerEvents((event) => {
         if (!deliverLive) {
           bufferedEvents.push(event);
           return Effect.void;
