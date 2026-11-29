@@ -735,3 +735,27 @@ describe("change request media urls", () => {
     );
   });
 });
+
+describe("media inside <details>", () => {
+  // Each markdown segment renders as its own document, so a fold split across segments
+  // closes early and leaves the rest of its content visible below it.
+  const foldsStayWhole = (segments: ReadonlyArray<PullRequestBodySegment>) =>
+    segments.every(
+      (segment) =>
+        segment.kind !== "markdown" ||
+        (segment.text.match(/<details\b/giu) ?? []).length ===
+          (segment.text.match(/<\/details>/giu) ?? []).length,
+    );
+
+  it("keeps bare video uploads and the captions between them inside the fold", () => {
+    const body =
+      "<details open>\n<summary>Videos</summary>\n\nCaption one\n\nhttps://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456\n\nCaption two\n\nhttps://github.com/user-attachments/assets/3f8c1a90-1b2c-4d5e-8f90-abcdef123456\n\n</details>";
+    expect(foldsStayWhole(split(body))).toBe(true);
+  });
+
+  it("keeps a <video> tag inside the fold", () => {
+    const body =
+      '<details>\n<summary>Recording</summary>\n\nSteps\n\n<video src="https://example.com/a.mp4" controls></video>\n\nAfter\n\n</details>';
+    expect(foldsStayWhole(split(body))).toBe(true);
+  });
+});
