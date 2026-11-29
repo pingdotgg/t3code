@@ -1,4 +1,8 @@
-import type { OrchestrationProjectShell, SourceControlProviderKind } from "@t3tools/contracts";
+import type {
+  OrchestrationProjectShell,
+  RepositoryIdentity,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -66,6 +70,12 @@ export type PullRequestTargetError =
   | PullRequestUrlUnavailableError
   | PullRequestRepositoryInvalidError;
 
+/** A project as the pull request tools address it. */
+export interface AddressedProject extends OrchestrationProjectShell {
+  /** Each repository the project tracks, for a pull request that names one of them. */
+  readonly trackedRepositories?: ReadonlyArray<RepositoryIdentity>;
+}
+
 export interface ResolvedTarget {
   readonly host: string;
   readonly repository: string;
@@ -88,7 +98,7 @@ function projectHostAndProvider(project: OrchestrationProjectShell | undefined):
 
 export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTarget,
-  project: OrchestrationProjectShell | undefined,
+  addressed: AddressedProject | undefined,
 ) {
   if (input.url !== undefined) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(input.url)?.link;
@@ -103,6 +113,14 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   if (input.repository === undefined || input.number === undefined) {
     return yield* new PullRequestTargetIncompleteError({});
   }
+  const named = input.repository.toLowerCase();
+  const tracked = addressed?.trackedRepositories?.find(
+    (identity) => sourceControlDefinitions.repositorySelector(identity)?.toLowerCase() === named,
+  );
+  const project =
+    addressed === undefined || tracked === undefined
+      ? addressed
+      : { ...addressed, repositoryIdentity: tracked };
   // Azure DevOps tools name the project's repository by its bare name, which no URL can be built
   // from, so it is read as the project's full repository path.
   const own =

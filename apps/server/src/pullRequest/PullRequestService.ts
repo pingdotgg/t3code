@@ -103,6 +103,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import type { AddressedProject } from "./pullRequestTarget.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -261,7 +262,7 @@ export class PullRequestService extends Context.Service<
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
-    ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
+    ) => Effect.Effect<AddressedProject | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
@@ -1205,13 +1206,27 @@ export const make = Effect.gen(function* () {
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
+        if (root === undefined) return undefined;
+        const refined = supported.flatMap(({ project, kind }) => {
+          const identity = project.repositoryIdentity;
+          if (identity == null) return [];
+          return [
+            {
+              project,
+              identity: identity.provider === kind ? identity : { ...identity, provider: kind },
+            },
+          ];
+        });
+        const trackedRepositories = refined
+          .filter((candidate) => candidate.project !== root)
+          .map((candidate) => candidate.identity);
         // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
-        if (own === undefined) return root;
-        const identity = own.project.repositoryIdentity;
-        return identity == null || identity.provider === own.kind
-          ? own.project
-          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
+        const own = refined.find((candidate) => candidate.project === root);
+        return {
+          ...root,
+          ...(own === undefined ? {} : { repositoryIdentity: own.identity }),
+          ...(trackedRepositories.length === 0 ? {} : { trackedRepositories }),
+        };
       }),
     );
 

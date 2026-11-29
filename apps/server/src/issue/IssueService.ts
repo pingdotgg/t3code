@@ -270,19 +270,50 @@ const make = Effect.gen(function* () {
 
   /**
    * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * tracker bound in Settings leads, as the one the user chose for the project. A
+   * multi-repository project's root is usually no repository: each tracked repository stands in
+   * as the project, checked out at its own folder.
    */
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
   ) =>
-    (project.repositoryIdentity != null
-      ? Effect.succeed(project.repositoryIdentity)
-      : repositoryIdentities.resolve(project.workspaceRoot)
-    ).pipe(
-      Effect.map((repositoryIdentity) => {
-        const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost];
+    Effect.all([
+      project.repositoryIdentity != null
+        ? Effect.succeed(project.repositoryIdentity)
+        : repositoryIdentities.resolve(project.workspaceRoot),
+      Effect.forEach(
+        project.trackedFolders ?? [],
+        (folder) =>
+          repositoryIdentities
+            .resolve(folder.path)
+            .pipe(
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+              ),
+            ),
+        { concurrency: SCOPE_CONCURRENCY },
+      ),
+    ]).pipe(
+      Effect.map(([repositoryIdentity, folders]) => {
+        const root = { ...project, repositoryIdentity };
+        const seen = new Set<string>();
+        return [
+          ...resolveStandaloneBindings(binding).map((candidate) => ({ project, ...candidate })),
+          ...[root, ...folders.flat()].flatMap((checkout) =>
+            resolveGitHostBindings(checkout).map((candidate) => ({
+              project: checkout,
+              ...candidate,
+            })),
+          ),
+        ].filter((candidate) => {
+          const key = `${candidate.tracker} ${listCursorKey(candidate)}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
       }),
     );
 
@@ -325,12 +356,7 @@ const make = Effect.gen(function* () {
           );
           return yield* Effect.forEach(
             shells,
-            (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
-                Effect.map((candidates) =>
-                  candidates.map((candidate) => ({ project, ...candidate })),
-                ),
-              ),
+            (project) => resolveProjectTracker(project, bound.get(project.id)),
             { concurrency: SCOPE_CONCURRENCY },
           );
         }),
