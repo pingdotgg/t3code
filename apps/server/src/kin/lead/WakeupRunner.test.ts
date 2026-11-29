@@ -3119,6 +3119,7 @@ describe("WakeupRunner", () => {
     ["file removed", "no_file"],
     ["marked", "marked"],
     ["cold large", "cold_large"],
+    ["cold past the shared part", "cold_large"],
     ["uncaptured", "changes"],
     ["source failure", "changes"],
     ["snapshot", "unseen"],
@@ -3145,6 +3146,12 @@ describe("WakeupRunner", () => {
           case "cold large":
             yield* sql`UPDATE kin_wakeups SET context_tokens = 10_000,
               cache_measurement = '{"read":500,"written":0}' WHERE org_id = ${orgId}`;
+            yield* TestClock.adjust(WARM_SESSION_MS + 1);
+            break;
+          case "cold past the shared part":
+            // A warm first request reads exactly the shared part: 10,000 tokens would be rewritten.
+            yield* sql`UPDATE kin_wakeups SET context_tokens = 41_000,
+              cache_measurement = '{"read":31000,"written":5500,"input":100}' WHERE org_id = ${orgId}`;
             yield* TestClock.adjust(WARM_SESSION_MS + 1);
             break;
           case "uncaptured":
@@ -3392,6 +3399,7 @@ describe("WakeupRunner", () => {
         WHERE wakeup_id = ${last!.wakeupId}`;
       if (scenario === "standing changed while idle") standingPart = "Owner permission is gone.";
       if (scenario === "marked") yield* markOutside({ orgId, wakeupId: first!.wakeupId }, "file");
+      if (scenario === "worked") yield* sensitiveShown({ orgId, wakeupId: first!.wakeupId });
       if (scenario === "org paused")
         yield* sql`INSERT INTO kin_org_state (org_id,paused,paused_at,paused_by)
           VALUES (${orgId},1,1,'owner')`;
@@ -3471,6 +3479,8 @@ describe("WakeupRunner", () => {
       );
       assert.notInclude(sent.text!, oldRule);
       assert.notInclude(sent.text!, "# Standing rules changed since your previous turn");
+      // The summary holds what the old session was shown, so it keeps that session's marks.
+      assert.isTrue(yield* turnSensitive(orgId, next!.wakeupId));
     }).pipe(
       Effect.provide(
         carryHarness({
