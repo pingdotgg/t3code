@@ -1343,12 +1343,16 @@ const make = Effect.gen(function* () {
             ),
             Effect.ignoreCause({ log: true }),
             // A checkout the layout command made and this service refused was deleted as files.
+            // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
+            // locks it, failing the creation that won the branch.
             Effect.andThen(
-              Effect.forEach(
-                checkedOutFrom,
-                (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
-                { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-              ),
+              layoutStarted
+                ? Effect.forEach(
+                    checkedOutFrom,
+                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+                  )
+                : Effect.void,
             ),
             // Only now that no checkout is registered on it; most went with their checkout.
             Effect.andThen(
