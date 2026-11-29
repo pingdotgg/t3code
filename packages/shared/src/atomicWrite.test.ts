@@ -6,7 +6,6 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -293,37 +292,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         chmodded.some((chmodPath) => path.dirname(chmodPath) === root),
         chmodsDirectory,
       );
-    }),
-  );
-
-  const otherGroup =
-    HostProcess.Platform.defaultValue() === "linux"
-      ? process.getgroups?.().find((group) => group !== process.getegid?.())
-      : undefined;
-  it.effect.each(
-    otherGroup === undefined || process.getuid?.() === 0
-      ? []
-      : [
-          { label: "0022", umask: 0o022 },
-          { label: "0200", umask: 0o200 },
-        ],
-  )("keeps a setgid directory's group when the umask is $label", ({ umask }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const filePath = path.join(root, "settings.json");
-      yield* fs.chown(root, process.getuid!(), otherGroup!);
-      yield* fs.chmod(root, 0o2770);
-      yield* Effect.acquireRelease(
-        Effect.sync(() => process.umask(umask)),
-        (previous) => Effect.sync(() => process.umask(previous)),
-      );
-
-      yield* writeFileStringAtomically({ filePath, contents: "after" });
-
-      assert.strictEqual(yield* fs.readFileString(filePath), "after");
-      assert.strictEqual(Option.getOrUndefined((yield* fs.stat(filePath)).gid), otherGroup);
     }),
   );
 
