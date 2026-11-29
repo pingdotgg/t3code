@@ -565,6 +565,7 @@ function WhenExpressionBuilder({
   const [expressionDraft, setExpressionDraft] = useState(expression);
   const parseResult = parseWhenExpressionDraft(expressionDraft, m);
   const parseError = parseResult.ok ? null : parseResult.message;
+  const hasParseError = parseError !== null;
   const unknownIdentifiers = parseResult.ok ? unknownWhenVariables(parseResult.value) : [];
 
   const updateExpressionDraft = (nextExpression: string) => {
@@ -608,11 +609,23 @@ function WhenExpressionBuilder({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="button" variant="secondary" size="compact" onClick={addRootCondition}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="compact"
+            disabled={hasParseError}
+            onClick={addRootCondition}
+          >
             <PlusIcon className="size-3.5" />
             {gt("Condition", { $context: "button, adds a when-clause condition" })}
           </Button>
-          <Button type="button" variant="secondary" size="compact" onClick={addRootGroup}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="compact"
+            disabled={hasParseError}
+            onClick={addRootGroup}
+          >
             <PlusIcon className="size-3.5" />
             {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
           </Button>
@@ -625,7 +638,7 @@ function WhenExpressionBuilder({
             value={expressionDraft}
             onChange={(event) => updateExpressionDraft(event.currentTarget.value)}
             placeholder={gt("Always")}
-            aria-invalid={Boolean(parseError)}
+            aria-invalid={hasParseError}
             aria-label={gt("When expression")}
             size="compact"
             font="mono"
@@ -645,27 +658,29 @@ function WhenExpressionBuilder({
       </div>
 
       <div className="relative">
-        {value ? (
-          <WhenExpressionNodeEditor
-            node={value}
-            variables={variables}
-            onChange={updateExpressionValue}
-            onRemove={() => updateExpressionValue(undefined)}
-          />
-        ) : (
-          <div className="rounded-row border border-dashed border-border/50 surface-card-settings p-3">
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="compact" onClick={addRootCondition}>
-                <PlusIcon className="size-3.5" />
-                {gt("Condition", { $context: "button, adds a when-clause condition" })}
-              </Button>
-              <Button type="button" variant="secondary" size="compact" onClick={addRootGroup}>
-                <PlusIcon className="size-3.5" />
-                {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
-              </Button>
+        <div inert={hasParseError}>
+          {value ? (
+            <WhenExpressionNodeEditor
+              node={value}
+              variables={variables}
+              onChange={updateExpressionValue}
+              onRemove={() => updateExpressionValue(undefined)}
+            />
+          ) : (
+            <div className="rounded-row border border-dashed border-border/50 surface-card-settings p-3">
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="compact" onClick={addRootCondition}>
+                  <PlusIcon className="size-3.5" />
+                  {gt("Condition", { $context: "button, adds a when-clause condition" })}
+                </Button>
+                <Button type="button" variant="secondary" size="compact" onClick={addRootGroup}>
+                  <PlusIcon className="size-3.5" />
+                  {gt("Group", { $context: "button, adds a group of when-clause conditions" })}
+                </Button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
         {parseError ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg border border-destructive/30 bg-popover p-4 text-center text-meta text-destructive">
             <T>Fix the expression above to continue editing visually.</T>
@@ -1578,6 +1593,7 @@ interface KeybindingsListProps extends KeybindingRowActions {
   commandOptions: ReadonlyArray<KeybindingCommandOption>;
   savingCommand: KeybindingCommand | null;
   isAddingBinding: boolean;
+  onSaveAdd: (input: ServerUpsertKeybindingInput) => void;
   onCancelAdd: () => void;
   query: string;
   onClearQuery: () => void;
@@ -1628,6 +1644,7 @@ function KeybindingsList(props: KeybindingsListProps) {
     commandOptions,
     savingCommand,
     isAddingBinding,
+    onSaveAdd,
     onCancelAdd,
     query,
     onClearQuery,
@@ -1638,7 +1655,7 @@ function KeybindingsList(props: KeybindingsListProps) {
     allRows: rowActions.allRows,
     variables: rowActions.variables,
     isSaving: savingCommand !== null,
-    onSave: rowActions.onSave,
+    onSave: onSaveAdd,
     onCancel: onCancelAdd,
   };
   const anchorIds = keybindingAnchorIds(rows);
@@ -1781,7 +1798,8 @@ export function KeybindingsSettingsPanel() {
   };
 
   const addButtonRef = useRef<HTMLButtonElement>(null);
-  const saveKeybinding = (input: ServerUpsertKeybindingInput) => {
+  // Only the new keybinding row's own save closes it; saving another row keeps its draft.
+  const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
     if (
       !primaryEnvironment ||
       !connectedEnvironments.every((target) =>
@@ -1805,7 +1823,7 @@ export function KeybindingsSettingsPanel() {
       setSavingCommand(null);
       const failed = results.find((result) => result._tag === "Failure");
       if (!failed) {
-        flushSync(() => setIsAddingBinding(false));
+        if (closesNewRow) flushSync(() => setIsAddingBinding(false));
         // The saved row may disappear with focus inside it.
         if (document.activeElement === document.body) addButtonRef.current?.focus();
         return;
@@ -1895,6 +1913,7 @@ export function KeybindingsSettingsPanel() {
     variables: whenVariables,
     savingCommand,
     isAddingBinding,
+    onSaveAdd: (input) => saveKeybinding(input, true),
     onCancelAdd: cancelAdd,
     query,
     onClearQuery: () => setQuery(""),

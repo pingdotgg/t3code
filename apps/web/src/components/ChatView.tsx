@@ -1988,12 +1988,11 @@ export default function ChatView(props: ChatViewProps) {
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const gitProjectIsScratch =
     activeProject !== null && isScratchProject(activeProject, serverConfig?.scratchWorkspaceRoot);
-  const isGitRepo =
+  const knownIsGitRepo =
     gitProjectIsScratch && !isServerThread
       ? false
-      : (liveIsGitRepo ??
-        recallCheckoutIsRepo(environmentId, gitStatusCwd) ??
-        !gitProjectIsScratch);
+      : (liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd));
+  const isGitRepo = knownIsGitRepo ?? !gitProjectIsScratch;
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
     isGitRepo ||
@@ -3360,6 +3359,7 @@ export default function ChatView(props: ChatViewProps) {
       isServerThread,
       isLocalDraftThread,
       isGitRepo,
+      knownIsGitRepo,
       phase,
       failedRunId,
       failedRunMessage,
