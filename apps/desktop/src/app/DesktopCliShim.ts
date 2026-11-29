@@ -11,6 +11,12 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by mncode: runs the desktop app's bundled t3 CLI.";
+export const LEGACY_MARKERS = [
+  "Written by T3 Code: runs the desktop app's bundled t3 CLI.",
+] as const;
+
+export const isManagedCliShim = (content: string) =>
+  content.includes(MARKER) || LEGACY_MARKERS.some((marker) => content.includes(marker));
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -166,7 +172,7 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    if (Option.isSome(existing) && !isManagedCliShim(existing.value)) {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
       return Option.none<string>();
     }

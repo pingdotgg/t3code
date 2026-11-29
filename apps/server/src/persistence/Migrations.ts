@@ -262,6 +262,9 @@ const migrationEntries = [
 // Fork-specific schema runs in its own ledger (`mncode_migrations`) so upstream `effect_sql_migrations`
 // ids (122, 123, ...) never collide or get skipped across `git merge upstream/main`.
 const forkMigrationEntries = [[1, "AgentControlPlane", ForkMigration0001]] as const;
+const legacyForkMigrationEntries = [
+  [122, "AgentControlPlane", 1, "AgentControlPlane", ForkMigration0001],
+] as const;
 
 export const forkMigrationManifest = forkMigrationEntries.map(([id, name]) => [id, name] as const);
 
@@ -364,6 +367,57 @@ const runForkMigrations = Effect.fn("runForkMigrations")(function* () {
   return executed;
 });
 
+const reconcileLegacyForkMigrations = Effect.fn("reconcileLegacyForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
+  const legacyRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM effect_sql_migrations
+    WHERE migration_id = 122 AND name = 'AgentControlPlane'
+  `;
+  if (legacyRows.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
+
+  const applied = yield* readAppliedForkMigrationIds();
+  const executed: Array<readonly [id: number, name: string]> = [];
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS mncode_migrations (
+          migration_id INTEGER PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        )
+      `;
+      for (const [
+        legacyId,
+        legacyName,
+        forkId,
+        forkName,
+        migration,
+      ] of legacyForkMigrationEntries) {
+        if (!legacyRows.some((row) => row.migration_id === legacyId && row.name === legacyName)) {
+          continue;
+        }
+        if (!applied.has(forkId)) {
+          yield* migration;
+          yield* sql`
+            INSERT OR IGNORE INTO mncode_migrations (migration_id, name, applied_at)
+            VALUES (${forkId}, ${forkName}, ${new Date().toISOString()})
+          `;
+          executed.push([forkId, forkName]);
+        }
+        yield* sql`
+          DELETE FROM effect_sql_migrations
+          WHERE migration_id = ${legacyId} AND name = ${legacyName}
+        `;
+      }
+    }),
+  );
+  return executed;
+});
+
 // Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -371,14 +425,23 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+  const rows = yield* sql<{
+    readonly latestId: number | null;
+    readonly previewRows: number;
+    readonly legacyForkRows: number;
+  }>`
     SELECT
       MAX(migration_id) AS latestId,
-      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
+      SUM(migration_id = 122 AND name = 'AgentControlPlane') AS legacyForkRows
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) {
+  if (
+    (row?.latestId ?? 0) < latestMigrationId ||
+    (row?.previewRows ?? 0) > 0 ||
+    (row?.legacyForkRows ?? 0) > 0
+  ) {
     return true;
   }
   const appliedFork = yield* readAppliedForkMigrationIds();
@@ -402,6 +465,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
+  const legacyForkExecuted =
+    toMigrationInclusive === undefined && hasPending ? yield* reconcileLegacyForkMigrations() : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
@@ -443,7 +508,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  const forkExecuted = toMigrationInclusive === undefined ? yield* runForkMigrations() : [];
+  const forkExecuted = [
+    ...legacyForkExecuted,
+    ...(toMigrationInclusive === undefined ? yield* runForkMigrations() : []),
+  ];
   const migrations = [
     ...executedMigrations.map(([id, name]) => `${id}_${name}`),
     ...forkExecuted.map(([id, name]) => `mncode_${id}_${name}`),

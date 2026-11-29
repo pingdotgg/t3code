@@ -27,8 +27,9 @@ describe("sync-mncode-brand", () => {
     });
   });
 
-  it("skips tests, translations, and DesktopUserData legacy profile paths", () => {
+  it("skips tests, translations, and legacy DesktopUserData/DesktopCliShim paths", () => {
     assert.isFalse(shouldSyncFile("apps/desktop/src/app/DesktopUserData.ts"));
+    assert.isFalse(shouldSyncFile("apps/desktop/src/app/DesktopCliShim.ts"));
     assert.isFalse(shouldSyncFile("apps/web/src/components/ChatView.test.tsx"));
     assert.isFalse(shouldSyncFile("apps/web/src/i18n/translations/pt-BR.json"));
     assert.isTrue(shouldSyncFile("apps/web/src/components/ChatView.tsx"));

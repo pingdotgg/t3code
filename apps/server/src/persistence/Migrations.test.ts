@@ -379,3 +379,84 @@ it.effect(
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect(
+  "reconciles legacy 122_AgentControlPlane from effect_sql_migrations into mncode_migrations",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (122, 'AgentControlPlane')
+      `;
+
+      const warnings: Array<string> = [];
+      const logger = Logger.make((options) => {
+        if (options.logLevel._tag === "Warn") {
+          warnings.push(String(options.message));
+        }
+      });
+
+      yield* runMigrations().pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM mncode_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        forkRows.map((row) => [row.migration_id, row.name] as const),
+        forkMigrationManifest,
+      );
+      assert.deepStrictEqual(warnings, []);
+
+      // Subsequent reads under query_only perform zero writes.
+      yield* sql`PRAGMA query_only = ON`;
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "reconciles legacy 122_AgentControlPlane when mncode_migrations table does not exist yet",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DROP TABLE mncode_migrations`;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (122, 'AgentControlPlane')
+      `;
+
+      yield* runMigrations();
+
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM mncode_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        forkRows.map((row) => [row.migration_id, row.name] as const),
+        forkMigrationManifest,
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("does not delete non-fork migration id 122 from effect_sql_migrations", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations();
+    yield* sql`
+      INSERT INTO effect_sql_migrations (migration_id, name)
+      VALUES (122, 'FutureUpstreamMigration')
+    `;
+
+    yield* runMigrations();
+
+    assert.deepStrictEqual(yield* history, [
+      ...migrationManifest,
+      [122, "FutureUpstreamMigration"] as const,
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

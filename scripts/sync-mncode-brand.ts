@@ -39,7 +39,7 @@ const EXTRA_FILES = [
 ] as const;
 
 const SKIP_DIRS = new Set(["translations", "node_modules", "dist", "dist-electron"]);
-const SKIP_FILES = new Set(["DesktopUserData.ts"]);
+const SKIP_FILES = new Set(["DesktopUserData.ts", "DesktopCliShim.ts"]);
 const ALLOWED_EXTENSIONS = new Set([".ts", ".tsx", ".css", ".svg", ".xml"]);
 
 const SOURCE_REPLACEMENTS: ReadonlyArray<Replacement> = [
