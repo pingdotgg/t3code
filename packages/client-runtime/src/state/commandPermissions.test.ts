@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   AuthAccessReadScope,
+  AuthDiagnosticsReadScope,
   AuthKinChatScope,
   KIN_RPC_SCOPES,
   AuthAccessWriteScope,
@@ -73,7 +74,7 @@ const setup = Effect.gen(function* () {
 
 describe("command permissions", () => {
   // Who may call a Kin method is Kin's rule (`KIN_RPC_ACCESS`), checked by kind on the host and in
-  // `createKinRpcCommand`. The connection needs Kin's chat grant, or operate for the host CLI's.
+  // `createKinRpcCommand`. The connection also needs that method's scope.
   it.effect.each(Object.entries(KIN_RPC_SCOPES))(
     "requires the destination grant for %s",
     ([method, scope]) =>
@@ -83,6 +84,7 @@ describe("command permissions", () => {
           const permissions = createCommandPermissions(runtime, method);
           const others = [
             AuthKinChatScope,
+            AuthDiagnosticsReadScope,
             AuthOrchestrationReadScope,
             AuthOrchestrationOperateScope,
             AuthSettingsWriteScope,

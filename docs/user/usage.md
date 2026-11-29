@@ -15,6 +15,11 @@ cost, split by token type and by speed. These estimates are not your subscriptio
 split, such as a provider-reported cost for a model without public rates, shows as **Other**.
 Select a model under **Breakdown** to see its trend, cache hit rate, and cost per million tokens.
 
+On a Kin host, the owner also sees two lines at the top of **Usage**: the share of Kin's agent input
+read from the model's cache, the estimated cost per turn, how many turns started fresh and why, and
+what keeping the cache warm cost. Yesterday is the complete day in the owner's time zone; today is
+still filling.
+
 Totals depend on the history available on each server. Grok turns without a saved completed-turn
 record are missing from the totals.
 Text generation (thread titles, commit messages, PR text, branch names and review guides) is not in

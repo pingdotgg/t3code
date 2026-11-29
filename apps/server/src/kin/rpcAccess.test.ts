@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthDiagnosticsReadScope,
   AuthKinChatScope,
   AuthKinTasksScope,
   AuthSessionId,
@@ -224,9 +225,23 @@ it.layer(layerKinAuthTest("kin-rpc-access-"))("KIN_RPC_ACCESS", (it) => {
           if (yield* allowed("meera", method)) table.member.push(method);
         }
         assert.deepStrictEqual(table.owner, methods);
+        const daily = "kin.host.cacheDaily";
+        assert.include(table.owner, daily);
+        assert.notInclude(table.coOwner, daily);
+        assert.notInclude(table.member, daily);
+        assert.strictEqual(yield* allowed("stranger", daily), false);
+        assert.strictEqual(Reflect.get(CLIENT_GUARDED_RPC_SCOPES, daily), AuthDiagnosticsReadScope);
+        for (const scope of [AuthKinTasksScope, AuthKinChatScope]) {
+          assert.strictEqual(
+            (yield* authorizeRpc([scope], daily, {}).pipe(Effect.exit))._tag,
+            "Failure",
+          );
+        }
+        yield* authorizeRpc([AuthDiagnosticsReadScope], daily, {});
         assert.deepStrictEqual(
           methods.filter((method) => !table.coOwner.includes(method)),
           [
+            "kin.host.cacheDaily",
             "kin.people.setAccess",
             "kin.people.setOwnerName",
             // What Kin suggested to the owner, and his answers: his alone.

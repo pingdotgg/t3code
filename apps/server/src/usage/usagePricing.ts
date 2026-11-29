@@ -364,6 +364,7 @@ export function priceUsage(
   table: RateTable,
   record: PricedRecord,
   overrides?: RateTable,
+  mode: "request" | "aggregate" = "request",
 ): PricedUsage {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
@@ -382,11 +383,15 @@ export function priceUsage(
     return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals));
+  // An aggregate cannot tell which requests actually crossed a context tier.
+  const listCost = costByCategory(
+    record,
+    mode === "aggregate" ? rate : ratesAt(rate, record.speed, totals),
+  );
   const listCostUsd = sumCategories(listCost);
   if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
   const premiumUsd =
-    record.speed === "standard"
+    mode === "aggregate" || record.speed === "standard"
       ? 0
       : listCostUsd - sumCategories(costByCategory(record, ratesAt(rate, "standard", totals)));
   const scale = reported === null ? 1 : reported / listCostUsd;

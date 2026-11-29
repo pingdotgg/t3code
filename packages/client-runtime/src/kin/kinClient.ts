@@ -26,6 +26,7 @@ import {
   type KinDocsSubscribeInput,
   type KinBudgetGetInput,
   type KinHostInput,
+  type KinCacheDailyInput,
   type KinOrgGetInput,
   type KinGoalsInput,
   type KinNumbersDefinitionsInput,
@@ -88,6 +89,7 @@ import {
   refreshKinAccessMe,
   retryKinAccess,
 } from "./kinAccess.ts";
+import { previousKinDay } from "./kinCacheDaily.ts";
 import { KIN_DOCS_LABEL, kinDocsLiveStream } from "./kinDocsStream.ts";
 import { KIN_LIST_ACCEPT } from "./kinLists.ts";
 import { kinReachPairKey } from "./kinReach.ts";
@@ -319,6 +321,11 @@ export function makeKinClient<R, ER>(
   const readHostStatus = kinGuardedRead(
     createKinRpcCommand(runtime, { label: "kin:host:status:read", tag: "kin.host.status" }),
   );
+  const cacheDaily = createKinRpcCommand(runtime, {
+    label: "kin:host:cache-daily",
+    tag: "kin.host.cacheDaily",
+  });
+  const readCacheDaily = kinGuardedRead(cacheDaily);
   const orgStateRead = createKinRpcCommand(runtime, {
     label: "kin:org:read",
     tag: "kin.org.get",
@@ -1531,6 +1538,19 @@ export function makeKinClient<R, ER>(
       staleTimeMs: 30_000,
       refreshTrigger: kinRefreshOn("budget"),
     }),
+    /** Its `permissionAtom` is whether Usage shows Kin's cache line: the owner, with Usage's grant. */
+    cacheDaily,
+    /** The owner's day (today when omitted) and the complete day before it, for Usage's cache line. */
+    cacheDays: createEnvironmentQueryAtomFamily(runtime, {
+      label: "kin:host:cache-days",
+      execute: Effect.fn("KinClient.cacheDays")(function* (input: KinCacheDailyInput) {
+        const day = yield* readCacheDaily(input);
+        const before = yield* readCacheDaily({ localDate: previousKinDay(day.localDate) });
+        return { day, before };
+      }),
+      // Read again on each visit; the page's refresh reads it again too.
+      staleTimeMs: 0,
+    }),
     budgetSet: createKinRpcCommand(runtime, {
       label: "kin:budget:set",
       tag: "kin.budget.set",
@@ -2382,6 +2402,12 @@ export function makeKinClient<R, ER>(
   const refreshKinHost = (environmentId: EnvironmentId, orgId: KinOrgId) =>
     registry.refresh(kinClient.hostStatus({ environmentId, input: { orgId } }));
 
+  /** Usage's refresh: today's cache figure is still filling. A host that would refuse isn't asked. */
+  const refreshKinCacheDays = (environmentId: EnvironmentId) => {
+    if (registry.get(kinClient.cacheDaily.permissionAtom(environmentId)))
+      registry.refresh(kinClient.cacheDays({ environmentId, input: {} }));
+  };
+
   const retryAccess = (environmentId: EnvironmentId) =>
     retryKinAccess(runtime, registry, environmentId);
 
@@ -2393,6 +2419,7 @@ export function makeKinClient<R, ER>(
     refreshKinAgents,
     refreshKinBriefs,
     refreshKinHost,
+    refreshKinCacheDays,
     markKinHostKnown,
     retryKinWorkLive,
     retryAccess,
