@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { coverMerges } from "./sheet-cells";
+import { selectionAt } from "@betteroffice/xlsx/headless";
+
+import { coverMerges, settleMerges, skipHidden } from "./sheet-cells";
 
 describe("coverMerges", () => {
   it.each([false, true])("expands a long merge chain (reversed: %s)", (reversed) => {
@@ -36,5 +38,27 @@ describe("coverMerges", () => {
       left: 0,
       right: 0,
     });
+  });
+});
+
+describe("skipHidden", () => {
+  const merges = [{ top: 0, bottom: 0, left: 0, right: 1 }];
+  const arrowLeftFromD1 = (columns: { start: number; end: number }[]) => {
+    const from = selectionAt({ row: 0, col: 3 });
+    const next = settleMerges(from, selectionAt({ row: 0, col: 2 }), merges);
+    return skipHidden(from.focus, next, { rows: [], columns }, merges);
+  };
+
+  it("selects the first cell of a merged cell reached across a hidden column", () => {
+    expect(arrowLeftFromD1([{ start: 2, end: 2 }])).toEqual(selectionAt({ row: 0, col: 0 }));
+  });
+
+  it("stays on the visible cell when the merged cell's first cell is hidden", () => {
+    expect(
+      arrowLeftFromD1([
+        { start: 0, end: 0 },
+        { start: 2, end: 2 },
+      ]),
+    ).toEqual(selectionAt({ row: 0, col: 1 }));
   });
 });
