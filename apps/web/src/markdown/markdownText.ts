@@ -11,7 +11,8 @@ import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import { codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
 
-const CODEX_DIRECTIVE = /:codex-file-citation|:codex-followup|::artifact-template/;
+const CODEX_DIRECTIVE =
+  /:codex-file-citation|:codex-followup|::artifact-template|::browser-complete/;
 
 /** Replaces each directive with what `replacement` returns for it; undefined keeps it. */
 function replaceDirectives(
@@ -62,9 +63,13 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
   return replaceDirectives(markdown, inlineDirectiveMarkdown);
 }
 
-/** What copying a message writes: inline directives as Markdown, a template as its name. */
+/**
+ * What copying a message writes: inline directives as Markdown, a template as its name, and
+ * nothing for a browser-complete marker.
+ */
 export function renderCodexDirectivesForCopy(markdown: string): string {
   return replaceDirectives(markdown, (directive) => {
+    if (directive.name === "browser-complete") return directive.leaf ? "" : undefined;
     if (directive.name !== "artifact-template") return inlineDirectiveMarkdown(directive);
     const template = resolveCodexArtifactTemplate(directive.attributes);
     return template
