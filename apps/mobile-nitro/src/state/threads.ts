@@ -3,6 +3,7 @@ import {
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -17,6 +18,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
+  type ProjectId,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -56,6 +58,18 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
+
+const NO_PROJECT = Atom.make<EnvironmentProject | null>(null);
+
+/** A project's atom, or a null one while its id is unknown (an empty id fails validation). */
+export function projectAtomOrNone(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null | undefined,
+) {
+  return projectId == null
+    ? NO_PROJECT
+    : environmentProjects.projectAtom({ environmentId, projectId });
+}
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 

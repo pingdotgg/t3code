@@ -42,6 +42,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
@@ -81,12 +82,7 @@ const statusRevalidation = createVcsStatusRevalidationAtomFamily({
 export function useThreadGit(threadRef: ScopedThreadRef) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId: threadRef.environmentId,
-      projectId: shell?.projectId ?? ("" as never),
-    }),
-  );
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const worktreePath = detailWorktreePath ?? shell?.worktreePath ?? null;
   const workspaceRoot = project?.workspaceRoot || null;
   const cwd = worktreePath ?? workspaceRoot;

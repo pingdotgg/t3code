@@ -5,7 +5,7 @@ import { Image, Text, View } from "react-nitro-renderer";
 import { ImageLoader } from "react-nitro-renderer/hybrids";
 
 import { useAssetUrlState } from "../../state/assets.ts";
-import { environmentProjects, environmentThreadDetails } from "../../state/threads.ts";
+import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -97,10 +97,7 @@ export function ViewedImages(props: {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(props.threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(props.threadRef));
   const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId,
-      projectId: thread?.projection.thread.projectId ?? ("" as never),
-    }),
+    projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
   );
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);

@@ -17,8 +17,8 @@ import type { DetailRoutes } from "../../../routes.ts";
 import { commandError } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import {
-  environmentProjects,
   environmentThreadShells,
+  projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
@@ -107,12 +107,7 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
-  const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId: threadRef.environmentId,
-      projectId: shell?.projectId ?? ("" as never),
-    }),
-  );
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
