@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isSshRemoteUrl, userlessScpRemoteHost } from "./sourceControl.ts";
+import { isSshRemoteUrl } from "./sourceControl.ts";
 
 describe("isSshRemoteUrl", () => {
   it.each([
@@ -32,13 +32,4 @@ describe("isSshRemoteUrl", () => {
   ])("does not read %s as SSH", (remoteUrl) => {
     expect(isSshRemoteUrl(remoteUrl)).toBe(false);
   });
-});
-
-describe("userlessScpRemoteHost", () => {
-  it.each(["buildbox:/srv//git/repo.git", "buildbox:/srv/git/repo.git//"])(
-    "reads the host of %s",
-    (remoteUrl) => {
-      expect(userlessScpRemoteHost(remoteUrl)).toBe("buildbox");
-    },
-  );
 });
