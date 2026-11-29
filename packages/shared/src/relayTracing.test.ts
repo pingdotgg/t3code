@@ -65,7 +65,8 @@ describe("nonInterferingTracer", () => {
       });
       const cause = Object.assign(new Error("connect ECONNREFUSED studio-mac.local"), {
         name: "SocketError\n    at connect (/home/alice/app.js:7:2)",
-        stack: "SocketError\n    at inner (/Users/bob/project/cause.ts:12:3)",
+        stack:
+          "SocketError\n    at inner (/Users/bob/project/cause.ts:12:3)\n    at connect (<anonymous>)",
       });
       const failure = Object.assign(
         new Error("studio-mac could not establish a WebSocket connection.", { cause }),
@@ -92,6 +93,7 @@ describe("nonInterferingTracer", () => {
       expect(text).not.toContain("/Users/bob");
       expect(text).not.toContain("/var/app");
       expect(text).not.toContain("relayTracing.test");
+      expect(text).not.toMatch(/^\s*at\s+/m);
     }),
   );
 });
