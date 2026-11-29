@@ -224,6 +224,18 @@ describe("runProcess", () => {
       expect(error.resolvedCommand).toBe("t3-missing-command-for-spawn-test");
       expect(JSON.stringify(encodeProcessRunError(error))).not.toContain(secret);
       expect(Cause.pretty(Cause.fail(error))).not.toContain(secret);
+      const invalidArgumentError = yield* runWith(spawner)({
+        command: process.execPath,
+        args: [`${secret}\u0000`],
+      }).pipe(Effect.flip);
+      if (invalidArgumentError._tag !== "ProcessSpawnError") {
+        return expect.fail("Expected ProcessSpawnError for an invalid argument");
+      }
+      expect(invalidArgumentError.cause).toMatchObject({
+        reason: { _tag: "BadArgument", module: "ChildProcess", method: "spawn" },
+      });
+      expect(JSON.stringify(encodeProcessRunError(invalidArgumentError))).not.toContain(secret);
+      expect(Cause.pretty(Cause.fail(invalidArgumentError))).not.toContain(secret);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
