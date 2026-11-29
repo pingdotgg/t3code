@@ -33,6 +33,8 @@ export interface HeldIssuePage {
   readonly nextCursors: IssueListCursors;
   /** Why the last "Load more" failed, until a retry succeeds or a new first page arrives. */
   readonly moreFailure: string | null;
+  /** Why "Load more" last failed for each cursor it asked for, so only that tracker says so. */
+  readonly moreFailures: Readonly<Record<string, string>>;
   /** The last "Load more" failed, whole or for a scope that keeps its cursor: only a retry asks again. */
   readonly moreFailed: boolean;
   /** How many pages "Load more" laid over the first page, per cursor. */
@@ -54,6 +56,7 @@ function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {
     moreErrors: [],
     nextCursors: answer.nextCursors,
     moreFailure: null,
+    moreFailures: {},
     moreFailed: false,
     depth: {},
     rereading: null,
@@ -138,6 +141,10 @@ export function issueCursorsForHost(cursors: IssueListCursors, host: string): Is
   return Object.fromEntries(Object.entries(cursors).filter(([key]) => key.startsWith(`${host} `)));
 }
 
+export function issueMoreFailureForHost(page: HeldIssuePage, host: string): string | null {
+  return Object.entries(issueCursorsForHost(page.moreFailures, host))[0]?.[1] ?? null;
+}
+
 /**
  * Lays the next page over the rows held; a failure keeps them and says why. `asked` is the
  * cursors the page was asked to carry on: only those move, and what an earlier continuation
@@ -148,7 +155,11 @@ export function continueIssuePage(
   next: IssueListResult | { readonly failure: string },
   asked: IssueListCursors = page.nextCursors,
 ): HeldIssuePage {
-  if ("failure" in next) return { ...page, moreFailure: next.failure, moreFailed: true };
+  if ("failure" in next) {
+    const failed = Object.fromEntries(Object.keys(asked).map((key) => [key, next.failure]));
+    const moreFailures = { ...page.moreFailures, ...failed };
+    return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
+  }
   const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
   if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
   return {
@@ -162,6 +173,9 @@ export function continueIssuePage(
       ...next.nextCursors,
     },
     moreFailure: null,
+    moreFailures: Object.fromEntries(
+      Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
+    ),
     // A scope that failed keeps its cursor, so the page failed even though the request answered.
     moreFailed: next.errors.length > 0,
     depth: {
