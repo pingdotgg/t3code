@@ -28,6 +28,8 @@ import { PullRequestReviewScreen } from "./features/pull-requests/PullRequestRev
 import { ThreadReviewScreen } from "./features/review/ThreadReviewScreen.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
+import { HtmlRenderScreen } from "./features/thread/HtmlRender.tsx";
+import { McpAppScreen } from "./features/thread/McpApp.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { GitBranchesScreen } from "./features/thread/git/GitBranchesScreen.tsx";
 import { GitCommitScreen } from "./features/thread/git/GitCommitScreen.tsx";
@@ -120,6 +122,16 @@ function detailScreens() {
         name="ThreadReview"
         component={SideSafeThreadReview}
         options={{ title: "Review" }}
+      />
+      <TabStack.Screen
+        name="HtmlRender"
+        component={HtmlRenderScreen}
+        options={({ route }) => ({ title: route.params.title })}
+      />
+      <TabStack.Screen
+        name="McpApp"
+        component={McpAppScreen}
+        options={({ route }) => ({ title: route.params.title })}
       />
       <TabStack.Screen
         name="GitOverview"

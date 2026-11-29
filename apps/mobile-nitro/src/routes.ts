@@ -6,6 +6,7 @@ import type {
   PullRequestActor,
   SourceControlProviderKind,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
@@ -72,6 +73,23 @@ export type DetailRoutes = {
   ThreadReview: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+  };
+  /** An agent's HTML render full screen. */
+  HtmlRender: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly attachmentId: string;
+    readonly title: string;
+  };
+  /** An MCP app full screen; the app itself is read from the stored tool call. */
+  McpApp: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly conversationThreadId?: ThreadId;
+    readonly itemId: TurnItemId;
+    readonly revision?: string;
+    /** The app's server, for the title before the call loads. */
+    readonly title: string;
   };
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

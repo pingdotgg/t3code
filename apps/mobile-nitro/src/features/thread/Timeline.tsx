@@ -48,7 +48,10 @@ import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import { TimelineHtmlRender } from "./HtmlRender.tsx";
+import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
+import { ViewedImages } from "./ViewedImages.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
@@ -974,10 +977,48 @@ export function TimelineEntry(props: { readonly row: TimelineRow }) {
         </View>
       );
     case "viewed-images":
+      return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
+      return <HtmlRenderEntry entry={entry} />;
     case "mcp-app":
-      return null;
+      return <McpAppEntry entry={entry} />;
   }
+}
+
+function ViewedImagesEntry(props: {
+  readonly images: Extract<ThreadFeedEntry, { type: "viewed-images" }>["images"];
+}) {
+  const { threadRef } = useActions();
+  return <ViewedImages threadRef={threadRef} images={props.images} />;
+}
+
+function HtmlRenderEntry(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
+}) {
+  const { threadRef } = useActions();
+  return (
+    <TimelineHtmlRender
+      environmentId={threadRef.environmentId}
+      threadId={threadRef.threadId}
+      render={props.entry.render}
+    />
+  );
+}
+
+function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "mcp-app" }> }) {
+  const { threadRef } = useActions();
+  const { entry } = props;
+  return (
+    <TimelineMcpApp
+      key={entry.app.attachmentId}
+      environmentId={threadRef.environmentId}
+      threadId={entry.sourceThreadId}
+      conversationThreadId={threadRef.threadId}
+      itemId={entry.itemId}
+      revision={entry.revision}
+      app={entry.app}
+    />
+  );
 }
 
 /** apps/mobile's ThreadFeedLoadEarlierControl. */
