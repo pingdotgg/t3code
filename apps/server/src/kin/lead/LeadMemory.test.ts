@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
@@ -45,6 +46,7 @@ import * as Memory from "../memory/Memory.ts";
 import { parseFrontMatter } from "../memory/frontMatter.ts";
 import * as Cache from "../memory/MemoryCache.ts";
 import { MemoryConfig } from "../memory/MemoryConfig.ts";
+import { MemoryLanderHooks } from "../memory/MemoryLander.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
 import * as Scan from "../memory/secretScan.ts";
 import { authorise, fingerprint, storedLabels, visibility } from "../memory/sensitivity.ts";
@@ -436,7 +438,27 @@ it.live(
           });
         }),
       ).pipe(Layer.provideMerge(memoryLayer));
+      // A wake's commit reaches the remote from the lander, after commitWakeup returns.
+      const landings = yield* Queue.unbounded<void>();
+      const published = Effect.fn("LeadMemoryTest.published")(function* (commit: string) {
+        const present = vcs
+          .run({
+            operation: "test.lead",
+            command: "git",
+            cwd: remote,
+            args: [`--git-dir=${remote}`, "cat-file", "-e", `${commit}^{commit}`],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.map((r) => r.exitCode === 0));
+        while (!(yield* present)) yield* Queue.take(landings);
+        return commit;
+      });
       const writer = Writer.layer.pipe(
+        Layer.provide(
+          Layer.succeed(MemoryLanderHooks, {
+            settled: () => Queue.offer(landings, undefined).pipe(Effect.asVoid),
+          }),
+        ),
         Layer.provideMerge(Lead.authority),
         Layer.provide(Cache.layer),
         Layer.provide(Scan.layer),
@@ -1419,6 +1441,7 @@ it.live(
           "fixture-wakeup",
           "completed",
         );
+        yield* published(committed.commit);
         const closed = yield* git(remote, ["show", `${committed.commit}:deferrals/close-me.md`]);
         assert.include(closed, "status: done");
         assert.include(closed, "source_event: original-event");
@@ -1540,6 +1563,7 @@ it.live(
         yield* sql`INSERT INTO kin_lead_tool_calls (org_id, wakeup_id, call_key, request_hash) VALUES (${orgId}, 'restart-wakeup', 'end', 'fixture-hash')`;
         yield* writerService.discard(orgId, "restart-wakeup");
         const recovered = yield* writerService.commitWakeup(orgId, "restart-wakeup", "failed");
+        yield* published(recovered.commit);
         assert.notInclude(
           yield* git(remote, ["ls-tree", "-r", "--name-only", recovered.commit]),
           "lost-claim",
@@ -1604,6 +1628,7 @@ it.live(
           onDue: "remind",
         });
         const shadowCommit = yield* writerService.commitWakeup(orgId, "shadow-wakeup", "completed");
+        yield* published(shadowCommit.commit);
         const shadow = `kin/shadow/${agentId}`;
         assert.strictEqual(yield* git(remote, ["rev-parse", shadow]), shadowCommit.commit);
         assert.notInclude(
@@ -1754,6 +1779,7 @@ it.live(
           assert.deepStrictEqual(kept, [{ state: runState }]);
         }
         const cancelCommit = yield* writerService.commitWakeup(orgId, "cancel-wakeup", "completed");
+        yield* published(cancelCommit.commit);
         assert.include(
           yield* git(remote, ["show", `${cancelCommit.commit}:deferrals/${reminder.itemId}.md`]),
           "status: cancelled",
@@ -1907,6 +1933,7 @@ it.live(
         yield* service.journal(scope, { saw: ["Invented teammate request"], did: [] });
         assert.isTrue(yield* writerService.staged(orgId, "team-wakeup"));
         const teamCommit = yield* writerService.commitWakeup(orgId, "team-wakeup", "completed");
+        yield* published(teamCommit.commit);
         const kept = yield* git(remote, ["show", `${teamCommit.commit}:claims/member-claim.md`]);
         for (const line of [
           "sensitive: false",

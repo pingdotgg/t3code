@@ -73,6 +73,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Budget from "./KinBudget.ts";
 import * as KinIdentity from "../chat/KinIdentity.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
+import { OWNER_CHAT_THREAD_PREFIX } from "./sessionAudience.ts";
 import * as Memory from "../memory/Memory.ts";
 import { MemoryLanderHooks } from "../memory/MemoryLander.ts";
 import * as SecretScan from "../memory/secretScan.ts";
@@ -2577,8 +2578,8 @@ describe("WakeupRunner", () => {
     },
   );
 
-  it.live.each(["disjoint", "conflicting"] as const)(
-    "a %s journal push race completes the wake and keeps the session",
+  it.live.each(["disjoint", "conflicting", "editor save"] as const)(
+    "%s: the wake completes and keeps the session (a journal push race, or a save in the editor)",
     (race) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -2607,11 +2608,15 @@ describe("WakeupRunner", () => {
         yield* git(source, ["add", "--", "rules.md", journal]);
         yield* git(source, [...commit, "Initial memory"]);
         yield* git(root, ["clone", "--bare", "--", source, remote]);
+        // An editor save has no outside push; its rules change goes through saveRulesBook.
+        const editor = race === "editor save";
         const outside = race === "disjoint" ? "rules.md" : journal;
-        yield* fs.writeFileString(`${source}/${outside}`, "Use the violet ledger.\n");
-        yield* git(source, [...commit, "Outside edit"]);
+        if (!editor) {
+          yield* fs.writeFileString(`${source}/${outside}`, "Use the violet ledger.\n");
+          yield* git(source, [...commit, "Outside edit"]);
+        }
         const outsidePush = git(source, ["push", "--", remote, "main"]);
-        let raced = false;
+        let raced = editor;
         const intercepted = Layer.succeed(VcsProcess.VcsProcess, {
           run: Effect.fn("WakeupTest.remoteRace")(function* (input: VcsProcess.VcsProcessInput) {
             if (
@@ -2640,8 +2645,14 @@ describe("WakeupRunner", () => {
         });
         const memoryLayer = Memory.layer.pipe(Layer.provide(recovery));
         let memory: Memory.Memory["Service"] | undefined;
+        let saver: Writer.MemoryWriter["Service"] | undefined;
         let rules = "";
         const writer = Writer.layer.pipe(
+          Layer.tap((context) =>
+            Effect.sync(() => {
+              saver = Context.get(context, Writer.MemoryWriter);
+            }),
+          ),
           Layer.provide(Layer.succeed(Writer.MemoryWriterHooks, { notify: () => Effect.void })),
           Layer.provide(
             Layer.succeed(MemoryLanderHooks, {
@@ -2680,7 +2691,53 @@ describe("WakeupRunner", () => {
         );
         const reads: string[] = [];
         yield* Effect.gen(function* () {
-          yield* seedCarry;
+          const sql = yield* seedCarry;
+          if (editor) {
+            // The owner saves in the editor; the direct chat and a private group each continue.
+            yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, title, last_seq, created_at)
+              VALUES ('private', ${orgId}, 'team_group', 'Dispatch', 0, '2026-11-26')`;
+            for (const chat of ["direct", "private"]) {
+              yield* wake(`fixture-editor-${chat}-first`, chat);
+              yield* Queue.take(outcomes);
+            }
+            const book = yield* saver!.readRulesBook(orgId);
+            yield* saver!.saveRulesBook(
+              { orgId, revision: book.revision, text: "Use the editor's ledger." },
+              Effect.succeed("Rhea"),
+            );
+            for (const chat of ["direct", "private"]) {
+              yield* wake(`fixture-editor-${chat}-second`, chat);
+              yield* Queue.take(outcomes);
+            }
+            const rows = yield* carryRows;
+            assert.lengthOf(rows, 4);
+            for (const [first, second] of [
+              [0, 2],
+              [1, 3],
+            ] as const)
+              assert.deepInclude(rows[second], {
+                threadId: rows[first]!.threadId,
+                status: "completed",
+                sent: "carried",
+                reason: null,
+              });
+            assert.notStrictEqual(rows[0]!.threadId, rows[1]!.threadId);
+            for (const row of rows)
+              assert.isTrue(row.threadId.startsWith(OWNER_CHAT_THREAD_PREFIX));
+            assert.lengthOf(reads, 2);
+            for (const note of reads) {
+              assert.match(
+                note,
+                /^# Standing rules changed since your previous turn\n\nThe owner's standing rules changed at /m,
+              );
+              assert.include(
+                note,
+                `They are now, in full: "Use the editor's ledger." This replaces`,
+              );
+              assert.notInclude(note, "Use the first ledger.");
+            }
+            return;
+          }
           yield* wake("fixture-race-first");
           yield* Queue.take(outcomes);
           const [first] = yield* carryRows;
@@ -2696,7 +2753,13 @@ describe("WakeupRunner", () => {
           }
           yield* wake("fixture-race-second");
           yield* Queue.take(outcomes);
-          assert.include((yield* carryRows).at(-1), { status: "completed", sent: "carried" });
+          // The completed wake stays on its own chat's owner-chat thread, and the next one continues it.
+          assert.isTrue(first!.threadId.startsWith(OWNER_CHAT_THREAD_PREFIX));
+          assert.include((yield* carryRows).at(-1), {
+            threadId: first!.threadId,
+            status: "completed",
+            sent: "carried",
+          });
           assert.deepStrictEqual(yield* sessions(), [1, 1]);
           if (race === "disjoint") assert.include(reads[0], "Use the violet ledger.");
           else assert.lengthOf(notices, 1);
