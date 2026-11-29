@@ -1650,6 +1650,20 @@ fn claude_resume_restores_model_ledger_version_boundary() {
     assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
         "2.2.0"
     )));
+    // `compareSemverVersions`: a prerelease of 2.1.280 comes before it; a leading `v` and
+    // build metadata are ignored.
+    assert!(!crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.280-beta.1"
+    )));
+    assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
+        "v2.1.280"
+    )));
+    assert!(!crate::mapper::claude_resume_restores_model_ledger(Some(
+        "v2.1.279"
+    )));
+    assert!(crate::mapper::claude_resume_restores_model_ledger(Some(
+        "2.1.280+build.7"
+    )));
 }
 
 #[test]
@@ -1845,4 +1859,89 @@ fn plan_ids_live_with_the_turn_and_do_not_persist_after_finalize() {
         })
         .unwrap();
     assert_ne!(first_plan_id, second_plan_id);
+}
+
+#[test]
+fn claude_5_1_thinking_before_a_tool_call_shows_as_assistant_text() {
+    // Upstream 6ba17d97a1: default display sends the first pre-tool thinking block empty;
+    // a blank update is never promoted.
+    // Model, thinking texts, then each shown item's type and text.
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static [(&'static str, &'static str)],
+    );
+    const UPDATE: &str = "Found it: the memory file is the cause.";
+    let cases: [Case; 4] = [
+        (
+            "claude-opus-5-5",
+            &["", UPDATE],
+            &[("assistant_message", UPDATE)],
+        ),
+        ("claude-opus-5", &["", UPDATE], &[("reasoning", UPDATE)]),
+        (
+            "claude-opus-5-5",
+            &["Planning the check", " \n "],
+            &[("reasoning", "Planning the check")],
+        ),
+        (
+            "claude-sonnet-5-1-20261101",
+            &["Planning the check", UPDATE],
+            &[
+                ("reasoning", "Planning the check"),
+                ("assistant_message", UPDATE),
+            ],
+        ),
+    ];
+    for (model, texts, expected) in cases {
+        let mut m = Mapper::new(FixedEnv::default(), SESSION);
+        let t = provider_thread("thinking-before-tool");
+        m.begin_turn(
+            &turn_input(1, &t, "Check the file", "full-access"),
+            "default",
+        );
+        let snapshot = |uuid: String, content: Value| {
+            json!({
+                "type": "assistant", "uuid": uuid, "parent_tool_use_id": null,
+                "message": {"id": "reply-message", "model": model, "content": content}
+            })
+        };
+        let mut frames: Vec<Value> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, thinking)| {
+                snapshot(
+                    format!("thinking-snapshot-{i}"),
+                    json!([{"type": "thinking", "thinking": thinking, "signature": "sig"}]),
+                )
+            })
+            .collect();
+        frames.push(snapshot(
+            "tool-snapshot".into(),
+            json!([{"type": "tool_use", "id": "tool-1", "name": "Bash", "input": {"command": "ls"}}]),
+        ));
+        let mut latest: Vec<(String, Value)> = Vec::new();
+        for frame in frames {
+            for out in m.handle(Inbound::from_value(frame)) {
+                let Out::Event(e) = out else { continue };
+                let event = to_json(&e);
+                let item = &event["turnItem"];
+                if event["type"] != "turn_item.updated"
+                    || !(item["type"] == "reasoning" || item["type"] == "assistant_message")
+                {
+                    continue;
+                }
+                let id = item["id"].as_str().unwrap().to_owned();
+                match latest.iter_mut().find(|(k, _)| *k == id) {
+                    Some(slot) => slot.1 = item.clone(),
+                    None => latest.push((id, item.clone())),
+                }
+            }
+        }
+        let shown: Vec<(&str, &str)> = latest
+            .iter()
+            .map(|(_, i)| (i["type"].as_str().unwrap(), i["text"].as_str().unwrap()))
+            .collect();
+        assert_eq!(shown, expected, "{model}");
+    }
 }

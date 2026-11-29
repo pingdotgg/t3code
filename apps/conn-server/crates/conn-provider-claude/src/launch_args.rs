@@ -2,7 +2,8 @@
 //! (`ClaudeAdapterV2.ts` 2023-2259, `parseCliArgs` and `tokenizeCliArgs` in
 //! `packages/shared/src/cliArgs.ts`, `claudeLaunchArgDirectories` in `ClaudeSkills.ts`).
 //!
-//! Six flags are taken out: `--add-dir` (every value, to `additionalDirectories`),
+//! Seven flags are taken out: `--add-dir` (every value, to `additionalDirectories`),
+//! `--plugin-dir` (every value, to `plugins`; a bare one stays last in `extraArgs`),
 //! `--permission-mode`, `--dangerously-skip-permissions`, `--append-system-prompt` and
 //! `--append-system-prompt-file` (to the system prompt's `append`), and `--settings` (inline
 //! JSON or a file, beneath T3's own settings). Every other flag goes to the SDK's `extraArgs`
@@ -126,9 +127,35 @@ pub fn add_dirs(args: &str) -> Vec<String> {
     dirs
 }
 
+/// `claudeLaunchArgPluginDirectories`: every `--plugin-dir` value (repeatable; `parse_flags`
+/// keeps only the last).
+pub fn plugin_dirs(args: &str) -> Vec<String> {
+    let tokens = tokenize(args);
+    let mut dirs = Vec::new();
+    let mut i = 0;
+    while let Some(token) = tokens.get(i) {
+        if token == "--" {
+            break;
+        }
+        if !token.starts_with("--") || token.contains('=') {
+            if let Some(dir) = token.strip_prefix("--plugin-dir=") {
+                dirs.push(dir.to_owned());
+            }
+        } else if let Some(next) = tokens.get(i + 1).filter(|next| !next.starts_with("--")) {
+            if token == "--plugin-dir" {
+                dirs.push(next.clone());
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    dirs
+}
+
 /// The flags `makeClaudeQueryOptions` takes out of `extraArgs`.
-const TAKEN: [&str; 6] = [
+const TAKEN: [&str; 7] = [
     "add-dir",
+    "plugin-dir",
     "permission-mode",
     "dangerously-skip-permissions",
     "append-system-prompt",
@@ -151,6 +178,10 @@ pub struct Applied {
     pub settings: Option<Vec<(String, Json)>>,
     /// `--add-dir` values, after the cwd and the attachments folder.
     pub add_dirs: Vec<String>,
+    /// `--plugin-dir` values, as local plugins.
+    pub plugin_dirs: Vec<String>,
+    /// The last `--plugin-dir` has no value: it still reaches Claude, which reports it.
+    pub bare_plugin_dir: bool,
 }
 
 /// Applies `args` for a query in `cwd`. Reads the append and settings files: blocking, call it
@@ -180,6 +211,8 @@ pub fn apply(args: &str, cwd: Option<&str>) -> Result<Applied, String> {
             None => false,
         },
         add_dirs: add_dirs(args),
+        plugin_dirs: plugin_dirs(args),
+        bare_plugin_dir: flag("plugin-dir") == Some(None),
         ..Applied::default()
     };
     // `readClaudeAppendSystemPromptFile`.
@@ -429,6 +462,28 @@ mod tests {
             add_dirs("--add-dir a b --add-dir=c -v d --add-dir e"),
             ["a", "b", "c", "e"]
         );
+    }
+
+    #[test]
+    fn every_plugin_dir_is_kept() {
+        let applied = apply(
+            "--plugin-dir ./a --verbose --plugin-dir=./b.zip --model x -- --plugin-dir ./late",
+            None,
+        )
+        .unwrap();
+        assert_eq!(applied.plugin_dirs, ["./a", "./b.zip"]);
+        assert!(!applied.bare_plugin_dir);
+        assert_eq!(
+            applied.extra_args,
+            [
+                ("verbose".to_owned(), None),
+                ("model".to_owned(), Some("x".to_owned()))
+            ]
+        );
+        let bare = apply("--plugin-dir --verbose", None).unwrap();
+        assert!(bare.plugin_dirs.is_empty());
+        assert!(bare.bare_plugin_dir);
+        assert_eq!(bare.extra_args, [("verbose".to_owned(), None)]);
     }
 
     #[test]

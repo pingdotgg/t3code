@@ -46,7 +46,7 @@ use crate::protocol::{
 pub(crate) type AppliedTitles = Arc<Mutex<HashMap<String, String>>>;
 
 /// Bounded per-native-thread model ledger anchors that outlive idle session releases
-/// (`modelLedgers` in `ClaudeAdapterV2.ts`).
+/// (`modelLedgers` in `ClaudeAdapterV2.ts`). The least recently used one goes first.
 const MODEL_LEDGERS_CAP: usize = 512;
 
 #[derive(Default)]
@@ -55,17 +55,32 @@ struct ModelLedgerMap {
     entries: HashMap<String, crate::mapper::ModelLedger>,
 }
 
+impl ModelLedgerMap {
+    fn touch(&mut self, session_id: &str) {
+        if let Some(at) = self.order.iter().position(|id| id == session_id) {
+            let id = self.order.remove(at);
+            self.order.extend(id);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ModelLedgers(Arc<Mutex<ModelLedgerMap>>);
 
 impl ModelLedgers {
+    /// Reading or writing a session's ledger makes it the most recently used.
     pub(crate) fn get(&self, session_id: &str) -> Option<crate::mapper::ModelLedger> {
-        crate::lock(&self.0).entries.get(session_id).cloned()
+        let mut map = crate::lock(&self.0);
+        let ledger = map.entries.get(session_id).cloned()?;
+        map.touch(session_id);
+        Some(ledger)
     }
 
     pub(crate) fn set(&self, session_id: &str, ledger: crate::mapper::ModelLedger) {
         let mut map = crate::lock(&self.0);
-        if !map.entries.contains_key(session_id) {
+        if map.entries.contains_key(session_id) {
+            map.touch(session_id);
+        } else {
             if map.entries.len() >= MODEL_LEDGERS_CAP
                 && let Some(oldest) = map.order.pop_front()
             {
@@ -3299,6 +3314,26 @@ fn require_unambiguous_server(statuses: &Value, server: &str) -> ProviderResult<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_ledgers_evict_the_least_recently_used_session() {
+        let ledgers = ModelLedgers::default();
+        for i in 0..MODEL_LEDGERS_CAP {
+            ledgers.set(&format!("s{i}"), Vec::new());
+        }
+        // A resume reads s0 and a settled turn rewrites s1: both are now recent.
+        assert!(ledgers.get("s0").is_some());
+        ledgers.set("s1", Vec::new());
+        ledgers.set("new-a", Vec::new());
+        ledgers.set("new-b", Vec::new());
+        assert!(ledgers.get("s0").is_some());
+        assert!(ledgers.get("s1").is_some());
+        assert!(ledgers.get("s2").is_none());
+        assert!(ledgers.get("s3").is_none());
+        assert!(ledgers.get("s4").is_some());
+        assert!(ledgers.get("new-a").is_some());
+        assert_eq!(crate::lock(&ledgers.0).order.len(), MODEL_LEDGERS_CAP);
+    }
 
     /// `readContainedWorkflowFile`: absolute paths only, the real path inside the root, a
     /// regular file, and with a cap the whole lines at the end.

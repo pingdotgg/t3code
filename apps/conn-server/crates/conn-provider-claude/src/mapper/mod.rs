@@ -149,24 +149,7 @@ pub(crate) type ModelLedger = Vec<(String, Ledger)>;
 /// Claude Code restores a resumed session's model ledger from 2.1.280 onward; earlier releases
 /// restart it at zero per process (`CLAUDE_RESUME_RESTORES_MODEL_LEDGER_VERSION`).
 pub(crate) fn claude_resume_restores_model_ledger(version: Option<&str>) -> bool {
-    let Some(version) = version else {
-        return false;
-    };
-    let mut parts = version.trim().split('.');
-    let Some(major) = parts.next().and_then(|p| p.parse::<u64>().ok()) else {
-        return false;
-    };
-    let Some(minor) = parts.next().and_then(|p| p.parse::<u64>().ok()) else {
-        return false;
-    };
-    let Some(patch) = parts
-        .next()
-        .and_then(|p| p.split(['-', '+']).next())
-        .and_then(|p| p.parse::<u64>().ok())
-    else {
-        return false;
-    };
-    (major, minor, patch) >= (2, 1, 280)
+    version.is_some_and(|version| crate::status::compare_versions(version, "2.1.280").is_ge())
 }
 
 impl Ledger {
@@ -276,6 +259,15 @@ struct LastReply {
     started_at: String,
 }
 
+/// The last root thinking block (`reasoning.lastThinking`).
+#[derive(Debug, Clone)]
+struct LastThinking {
+    message_id: String,
+    item_id: String,
+    text: String,
+    follows_thinking: bool,
+}
+
 struct Turn {
     thread_id: String,
     run_id: String,
@@ -295,6 +287,7 @@ struct Turn {
     ordinals: HashMap<String, u32>,
     plan_ids: HashMap<String, String>,
     last_reply: Option<LastReply>,
+    last_thinking: Option<LastThinking>,
     message_id: Option<String>,
     next_block: HashMap<(String, bool), u32>,
     snapshot_block: HashMap<(String, bool), u32>,
@@ -644,6 +637,7 @@ impl<E: Env> Mapper<E> {
             ordinals: HashMap::new(),
             plan_ids: HashMap::new(),
             last_reply: None,
+            last_thinking: None,
             message_id: None,
             next_block: HashMap::new(),
             snapshot_block: HashMap::new(),
@@ -946,7 +940,29 @@ impl<E: Env> Mapper<E> {
         turn.last_reply = None;
         let mut agent_launches = Vec::new();
         let mut todos = Vec::new();
+        let model = msg.message.model.as_deref().unwrap_or("");
         for block in &msg.message.content {
+            if !matches!(block, Block::Thinking { .. }) {
+                // Claude 5.1+ writes a pre-tool progress line as a second thinking block.
+                if let Some(update) = turn.last_thinking.take()
+                    && matches!(block, Block::ToolUse { .. })
+                    && !update.text.trim().is_empty()
+                    && update.message_id == message_id
+                    && update.follows_thinking
+                    && writes_updates_as_thinking(model)
+                    && turn.emitted.insert(update.item_id.clone())
+                {
+                    assistant_artifacts(
+                        turn,
+                        &update.item_id,
+                        &update.text,
+                        "completed",
+                        &now,
+                        &now,
+                        out,
+                    );
+                }
+            }
             match block {
                 Block::Text { text } => {
                     let item_id = next_snapshot_item(turn, &message_id, false);
@@ -978,12 +994,27 @@ impl<E: Env> Mapper<E> {
                 }
                 Block::Thinking { thinking } => {
                     let item_id = next_snapshot_item(turn, &message_id, true);
-                    if turn.streams.contains_key(&item_id) {
+                    let text = if turn.streams.contains_key(&item_id) {
                         let final_text = (!thinking.is_empty()).then_some(thinking.as_str());
                         complete_stream(turn, &item_id, final_text, "completed", &now, out);
-                    } else if !thinking.trim().is_empty() {
-                        reasoning_item(turn, &item_id, thinking, true, &now, &now, out);
-                    }
+                        turn.streams[&item_id].text.clone()
+                    } else {
+                        if !thinking.trim().is_empty() {
+                            reasoning_item(turn, &item_id, thinking, true, &now, &now, out);
+                        }
+                        thinking.clone()
+                    };
+                    // Default display sends the first block empty; it still precedes an update.
+                    let follows_thinking = turn
+                        .last_thinking
+                        .as_ref()
+                        .is_some_and(|previous| previous.message_id == message_id);
+                    turn.last_thinking = Some(LastThinking {
+                        message_id: message_id.clone(),
+                        item_id,
+                        text,
+                        follows_thinking,
+                    });
                 }
                 Block::ToolUse { id, name, input } if name == "Agent" => {
                     agent_launches.push((id.clone(), input.clone()));
@@ -997,7 +1028,6 @@ impl<E: Env> Mapper<E> {
                 Block::ToolResult { .. } | Block::Other => {}
             }
         }
-        let model = msg.message.model.as_deref().unwrap_or("");
         if !model.is_empty() && model != "<synthetic>" {
             turn.model = Some(model.to_string());
             if !turn.models.iter().any(|m| m == model) {
@@ -2530,6 +2560,36 @@ fn ordinal(turn: &mut Turn, native_item_id: &str) -> u32 {
         .ordinals
         .entry(native_item_id.to_string())
         .or_insert(next)
+}
+
+/// `claudeWritesUpdatesAsThinking`: Claude 5.1 and later.
+fn writes_updates_as_thinking(model: &str) -> bool {
+    let mut rest = model;
+    while let Some(at) = rest.find("claude-") {
+        rest = &rest[at + "claude-".len()..];
+        let family = rest.bytes().take_while(u8::is_ascii_lowercase).count();
+        if family == 0 || rest.as_bytes().get(family) != Some(&b'-') {
+            continue;
+        }
+        let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+        let tail = &rest[family + 1..];
+        let major_len = digits(tail);
+        if major_len == 0 {
+            continue;
+        }
+        let Ok(major) = tail[..major_len].parse::<u32>() else {
+            return false;
+        };
+        let after = &tail[major_len..];
+        let minor = after
+            .strip_prefix('-')
+            .map(|m| (digits(m), m))
+            .filter(|(len, _)| (1..=2).contains(len))
+            .and_then(|(len, m)| m[..len].parse::<u32>().ok())
+            .unwrap_or(0);
+        return major > 5 || (major == 5 && minor >= 1);
+    }
+    false
 }
 
 fn next_snapshot_item(turn: &mut Turn, message_id: &str, thinking: bool) -> String {

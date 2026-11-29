@@ -635,7 +635,18 @@ pub fn query_options(
         "systemPrompt".into(),
         json!({"type": "preset", "preset": "claude_code", "append": append}),
     );
-    if launch.extra_args.is_empty() && !extra_args.is_empty() {
+    if launch.bare_plugin_dir {
+        extra_args.push(("plugin-dir".into(), None));
+    }
+    if !launch.plugin_dirs.is_empty() {
+        let plugins: Vec<Value> = launch
+            .plugin_dirs
+            .iter()
+            .map(|path| json!({"type": "local", "path": path}))
+            .collect();
+        options.insert("plugins".into(), json!(plugins));
+    }
+    if launch.extra_args.is_empty() && !launch.bare_plugin_dir && !extra_args.is_empty() {
         options.insert(
             "extraArgs".into(),
             json!({"thinking-display": "summarized"}),
@@ -952,6 +963,28 @@ mod tests {
         let resumed = query_options(&config(), &input(true), Map::new(), &Default::default());
         assert_eq!(resumed["resume"], "1979620e-79c0-42d3-94d7-6c559c0f8ed4");
         assert!(resumed.get("sessionId").is_none());
+    }
+
+    #[test]
+    fn every_plugin_dir_reaches_the_sdk_as_a_local_plugin() {
+        let launch =
+            launch_args::apply("--plugin-dir ./a --verbose --plugin-dir=./b.zip", None).unwrap();
+        let options = query_options(&config(), &input(false), Map::new(), &launch);
+        assert_eq!(
+            options["plugins"],
+            json!([{"type": "local", "path": "./a"}, {"type": "local", "path": "./b.zip"}])
+        );
+        assert_eq!(
+            crate::ordered::to_string(&options["extraArgs"]),
+            r#"{"verbose":null,"thinking-display":"summarized"}"#
+        );
+        let bare = launch_args::apply("--plugin-dir --verbose", None).unwrap();
+        let options = query_options(&config(), &input(false), Map::new(), &bare);
+        assert!(options.get("plugins").is_none());
+        assert_eq!(
+            crate::ordered::to_string(&options["extraArgs"]),
+            r#"{"verbose":null,"thinking-display":"summarized","plugin-dir":null}"#
+        );
     }
 
     #[test]
