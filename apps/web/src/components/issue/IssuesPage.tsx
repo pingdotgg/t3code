@@ -21,6 +21,7 @@ import type {
   IssueListInput,
   IssueListSort,
   IssueListState,
+  IssueTrackerAccountId,
   IssueTrackerKind,
   IssueTrackerSummary,
   ProjectId,
@@ -362,23 +363,36 @@ export function IssuesPage() {
     readonly scopeTrackers: ReadonlyArray<IssueTrackerSummary>;
   }>({ trackers: [], scopeTrackers: [] });
 
+  const visibleTrackers =
+    currentTrackers.length > 0 ? currentTrackers : list.isPending ? cachedTrackers.trackers : [];
   const scopeTrackers =
     currentScopeTrackers.length > 0
       ? currentScopeTrackers
       : list.isPending
         ? cachedTrackers.scopeTrackers
         : [];
-  const activeScopeTracker = chosenHost
-    ? (scopeTrackers.find((tracker) => tracker.host.toLowerCase() === chosenHost) ?? null)
-    : scopeTrackers.length === 1
-      ? (scopeTrackers[0] ?? null)
-      : null;
-
-  const hostOptions = hostOptionsFor(
-    currentTrackers.length > 0 ? currentTrackers : list.isPending ? cachedTrackers.trackers : [],
-    search.host,
-    resolve,
+  const standaloneFallbackTrackers = visibleTrackers.filter(
+    (tracker) => tracker.scopeNoun !== undefined,
   );
+  const activeScopeTracker = (() => {
+    if (chosenHost) {
+      return (
+        scopeTrackers.find((tracker) => tracker.host.toLowerCase() === chosenHost) ??
+        ((search.scopes?.length ?? 0) > 0
+          ? (standaloneFallbackTrackers.find(
+              (tracker) => tracker.host.toLowerCase() === chosenHost,
+            ) ?? null)
+          : null)
+      );
+    }
+    if (scopeTrackers.length === 1) return scopeTrackers[0] ?? null;
+    if ((search.scopes?.length ?? 0) > 0 && standaloneFallbackTrackers.length === 1) {
+      return standaloneFallbackTrackers[0] ?? null;
+    }
+    return null;
+  })();
+
+  const hostOptions = hostOptionsFor(visibleTrackers, search.host, resolve);
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     if (currentTrackers.length > 0) {
@@ -1024,6 +1038,9 @@ export function IssuesPage() {
                     projectId: renderedSurface.projectId as ProjectId,
                     tracker: renderedSurface.tracker as IssueTrackerKind,
                     ...(renderedSurface.host ? { host: renderedSurface.host } : {}),
+                    ...(renderedSurface.accountId !== undefined
+                      ? { accountId: renderedSurface.accountId as IssueTrackerAccountId | null }
+                      : {}),
                     scope: renderedSurface.scope,
                     key: renderedSurface.key,
                   }}
@@ -1159,8 +1176,14 @@ function ScopeFilterMenu({
   const [query, setQuery] = useState("");
   const presentation = issueTrackerPresentation(tracker.tracker);
   const isTeam = tracker.scopeNoun === "team";
-  const available = tracker.availableScopes ?? [];
-  const knownKeys = new Set(available.map((scope) => scope.key.toLowerCase()));
+  const available: Array<{ readonly key: string; readonly name: string }> = [];
+  const knownKeys = new Set<string>();
+  for (const scope of tracker.availableScopes ?? []) {
+    const normalized = scope.key.toLowerCase();
+    if (knownKeys.has(normalized)) continue;
+    knownKeys.add(normalized);
+    available.push(scope);
+  }
   // Keep any remembered scope key visible so the user can always uncheck it.
   const allOptions = [
     ...available,

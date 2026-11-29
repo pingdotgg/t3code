@@ -118,6 +118,9 @@ interface ProjectTrackerBinding {
 interface SupportedProject extends ProjectTrackerBinding {
   readonly project: OrchestrationProjectShell;
   readonly api: IssueTrackerApi;
+  /** True when planned directly from a connected standalone account rather than a project binding. */
+  readonly direct?: boolean | undefined;
+  readonly workspace?: string | undefined;
 }
 
 /**
@@ -154,6 +157,39 @@ function listCursorKey(project: ProjectTrackerBinding): string {
 
 function viewerKey(project: ProjectTrackerBinding): string {
   return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
+}
+
+const DIRECT_CURSOR_PREFIX = "v1:";
+
+function isDirectWildcardCursorKey(key: string): boolean {
+  return key.endsWith(" *") || key.endsWith("/*");
+}
+
+function directScopesDigest(scopes: ReadonlyArray<string>): string {
+  const joined = [...new Set(scopes.map((scope) => scope.trim().toLowerCase()))]
+    .sort()
+    .join("\u0000");
+  // Combine two independent hashes plus length so scope-set changes invalidate stale cursors.
+  const h1 = (Hash.string(joined) >>> 0).toString(16);
+  const h2 = (Hash.string(`${joined.length}:${joined}`) >>> 0).toString(16);
+  return `${h1}-${h2}`;
+}
+
+function encodeDirectCursor(scopes: ReadonlyArray<string>, cursor: string): string {
+  return `${DIRECT_CURSOR_PREFIX}${directScopesDigest(scopes)}:${cursor}`;
+}
+
+function decodeDirectCursor(
+  raw: string,
+  scopes: ReadonlyArray<string>,
+): { readonly ok: true; readonly cursor: string } | { readonly ok: false } {
+  if (!raw.startsWith(DIRECT_CURSOR_PREFIX)) return { ok: true, cursor: raw };
+  const rest = raw.slice(DIRECT_CURSOR_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return { ok: false };
+  const digest = rest.slice(0, sep);
+  if (digest !== directScopesDigest(scopes)) return { ok: false };
+  return { ok: true, cursor: rest.slice(sep + 1) };
 }
 
 function isTrackerUnusable(error: IssueTrackerError): boolean {
@@ -316,7 +352,6 @@ const make = Effect.gen(function* () {
               resolved: [] as Array<
                 ReadonlyArray<ProjectTrackerBinding & { project: OrchestrationProjectShell }>
               >,
-              allShells,
               shells,
               bound: new Map<ProjectId, IssueTrackerProjectBinding>(),
             };
@@ -343,10 +378,10 @@ const make = Effect.gen(function* () {
               ),
             { concurrency: SCOPE_CONCURRENCY },
           );
-          return { resolved, allShells, shells, bound };
+          return { resolved, shells, bound };
         }),
       ),
-      Effect.map(({ resolved, allShells, shells, bound }) => {
+      Effect.map(({ resolved, shells, bound }) => {
         const host = filter.host?.trim().toLowerCase();
         const supported: SupportedProject[] = [];
         const unimplemented = new Map<
@@ -369,7 +404,7 @@ const make = Effect.gen(function* () {
           }
           supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
         }
-        return { supported, unimplemented, allShells, shells, bound };
+        return { supported, unimplemented, shells, bound };
       }),
     );
 
@@ -380,6 +415,7 @@ const make = Effect.gen(function* () {
   const requireStandaloneProject = (
     ref: IssueScopeRef,
     api: StandaloneIssueTrackerApi,
+    accountId: IssueTrackerAccountId | null = null,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
     const host = ref.host?.trim().toLowerCase();
     if (host !== undefined && host !== api.standalone.host) {
@@ -400,9 +436,8 @@ const make = Effect.gen(function* () {
           onSome: (project) =>
             Effect.succeed({
               project,
-              api,
-              // No binding names an account, so the tracker's first one serves.
-              accountId: null,
+              api: asIssueTrackerAccount(api, accountId),
+              accountId,
               tracker: ref.tracker,
               host: api.standalone.host,
               scope: ref.scope.trim(),
@@ -421,12 +456,15 @@ const make = Effect.gen(function* () {
    */
   const requireProject = (
     ref: IssueScopeRef,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
-    listProjects({ projectId: ref.projectId }).pipe(
+  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
+    const api = registry.get(ref.tracker);
+    if (ref.accountId !== undefined && api !== null && isStandaloneIssueTracker(api)) {
+      return requireStandaloneProject(ref, api, ref.accountId);
+    }
+    return listProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }) => {
         const host = ref.host?.trim().toLowerCase();
         const onTracker = supported.filter((candidate) => candidate.tracker === ref.tracker);
-        const api = registry.get(ref.tracker);
         if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
           return requireStandaloneProject(ref, api);
         }
@@ -444,6 +482,7 @@ const make = Effect.gen(function* () {
         return Effect.succeed({ ...served, scope, writable: own !== undefined });
       }),
     );
+  };
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
     requireProject(ref).pipe(
@@ -459,7 +498,6 @@ const make = Effect.gen(function* () {
     const {
       supported: projectSupported,
       unimplemented,
-      allShells,
       shells,
       bound,
     } = yield* listProjects({
@@ -468,12 +506,16 @@ const make = Effect.gen(function* () {
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const continuing = input.cursors;
     const requestedScopes =
       input.scopes && input.scopes.length > 0
         ? new Set(input.scopes.map((scope) => scope.trim().toLowerCase()))
         : null;
-    const accountKey = (tracker: IssueTrackerKind, accountId: IssueTrackerAccountId | null) =>
-      `${tracker}\u0000${accountId ?? ""}`;
+    const coveredScopeKey = (
+      tracker: IssueTrackerKind,
+      accountId: IssueTrackerAccountId | null,
+      scope: string,
+    ) => `${tracker}\u0000${accountId ?? ""}\u0000${scope.toLowerCase()}`;
 
     interface DirectStandaloneRead {
       readonly conn: IssueTrackerConnection;
@@ -484,7 +526,7 @@ const make = Effect.gen(function* () {
       readonly activeScopes: ReadonlyArray<IssueTrackerScope>;
     }
 
-    const directAccounts = new Set<string>();
+    const coveredDirectScopes = new Set<string>();
     const directReads: DirectStandaloneRead[] = [];
     const directTrackers = new Map<
       string,
@@ -501,24 +543,53 @@ const make = Effect.gen(function* () {
         detail: string | null;
       }
     >();
+    const viewers = new Map<string, string>();
+    const trackers = new Map<string, IssueTrackerSummary>();
+    const entries: IssueListEntry[] = [];
+    const errors: IssueListProjectError[] = [];
+    const nextCursors: Record<string, string> = {};
 
     // Connected standalone trackers (Jira, Linear) can be browsed straight from the Issues page
     // without linking each T3 project in Settings. Single-project queries keep project bindings only.
     if (input.projectId === undefined && Option.isSome(connections)) {
-      const connectionList = yield* connections.value
+      const discovery = yield* connections.value
         .listCached({ refresh: input.refresh })
-        .pipe(Effect.orElseSucceed(() => null));
+        .pipe(Effect.result);
+      const connectionList = discovery._tag === "Success" ? discovery.success : null;
+      const shellById = new Map(shells.map((shell) => [shell.id, shell] as const));
+      const defaultProject = shells.find((shell) => !bound.has(shell.id)) ?? shells[0];
+
+      if (discovery._tag === "Failure" && continuing !== undefined) {
+        const directCursorEntries = Object.entries(continuing).filter(([key]) =>
+          isDirectWildcardCursorKey(key),
+        );
+        if (directCursorEntries.length > 0 && defaultProject !== undefined) {
+          const seenHosts = new Set<string>();
+          for (const [key, value] of directCursorEntries) {
+            nextCursors[key] = value;
+            const cursorHost = key.split(" ")[0] ?? "";
+            if (!cursorHost || seenHosts.has(cursorHost.toLowerCase())) continue;
+            seenHosts.add(cursorHost.toLowerCase());
+            const matchingApi = registry.standalone.find(
+              (api) => api.standalone.host.toLowerCase() === cursorHost.toLowerCase(),
+            );
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: cursorHost,
+              message: "Could not refresh connected issue tracker accounts. Retry to load more.",
+              ...(matchingApi
+                ? { tracker: matchingApi.kind, host: matchingApi.standalone.host }
+                : {}),
+            });
+          }
+        }
+      }
+
       const connectedAccounts = [
         ...(connectionList?.trackers ?? []),
         ...(connectionList?.accounts ?? []),
       ].filter((conn) => conn.connected);
       const standaloneHosts = new Set(connectedAccounts.map((conn) => conn.host.toLowerCase()));
-      const shellById = new Map(allShells.map((shell) => [shell.id, shell] as const));
-      const defaultProject =
-        shells.find((shell) => !bound.has(shell.id)) ??
-        shells[0] ??
-        allShells.find((shell) => !bound.has(shell.id)) ??
-        allShells[0];
 
       for (const conn of connectedAccounts) {
         const api = registry.get(conn.tracker);
@@ -526,17 +597,40 @@ const make = Effect.gen(function* () {
         const accountId = conn.accountId ?? null;
         const connHost = conn.host.toLowerCase();
         const healthy = conn.account !== null;
-        if (healthy) directAccounts.add(accountKey(conn.tracker, accountId));
+
+        const boundProjectByScope = new Map<string, OrchestrationProjectShell>();
+        const hiddenBoundScopes = new Set<string>();
+        for (const [projectId, binding] of bound) {
+          if (binding.tracker !== conn.tracker || (binding.accountId ?? null) !== accountId) {
+            continue;
+          }
+          const shell = shellById.get(projectId);
+          for (const scope of issueTrackerBindingScopes(binding)) {
+            const normalized = scope.toLowerCase();
+            if (shell !== undefined) {
+              if (!boundProjectByScope.has(normalized)) {
+                boundProjectByScope.set(normalized, shell);
+              }
+            } else {
+              hiddenBoundScopes.add(normalized);
+            }
+          }
+        }
+        // Preserve hidden-project exclusions for scopes owned only by hidden projects.
+        const eligibleScopes = conn.scopes.filter((scope) => {
+          const normalized = scope.key.toLowerCase();
+          return boundProjectByScope.has(normalized) || !hiddenBoundScopes.has(normalized);
+        });
 
         const activeScopes = (() => {
-          if (requestedScopes === null) return conn.scopes;
-          const matching = conn.scopes.filter((scope) =>
+          if (requestedScopes === null) return eligibleScopes;
+          const matching = eligibleScopes.filter((scope) =>
             requestedScopes.has(scope.key.toLowerCase()),
           );
           if (host === connHost || matching.length > 0 || standaloneHosts.size === 1) {
             return matching;
           }
-          return conn.scopes;
+          return eligibleScopes;
         })();
 
         const existing = directTrackers.get(connHost);
@@ -561,11 +655,14 @@ const make = Effect.gen(function* () {
         if (summary.workspace === undefined && conn.workspace !== undefined) {
           summary.workspace = conn.workspace;
         }
-        for (const scope of conn.scopes) {
-          const normalized = scope.key.toLowerCase();
-          if (summary.seenScopeKeys.has(normalized)) continue;
-          summary.seenScopeKeys.add(normalized);
-          summary.availableScopes.push(scope);
+        for (const scope of eligibleScopes) {
+          const dedupKey = `${(conn.workspace ?? accountId ?? "").toLowerCase()}\u0000${scope.key.toLowerCase()}`;
+          if (summary.seenScopeKeys.has(dedupKey)) continue;
+          summary.seenScopeKeys.add(dedupKey);
+          summary.availableScopes.push({
+            ...scope,
+            ...(conn.workspace === undefined ? {} : { workspace: conn.workspace }),
+          });
         }
         if (healthy) {
           summary.configured = true;
@@ -575,43 +672,36 @@ const make = Effect.gen(function* () {
           summary.detail = conn.detail;
         }
 
-        if (
-          healthy &&
-          defaultProject !== undefined &&
-          activeScopes.length > 0 &&
-          (host === undefined || host === connHost)
-        ) {
-          const boundProjectByScope = new Map<string, OrchestrationProjectShell>();
-          for (const [projectId, binding] of bound) {
-            if (binding.tracker !== conn.tracker || (binding.accountId ?? null) !== accountId) {
-              continue;
-            }
-            const shell = shellById.get(projectId);
-            if (shell === undefined) continue;
-            for (const scope of issueTrackerBindingScopes(binding)) {
-              if (!boundProjectByScope.has(scope.toLowerCase())) {
-                boundProjectByScope.set(scope.toLowerCase(), shell);
-              }
-            }
+        if (healthy && defaultProject !== undefined && (host === undefined || host === connHost)) {
+          // Suppress bound reads only for scopes discovered on this account; keep any bound scope
+          // missing from discovery (e.g. an empty scope list) flowing through the bound read path.
+          for (const scope of eligibleScopes) {
+            coveredDirectScopes.add(coveredScopeKey(conn.tracker, accountId, scope.key));
           }
-          directReads.push({
-            conn,
-            accountId,
-            api: asIssueTrackerAccount(api, accountId),
-            defaultProject,
-            boundProjectByScope,
-            activeScopes,
-          });
+          if (activeScopes.length > 0) {
+            directReads.push({
+              conn,
+              accountId,
+              api: asIssueTrackerAccount(api, accountId),
+              defaultProject,
+              boundProjectByScope,
+              activeScopes,
+            });
+          }
         }
       }
     }
 
     const supported = projectSupported.filter((project) => {
-      if (directAccounts.has(accountKey(project.tracker, project.accountId))) return false;
+      if (
+        coveredDirectScopes.has(coveredScopeKey(project.tracker, project.accountId, project.scope))
+      ) {
+        return false;
+      }
       if (
         input.projectId !== undefined &&
         requestedScopes !== null &&
-        isStandaloneIssueTracker(project.api) &&
+        isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
         !requestedScopes.has(project.scope.toLowerCase())
       ) {
         return false;
@@ -642,18 +732,13 @@ const make = Effect.gen(function* () {
           scope: scope.key,
           accountId: read.accountId,
           api: read.api,
+          direct: true,
+          ...(read.conn.workspace === undefined ? {} : { workspace: read.conn.workspace }),
         };
         const key = listCursorKey(candidate);
         if (!scopes.has(key)) scopes.set(key, candidate);
       }
     }
-
-    const continuing = input.cursors;
-    const viewers = new Map<string, string>();
-    const trackers = new Map<string, IssueTrackerSummary>();
-    const entries: IssueListEntry[] = [];
-    const errors: IssueListProjectError[] = [];
-    const nextCursors: Record<string, string> = {};
 
     const involvement = input.involvement ?? "all";
     const sort = input.sort ?? "updated";
@@ -816,6 +901,7 @@ const make = Effect.gen(function* () {
                 ? `${project.project.title} (${project.scope})`
                 : project.project.title,
               message: trackerDetail(page.failure),
+              ...(project.direct ? { tracker: project.tracker, host: project.host } : {}),
             });
             return;
           }
@@ -825,6 +911,10 @@ const make = Effect.gen(function* () {
               ...item,
               tracker: project.tracker,
               host: project.host,
+              ...(project.direct || project.accountId !== null
+                ? { accountId: project.accountId }
+                : {}),
+              ...(project.workspace === undefined ? {} : { workspace: project.workspace }),
               scope: project.scope,
               projectId: project.project.id,
               projectTitle: project.project.title,
@@ -845,7 +935,23 @@ const make = Effect.gen(function* () {
               ? `${read.conn.host} *`
               : `${read.conn.host} ${read.accountId}/*`;
           if (continuing !== undefined && continuing[key] === undefined) return;
-          const cursor = continuing?.[key];
+          const activeScopeKeys = read.activeScopes.map((scope) => scope.key);
+          const rawCursor = continuing?.[key];
+          let providerCursor: string | undefined;
+          if (rawCursor !== undefined) {
+            const decoded = decodeDirectCursor(rawCursor, activeScopeKeys);
+            if (!decoded.ok) {
+              errors.push({
+                projectId: read.defaultProject.id,
+                projectTitle: read.conn.displayName,
+                message: "Available projects changed; refresh the list to load more.",
+                tracker: read.conn.tracker,
+                host: read.conn.host,
+              });
+              return;
+            }
+            providerCursor = decoded.cursor;
+          }
           const target = {
             tracker: read.conn.tracker,
             host: read.conn.host,
@@ -864,64 +970,57 @@ const make = Effect.gen(function* () {
                 ...filter,
                 cwd: read.defaultProject.workspaceRoot,
                 host: read.conn.host,
-                scopes: read.activeScopes.map((scope) => scope.key),
+                scopes: activeScopeKeys,
                 state: input.state,
                 limit,
                 query: input.query,
                 labels: input.labels,
                 assignee: input.assignee,
                 sort,
-                cursor,
+                cursor: providerCursor,
                 refresh: input.refresh,
               }),
             ),
             Effect.result,
           );
           if (page._tag === "Failure") {
-            if (cursor !== undefined) nextCursors[key] = cursor;
+            if (rawCursor !== undefined) nextCursors[key] = rawCursor;
             recordFailure(target, page.failure);
             errors.push({
               projectId: read.defaultProject.id,
               projectTitle: read.conn.displayName,
               message: trackerDetail(page.failure),
+              tracker: read.conn.tracker,
+              host: read.conn.host,
             });
             return;
           }
           usable.add(read.conn.host);
-          const seenEntryScopes: string[] = [];
           for (const item of page.success.items) {
             const scope = item.scope || read.activeScopes[0]?.key || "";
             if (!scope) continue;
             const owner = read.boundProjectByScope.get(scope.toLowerCase()) ?? read.defaultProject;
-            if (
-              !seenEntryScopes.some((existing) => existing.toLowerCase() === scope.toLowerCase())
-            ) {
-              seenEntryScopes.push(scope);
-            }
             entries.push({
               ...item,
               tracker: read.conn.tracker,
               host: read.conn.host,
+              accountId: read.accountId,
+              ...(read.conn.workspace === undefined ? {} : { workspace: read.conn.workspace }),
               scope,
               projectId: owner.id,
               projectTitle: owner.title,
             });
           }
-          if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
-          // Cap candidate scopes on multi-scope accounts so opening Filters does not fan out across dozens of projects.
-          const sampleScopes = (
-            requestedScopes !== null
-              ? read.activeScopes.map((scope) => scope.key)
-              : seenEntryScopes.length > 0
-                ? seenEntryScopes
-                : read.activeScopes.map((scope) => scope.key)
-          ).slice(0, 5);
-          for (const scope of sampleScopes) {
+          if (page.success.nextCursor !== null) {
+            nextCursors[key] = encodeDirectCursor(activeScopeKeys, page.success.nextCursor);
+          }
+          for (const scope of activeScopeKeys) {
             const owner = read.boundProjectByScope.get(scope.toLowerCase()) ?? read.defaultProject;
             directFilterScopes.push({
               projectId: owner.id,
               tracker: read.conn.tracker,
               host: read.conn.host,
+              accountId: read.accountId,
               scope,
             });
           }
@@ -967,6 +1066,7 @@ const make = Effect.gen(function* () {
           projectId: project.project.id,
           tracker: project.tracker,
           host: project.host,
+          ...(project.direct || project.accountId !== null ? { accountId: project.accountId } : {}),
           scope: project.scope,
         })),
         ...directFilterScopes,

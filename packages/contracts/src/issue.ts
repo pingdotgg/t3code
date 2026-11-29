@@ -89,6 +89,11 @@ export const IssueRef = Schema.Struct({
   projectId: ProjectId,
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Explicit standalone tracker account to route through (`null` for the first account).
+   * Absent resolves through the project's binding, preserving borrowed read-only semantics.
+   */
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
 });
@@ -99,6 +104,7 @@ export const IssueScopeRef = Schema.Struct({
   projectId: ProjectId,
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
   scope: TrimmedNonEmptyString,
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
@@ -114,6 +120,8 @@ export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
   host: TrimmedNonEmptyString,
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
+  workspace: Schema.optional(TrimmedNonEmptyString),
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
   /** How the tracker writes the key for people: `#123` on a git host, `ENG-123` on Linear. */
@@ -347,6 +355,7 @@ export type IssueListInput = typeof IssueListInput.Type;
 export const IssueTrackerScope = Schema.Struct({
   key: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  workspace: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
@@ -375,6 +384,8 @@ export const IssueListProjectError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
+  tracker: Schema.optional(IssueTrackerKind),
+  host: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 

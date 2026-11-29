@@ -18,7 +18,7 @@ import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<
   EnvironmentIssueEntry,
-  "environmentId" | "projectId" | "tracker" | "host" | "scope" | "key" | "url"
+  "environmentId" | "projectId" | "tracker" | "host" | "accountId" | "scope" | "key" | "url"
 >;
 
 /** The page row in the pull-request list's shape: state glyph, then key and title over meta. */

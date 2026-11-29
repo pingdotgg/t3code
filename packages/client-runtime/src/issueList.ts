@@ -201,7 +201,7 @@ function mergeTrackerSummaries(
   const seen = new Set<string>();
   const availableScopes: IssueTrackerScope[] = [];
   for (const scope of [...(existing.availableScopes ?? []), ...(incoming.availableScopes ?? [])]) {
-    const key = scope.key.toLowerCase();
+    const key = `${(scope.workspace ?? "").toLowerCase()}\u0000${scope.key.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
     availableScopes.push(scope);
@@ -260,14 +260,20 @@ export function groupIssues(
       group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {
-      const project = projects.find(
-        (p) => p.environmentId === environmentId && p.id === error.projectId,
-      );
+      const directGroup =
+        error.tracker && error.host
+          ? byTracker.get(`${error.tracker} ${error.host.toLowerCase()}`)
+          : undefined;
+      const project =
+        directGroup === undefined
+          ? projects.find((p) => p.environmentId === environmentId && p.id === error.projectId)
+          : undefined;
       const kind = project?.repositoryIdentity?.provider as SourceControlProviderKind | undefined;
       const host = kind
         ? sourceControlClients.changeRequestHost(project?.repositoryIdentity, kind)
         : null;
       const group =
+        directGroup ??
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
       group?.errors.push({ ...error, environmentId });
@@ -293,6 +299,26 @@ function statusGroupRank(state: IssueState): number {
   return ACTIVE_STATUS_NAMES.has(state.name.trim().toLowerCase()) ? 0 : 1;
 }
 
+function rowWorkspaceIdentity(
+  row: Pick<EnvironmentIssueEntry, "host" | "url" | "workspace" | "accountId">,
+): string {
+  if (row.workspace) return row.workspace.toLowerCase();
+  try {
+    const parsed = new URL(row.url);
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === "linear.app") {
+      const slug = parsed.pathname.split("/").filter(Boolean)[0];
+      if (slug) return slug.toLowerCase();
+    }
+    if (hostname !== row.host.toLowerCase()) {
+      return hostname;
+    }
+  } catch {
+    // Ignore malformed URLs and fall back to accountId.
+  }
+  return row.accountId ? `account:${row.accountId.toLowerCase()}` : "";
+}
+
 /**
  * Regroups the already-filtered rows from `groupIssues` by project/scope, workflow status, or
  * assignee while keeping `sort` order inside every group.
@@ -306,10 +332,17 @@ export function groupIssueRows(
   sort: IssueListSort = "updated",
 ): ReadonlyArray<IssueRowGroup> {
   const scopeNames = new Map<string, string>();
+  const fallbackScopeNames = new Map<string, string | null>();
   for (const group of trackerGroups) {
+    const defaultWorkspace = group.tracker.workspace?.toLowerCase() ?? "";
     for (const scope of group.tracker.availableScopes ?? []) {
-      const key = `${group.tracker.tracker}\u0000${scope.key.toLowerCase()}`;
-      if (!scopeNames.has(key)) scopeNames.set(key, scope.name);
+      const workspace = (scope.workspace ?? defaultWorkspace).toLowerCase();
+      const qualifiedKey = `${group.tracker.tracker}\u0000${workspace}\u0000${scope.key.toLowerCase()}`;
+      if (!scopeNames.has(qualifiedKey)) scopeNames.set(qualifiedKey, scope.name);
+      const plainKey = `${group.tracker.tracker}\u0000${scope.key.toLowerCase()}`;
+      const existingFallback = fallbackScopeNames.get(plainKey);
+      if (existingFallback === undefined) fallbackScopeNames.set(plainKey, scope.name);
+      else if (existingFallback !== scope.name) fallbackScopeNames.set(plainKey, null);
     }
   }
   const rows = trackerGroups.flatMap((group) => group.rows).sort(issueOrder(sort));
@@ -329,12 +362,18 @@ export function groupIssueRows(
 
   for (const row of rows) {
     if (groupBy === "project") {
-      const key = `${row.tracker}\u0000${row.host.toLowerCase()}\u0000${row.scope.toLowerCase()}`;
+      const workspace = rowWorkspaceIdentity(row);
+      const key = `${row.tracker}\u0000${row.host.toLowerCase()}\u0000${workspace}\u0000${row.scope.toLowerCase()}`;
       const existing = groups.get(key);
       if (existing) {
         existing.rows.push(row);
       } else {
-        const knownName = scopeNames.get(`${row.tracker}\u0000${row.scope.toLowerCase()}`);
+        const knownName =
+          scopeNames.get(`${row.tracker}\u0000${workspace}\u0000${row.scope.toLowerCase()}`) ??
+          (workspace === ""
+            ? (fallbackScopeNames.get(`${row.tracker}\u0000${row.scope.toLowerCase()}`) ??
+              undefined)
+            : scopeNames.get(`${row.tracker}\u0000\u0000${row.scope.toLowerCase()}`));
         const distinctName =
           knownName !== undefined && knownName.toLowerCase() !== row.scope.toLowerCase();
         groups.set(key, {
@@ -365,7 +404,10 @@ export function groupIssueRows(
       continue;
     }
     const primary = row.assignees[0] ?? null;
-    const key = primary === null ? "unassigned" : `assigned:${primary.login.toLowerCase()}`;
+    const key =
+      primary === null
+        ? "unassigned"
+        : `assigned:${row.tracker}\u0000${row.host.toLowerCase()}\u0000${rowWorkspaceIdentity(row)}\u0000${primary.login.toLowerCase()}`;
     const existing = groups.get(key);
     if (existing) {
       existing.rows.push(row);
@@ -447,10 +489,11 @@ export function issueFilterScopes(
     // matched or not. Older servers do not, so their rows stand in.
     const covered: ReadonlyArray<IssueScopeRef> =
       page.answer.scopes ??
-      page.entries.map(({ projectId, tracker, host, scope }) => ({
+      page.entries.map(({ projectId, tracker, host, accountId, scope }) => ({
         projectId,
         tracker,
         host,
+        ...(accountId === undefined ? {} : { accountId }),
         scope,
       }));
     for (const input of covered) {
