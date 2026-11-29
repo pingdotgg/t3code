@@ -527,6 +527,10 @@ export function ProviderEnvironmentSection(props: {
                 </div>
               );
             }
+            const trimmedName = variable.name.trim();
+            const nameInvalid =
+              !ENVIRONMENT_VARIABLE_NAME_PATTERN.test(trimmedName) &&
+              (trimmedName.length > 0 || variable.value !== "");
             const nameInput = (
               <DraftInput
                 size="sm"
@@ -538,6 +542,7 @@ export function ProviderEnvironmentSection(props: {
                 placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
                 spellCheck={false}
                 aria-label={gt("Environment variable name {number}", { number: index + 1 })}
+                aria-invalid={nameInvalid || undefined}
               />
             );
             const removeButton = (

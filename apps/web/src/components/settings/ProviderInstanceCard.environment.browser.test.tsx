@@ -174,3 +174,27 @@ describe("ProviderEnvironmentSection external settings writes", () => {
     await expect.element(acknowledged).not.toBeInTheDocument();
   });
 });
+
+describe("ProviderEnvironmentSection name validation", () => {
+  it("marks invalid variable names with aria-invalid", async () => {
+    await using screen = await render(
+      <ProviderEnvironmentSection environment={[]} onChange={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add variable" }));
+    const name = screen.getByRole("textbox", { name: "Environment variable name 1" });
+    await expect.element(name).not.toHaveAttribute("aria-invalid");
+
+    await userEvent.fill(name, "MY-VAR");
+    await userEvent.tab();
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+
+    await userEvent.clear(name);
+    await userEvent.fill(screen.getByLabelText("Environment variable value 1"), "1");
+    await userEvent.tab();
+    await expect.element(name).toHaveAttribute("aria-invalid", "true");
+
+    await userEvent.fill(name, "MY_VAR");
+    await userEvent.tab();
+    await expect.element(name).not.toHaveAttribute("aria-invalid");
+  });
+});
