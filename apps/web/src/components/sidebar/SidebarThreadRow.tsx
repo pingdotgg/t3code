@@ -152,8 +152,8 @@ import {
   sidebarRowItemFlexClassName,
   type SidebarRowItemId,
   type SidebarRowLayout,
-  type SidebarRowLine,
   type SidebarRowToken,
+  type SidebarRowVisibleLine,
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -637,12 +637,194 @@ type SortableThreadRowBag = Pick<
 >;
 
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
-export const SIDEBAR_CARD_BODY_CLASS_NAME =
-  "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)";
 // The card's secondary text, wherever the row layout places an item.
-const SIDEBAR_CARD_TEXT_CLASS_NAME = "font-normal text-secondary-label text-meta";
-export const SIDEBAR_CARD_PROJECT_LABEL_CLASS_NAME = `min-w-0 flex-1 truncate ${SIDEBAR_CARD_TEXT_CLASS_NAME}`;
-export const SIDEBAR_CARD_META_LINE_CLASS_NAME = `mt-0.5 flex min-w-0 items-center gap-1.5 ${SIDEBAR_CARD_TEXT_CLASS_NAME}`;
+export const SIDEBAR_CARD_TEXT_CLASS_NAME = "font-normal text-secondary-label text-meta";
+const SIDEBAR_CARD_META_LINE_CLASS_NAME = `mt-0.5 flex min-w-0 items-center gap-1.5 ${SIDEBAR_CARD_TEXT_CLASS_NAME}`;
+
+const SIDEBAR_CARD_LINES = ["top", "middle", "bottom"] as const;
+
+interface SidebarCardShape {
+  readonly titleLine: SidebarRowVisibleLine;
+  readonly titleStretches: boolean;
+  readonly titleWraps: boolean;
+  readonly titleGrows: boolean;
+}
+
+/** How a layout places and sizes the title; thread cards and the draft card share it. */
+export function sidebarCardShape(layout: SidebarRowLayout, isCard: boolean): SidebarCardShape {
+  const titleLine =
+    SIDEBAR_CARD_LINES.find((line) => layout[line].some((token) => token.id === "title")) ??
+    "middle";
+  // A spacer on the title's line takes the free space, so the title keeps its natural width.
+  const titleStretches =
+    !isCard ||
+    !SIDEBAR_CARD_LINES.some(
+      (line) =>
+        layout[line].some((token) => token.id === "title") &&
+        layout[line].some((token) => token.id === "spacer"),
+    );
+  // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
+  const titleWraps =
+    isCard &&
+    SIDEBAR_CARD_LINES.some((line) =>
+      layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+    );
+  // Under Fit, a wrapped title takes a second line only when it needs one. Same height reserves it,
+  // and so does the top line, where hover controls narrow the title and would make it rewrap.
+  const titleGrows = titleWraps && titleLine !== "top" && layout.keepLines.length === 0;
+  return { titleLine, titleStretches, titleWraps, titleGrows };
+}
+
+/**
+ * Matches the rendered height so content-visibility reserves the right space before a card paints.
+ * A growing title is hinted at one line: a card that has not painted yet can be one line short.
+ */
+export function sidebarCardHeight(
+  shape: SidebarCardShape,
+  lines: Readonly<Record<SidebarRowVisibleLine, ReadonlyArray<SidebarRowToken> | null>>,
+) {
+  return (
+    16 +
+    20 +
+    (lines.middle === null ? 0 : 24) +
+    (lines.bottom === null ? 0 : shape.titleLine === "bottom" ? 22 : 18) +
+    (shape.titleWraps && !shape.titleGrows ? 20 : 0)
+  );
+}
+
+/** Set through a class, not an inline height: without app CSS (browser tests), the unstyled
+ * contents would overflow a fixed height onto the next card. */
+export function sidebarCardBodyClassName(shape: SidebarCardShape) {
+  return cn(
+    "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+    shape.titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
+  );
+}
+
+export function sidebarCardLineClassName(
+  line: SidebarRowVisibleLine,
+  shape: SidebarCardShape,
+  inFolder = false,
+) {
+  const { titleLine, titleWraps, titleGrows } = shape;
+  if (line === "top") {
+    return cn(
+      "flex min-w-0 gap-1.5",
+      titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
+    );
+  }
+  if (line === "middle") {
+    return cn(
+      "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
+      titleWraps && titleLine === "middle"
+        ? titleGrows
+          ? "min-h-5 items-start"
+          : "h-10 items-start"
+        : "h-5 items-center",
+    );
+  }
+  return cn(
+    // A kept line holds its height with nothing on it.
+    SIDEBAR_CARD_META_LINE_CLASS_NAME,
+    "min-h-4 overflow-hidden",
+    titleLine === "bottom" &&
+      !inFolder &&
+      (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+    // A growing card sizes by its lines, so the redesign's 20px terminal button must not
+    // stretch this 16px line.
+    titleGrows && titleLine !== "bottom" && "h-4",
+  );
+}
+
+export function sidebarCardLineItems(
+  tokens: ReadonlyArray<SidebarRowToken>,
+  nodeFor: (token: SidebarRowToken) => ReactNode,
+) {
+  return tokens
+    .map((token) => ({ token, node: nodeFor(token) }))
+    .filter((item) => item.node !== null)
+    .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+}
+
+export function sidebarEnvironmentNodes(
+  environmentLabel: string | null,
+  environmentMachine: EnvironmentMachineKind,
+) {
+  const environmentIcon = (
+    <EnvironmentMachineIcon
+      aria-hidden
+      kind={environmentMachine}
+      className="size-3.5 shrink-0 text-icon-muted"
+    />
+  );
+  const compactEnvironment =
+    environmentLabel === null ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={environmentLabel}
+            className="inline-flex shrink-0 items-center"
+          />
+        }
+        side="top"
+        label={environmentLabel}
+      >
+        {environmentIcon}
+      </SharedTooltipTrigger>
+    );
+  return { environmentIcon, compactEnvironment };
+}
+
+/** The items a draft card shows like a thread card does; null for the ones it has no value for. */
+export function sidebarCardSharedItem(
+  token: SidebarRowToken,
+  items: {
+    readonly projectFavicon: ReactNode;
+    readonly projectDisplayName: string | null;
+    readonly environmentLabel: string | null;
+    readonly environmentIcon: ReactNode;
+    readonly compactEnvironment: ReactNode;
+  },
+  titleStretches: boolean,
+): ReactNode {
+  switch (token.id) {
+    case "projectIcon":
+      return items.projectFavicon;
+    case "projectName":
+      return items.projectDisplayName ? (
+        <span
+          className={cn(
+            "truncate",
+            SIDEBAR_CARD_TEXT_CLASS_NAME,
+            sidebarRowItemFlexClassName(token, titleStretches),
+          )}
+        >
+          {items.projectDisplayName}
+        </span>
+      ) : null;
+    case "environment":
+      if (items.environmentLabel === null) return null;
+      return token.form === "compact" ? (
+        items.compactEnvironment
+      ) : (
+        <span
+          className={cn(
+            "flex items-center gap-1.5",
+            SIDEBAR_CARD_TEXT_CLASS_NAME,
+            sidebarRowItemFlexClassName(token, titleStretches),
+          )}
+        >
+          {items.environmentIcon}
+          <span className="min-w-0 truncate">{items.environmentLabel}</span>
+        </span>
+      );
+    case "spacer":
+      return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
+    default:
+      return null;
+  }
+}
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
@@ -1230,20 +1412,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
-  // A spacer on the title's line takes the free space, so the title keeps its natural width.
-  const titleStretches =
-    variant !== "card" ||
-    !(["top", "middle", "bottom"] as const).some(
-      (line) =>
-        props.layout[line].some((token) => token.id === "title") &&
-        props.layout[line].some((token) => token.id === "spacer"),
-    );
-  // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
-  const titleWraps =
-    variant === "card" &&
-    (["top", "middle", "bottom"] as const).some((line) =>
-      props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
-    );
+  const cardShape = sidebarCardShape(props.layout, variant === "card");
+  const { titleLine, titleStretches, titleWraps } = cardShape;
   const title =
     isRenaming && canOperateThread ? (
       <ThreadRenameInput
@@ -1470,34 +1640,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const multiline = variant === "folder-multiline";
   const inFolder = variant === "folder" || multiline;
-  const environmentIcon = (
-    <EnvironmentMachineIcon
-      aria-hidden
-      kind={props.environmentMachine}
-      className="size-3.5 shrink-0 text-icon-muted"
-    />
-  );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
+  const { environmentIcon, compactEnvironment } = sidebarEnvironmentNodes(
+    props.environmentLabel,
+    props.environmentMachine,
+  );
   const projectFavicon = props.project ? (
     <ProjectFavicon project={props.project} className="size-4 shrink-0" />
   ) : null;
-  const compactEnvironment =
-    props.environmentLabel === null ? null : (
-      <SharedTooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={props.environmentLabel}
-            className="inline-flex shrink-0 items-center"
-          />
-        }
-        side="top"
-        label={props.environmentLabel}
-      >
-        {environmentIcon}
-      </SharedTooltipTrigger>
-    );
   // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
   const compactBranch = checkoutThread.worktreePath?.trim() ? (
     <ThreadWorktreeIndicator thread={checkoutThread} />
@@ -1573,34 +1724,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return projectFavicon;
       case "projectName":
-        return props.projectDisplayName ? (
-          <span
-            className={cn(
-              "truncate",
-              SIDEBAR_CARD_TEXT_CLASS_NAME,
-              sidebarRowItemFlexClassName(token, titleStretches),
-            )}
-          >
-            {props.projectDisplayName}
-          </span>
-        ) : null;
       case "environment":
-        if (props.environmentLabel === null) return null;
-        return token.form === "compact" ? (
-          compactEnvironment
-        ) : (
-          <span
-            className={cn(
-              "flex items-center gap-1.5",
-              SIDEBAR_CARD_TEXT_CLASS_NAME,
-              sidebarRowItemFlexClassName(token, titleStretches),
-            )}
-          >
-            {environmentIcon}
-            <span className="min-w-0 truncate">{props.environmentLabel}</span>
-          </span>
+      case "spacer":
+        return sidebarCardSharedItem(
+          token,
+          {
+            projectFavicon,
+            projectDisplayName: props.projectDisplayName,
+            environmentLabel: props.environmentLabel,
+            environmentIcon,
+            compactEnvironment,
+          },
+          titleStretches,
         );
       case "branch":
         if (!checkoutThread.branch) return null;
@@ -1632,8 +1768,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {providerIcon}
           </span>
         );
-      case "spacer":
-        return <span className={sidebarRowItemFlexClassName(token, titleStretches)} />;
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
@@ -1665,22 +1799,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!builtNodes.has(token.key)) builtNodes.set(token.key, itemNode(token));
     return builtNodes.get(token.key) ?? null;
   };
-  const renderLine = (
-    line: Exclude<SidebarRowLine, "hidden">,
-    tokens: ReadonlyArray<SidebarRowToken>,
-  ) => {
-    return tokens
-      .map((token) => ({ token, node: nodeFor(token) }))
-      .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
-  };
-  const titleLine =
-    (["top", "middle", "bottom"] as const).find((line) =>
-      props.layout[line].some((token) => token.id === "title"),
-    ) ?? "middle";
-  // Under Fit, a wrapped title takes a second line only when it needs one. Same height reserves it,
-  // and so does the top line, where hover controls narrow the title and would make it rewrap.
-  const titleGrows = titleWraps && titleLine !== "top" && props.layout.keepLines.length === 0;
+  const renderLine = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    sidebarCardLineItems(tokens, nodeFor);
   const inFolderVariant = variant === "folder" || variant === "folder-multiline";
   // Folder rows sit under their project and draw the title themselves: the title's line keeps its
   // other items, and every other line joins one line under it.
@@ -1730,31 +1850,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
   const metaLine = bottomFolds ? null : (
-    <div
-      className={cn(
-        // A kept line holds its height with nothing on it.
-        SIDEBAR_CARD_META_LINE_CLASS_NAME,
-        "min-h-4 overflow-hidden",
-        titleLine === "bottom" &&
-          !inFolderVariant &&
-          (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
-        // A growing card sizes by its lines, so the redesign's 20px terminal button must not
-        // stretch this 16px line.
-        titleGrows && titleLine !== "bottom" && "h-4",
-      )}
-    >
-      {renderLine("bottom", tokensFor("bottom"))}
+    <div className={sidebarCardLineClassName("bottom", cardShape, inFolderVariant)}>
+      {renderLine(tokensFor("bottom"))}
     </div>
   );
-  const titleLineItems = renderLine("middle", tokensFor("middle"));
-  // Matches the rendered height so content-visibility reserves the right space before a row paints.
-  // A growing title is hinted at one line: a card that has not painted yet can be one line short.
-  const cardHeight =
-    16 +
-    20 +
-    (middleFolds ? 0 : 24) +
-    (bottomFolds ? 0 : titleLine === "bottom" ? 22 : 18) +
-    (titleWraps && !titleGrows ? 20 : 0);
+  const titleLineItems = renderLine(tokensFor("middle"));
+  const cardHeight = sidebarCardHeight(cardShape, resolvedLines);
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -2004,32 +2105,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           />
         }
       >
-        {/* Set through a class, not an inline height: without app CSS (browser tests), the
-            unstyled contents would overflow a fixed height onto the next card. */}
         <div
-          className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
-          )}
+          className={sidebarCardBodyClassName(cardShape)}
           style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
         >
-          <div
-            className={cn(
-              "flex min-w-0 gap-1.5",
-              titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
-            )}
-          >
+          <div className={sidebarCardLineClassName("top", cardShape)}>
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               {draftIndicator}
-              {renderLine("top", topTokens.slice(0, leadingTopTokens))}
+              {renderLine(topTokens.slice(0, leadingTopTokens))}
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
               {pinButton}
               {hostPressureIcon}
-              {renderLine("top", topTokens.slice(leadingTopTokens))}
+              {renderLine(topTokens.slice(leadingTopTokens))}
             </div>
             {sortable?.isDragging ? (
               dragDestination
@@ -2118,18 +2209,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {middleFolds ? null : (
-            <div
-              className={cn(
-                "mt-1 flex min-w-0 gap-1.5 overflow-hidden",
-                titleWraps && titleLine === "middle"
-                  ? titleGrows
-                    ? "min-h-5 items-start"
-                    : "h-10 items-start"
-                  : "h-5 items-center",
-              )}
-            >
-              {titleLineItems}
-            </div>
+            <div className={sidebarCardLineClassName("middle", cardShape)}>{titleLineItems}</div>
           )}
           {metaLine}
         </div>
