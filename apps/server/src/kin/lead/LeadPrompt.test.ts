@@ -1028,6 +1028,13 @@ it("a standing note is outside the data quote, and hostile fields stay on one li
       "UTC",
     ),
   ).toEqual({ _tag: "overflow" });
+  const rulebook = "Invented rule line that the owner wrote.\n".repeat(300);
+  const long = sessionPrompt.renderStandingRuleChanges(
+    [{ subject: { kind: "standing", key: "rules.md" }, at, change: "added", is: rulebook }],
+    at,
+    "UTC",
+  );
+  expect(long._tag === "ready" && long.text).toContain(JSON.stringify(rulebook));
 });
 
 it("a session restarted from its summary, and a keep-warm request, read Kin's own words", () => {

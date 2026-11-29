@@ -2572,10 +2572,12 @@ describe("WakeupRunner", () => {
         yield* wake("tidewater-second");
         assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
         assert.deepStrictEqual(yield* sessions(), [1, 1]);
+        // The stamp's name is a git author string the pusher chose, so the line names no one.
         assert.match(
           reads[0]!,
-          /^# Standing rules changed since your previous turn\n\nstanding rule "rules\.md": \w+ by "Rhea", /m,
+          /^# Standing rules changed since your previous turn\n\nstanding rule "rules\.md": (added|changed|withdrawn), /m,
         );
+        assert.notInclude(reads[0], "Rhea");
         assert.include(reads[0], note);
         assert.notMatch(reads[0]!, /^> .*standing rule .*rules\.md/m);
       }).pipe(
@@ -2585,19 +2587,22 @@ describe("WakeupRunner", () => {
     },
   );
 
-  it.effect("starts fresh rather than sending a cut standing rule change", () => {
-    let rules = `${"Fit all stored words. ".repeat(110)}Final part of the rule.`;
+  // A fresh start sends the whole rulebook again and more, so length is never a reason for one.
+  it.effect("a long rulebook edit carries, with both texts whole", () => {
+    const long = `${"Fit all stored words. ".repeat(110)}Final part of the rule.`;
+    let rules = long;
     const reads: string[] = [];
     const beforeTurn = ({ threadId }: ProviderAdapterV2TurnInput) =>
       readCarryHook(threadId).pipe(Effect.tap((text) => Effect.sync(() => reads.push(text))));
     return Effect.gen(function* () {
       yield* seedCarry;
       yield* wake("tidewater-first");
-      rules = "Use the ISO currency code.";
+      rules = `${long} Use the ISO currency code.`;
       yield* wake("tidewater-second");
-      assert.include((yield* carryRows).at(-1), { sent: "fresh", reason: "rules_overflow" });
-      assert.deepStrictEqual(yield* sessions(), [1, 2]);
-      assert.strictEqual(reads.at(-1), "");
+      assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
+      assert.deepStrictEqual(yield* sessions(), [1, 1]);
+      assert.include(reads.at(-1), `it is now ${JSON.stringify(rules)}`);
+      assert.include(reads.at(-1), `no longer applies: ${JSON.stringify(long)}`);
     }).pipe(
       Effect.provide(carryHarness({ beforeTurn, standingRules: () => rules })),
       provideDeterministicTestRuntime,
