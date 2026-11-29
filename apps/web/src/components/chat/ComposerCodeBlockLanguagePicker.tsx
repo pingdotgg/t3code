@@ -47,11 +47,18 @@ export function ComposerCodeBlockLanguagePicker(props: {
     ? languages
     : [{ id: current, label: current }, ...languages];
   const needle = query.trim().toLowerCase();
+  const aliasId = !needle || needle in Object.prototype ? undefined : codeLanguageEntry(needle)?.id;
   const filteredItems = needle
     ? items.filter(
-        (entry) => entry.label.toLowerCase().includes(needle) || entry.id.includes(needle),
+        (entry) =>
+          entry.id === aliasId ||
+          entry.label.toLowerCase().includes(needle) ||
+          entry.id.includes(needle),
       )
     : items;
+  const aliasIndex =
+    aliasId === undefined ? -1 : filteredItems.findIndex((entry) => entry.id === aliasId);
+  if (aliasIndex > 0) filteredItems.unshift(...filteredItems.splice(aliasIndex, 1));
   const selected = items.find((entry) => entry.id === current) ?? null;
 
   return (

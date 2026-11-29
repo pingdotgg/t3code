@@ -1,9 +1,11 @@
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { ensureClientSettingsHydrated, persistClientSettingsPatch } from "../../hooks/useSettings";
+import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 
 const setWordWrap = (wordWrap: boolean) =>
@@ -53,4 +55,55 @@ it("copies a fenced command without the fence's closing newline", async () => {
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: "Copy code" }).click();
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("sudo pacman -S patchelf"));
+});
+
+describe("ComposerCodeBlockLanguagePicker", () => {
+  it.each([
+    { query: "ts", label: "TypeScript", expectedId: "typescript" },
+    { query: "yml", label: "YAML", expectedId: "yaml" },
+    { query: "TXT", label: "Plain text", expectedId: "" },
+  ])(
+    "ranks $label first and selects '$expectedId' for alias '$query'",
+    async ({ query, label, expectedId }) => {
+      const onChange = vi.fn();
+      await using screen = await render(
+        <ComposerCodeBlockLanguagePicker
+          language="python"
+          theme="dark"
+          disabled={false}
+          onChange={onChange}
+        />,
+        { router: false }, // The language picker reads no route state.
+      );
+
+      await userEvent.click(screen.getByLabelText("Code language: Python"));
+      const search = page.getByLabelText("Search languages");
+      await expect.element(search).toBeVisible();
+
+      await userEvent.type(search, query);
+      await expect.element(page.getByRole("option").first()).toHaveTextContent(label);
+
+      await userEvent.keyboard("{Enter}");
+      expect(onChange).toHaveBeenCalledWith(expectedId);
+    },
+  );
+
+  it("ignores Object.prototype keys in search queries without crashing", async () => {
+    await using screen = await render(
+      <ComposerCodeBlockLanguagePicker
+        language="python"
+        theme="dark"
+        disabled={false}
+        onChange={() => {}}
+      />,
+      { router: false }, // The language picker reads no route state.
+    );
+
+    await userEvent.click(screen.getByLabelText("Code language: Python"));
+    const search = page.getByLabelText("Search languages");
+    await expect.element(search).toBeVisible();
+
+    await userEvent.type(search, "constructor");
+    await expect.element(page.getByText("No matching languages.")).toBeVisible();
+  });
 });
