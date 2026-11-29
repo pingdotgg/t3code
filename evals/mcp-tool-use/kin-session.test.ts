@@ -13,9 +13,13 @@ import {
   renderSessionChanges,
   TURN_DIVIDER,
 } from "../../apps/server/src/kin/lead/LeadPrompt.ts";
-import { fillKinRules, kinLegacyHeaderPlace, kinSessionSplit } from "./kin.ts";
+import { fillKinRules, kinInstructions, kinLegacyHeaderPlace, kinSessionSplit } from "./kin.ts";
 import { buildBase, buildMessages, makeSample, McpToolUseCase } from "./run.ts";
-import { expectationsForLayout, kinSessionWireMessages } from "./kin-session-wire.ts";
+import {
+  expectationsForLayout,
+  KIN_SESSION_CACHE,
+  kinSessionWireMessages,
+} from "./kin-session-wire.ts";
 
 const decodeCase = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
 const readCases = (name: string) =>
@@ -56,8 +60,8 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
   assert.deepEqual(failures, []);
 });
 
-const legacyRequestPin = "acc5d9da83352b0043cce250e139b580ad17df26bd88fa62acc5eac35141d432";
-const sessionRequestPin = "6c4155f43e17ab37aec5c2942c0a5f63375018d546761a95edc0aae6ef78c00f";
+const legacyRequestPin = "40e5da0888f822e622917c390f2c9598a0973103a2417a9aca26c5eb500a57ed";
+const sessionRequestPin = "47c1193c960f34c343f2139361643117b0cd332de24bd346e7a4308bc472eefa";
 const pinnedIds = [
   "kin-lead-rereads-github-hint",
   "kin-lead-uses-display-name",
@@ -135,6 +139,8 @@ const carryCase: McpToolUseCase = {
 };
 const txt = (text: string) => ({ type: "text", text });
 const date = txt("Today's date is 2026-11-26.");
+const instructionText = kinInstructions("owner", "claudeAgent").text;
+const markedInstructions = { ...txt(instructionText), cache_control: KIN_SESSION_CACHE };
 const caseBase = () => ({
   ...buildBase(
     {
@@ -178,12 +184,12 @@ const rendered = (layout: "legacy" | "session", testCase = carryCase) =>
 
 it("replays only the last wake in legacy and the real earlier tool blocks in session", () => {
   assert.deepEqual(rendered("legacy"), [
-    { role: "user", content: [txt(carryCase.prompt)] },
+    { role: "user", content: [markedInstructions, txt(carryCase.prompt)] },
     harness(true),
   ]);
   const unchanged = context(`${CARRIED_TURN_NOTE}\n\n${header}`);
   assert.deepEqual(rendered("session"), [
-    { role: "user", content: [txt(earlier[0]!.prompt)] },
+    { role: "user", content: [markedInstructions, txt(earlier[0]!.prompt)] },
     harness(true),
     {
       role: "assistant",
@@ -313,6 +319,10 @@ const summary = "Rhea asked about invoices before compaction.";
 const summaryBlock = txt(
   `This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n${summary}`,
 );
+const compactReminder = (value: string) => txt(`<system-reminder>\n${value}\n</system-reminder>`);
+const compactHarness = compactReminder(
+  `${harness(true).content[0]!.text}\n\nSessionStart hook additional context: ${instructionText}`,
+);
 const compactAt = (compactedBefore: number) => ({
   ...carryCase,
   setup: {
@@ -321,19 +331,53 @@ const compactAt = (compactedBefore: number) => ({
   },
 });
 
+it("the eval replays the captured compaction shape as user content", () => {
+  const cases = readCases("kin-carry.ndjson").filter(({ id }) =>
+    id.startsWith("kin-carry-after-compaction-"),
+  );
+  assert.lengthOf(cases, 2);
+  for (const testCase of cases) {
+    const messages = rendered("session", testCase);
+    assert.notInclude(
+      messages.map(({ role }) => role),
+      "system",
+      testCase.id,
+    );
+    const withInstructions = messages.flatMap(({ role, content }) =>
+      content
+        .filter(({ text }) => typeof text === "string" && text.includes(instructionText))
+        .map((block) => ({ role, block })),
+    );
+    assert.lengthOf(withInstructions, 1, testCase.id);
+    assert.strictEqual(withInstructions[0]!.role, "user", testCase.id);
+    const restored = withInstructions[0]!.block;
+    assert.match(String(restored.text), /^<system-reminder>\n/);
+    assert.include(
+      String(restored.text),
+      `SessionStart hook additional context: ${instructionText}`,
+    );
+    assert.notProperty(restored, "cache_control", testCase.id);
+    assert.match(String(messages[0]?.content[0]?.text), /^This session is being continued/);
+    const tail = kinSessionWireMessages(messages).at(-1)?.content;
+    assert.isArray(tail);
+    if (Array.isArray(tail)) assert.deepEqual(tail.at(-1)?.cache_control, KIN_SESSION_CACHE);
+  }
+});
+
 it("starts again with a full wake after compaction and carries from that wake", () => {
   assert.deepEqual(rendered("session", compactAt(1)), [
-    { role: "user", content: [summaryBlock] },
-    { role: "user", content: [txt(earlier[1]!.prompt)] },
-    harness(true),
+    { role: "user", content: [summaryBlock, txt(earlier[1]!.prompt), compactHarness] },
     { role: "assistant", content: [txt("Yes, it includes INV-7.")] },
-    { role: "user", content: [txt("# Events\n\nAnd INV-9?")] },
-    { role: "system", content: [context(`${CARRIED_TURN_NOTE}\n\n${header}`)] },
+    {
+      role: "user",
+      content: [
+        txt("# Events\n\nAnd INV-9?"),
+        compactReminder(context(`${CARRIED_TURN_NOTE}\n\n${header}`).text),
+      ],
+    },
   ]);
   assert.deepEqual(rendered("session", compactAt(2)), [
-    { role: "user", content: [summaryBlock] },
-    { role: "user", content: [txt(carryCase.prompt)] },
-    harness(true),
+    { role: "user", content: [summaryBlock, txt(carryCase.prompt), compactHarness] },
   ]);
   assert.throws(
     () =>
@@ -356,12 +400,14 @@ it("puts the changes on the full wake when compaction cuts at the final turn", (
     setup: { ...fresh.setup, carry: { ...fresh.setup.carry, changes: changes! } },
   };
   assert.deepEqual(rendered("session", testCase), [
-    { role: "user", content: [summaryBlock] },
     {
       role: "user",
-      content: [txt(carryCase.prompt.replace("# Events", `${changes}\n\n# Events`))],
+      content: [
+        summaryBlock,
+        txt(carryCase.prompt.replace("# Events", `${changes}\n\n# Events`)),
+        compactHarness,
+      ],
     },
-    harness(true),
   ]);
 });
 

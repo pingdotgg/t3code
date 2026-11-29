@@ -28,13 +28,13 @@ export const captureClaudeOptions = (
         ? { mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1:3773/kin/mcp" } } }
         : {}),
     });
-    const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
+    const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
     const base = Layer.succeed(
       Runner,
       Runner.of({
         allocateSessionId: Effect.succeed("session"),
         open: (input) =>
-          Effect.sync(() => opened.push(input.options)).pipe(
+          Effect.sync(() => opened.push(input)).pipe(
             Effect.andThen(Effect.die("no Claude process in the fake")),
           ),
         forkSession: () => Effect.die("unused"),
@@ -52,9 +52,9 @@ export const captureClaudeOptions = (
         })
         .pipe(Effect.exit);
     }).pipe(Effect.provide(claude.install(base)), Effect.orDie);
-    const [options] = opened;
-    if (options === undefined) return yield* Effect.die("Claude did not open");
-    return { original, options };
+    const [input] = opened;
+    if (input === undefined) return yield* Effect.die("Claude did not open");
+    return { original, options: input.options, leadingCacheBlock: input.leadingCacheBlock };
   });
 
 /** Claude's session is one options object; the fake records what Kin hands the SDK. */
@@ -64,7 +64,7 @@ export const claudeFake: ProviderFake = {
   models: ["claude-opus-5-5", "claude-3-5-haiku"],
   open: (input) =>
     Effect.gen(function* () {
-      const { original, options } = yield* captureClaudeOptions(input);
+      const { original, options, leadingCacheBlock } = yield* captureClaudeOptions(input);
       const { environment } = input;
       const settings = typeof options.settings === "object" ? options.settings : undefined;
       // A preset (or no list) is Claude Code's whole tool set, ToolSearch with it.
@@ -77,9 +77,10 @@ export const claudeFake: ProviderFake = {
       return {
         changed: options !== original,
         instructions:
-          typeof prompt === "object" && !Array.isArray(prompt) && prompt.type === "custom"
+          leadingCacheBlock?.text ??
+          (typeof prompt === "object" && !Array.isArray(prompt) && prompt.type === "custom"
             ? String(prompt.prompt)
-            : undefined,
+            : undefined),
         kinToolsMounted: servers.length > 0,
         // Claude Code holds back every other MCP tool only while ToolSearch is on, and turns that
         // off itself for a model without it.

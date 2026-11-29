@@ -50,7 +50,11 @@ import {
   turnPeople,
 } from "../lead/Audience.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
-import { codingAgentSource, codingAgentTextShown } from "../lead/OutsideContent.ts";
+import {
+  codingAgentSource,
+  codingAgentTextShown,
+  expenseFileRefusal,
+} from "../lead/OutsideContent.ts";
 import { inCompanyChat, toolAdmitted } from "../lead/SharedTools.ts";
 import { heldUntil } from "../triggers/quietHold.ts";
 import { ownerLevel, ownerLevelAsked } from "../people/KinAccess.ts";
@@ -3104,6 +3108,11 @@ const createRow = Effect.fnUntraced(function* (
   notices: Array<AssignNotice>,
 ) {
   const records = yield* KinRecords;
+  if (asked.list === "expenses") {
+    const refusal = yield* expenseFileRefusal(lead);
+    if (refusal !== undefined)
+      return yield* new KinChatError({ reason: "not_allowed", message: refusal });
+  }
   // Before the list is read, so an expense for a list not made yet says what comes first.
   if (asked.amount !== undefined) yield* countryFirst(lead.orgId);
   if (asked.list === "credit_notes") {

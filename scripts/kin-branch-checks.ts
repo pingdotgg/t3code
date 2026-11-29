@@ -59,12 +59,47 @@ export const checkMigrations = (
   return problems;
 };
 
-const VERSION = /^export const instructions = `instructions-version: (\d+)\n/;
-export const instructionsVersion = (source: string) => {
-  const found = VERSION.exec(source);
-  return found === null ? undefined : Number(found[1]);
+const LEGACY_VERSION = /^export const instructions = `instructions-version: (\d+)\n/;
+const SECTION_VERSION = /^export const instructionVersion = (\d+);$/m;
+const SECTION_LIST = /^const instructionSections:[^\n]+ = \[\n([\s\S]+?)^\];/m;
+const SECTION =
+  /tag:\s*"(guarding|ordinary)",\s*text:\s*`((?:\\.|[^`])*)`(?:,\s*leadingSuffix:\s*`((?:\\.|[^`])*)`)?/gs;
+const SYSTEM_RENDER = /^export const instructions = renderInstructions\("system"\);$/m;
+
+const instructionParts = (source: string) => {
+  const legacy = LEGACY_VERSION.exec(source);
+  if (legacy)
+    return { version: Number(legacy[1]), body: source.slice(legacy[0].length), leading: undefined };
+  const version = SECTION_VERSION.exec(source);
+  const list = SECTION_LIST.exec(source)?.[1];
+  const render = SYSTEM_RENDER.exec(source);
+  if (version === null || list === undefined || render === null) return undefined;
+  const sections = [...list.matchAll(SECTION)];
+  if (sections.length === 0) return undefined;
+  const body = sections.map((section) => section[2]).join("\n\n");
+  const leading = [
+    ...sections.filter((one) => one[1] === "guarding"),
+    ...sections.filter((one) => one[1] === "ordinary"),
+  ]
+    .map((one) => (one[3] === undefined ? one[2] : `${one[2]}\n\n${one[3]}`))
+    .join("\n\n");
+  return {
+    version: Number(version[1]),
+    body: `\n${body}\n\n\`;${source.slice(render.index + render[0].length)}`,
+    leading,
+    hasLeadingOnly: sections.some((section) => section[3] !== undefined),
+  };
 };
-const instructionsBody = (source: string) => source.replace(VERSION, "");
+export const instructionsVersion = (source: string) => instructionParts(source)?.version;
+
+/** The system rendering used by the offline prompt-size benchmark, without running git source. */
+export const systemInstructionsFromSource = (source: string) => {
+  const parts = instructionParts(source);
+  const body = parts?.body.split("`;", 1)[0];
+  return parts === undefined || body === undefined
+    ? undefined
+    : `instructions-version: ${parts.version}\n${body}`;
+};
 
 /**
  * `mergeBase` is where the branch left the ref, `tip` the ref now, `head` the branch.
@@ -76,10 +111,18 @@ export const checkInstructions = (input: {
   readonly head: string;
   readonly mergedPrs?: number;
 }) => {
-  const [was, tip, now] = [input.mergeBase, input.tip, input.head].map(instructionsVersion);
-  if (was === undefined || tip === undefined || now === undefined)
-    return [`${INSTRUCTIONS} must start with \`instructions-version: N\`.`];
-  const changed = instructionsBody(input.head) !== instructionsBody(input.mergeBase);
+  const before = instructionParts(input.mergeBase);
+  const after = instructionParts(input.head);
+  const tip = instructionsVersion(input.tip);
+  if (before === undefined || tip === undefined || after === undefined)
+    return [`${INSTRUCTIONS} must declare its instructions version and body.`];
+  const { version: was } = before;
+  const { version: now } = after;
+  const changed =
+    after.body !== before.body ||
+    (before.leading !== undefined
+      ? after.leading !== before.leading
+      : after.hasLeadingOnly === true);
   const most = tip + 1 + (input.mergedPrs ?? 0);
   if (changed && most > tip + 1 && (now <= tip || now > most))
     return [

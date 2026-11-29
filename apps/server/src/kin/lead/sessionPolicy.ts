@@ -16,6 +16,7 @@ export class KinAgentSessionPolicy extends Context.Service<
      * fetch runs, naming the page's host when there is one; why it may not run, or none when marked.
      */
     readonly webSearch: (threadId: ThreadId, host?: string) => Effect.Effect<string | undefined>;
+    readonly fileRead?: (threadId: ThreadId) => Effect.Effect<string | undefined>;
     /** Whether the thread is a task delegated, at any depth, from a lead's thread. */
     readonly delegated: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** First on the session's PATH: the pinned `gh` and Typst. */
