@@ -154,7 +154,10 @@ function positionLabel(
   context.textAlign = "left";
   const unscaled = context.measureText(text);
   const width = unscaled.actualBoundingBoxLeft + unscaled.actualBoundingBoxRight;
-  const size = draft.size * Math.min(1, image.width / (width + labelOutlineWidth(draft.size) + 2));
+  const height = unscaled.actualBoundingBoxAscent + unscaled.actualBoundingBoxDescent;
+  const padding = labelOutlineWidth(draft.size) + 2;
+  const scale = Math.min(1, image.width / (width + padding), image.height / (height + padding));
+  const size = draft.size * scale;
   context.font = labelFont(size);
   const metrics = context.measureText(text);
   const pad = labelOutlineWidth(size) / 2;
@@ -546,11 +549,7 @@ export function ImageAnnotationOverlay({
             onChange={(event) => {
               const input = event.target.value;
               const mark = positionLabel(labelDraft, input, naturalSize, nextMarkIdRef.current + 1);
-              setLabelDraft({
-                ...labelDraft,
-                input,
-                mark,
-              });
+              setLabelDraft({ ...labelDraft, input, mark });
               if (Boolean(mark) !== Boolean(labelDraft.mark))
                 onStatusChange({ dirty: mark !== null || marks.length > 0, saving });
             }}
