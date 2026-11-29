@@ -8,7 +8,7 @@ import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { parseBearerToken } from "../../auth/EnvironmentAuth.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { McpToolPolicy } from "./toolPolicy.ts";
@@ -118,9 +118,15 @@ const auth = HttpRouter.middleware<{ provides: KinBearerScope | KinServer | KinI
       if (scope === undefined) return HttpServerResponse.empty({ status: 401 });
       if (Option.isNone(kin.services)) return HttpServerResponse.empty({ status: 503 });
       const identity = Context.get(kin.services.value, KinIdentity);
+      const sessionId = request.headers["mcp-session-id"];
+      let method: string | undefined;
       if (lease === undefined) {
         const admitted = yield* identity.resolveAgent(scope).pipe(Effect.option);
         if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
+      } else if (request.method === "DELETE") {
+        if (sessionId === undefined || lease.sessionId !== sessionId)
+          return HttpServerResponse.empty({ status: 403 });
+        method = "close";
       } else {
         const body = yield* Effect.orElseSucceed(request.json, () => undefined);
         if (
@@ -128,13 +134,39 @@ const auth = HttpRouter.middleware<{ provides: KinBearerScope | KinServer | KinI
           !isCacheListRequest(request.method, body)
         )
           return HttpServerResponse.empty({ status: 403 });
+        method = body.method;
+        if (method === "initialize") {
+          if (sessionId !== undefined || lease.sessionId !== undefined || lease.initializing)
+            return HttpServerResponse.empty({ status: 403 });
+          lease.initializing = true;
+        } else if (sessionId === undefined || lease.sessionId !== sessionId) {
+          return HttpServerResponse.empty({ status: 403 });
+        }
       }
       const response = yield* effect.pipe(
         Effect.provideService(KinBearerScope, scope),
         Effect.provideService(KinServer, kin),
         Effect.provideService(KinIdentity, identity),
+        Effect.onError(() =>
+          lease !== undefined && method === "initialize"
+            ? Effect.sync(() => {
+                lease.initializing = false;
+              })
+            : Effect.void,
+        ),
       );
       if (lease !== undefined) {
+        if (method === "initialize") {
+          // The transport attaches the negotiated id in its pre-response handler.
+          yield* HttpEffect.appendPreResponseHandler((_request, outgoing) =>
+            Effect.sync(() => {
+              lease.sessionId = outgoing.headers["mcp-session-id"];
+              lease.initializing = false;
+              return outgoing;
+            }),
+          );
+        }
+        yield* Effect.logDebug("kin.session.upkeep.mcp", { method, status: response.status });
         const list = yield* toolList(request, response);
         if (list !== undefined) {
           const matches = list.toolListSha256 === lease.sha;

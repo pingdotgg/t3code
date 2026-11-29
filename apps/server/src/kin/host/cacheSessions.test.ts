@@ -76,7 +76,10 @@ it.effect(
         DEFAULT_SERVER_SETTINGS,
         {
           offer: (_message, queued) => Effect.sync(() => queued?.()),
-          messages: Stream.make(message),
+          messages: Stream.make(
+            { ...message, event: { type: "message_start" } } as SDKMessage,
+            message,
+          ),
           setModel: () => Effect.void,
           applyFlagSettings: () => unused,
           setPermissionMode: () => unused,

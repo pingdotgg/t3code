@@ -60,6 +60,9 @@ interface Prepared {
 }
 
 interface Lease extends ObservedList {
+  readonly token: string;
+  sessionId: string | undefined;
+  initializing: boolean;
   readonly ready: Deferred.Deferred<boolean>;
 }
 
@@ -81,10 +84,11 @@ const measure = (message: SDKMessage) => {
   if (
     message.type !== "stream_event" ||
     message.parent_tool_use_id !== null ||
-    message.event.type !== "message_start"
+    message.event?.type !== "message_start"
   )
     return undefined;
-  const { usage } = message.event.message;
+  const usage = message.event.message?.usage;
+  if (usage == null) return undefined;
   return {
     read: usage?.cache_read_input_tokens ?? 0,
     written: usage?.cache_creation_input_tokens ?? 0,
@@ -280,13 +284,16 @@ const make = () => {
       Effect.acquireRelease(
         Effect.sync(() => {
           const token = NodeCrypto.randomBytes(32).toString("hex");
-          const lease = {
+          const lease: Lease = {
+            token,
+            sessionId: undefined,
+            initializing: false,
             scope: session.scope,
             sha: session.sha,
             ready: Deferred.makeUnsafe<boolean>(),
           };
           leases.set(token, lease);
-          return { token, ...lease };
+          return lease;
         }),
         ({ token }) =>
           Effect.sync(() => {
@@ -303,7 +310,10 @@ export class KinCacheSessions extends Context.Service<KinCacheSessions, ReturnTy
   static readonly layer = Layer.sync(KinCacheSessions, make);
 }
 
-export const isCacheListRequest = (method: string, body: unknown) =>
+export const isCacheListRequest = (
+  method: string,
+  body: unknown,
+): body is { readonly method: "initialize" | "notifications/initialized" | "tools/list" } =>
   method === "POST" &&
   Predicate.isReadonlyObject(body) &&
   (body.method === "initialize" ||

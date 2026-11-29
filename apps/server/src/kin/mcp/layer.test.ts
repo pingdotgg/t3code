@@ -371,6 +371,7 @@ it.effect.each([true, false])(
           session?: string,
           extra: Record<string, string> = {},
           server = http,
+          verb = "POST",
         ) =>
           Effect.gen(function* () {
             const sent = yield* Deferred.make<HttpServerResponse.HttpServerResponse>();
@@ -392,7 +393,7 @@ it.effect.each([true, false])(
                 HttpServerRequest.HttpServerRequest,
                 HttpServerRequest.fromWeb(
                   new Request(`http://localhost${path}`, {
-                    method: "POST",
+                    method: verb,
                     headers: {
                       authorization: token,
                       "content-type": "application/json",
@@ -400,7 +401,9 @@ it.effect.each([true, false])(
                       ...(session ? { "mcp-session-id": session } : {}),
                       ...extra,
                     },
-                    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+                    ...(verb === "POST"
+                      ? { body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }
+                      : {}),
                   }),
                 ),
               ),
@@ -662,6 +665,14 @@ it.effect.each([true, false])(
           );
           assert.equal(attempted.status, 403);
           assert.equal((yield* request("/mcp", credential, "initialize", initialize)).status, 401);
+          const terminate = (session: string | undefined) =>
+            request("/kin/mcp", credential, "", {}, session, {}, http, "DELETE");
+          assert.equal((yield* terminate(initialized.headers["mcp-session-id"])).status, 403);
+          assert.equal((yield* terminate(session)).status, 204);
+          assert.equal(
+            (yield* request("/kin/mcp", credential, "tools/list", {}, session)).status,
+            404,
+          );
           return credential;
         }).pipe(Effect.scoped);
         assert.equal(

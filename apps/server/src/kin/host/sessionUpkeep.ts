@@ -1,51 +1,33 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the provider uses independent native UUIDs.
 import * as NodeCrypto from "node:crypto";
-import {
-  query,
-  type HookCallback,
-  type Options,
-  type SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { KinWakeupId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { KinBudget } from "../lead/KinBudget.ts";
 import { KinDevClock } from "../DevClock.ts";
 import {
   instructionPlacement,
   type InstructionPlacement,
 } from "../lead/turn/providers/provider.ts";
 import type { CachePart } from "./cacheParts.ts";
-import { CACHE_LIFETIME_MS, KinCacheSessions, type LeadingBlock } from "./cacheSessions.ts";
+import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
+import { CACHE_LIFETIME_MS, KinCacheSessions } from "./cacheSessions.ts";
 
 const MINUTE = 60_000;
 const EVERY_MS = 5 * MINUTE;
 const PING_AT = 50 * MINUTE;
 const LOOKBACK = 14 * 24 * 60 * MINUTE;
-const UPKEEP_LINE = "Reply with one word: Ready.";
 
-const PingUsage = Schema.Struct({
-  read: Schema.Number,
-  written: Schema.Number,
-  input: Schema.Number,
-  output: Schema.Number,
-  cost: Schema.Number,
-});
-type PingUsage = typeof PingUsage.Type;
 const UsageJson = Schema.fromJsonString(PingUsage);
 const encodeUsage = Schema.encodeEffect(UsageJson);
 const decodeUsage = Schema.decodeUnknownOption(UsageJson);
-
-type Ping =
-  | { readonly status: "completed" | "failed"; readonly usage: PingUsage | null }
-  | { readonly status: "skipped" };
 
 interface Candidate extends CachePart {
   readonly modelsJson: string;
@@ -61,54 +43,7 @@ interface Due extends Candidate {
 
 type SendPing = (due: Due, stillDue: Effect.Effect<boolean>) => Effect.Effect<Ping>;
 
-const denyTool: HookCallback = async () => ({
-  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
-});
-
-export const makePingRequest = (
-  input: {
-    readonly block: LeadingBlock;
-    readonly options: ClaudeAgentSdkQueryOptions;
-  },
-  sessionId: string,
-) => {
-  const {
-    resume: _resume,
-    resumeSessionAt: _resumeAt,
-    sessionId: _session,
-    mcpServers: _servers,
-    hooks: _hooks,
-    abortController: _abort,
-    stderr: _stderr,
-    spawnClaudeCodeProcess: _spawn,
-    ...options
-  } = input.options;
-  return {
-    message: {
-      type: "user",
-      message: {
-        role: "user",
-        content: [input.block, { type: "text", text: UPKEEP_LINE }],
-      },
-      parent_tool_use_id: null,
-      session_id: sessionId,
-    } satisfies SDKUserMessage,
-    options: {
-      ...options,
-      sessionId,
-      persistSession: false,
-      forkSession: false,
-      promptSuggestions: false,
-      supportedDialogKinds: [],
-      canUseTool: async () => ({ behavior: "deny", message: "" }),
-      onElicitation: async () => ({ action: "cancel" }),
-      onUserDialog: async () => ({ behavior: "cancelled" }),
-      hooks: { PreToolUse: [{ onFailure: "block", hooks: [denyTool] }] },
-    } satisfies Options,
-  };
-};
-
-const costUnits = (usage: Omit<PingUsage, "cost">) =>
+const costUnits = (usage: Omit<typeof PingUsage.Type, "cost">) =>
   usage.read * 0.1 + usage.written * 2 + usage.input + usage.output * 5;
 
 const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candidate, now: number) {
@@ -117,7 +52,6 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
   const idle = now - part.lastTurnAt;
   const cutoff = now - LOOKBACK;
   const [gaps] = yield* sql<{
-    samples: number;
     atRisk: number;
     ended: number;
     warmRead: number | null;
@@ -139,7 +73,7 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
         COALESCE(json_extract(usage, '$.input'), 0) AS input
       FROM requests WHERE preceding IS NOT NULL AND started > preceding
     )
-    SELECT COUNT(*) AS samples, COUNT(CASE WHEN gap >= ${idle} THEN 1 END) AS "atRisk",
+    SELECT COUNT(CASE WHEN gap >= ${idle} THEN 1 END) AS "atRisk",
       COUNT(CASE WHEN gap BETWEEN ${idle} AND ${idle + PING_AT} THEN 1 END) AS ended,
       MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read END) AS "warmRead",
       MIN(CASE WHEN gap < ${CACHE_LIFETIME_MS} THEN read * 0.1 + written * 2 + input END) AS "warmCost",
@@ -148,8 +82,7 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
     FROM gaps`;
   if (
     gaps === undefined ||
-    gaps.samples < 20 ||
-    gaps.atRisk === 0 ||
+    gaps.atRisk < 20 ||
     gaps.warmRead === null ||
     gaps.warmCost === null ||
     gaps.coldRead === null ||
@@ -158,14 +91,21 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
     return undefined;
   const rewrite = Math.min(gaps.warmRead - gaps.coldRead, gaps.coldWrite) * 2;
   if (rewrite <= 0) return undefined;
-  const [measured] = yield* sql<{ tokens: string }>`SELECT tokens_json AS tokens
+  const [measured] = yield* sql<{
+    tokens: string | null;
+    endedAt: number;
+    status: "failed" | "completed";
+  }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", status
     FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
-      AND status = 'completed' AND started_at >= ${cutoff}
-    ORDER BY cache_request_started_at DESC LIMIT 1`;
+      AND status IN ('completed', 'failed') AND started_at >= ${cutoff}
+    ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
   // A warm ordinary opening bounds the ping's shorter input until the ping has its own measurement.
   // A ping that missed and rewrote the block prices the next one, so a prefix that never matches stops.
   const sample = Option.getOrUndefined(decodeUsage(measured?.tokens));
-  const ping = sample === undefined ? gaps.warmCost + 5 : costUnits(sample);
+  // An unfinished request can cost a full rewrite; even certainty cannot justify repeating it.
+  const priced = sample !== undefined && (sample.cost !== null || measured?.status === "completed");
+  if (!priced && measured !== undefined && measured.endedAt >= part.lastTurnAt) return undefined;
+  const ping = priced ? costUnits(sample) : gaps.warmCost + 5;
   const share = gaps.ended / gaps.atRisk;
   return share >= ping / rewrite ? { share, coldRead: gaps.coldRead } : undefined;
 });
@@ -179,6 +119,7 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
 }) {
   if (!input.enabled || input.placement === "system") return;
   const sql = yield* SqlClient.SqlClient;
+  const budget = yield* KinBudget;
   const time = input.wallMillis ?? Clock.currentTimeMillis;
   const now = yield* time;
   const parts = yield* sql<Candidate>`
@@ -200,7 +141,11 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
           AND l.models_json = ${part.modelsJson}
           AND COALESCE(s.paused, 0) = 0 AND a.retired_at IS NULL AND a.paused_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM kin_wakeups w WHERE w.org_id = p.org_id AND w.status = 'running')`;
-      return active !== undefined && input.current(part) === part.fingerprint;
+      return (
+        active !== undefined &&
+        input.current(part) === part.fingerprint &&
+        !(yield* budget.admit(part.orgId, "P1")).atLimit
+      );
     });
     if (!(yield* stillDue)) continue;
     const result = yield* estimate(part, now);
@@ -224,7 +169,7 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
     const endedAt = yield* time;
     const requested = sent.status === "completed" && sent.usage !== null;
     const warmed = requested && (sent.usage?.read ?? 0) > result.coldRead;
-    const wakeupId = `kin-upkeep:${NodeCrypto.randomUUID()}`;
+    const wakeupId = KinWakeupId.make(`kin-upkeep:${NodeCrypto.randomUUID()}`);
     const tokens = sent.usage === null ? null : yield* encodeUsage(sent.usage);
     yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -233,6 +178,27 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
         VALUES (${wakeupId}, ${part.orgId}, ${part.agentId}, ${part.model}, ${startedAt}, ${endedAt},
           ${sent.status}, '[]', 'upkeep', ${tokens},
           ${requested ? endedAt : null}, ${fingerprint}, ${startedAt})`;
+        if (sent.usage !== null) {
+          const { input, read, written, output } = sent.usage;
+          yield* budget.charge({
+            orgId: part.orgId,
+            wakeupId,
+            usage: [
+              {
+                providerTurnId: wakeupId,
+                turnTokenUsage: {
+                  usageScope: "main_agent",
+                  usageStatus: "complete",
+                  hasSubagents: false,
+                  inputTokens: input + read + written,
+                  cachedInputTokens: read,
+                  cacheCreationTokens: written,
+                  outputTokens: output,
+                },
+              },
+            ],
+          });
+        }
         if (requested)
           yield* sql`UPDATE kin_cache_parts SET last_request_at = MAX(last_request_at, ${endedAt})
         WHERE fingerprint = ${fingerprint}`;
@@ -248,89 +214,6 @@ export const check = Effect.fn("KinSessionUpkeep.check")(function* (input: {
       cost: sent.usage?.cost ?? null,
     });
   }
-});
-
-const safeOptions = (options: ClaudeAgentSdkQueryOptions) =>
-  options.settingSources?.length === 0 &&
-  options.strictMcpConfig === true &&
-  typeof options.settings === "object" &&
-  options.settings.hooks === undefined &&
-  options.settings.enabledPlugins === undefined &&
-  options.managedSettings === undefined &&
-  (options.plugins?.length ?? 0) === 0 &&
-  options.agent === undefined &&
-  options.agents === undefined &&
-  Object.keys(options.extraArgs ?? {}).every((name) => name === "thinking-display");
-
-const send = Effect.fn("KinSessionUpkeep.send")(function* (
-  cache: KinCacheSessions["Service"],
-  session: NonNullable<ReturnType<KinCacheSessions["Service"]["current"]>>,
-  stillDue: Effect.Effect<boolean>,
-) {
-  const source = session.options.mcpServers?.["t3-code"];
-  if (
-    session.block.cache_control.ttl !== "1h" ||
-    !safeOptions(session.options) ||
-    source?.type !== "http" ||
-    !URL.canParse(source.url)
-  )
-    return { status: "skipped" } as const;
-  const url = new URL(source.url);
-  if (url.pathname !== "/kin/mcp" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
-    return { status: "skipped" } as const;
-  const lease = yield* cache.lease(session);
-  const request = makePingRequest(session, NodeCrypto.randomUUID());
-  const answer = Promise.withResolvers<SDKUserMessage | undefined>();
-  async function* prompt() {
-    const message = await answer.promise;
-    if (message !== undefined) yield message;
-  }
-  const runtime = yield* Effect.acquireRelease(
-    Effect.try({
-      try: () => query({ prompt: prompt(), options: request.options }),
-      catch: () => "query",
-    }),
-    (runtime) =>
-      Effect.sync(() => {
-        answer.resolve(undefined);
-        runtime.close();
-      }),
-  );
-  const setup = yield* Effect.tryPromise({
-    try: async () => {
-      await runtime.initializationResult();
-      const registration = await runtime.setMcpServers({
-        "t3-code": { ...source, headers: { Authorization: `Bearer ${lease.token}` } },
-      });
-      return Object.keys(registration.errors).length === 0;
-    },
-    catch: () => "setup",
-  }).pipe(Effect.timeoutOption("90 seconds"));
-  if (Option.getOrUndefined(setup) !== true) return { status: "failed", usage: null } as const;
-  const rosterMatches = yield* Deferred.await(lease.ready).pipe(Effect.timeoutOption("5 seconds"));
-  if (Option.getOrUndefined(rosterMatches) !== true || !(yield* stillDue))
-    return { status: "skipped" } as const;
-  answer.resolve(request.message);
-  return yield* Effect.tryPromise({
-    try: async () => {
-      for await (const message of runtime) {
-        if (message.type !== "result") continue;
-        const usage = {
-          read: message.usage.cache_read_input_tokens ?? 0,
-          written: message.usage.cache_creation_input_tokens ?? 0,
-          input: message.usage.input_tokens,
-          output: message.usage.output_tokens,
-          cost: message.total_cost_usd,
-        };
-        return {
-          status: message.subtype === "success" && !message.is_error ? "completed" : "failed",
-          usage,
-        } as const;
-      }
-      return { status: "failed", usage: null } as const;
-    },
-    catch: () => "result",
-  }).pipe(Effect.timeout("90 seconds"));
 });
 
 export const layer = Layer.effectDiscard(
