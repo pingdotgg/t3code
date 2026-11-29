@@ -966,6 +966,70 @@ describe("auth pairing create --base-url", () => {
   );
 });
 
+describe("auth labels", () => {
+  it.effect.each(
+    [["pair"], ["auth", "pairing", "create"], ["auth", "session", "issue"]].map((command) => ({
+      command,
+      label: command.join(" "),
+    })),
+  )("$label refuses a blank --label, which clients cannot list", ({ command }) =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-label-test-"));
+      const error = yield* runCli([...command, "--base-dir", baseDir, "--label", "   "]).pipe(
+        Effect.provide(layerCliRuntime),
+        Effect.flip,
+      );
+
+      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+        assert.fail(`Expected ShowHelp, got ${String(error)}`);
+      }
+      const flagError = error.errors[0];
+      if (flagError?._tag !== "InvalidValue") {
+        assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
+      }
+      assert.equal(flagError.option, "label");
+    }),
+  );
+
+  it.effect("auth session issue refuses a blank --subject, which clients cannot list", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-label-test-"));
+      const error = yield* runCli([
+        "auth",
+        "session",
+        "issue",
+        "--base-dir",
+        baseDir,
+        "--subject",
+        "   ",
+      ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
+
+      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+        assert.fail(`Expected ShowHelp, got ${String(error)}`);
+      }
+      const flagError = error.errors[0];
+      if (flagError?._tag !== "InvalidValue") {
+        assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
+      }
+      assert.equal(flagError.option, "subject");
+    }),
+  );
+
+  it.effect("auth pairing create stores a padded --label trimmed, as clients send it", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-label-test-"));
+      yield* captureStdout(
+        runCli(["auth", "pairing", "create", "--base-dir", baseDir, "--label", "  Phone  "]),
+      );
+      const listOutput = yield* captureStdout(
+        runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
+      );
+      const [link] = JSON.parse(listOutput) as ReadonlyArray<{ readonly label?: string }>;
+      assert.equal(link?.label, "Phone");
+    }),
+  );
+});
+
 describe("scripted auth output", () => {
   it.effect.each(
     [
