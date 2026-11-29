@@ -142,12 +142,18 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
-it("shows a linked file search's pattern, not its raw item JSON, like the thread screen", () => {
+// Renders the linked thread with one read-only row, taps the row matching `label` and returns it.
+function openLinkedRow(
+  itemId: string,
+  fields: Record<string, unknown>,
+  label: string,
+  run: (row: HTMLElement) => void,
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   const now = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
-  const itemId = TurnItemId.make("linked-search");
+  const turnItemId = TurnItemId.make(itemId);
   const threadId = v2Projection.thread.id;
   const projection = {
     ...v2Projection,
@@ -156,9 +162,9 @@ it("shows a linked file search's pattern, not its raw item JSON, like the thread
         position: 0,
         visibility: "local",
         sourceThreadId: threadId,
-        sourceItemId: itemId,
+        sourceItemId: turnItemId,
         item: {
-          id: itemId,
+          id: turnItemId,
           threadId,
           runId: null,
           nodeId: null,
@@ -172,13 +178,11 @@ it("shows a linked file search's pattern, not its raw item JSON, like the thread
           startedAt: now,
           completedAt: now,
           updatedAt: now,
-          type: "file_search",
-          pattern: "TODO",
-          results: [{ fileName: "src/app.ts", line: 3, preview: "// TODO tidy" }],
+          ...fields,
         },
       },
     ],
-  } as typeof v2Projection;
+  } as unknown as typeof v2Projection;
   vi.mocked(useLinkedThreadView).mockReturnValue({
     view: {
       thread: { projection, historyCursor: null },
@@ -205,14 +209,41 @@ it("shows a linked file search's pattern, not its raw item JSON, like the thread
       ),
     );
     const row = [...container.querySelectorAll<HTMLElement>("[data-pressable]")].find((element) =>
-      element.textContent?.includes("TODO"),
+      element.textContent?.includes(label),
     )!;
     act(() => row.click());
-    expect(row.textContent).toContain("pattern: TODO");
-    expect(row.textContent).toContain("3: // TODO tidy");
-    expect(row.textContent).not.toContain("sourceItemId");
+    run(row);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+}
+
+it("shows a linked file search's pattern, not its raw item JSON, like the thread screen", () => {
+  openLinkedRow(
+    "linked-search",
+    {
+      type: "file_search",
+      pattern: "TODO",
+      results: [{ fileName: "src/app.ts", line: 3, preview: "// TODO tidy" }],
+    },
+    "TODO",
+    (row) => {
+      expect(row.textContent).toContain("pattern: TODO");
+      expect(row.textContent).toContain("3: // TODO tidy");
+      expect(row.textContent).not.toContain("sourceItemId");
+    },
+  );
+});
+
+it("shows a linked thread's reasoning text, not its raw item JSON, like the thread screen", () => {
+  openLinkedRow(
+    "linked-reasoning",
+    { type: "reasoning", text: "Check the config loader first.", streaming: false },
+    "Thinking",
+    (row) => {
+      expect(row.textContent).toContain("Check the config loader first.");
+      expect(row.textContent).not.toContain("sourceItemId");
+    },
+  );
 });
