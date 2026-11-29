@@ -859,3 +859,67 @@ it.effect("lists a Modal box only to a client that names Modal among the provide
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("a client's list stops carrying boxes disposed long ago, but keeps recent ones", () =>
+  Effect.gen(function* () {
+    const store = yield* ProvisionOperationStore;
+    const sql = yield* SqlClient.SqlClient;
+    const registry = createProvisionedLeaseRegistry(sql);
+    const now = new Date("2026-11-29T12:00:00.000Z");
+    for (const [index, disposedAt] of [
+      [1, new Date("2026-09-01T00:00:00.000Z")],
+      [2, new Date("2026-11-28T00:00:00.000Z")],
+    ] as const) {
+      const operation = yield* store.accept(
+        decodeRequest({
+          requestId: id(index),
+          provider: "e2b",
+          providerInstanceId: "account",
+          sourceRevision: null,
+          repository: "proof/repository",
+          preparationHash: "a".repeat(64),
+          strategy: "direct",
+          templateId: "fixture",
+        }),
+      );
+      yield* store.advance(operation, {
+        kind: "ready",
+        allocation: {
+          kind: "direct",
+          resource: { provider: "e2b", sandboxId: `sandbox-${index}` },
+        },
+        readiness: {
+          environmentId: EnvironmentId.make(`environment-${index}`),
+          projectDir: "/private/project",
+          sourceRevision: null,
+          t3Revision: "b".repeat(40),
+          artifactSha256: "c".repeat(64),
+          preparationHash: "a".repeat(64),
+        },
+      });
+      yield* Effect.promise(async () => {
+        await registry.register({
+          leaseId: id(index),
+          sandboxId: `sandbox-${index}`,
+          provider: "e2b",
+          providerInstanceId: "account",
+        });
+        await registry.markDisposed(id(index), disposedAt);
+      });
+    }
+    const saved = [EnvironmentId.make("environment-1"), EnvironmentId.make("environment-2")];
+    const listed = () =>
+      listProvisionedEnvironments(sql, saved).pipe(
+        Effect.map((rows) => rows.map((row) => `${row.environmentId} ${row.lifecycle}`).toSorted()),
+      );
+    expect(yield* listed()).toEqual(["environment-1 disposed", "environment-2 disposed"]);
+    yield* Effect.promise(() => registry.pruneDisposed(now));
+    expect(yield* listed()).toEqual(["environment-2 disposed"]);
+  }).pipe(
+    Effect.provide(
+      ProvisionOperationStore.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer))),
+      ),
+    ),
+  ),
+);

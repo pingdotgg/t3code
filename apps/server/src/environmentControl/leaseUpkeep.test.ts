@@ -86,3 +86,29 @@ it.effect("keeps pausing boxes while a cleanup waits on a booting machine", () =
     assert.deepStrictEqual(ticks, [["cleanup", "reap"], ["reap"], ["reap"]]);
   }).pipe(Effect.scoped),
 );
+
+it.effect("prunes finished leases on start and every tick, even after a prune fails", () =>
+  Effect.gen(function* () {
+    const calls = yield* Queue.unbounded<"prune" | "reap">();
+    yield* runLeaseUpkeep({
+      reapExpiredLeases: async () => {
+        Queue.offerUnsafe(calls, "reap");
+      },
+      syncLeaseUsage: async () => {},
+      pruneLeases: async () => {
+        Queue.offerUnsafe(calls, "prune");
+        throw new Error("lease registry is unreadable");
+      },
+      reconcileProvisions: Effect.void,
+      settleChats: Effect.void,
+      boxUsage: { prune: () => Effect.void },
+    }).pipe(Effect.forkScoped);
+    const ticks = [(yield* Queue.takeN(calls, 2)).toSorted()];
+    yield* TestClock.adjust(LEASE_UPKEEP_INTERVAL);
+    ticks.push((yield* Queue.takeN(calls, 2)).toSorted());
+    assert.deepStrictEqual(ticks, [
+      ["prune", "reap"],
+      ["prune", "reap"],
+    ]);
+  }).pipe(Effect.scoped),
+);
