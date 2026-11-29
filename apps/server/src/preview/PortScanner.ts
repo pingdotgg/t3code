@@ -378,9 +378,13 @@ const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
 };
 
 const AGENT_THREAD_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_THREAD_ENV}=(\\S+)`);
-/** `ps -E` joins variables with spaces, so a name runs until the next assignment. */
+/**
+ * `ps -E` joins variables with spaces, so a name runs until the next assignment. The environment
+ * follows the arguments, so the last match is the variable.
+ */
 const SERVER_NAME_ASSIGNMENT = new RegExp(
   `(?:^|\\s)${SERVER_NAME_ENV}=(.*?)(?=\\s+[A-Za-z_][A-Za-z0-9_]*=|$)`,
+  "g",
 );
 
 const serverName = (raw: string | undefined): string | null =>
@@ -451,7 +455,7 @@ const parsePsEnvironmentThreads = (
       value && !DEVTOOLS_PORT_ARGUMENT.test(match[3]!)
         ? {
             threadId: ThreadId.make(value),
-            name: serverName(SERVER_NAME_ASSIGNMENT.exec(match[3]!)?.[1]),
+            name: serverName([...match[3]!.matchAll(SERVER_NAME_ASSIGNMENT)].at(-1)?.[1]),
             isAgentCli: isServerSpawnedChild(Number(match[2]), serverPid, launcherPid),
           }
         : null,

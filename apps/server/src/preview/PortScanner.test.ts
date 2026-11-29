@@ -918,7 +918,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                 processOutput(
                   input.command === "lsof"
                     ? `p4242\ncredirect\nn127.0.0.1:${namedPort}\np4243\ncnode\nn127.0.0.1:${plainPort}\n`
-                    : `  4242 1 redirect PATH=/usr/bin ${thread} ${name} HOME=/Users/dev\n` +
+                    : `  4242 1 redirect --label ${PortScanner.SERVER_NAME_ENV}=debug PATH=/usr/bin ${thread} ${name} HOME=/Users/dev\n` +
                         `  4243 1 node server.js ${thread}\n`,
                 ),
               ),
