@@ -1399,6 +1399,10 @@ it.effect(
           ...memory,
           readPromptSnapshot: (org, head, options) => {
             const size = head === "carry-170" ? 170 : head === "carry-171" ? 171 : undefined;
+            if (head === "carry-rules")
+              return memory
+                .readPromptSnapshot(org, "carry-small", options)
+                .pipe(Effect.map((snapshot) => ({ ...snapshot, rules: "Invented edited rule." })));
             return size === undefined
               ? memory.readPromptSnapshot(org, head, options)
               : memory.readPromptSnapshot(org, "head-one", options).pipe(
@@ -1438,6 +1442,10 @@ it.effect(
       expect(changed.standingKey).toBe(reindexed.standingKey);
       expect(fingerprints).toHaveLength(3);
       expect(fingerprints[2]!.standing).toBe(fingerprints[1]!.standing);
+      // A rulebook edit reaches a carried session as its own note, so it is not in this key.
+      const rulesEdited = yield* prompt.buildSession({ ...given, memoryHead: "carry-rules" });
+      expect(rulesEdited.full).toContain("Invented edited rule.");
+      expect(fingerprints.at(-1)!.standing).toBe(fingerprints[2]!.standing);
       expect(changed.standing).not.toBe(reindexed.standing);
       expect(changed.full).not.toBe(reindexed.full);
       const cursor = yield* readCursor(orgId, KinChatId.make("fixture-direct"), null, agentId);
@@ -1462,6 +1470,7 @@ it.effect(
       yield* sql`UPDATE kin_leads SET charter = 'Invented changed charter'`;
       const charter = yield* prompt.buildSession({ ...given, memoryHead: "carry-small" });
       expect(charter.standingKey).not.toBe(original.standingKey);
+      expect(fingerprints.at(-1)!.standing).not.toBe(fingerprints[2]!.standing);
     }).pipe(
       Effect.provide(
         KinLeadPrompt.layer.pipe(

@@ -303,6 +303,8 @@ type HarnessOptions = {
   /** Every prompt the runner builds, in order. */
   readonly prompts?: Array<KinLeadPromptInput>;
   readonly standingRules?: () => string;
+  /** The briefing's standing parts besides the rules, such as the seat and the people. */
+  readonly standingParts?: () => ReadonlyArray<string>;
   readonly memoryIndex?: () => string;
   /** Called on every `readyLeads` pass the runner makes. */
   readonly onReadyLeads?: () => void;
@@ -881,7 +883,7 @@ function parts(options: HarnessOptions) {
             yield* recordAudience(input, yield* turnAudience(input));
             input.observePrompt?.(
               fingerprintPrompt(
-                [options.standingRules?.() ?? "invented standing"],
+                options.standingParts?.() ?? ["invented standing"],
                 options.memoryIndex?.() ?? "invented index",
               ),
             );

@@ -2705,6 +2705,28 @@ describe("WakeupRunner", () => {
     );
   });
 
+  // Only the rulebook has a note; every other standing part a session was briefed with still ends it.
+  it.effect.each([
+    [
+      '- Standing permissions from the owner: "Pay Harborview invoices under $500".',
+      "- Standing permissions from the owner: none.",
+    ],
+    ['- "Meera": co-owner', '- "Meera": member'],
+  ] as const)("a standing part besides the rules still starts fresh (%s)", ([before, after]) => {
+    let part: string = before;
+    return Effect.gen(function* () {
+      yield* seedCarry;
+      yield* wake("tidewater-first");
+      part = after;
+      yield* wake("tidewater-second");
+      assert.include((yield* carryRows).at(-1), { sent: "fresh", reason: "standing" });
+      assert.deepStrictEqual(yield* sessions(), [1, 2]);
+    }).pipe(
+      Effect.provide(carryHarness({ standingParts: () => [part] })),
+      provideDeterministicTestRuntime,
+    );
+  });
+
   it.effect(
     "a carried turn after a sensitive read continues the session and is marked before it runs",
     () =>
