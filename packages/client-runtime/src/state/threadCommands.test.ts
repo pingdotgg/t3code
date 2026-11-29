@@ -1052,7 +1052,7 @@ describe("settle and snooze while the environment is offline", () => {
         ),
       );
       yield* nothingPending(h);
-      return { sent, commandId: entry!.commandId };
+      return { sent, commandId: entry!.commandId, readCount: call };
     });
     const moveShell = (h: Harness, threads: typeof rows) =>
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), shellAt(3, threads));
@@ -1076,7 +1076,8 @@ describe("settle and snooze while the environment is offline", () => {
       ["reads again after a newer shell, then sends it", [deltaDuringRead, () => family(3)], true],
     ])("%s", ([, reads, sends]) =>
       Effect.gen(function* () {
-        const { sent, commandId } = yield* replay(reads);
+        const { sent, commandId, readCount } = yield* replay(reads);
+        expect(readCount).toBe(reads.length);
         expect(sent).toEqual(sends ? [commandId] : []);
       }),
     );
