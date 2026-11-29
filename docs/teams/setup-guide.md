@@ -109,13 +109,18 @@ On the newly created GitHub App page:
 
 ### 4.4 How Teammates Connect Their GitHub Accounts
 
-Each member opens **Settings → Teams → \<Your Team\> → Providers & GitHub** and chooses one of:
+Right after joining a shared team, teammates are prompted with a non-blocking **GitHub setup** dialog (with a **Skip for now** option). If skipped, a prominent orange warning banner appears above the composer on team drafts/threads reminding them that GitHub actions are unavailable, with a one-click link to finish setup.
+
+Each member can also manage their GitHub connection anytime under **Settings → Teams → \<Your Team\> → Providers & GitHub** and choose one of:
 
 - **Connect with GitHub** (browser OAuth + PKCE; when using a separate web origin such as `app.t3.codes`, paste the one-time confirmation code shown on the callback page to finish linking).
 - **Connect via Device Code** (opens `github.com/login/device` and enters the displayed code—works even when the Team Server is behind a private Tailscale/LAN address).
 - **Use a Personal Access Token instead** (fine-grained PAT fallback if preferred).
 
 Members can optionally override their **Git author name** and **Git author email** under **Git commit author overrides**.
+
+> [!NOTE]
+> Every team automatically includes a default editable English pre-prompt (**"GitHub access via T3 Code tools"** under **Settings → Teams → Skills & Pre-prompts**) instructing agents across all harnesses to use T3 Code's per-turn authenticated GitHub MCP tools (`github_status`, `github_search`, `pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`) rather than ambient `gh` CLI credentials.
 
 ### 4.5 _(Optional)_ Configure a Dedicated Team Automation GitHub Account
 

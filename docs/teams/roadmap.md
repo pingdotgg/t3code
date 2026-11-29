@@ -4,23 +4,24 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 
 ## Progress Overview
 
-| Milestone                       | Scope                                                                                  | Status              |
-| ------------------------------- | -------------------------------------------------------------------------------------- | ------------------- |
-| **Milestone 1**                 | Team Foundation, Member Identity & Pseudo Attribution                                  | Merged (PR #1)      |
-| **Milestone 2**                 | Notifications & Thread Following                                                       | Merged (PR #2)      |
-| **Milestone 3**                 | RBAC, Views, Posting Rules & Thread Locking                                            | Merged (PR #3)      |
-| **Milestone 4**                 | Agent Privilege Containment, Mid-Turn Queueing & Turn Interrupt Controls               | Merged (PR #4)      |
-| **Milestone 5**                 | Team Projects, Remote Environments, Local Sync & Thread Notes                          | Merged (PR #5)      |
-| **Milestone 6**                 | Zero-Config Team Providers, Team Skills & Pre-Prompts                                  | Merged (PR #6)      |
-| **Milestone 7**                 | Per-Turn GitHub Identity Forwarding                                                    | Merged (PR #7)      |
-| **Milestone 8**                 | Team Scheduled Tasks (`(team, env)` Scoping & Team Automation Ownership)               | Merged (PR #10)     |
-| **Milestone 9a**                | Server-Side Upstream Mobile Compatibility Layer (No Mobile Fork)                       | Merged (PR #8)      |
-| **Milestone 9b**                | Optional Linux `bwrap` Worktree Sandboxing & `/proc` `hidepid=2` Runbook               | Merged (PR #9)      |
-| **Post-M8 Polish**              | `modo` Interrupt + Queued-Msg Notif, Per-Team Sounds, `v0.1.13` + `harnessProfiles`    | Merged (PR #11–#13) |
-| **Phase 7b**                    | GitHub OAuth / GitHub App User-to-Server Tokens & Device Flow                          | Merged (PR #14)     |
-| **Audit Follow-ups**            | Security/Multi-Env Hardening & Settings UX / Reverse States Polish                     | Merged (PR #15–#16) |
-| **Post-Audit UX**               | Remove `displayName` (`scheduled: ` Prefix), Universal Follow & Per-Member Snooze      | Merged (PR #17)     |
-| **Workspaces & Dual Schedules** | Sidebar `me`/Team Circle Bar + Logos, Team vs. Member Scheduled Tasks & Offline GitHub | In progress         |
+| Milestone                          | Scope                                                                                  | Status              |
+| ---------------------------------- | -------------------------------------------------------------------------------------- | ------------------- |
+| **Milestone 1**                    | Team Foundation, Member Identity & Pseudo Attribution                                  | Merged (PR #1)      |
+| **Milestone 2**                    | Notifications & Thread Following                                                       | Merged (PR #2)      |
+| **Milestone 3**                    | RBAC, Views, Posting Rules & Thread Locking                                            | Merged (PR #3)      |
+| **Milestone 4**                    | Agent Privilege Containment, Mid-Turn Queueing & Turn Interrupt Controls               | Merged (PR #4)      |
+| **Milestone 5**                    | Team Projects, Remote Environments, Local Sync & Thread Notes                          | Merged (PR #5)      |
+| **Milestone 6**                    | Zero-Config Team Providers, Team Skills & Pre-Prompts                                  | Merged (PR #6)      |
+| **Milestone 7**                    | Per-Turn GitHub Identity Forwarding                                                    | Merged (PR #7)      |
+| **Milestone 8**                    | Team Scheduled Tasks (`(team, env)` Scoping & Team Automation Ownership)               | Merged (PR #10)     |
+| **Milestone 9a**                   | Server-Side Upstream Mobile Compatibility Layer (No Mobile Fork)                       | Merged (PR #8)      |
+| **Milestone 9b**                   | Optional Linux `bwrap` Worktree Sandboxing & `/proc` `hidepid=2` Runbook               | Merged (PR #9)      |
+| **Post-M8 Polish**                 | `modo` Interrupt + Queued-Msg Notif, Per-Team Sounds, `v0.1.13` + `harnessProfiles`    | Merged (PR #11–#13) |
+| **Phase 7b**                       | GitHub OAuth / GitHub App User-to-Server Tokens & Device Flow                          | Merged (PR #14)     |
+| **Audit Follow-ups**               | Security/Multi-Env Hardening & Settings UX / Reverse States Polish                     | Merged (PR #15–#16) |
+| **Post-Audit UX**                  | Remove `displayName` (`scheduled: ` Prefix), Universal Follow & Per-Member Snooze      | Merged (PR #17)     |
+| **Workspaces & Dual Schedules**    | Sidebar `me`/Team Circle Bar + Logos, Team vs. Member Scheduled Tasks & Offline GitHub | Merged (PR #18)     |
+| **Onboarding & GitHub MCP Polish** | `>= 2` Circle Bar, Personal Toggle + First-Run Gate, GitHub Join UX & GitHub MCP Tools | Planned             |
 
 ---
 
@@ -306,21 +307,18 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 >
 > - **Scheduled Thread Prefix (`scheduled: `), Universal Teammate Follow & Per-Member Snooze _(Merged — PR #17)_:** Removed team `displayName` (`scheduled: <title>` prefix for team-owned scheduled threads), enabled universal follow/unfollow across all roles & attached environments, and added per-member isolated thread snoozing (`team_thread_snoozes`, per-session overlays, notification/relay suppression, toast quick-snooze).
 >
+> - **Sidebar Workspace Circle Bar (`me` + Teams), Customizable Logos & Dual Team/Member Scheduled Tasks _(Merged — PR #18)_:** Added the compact horizontal workspace circle switcher (`me` + teams) with customizable monogram/emoji/Lucide/image logos, split Team Scheduled Tasks into Team-owned (`scheduled: `, `owner`/`admin` create/edit/run, `modo` emergency pause) vs. Member-owned (`<pseudo> (scheduled): `, any member creates, creator-only edit/run, `owner`/`admin`/`modo` pause/delete), and wired offline GitHub credential maintenance + runner-authenticated single-turn leases + creator-targeted offline reconnect push across both single-server and `--team-hub-only` + `t3runner` topologies.
+>
 > **Active follow-up specification:**
 >
-> - **Sidebar Workspace Circle Bar (`me` + Teams), Customizable Logos & Dual Team/Member Scheduled Tasks _(In review — PR #18)_:**
->   1. **Sidebar workspace circle bar (`me` + Teams) & customizable logos:**
->      - Compact horizontal bar of circular workspace avatars at the top of the left sidebar (hidden when 0 teams are configured so personal-only users stay 100% upstream-identical).
->      - **`me`** selected by default (filters strictly to personal projects & threads; default `ME` monogram, customizable by user in Settings via monogram+color, emoji, Lucide icon, or small uploaded image ≤ 256 KB PNG/JPEG/WebP/sanitized SVG rendered via `<img src>`, persisted in `ClientSettings.personalWorkspaceIcon`).
->      - One circle per team (filters strictly to that team's projects & threads including local-synced + remote; default 1–2 letter initials of `team.name`, customizable by `owner`/`admin` in **Settings → Teams → Overview**, stored in `team_workspaces.icon_json` and broadcast live via `teamUpdated`).
->      - Auto-switch workspace circle when opening a thread from another workspace (via notification click, Command Palette, or URL), plus Command Palette workspace switching.
->   2. **Two-tier Team Scheduled Tasks (`ownerKind: "team"` vs. `"member"`) & `modo` moderation:**
->      - **Case 1 — Team-owned (`ownerKind = "team"`, `ownerMemberId = null`, prefix `scheduled: <title>`):** Creatable/editable/enableable/deletable/`Run now` strictly by **`owner` / `admin` only**; uses team automation GitHub account if configured (zero GitHub credentials otherwise) and `team-automation` MCP (`minimal`/`elevated`). **`modo`** can view accessible team-owned tasks and **pause/suspend (disable)** them in emergencies, but cannot create, edit, re-enable, delete, or `Run now`.
->      - **Case 2 — Member-owned (`ownerKind = "member"`, `ownerMemberId = creator.id`, prefix `<creatorPseudo> (scheduled): <title>`):** Creatable by **any active team member** (`owner`/`admin`/`modo`/`regular`) on any accessible `(env, view)`. Visible to everyone with access to the task's View & Environment (webhooks redacted for non-owners). **Only the creator** can edit its prompt/schedule/webhook/settings, re-enable, or `Run now` (anti-hijack); **`owner`, `admin`, and `modo`** can **pause** or **delete** it. Generated threads belong to the creator (`isScheduled = true`, `<creatorPseudo> (scheduled): <title>` across web/desktop & `upstreamMobileCompat.ts` with rename prefix-stripping) and follow the exact same rules as the creator's manual threads in team projects.
->   3. **Offline GitHub & live permission maintenance for Member-Owned Scheduled Tasks:**
->      - At every trigger (cron/webhook), dynamically re-verify `ownerMemberId` is still `active` with current `(env, view)` permissions and execute MCP under `actingMemberId = ownerMemberId`.
->      - Maintain offline GitHub access using the creator's encrypted Team Server `ServerSecretStore` credentials (PAT, OAuth App, or GitHub App `refresh_token` auto-refreshed server-side by `TeamGitHubOAuth.resolveFreshMemberGitHubCredential`), plus a runner-authenticated single-turn scheduled-member GitHub lease path on the Team Server for attached remote runners (`t3runner` / `--team-hub-only` / remote `t3server`), immediately revoked on turn end, interrupt, task pause/delete, or member revocation.
->      - **Fail-closed + creator notification** if the creator had a GitHub connection configured and token refresh/auth fails offline (`needsReconnect` / expired PAT / revoked grant); run cleanly with zero GitHub credentials if the creator never configured GitHub.
+> - **Onboarding UX Polish, Personal Workspace Toggle & Per-Turn GitHub MCP Tools _(Planned)_:**
+>   1. **Show sidebar team circles only when `>= 2` active workspaces exist:** Hide `TeamWorkspaceBar` when only personal (`me`) exists OR when personal is disabled and only 1 shared team is connected (auto-selecting that sole team and hiding personal projects/threads); show circles only when `(personalWorkspaceEnabled ? 1 : 0) + connectedTeams.length >= 2`.
+>   2. **Personal workspace toggle & mandatory first-run usage modal:** Add `personalWorkspaceEnabled` (reversible in Settings → Teams) and fork-specific `usageModeConfiguredAt` to `ClientSettings`. Never skip the modal via upstream `onboardingCompletedAt` so existing upstream T3 Code users migrating to this fork are prompted once: ask how they use **"T3 Code"** (without the word "team") — personal+company (`personalWorkspaceEnabled = true`) vs. company-only (`personalWorkspaceEnabled = false`). When company-only and 0 shared teams are connected, enforce a mandatory Join-or-Create Team gate (preserving any pending `t3code://team/join` link, plus a reversible _"Enable personal workspace instead"_ link).
+>   3. **Non-blocking GitHub auth onboarding on team join + orange composer warning banner:** When joining a shared team with `myGitHubIdentity === null`, present a non-blocking GitHub setup modal offering GitHub App (OAuth + Device Flow when configured) and fine-grained PAT, with **"Skip for now"**. Whenever drafting or opening a thread in a team with no connected GitHub account, show a prominent orange warning banner above the composer stating the thread cannot interact with GitHub, with a clickable link/button to set up GitHub authentication for that team.
+>   4. **Per-turn GitHub MCP tools (`PinnedGitHubCredential`), `github_status`, `github_search` & seeded English pre-prompt:**
+>      - Wire all 14 existing PR/CI/Issue MCP tools (`pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`, plus `pull_request_create`'s `git push`) to resolve the active turn's `TeamGitHubBroker` credential and execute via `GitHubRequestPolicy.PinnedGitHubCredential` (zero host `gh`/`GH_TOKEN` fallback; fail closed with clear team GitHub setup/reconnect error).
+>      - Add lightweight **`github_status`** (active turn GitHub identity/permissions/status) and **`github_search`** (search GitHub PRs & issues via pinned per-turn credential) MCP tools.
+>      - Seed an editable, enabled English `team_preprompts` entry (`providerDriver: "*"`, `injectionScope: "thread"`) on team creation (`initializeTeam`, no DB migration needed) instructing all harnesses (`GEMINI.md`, `AGENTS.md`, `CLAUDE.md`, ACP) to use T3 Code's GitHub MCP tools for GitHub operations.
 >
 > **Remaining optional future follow-ups (explicitly deferred):**
 >
