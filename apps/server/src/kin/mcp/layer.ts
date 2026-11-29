@@ -8,7 +8,7 @@ import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { parseBearerToken } from "../../auth/EnvironmentAuth.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { McpToolPolicy } from "./toolPolicy.ts";
@@ -26,6 +26,8 @@ import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { KinServer } from "../KinServer.ts";
+import { cacheSessionsOf, isCacheListRequest } from "../host/cacheSessions.ts";
+import * as Deferred from "effect/Deferred";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinChatToolkit, handlers } from "./KinChatToolkit.ts";
 import * as KinIssuedTokens from "./KinIssuedTokens.ts";
@@ -39,20 +41,13 @@ const registration = McpHttpServer.toolkitRegistration(KinChatToolkit, handlers,
 const fromJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const toJson = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-/**
- * A sha256 of each `tools/list` result a lead's session was served: two sessions' lines with the
- * same hash carried the same tool block, which the prompt cache needs. A streamed reply isn't read.
- */
-const logToolList = Effect.fnUntraced(function* (
+const toolList = Effect.fn("KinMcp.toolList")(function* (
   request: HttpServerRequest.HttpServerRequest,
   response: HttpServerResponse.HttpServerResponse,
-  thread: McpThreadCaller | undefined,
-  registry: KinAgentSessions["Service"],
 ) {
   if (request.method !== "POST" || response.body._tag !== "Uint8Array") return;
   const message = yield* Effect.orElseSucceed(request.json, () => undefined);
   if (!Predicate.isReadonlyObject(message) || message.method !== "tools/list") return;
-  // An SSE frame per line of the JSON-RPC reply, which is one line.
   const text = new TextDecoder()
     .decode(response.body.body)
     .trim()
@@ -64,16 +59,29 @@ const logToolList = Effect.fnUntraced(function* (
   const encoded = toJson(result);
   if (Option.isNone(encoded)) return;
   const served = encoded.value;
-  const toolListSha256 = NodeCrypto.createHash("sha256").update(served).digest("hex");
+  return {
+    toolListSha256: NodeCrypto.createHash("sha256").update(served).digest("hex"),
+    toolListBytes: new TextEncoder().encode(served).length,
+    tools: result.tools.length,
+  };
+});
+
+const logToolList = Effect.fn("KinMcp.logToolList")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  response: HttpServerResponse.HttpServerResponse,
+  thread: McpThreadCaller | undefined,
+  registry: KinAgentSessions["Service"],
+) {
+  const list = yield* toolList(request, response);
+  if (list === undefined) return;
   if (thread !== undefined)
-    registry.recordToolList(thread.threadId, thread.providerSessionId, toolListSha256);
+    registry.recordToolList(thread.threadId, thread.providerSessionId, list.toolListSha256);
   yield* Effect.logInfo("Kin endpoint tool list.", {
     threadId: thread?.threadId,
     providerSessionId: thread?.providerSessionId,
-    toolListSha256,
-    toolListBytes: new TextEncoder().encode(served).length,
-    tools: result.tools.length,
+    ...list,
   });
+  return list;
 });
 class KinBearerScope extends Context.Service<KinBearerScope, McpThreadInvocationScope>()(
   "t3/kin/mcp/layer/KinBearerScope",
@@ -103,20 +111,76 @@ const auth = HttpRouter.middleware<{ provides: KinBearerScope | KinServer | KinI
       >,
     ) {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const scope = yield* registry.resolveAgent(parseBearerToken(request) ?? "");
+      const token = parseBearerToken(request) ?? "";
+      const cache = cacheSessionsOf(kin);
+      const lease = cache?.lookup(token);
+      const scope = lease?.scope ?? (yield* registry.resolveAgent(token));
       if (scope === undefined) return HttpServerResponse.empty({ status: 401 });
       if (Option.isNone(kin.services)) return HttpServerResponse.empty({ status: 503 });
       const identity = Context.get(kin.services.value, KinIdentity);
-      const admitted = yield* identity.resolveAgent(scope).pipe(Effect.option);
-      if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
+      const sessionId = request.headers["mcp-session-id"];
+      let method: string | undefined;
+      if (lease === undefined) {
+        const admitted = yield* identity.resolveAgent(scope).pipe(Effect.option);
+        if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
+      } else if (request.method === "DELETE") {
+        if (sessionId === undefined || lease.sessionId !== sessionId)
+          return HttpServerResponse.empty({ status: 403 });
+        method = "close";
+      } else {
+        const body = yield* Effect.orElseSucceed(request.json, () => undefined);
+        if (!isCacheListRequest(request.method, body))
+          return HttpServerResponse.empty({ status: 403 });
+        const admitted = yield* identity.admitUpkeep(scope).pipe(Effect.option);
+        if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
+        method = body.method;
+        if (method === "initialize") {
+          if (sessionId !== undefined || lease.sessionId !== undefined || lease.initializing)
+            return HttpServerResponse.empty({ status: 403 });
+          lease.initializing = true;
+        } else if (sessionId === undefined || lease.sessionId !== sessionId) {
+          return HttpServerResponse.empty({ status: 403 });
+        }
+      }
       const response = yield* effect.pipe(
         Effect.provideService(KinBearerScope, scope),
         Effect.provideService(KinServer, kin),
         Effect.provideService(KinIdentity, identity),
+        Effect.onError(() =>
+          lease !== undefined && method === "initialize"
+            ? Effect.sync(() => {
+                lease.initializing = false;
+              })
+            : Effect.void,
+        ),
       );
-      yield* logToolList(request, response, scope.thread, registry).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("Kin tool list log failed", { cause })),
-      );
+      if (lease !== undefined) {
+        if (method === "initialize") {
+          // The transport attaches the negotiated id in its pre-response handler.
+          yield* HttpEffect.appendPreResponseHandler((_request, outgoing) =>
+            Effect.sync(() => {
+              lease.sessionId = outgoing.headers["mcp-session-id"];
+              lease.initializing = false;
+              return outgoing;
+            }),
+          );
+        }
+        yield* Effect.logDebug("kin.session.upkeep.mcp", { method, status: response.status });
+        const list = yield* toolList(request, response);
+        if (list !== undefined) {
+          const matches = list.toolListSha256 === lease.sha;
+          yield* Deferred.succeed(lease.ready, matches);
+          if (!matches) return HttpServerResponse.empty({ status: 409 });
+        }
+      } else {
+        const list = yield* logToolList(request, response, scope.thread, registry).pipe(
+          Effect.catchCause(() =>
+            Effect.logWarning("Kin tool list log failed").pipe(Effect.as(undefined)),
+          ),
+        );
+        if (list !== undefined && cache !== undefined)
+          yield* cache.observeList(scope, `Bearer ${token}`, list.toolListSha256);
+      }
       return response;
     }) satisfies Auth;
   }),

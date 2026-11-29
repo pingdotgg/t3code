@@ -1632,7 +1632,7 @@ export class KinLeadPrompt extends Context.Service<
         const [last] = yield* sql<{ at: number | null }>`
           SELECT MAX(COALESCE(prepared_at, started_at)) AS at FROM kin_wakeups
           WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
-            AND status = 'completed' AND wakeup_id != ${input.wakeupId}`;
+            AND status = 'completed' AND kind = 'turn' AND wakeup_id != ${input.wakeupId}`;
         const since = last?.at ?? now - FEEDBACK_FIRST_WINDOW_MS;
         const rows = yield* sql<{ emoji: string; body: string }>`
           SELECT r.emoji, m.body FROM kin_reactions r

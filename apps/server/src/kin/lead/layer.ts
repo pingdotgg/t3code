@@ -9,6 +9,7 @@ import * as KinSchedules from "../triggers/kinSchedules.ts";
 import * as Watchdogs from "../triggers/watchdogs.ts";
 import * as HostBackupCheck from "../host/backupCheck.ts";
 import * as RunningSpend from "../host/runningSpend.ts";
+import * as SessionUpkeep from "../host/sessionUpkeep.ts";
 import * as OfflineCatchUp from "../host/offlineCatchUp.ts";
 import * as GithubReaders from "../triggers/githubReaders.ts";
 import { KinDeferralGithubReader } from "../triggers/deferralGithub.ts";
@@ -123,6 +124,7 @@ const routineRuntime = Layer.mergeAll(
   Watchdogs.layer,
   HostBackupCheck.layer,
   RunningSpend.layer,
+  SessionUpkeep.layer,
   KinPulse.layer,
   ArrivalFeed.liveLayer,
   KinWatchRounds.layer,

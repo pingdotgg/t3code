@@ -388,6 +388,7 @@ describe("KinChatRepository", () => {
         assert.deepStrictEqual(Option.getOrThrow(yield* repo.getAgent({ orgId, agentId })), {
           ...agent,
           retiredAt: null,
+          pausedAt: null,
         });
         assert.deepStrictEqual(yield* repo.listAgents({ orgId }), [{ ...agent, retiredAt: null }]);
         assert.deepStrictEqual(

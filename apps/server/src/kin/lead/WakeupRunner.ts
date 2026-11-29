@@ -173,6 +173,7 @@ import {
 import { readSessionDefinitions, type SessionDefinitions } from "./sessionDefinitions.ts";
 import { KinSessionContext, type SessionSnapshot } from "./turn/sessionContext.ts";
 import { claude } from "./turn/providers/claude.ts";
+import { recordTurn as recordCachePartTurn } from "../host/cacheSessions.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import { KinBoot, carryFacts, decideCarry, ulid, type PromptFingerprint } from "./sessionCarry.ts";
 import { closeQuietRunCards, postQuietRunCard } from "./quietRunCard.ts";
@@ -928,6 +929,7 @@ const make = Effect.gen(function* () {
       const contextTokens = last?.tokenUsage?.usedTokens ?? null;
       const completedAt = last?.completedAt ?? last?.startedAt;
       const lastRequestAt = completedAt == null ? null : DateTime.toEpochMillis(completedAt);
+      yield* recordCachePartTurn(row, threadId, lastRequestAt).pipe(provideSql);
       const { now, wallNow } = yield* carryClocks;
       const lastRequestKinAt = lastRequestAt === null ? null : now - (wallNow - lastRequestAt);
       const [shadow] = yield* sql<{
