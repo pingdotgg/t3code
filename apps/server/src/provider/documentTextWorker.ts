@@ -569,7 +569,7 @@ function xml(
         stack.some((ancestor) => ancestor.name === "notes")) ||
       // Calc anchors floating shapes inside cells; their text is not cell data.
       (extension === ".ods" &&
-        parent.name === "table-cell" &&
+        stack.some((ancestor) => ancestor.name === "table-cell") &&
         namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) ||
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
