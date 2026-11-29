@@ -165,7 +165,7 @@ it.effect.each([
 // Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
 it.effect("reports a browser that cannot spawn because PATH ends in a file as a launch error", () =>
   Effect.gen(function* () {
-    const exit = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+    const error = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
       launcher.launchBrowser("http://localhost:3773"),
     ).pipe(
       Effect.provide(
@@ -177,13 +177,9 @@ it.effect("reports a browser that cannot spawn because PATH ends in a file as a 
         }),
       ),
       Effect.provideService(HostProcess.Environment, {}),
-      Effect.exit,
+      Effect.flip,
     );
-    assert.equal(Exit.isFailure(exit) && Cause.hasFails(exit.cause), true);
-    if (Exit.isFailure(exit)) {
-      const error = Cause.findErrorOption(exit.cause);
-      assert.equal(Option.isSome(error) && error.value._tag, "ExternalLauncherBrowserSpawnError");
-    }
+    assert.equal(error._tag, "ExternalLauncherBrowserSpawnError");
   }),
 );
 
