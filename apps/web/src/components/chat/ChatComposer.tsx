@@ -64,7 +64,11 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  normalizeModelSlug,
+  withImplicitFastModeDefault,
+} from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
@@ -237,10 +241,10 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
 import {
   type ComposerBottomRowMode,
   getComposerPromptInjectionState,
-  getComposerProviderState,
   getComposerReasoningStep,
   resolveComposerBottomRowMode,
 } from "./composerProviderState";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
@@ -326,15 +330,6 @@ import { ComposerControlsBar, ComposerPinnedModelsRow } from "./ComposerControls
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
-
-type ComposerSendModelOverride = {
-  selectedModelSelection: ModelSelection;
-  selectedProvider: ProviderDriverKind;
-  selectedModel: string;
-  selectedProviderModels: ServerProvider["models"];
-  selectedPromptEffort: string | null;
-  providerAvailable: boolean;
-};
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -2341,14 +2336,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
-  const pendingSendModelOverrideRef = useRef<ComposerSendModelOverride | null>(null);
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
       options?: {
         readonly afterDictation?: boolean;
-        readonly modelOverride?: ComposerSendModelOverride;
       },
     ) => void
   >(() => {});
@@ -2358,10 +2351,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: {
       readonly afterDictation?: boolean;
-      readonly modelOverride?: ComposerSendModelOverride;
     },
   ) => {
-    const modelOverride = options?.modelOverride;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2376,21 +2367,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       const capturedDetachedSend =
         questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
-      let capturedSendContext: ReturnType<ChatComposerHandle["getSendContext"]> | null = null;
-      if (capturedDetachedSend !== null) {
-        pendingSendModelOverrideRef.current = modelOverride ?? null;
-        capturedSendContext = composerRef.current?.getSendContext() ?? null;
-        pendingSendModelOverrideRef.current = null;
-      }
+      const capturedSendContext =
+        capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
       submitAfterDictation((transcribedText) => {
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
-          submitComposerRef.current(dispatchMode, submissionIntent, {
-            afterDictation: true,
-            ...(modelOverride ? { modelOverride } : {}),
-          });
+          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
           return;
         }
         if (
@@ -2435,20 +2419,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    const effectiveSubmissionBlocked = modelOverride
-      ? isComposerSubmissionBlocked({
-          submissionTarget,
-          noProviderAvailable: !modelOverride.providerAvailable,
-          sendDisabledReason:
-            externalSendDisabledReason ?? attachmentBlockReason ?? runtimeModeCeilingDenial ?? null,
-          attachmentBlockReason,
-          environmentUnavailable: environmentUnavailable !== null,
-        })
-      : submissionBlocked;
-    if (
-      effectiveSubmissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    ) {
+    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
       return false;
     }
@@ -2460,13 +2431,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() =>
-        submitComposerRef.current(
-          dispatchMode,
-          submissionIntent,
-          modelOverride ? { modelOverride } : undefined,
-        ),
-      )
+      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
     ) {
       event?.preventDefault();
       return false;
@@ -2488,28 +2453,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
-    if (
-      modelOverride &&
-      !isEditingQueuedMessage &&
-      !noProviderAvailable &&
-      selectedInstanceId &&
-      selectedModel
-    ) {
-      // Preserve the model picker's current selection on the draft and thread target so the server
-      // turn updating `serverThread.modelSelection` to the pinned model does not switch the picker.
-      const draftStore = useComposerDraftStore.getState();
-      draftStore.setModelSelection(composerDraftTarget, selectedModelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
-      if (routeThreadRef) {
-        draftStore.setModelSelection(routeThreadRef, selectedModelSelection, {
-          explicit: true,
-          replaceOptions: true,
-        });
-      }
-    }
-    pendingSendModelOverrideRef.current = modelOverride ?? null;
     const submission = submitComposerDraft({
       prompt: promptRef.current,
       submissionTarget,
@@ -2530,7 +2473,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return !providerInputRejectedRef.current;
       },
     });
-    pendingSendModelOverrideRef.current = null;
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
     setComposerModeOverride(null);
@@ -2591,54 +2533,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
-  const handleSubmitWithPinnedModel = (
-    pin: ModelPin,
-    resolvedSlug: string,
-    event: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    event.preventDefault();
+  const handleSelectPinnedModel = (pin: ModelPin, resolvedSlug: string) => {
     const entry = providerInstanceEntries.find(
       (candidate) => candidate.instanceId === pin.provider,
     );
     if (!entry) return;
-    const pinProviderState = getComposerProviderState({
-      provider: entry.driverKind,
-      model: resolvedSlug,
-      models: entry.snapshot.models,
-      promptInjectionState: getComposerPromptInjectionState(promptRef.current),
-      modelOptions: pin.options,
-    });
-    const pinSendBlockReason = getAntigravitySendBlockReason(entry.snapshot, resolvedSlug);
-    const pinDisabledReason = getModelDisabledReason(pin.provider, resolvedSlug);
-    const override: ComposerSendModelOverride = {
-      selectedModelSelection: createModelSelection(
-        pin.provider,
-        resolvedSlug,
-        pinProviderState.modelOptionsForDispatch,
-      ),
-      selectedProvider: entry.driverKind,
-      selectedModel: resolvedSlug,
-      selectedProviderModels: entry.snapshot.models,
-      selectedPromptEffort: pinProviderState.promptEffort,
-      providerAvailable:
-        entry.enabled &&
-        entry.isAvailable &&
-        pinSendBlockReason === null &&
-        pinDisabledReason === null,
-    };
-    submitComposer(
-      event,
-      resolveComposerDispatchMode({
-        running: phase === "running" || phase === "connecting",
-        alternateModifier: event.metaKey || event.ctrlKey,
-        activeTurnDefault: followUpBehavior,
-        canSteer,
-      }),
-      undefined,
-      { modelOverride: override },
+    if (getModelDisabledReason(pin.provider, resolvedSlug) !== null) return;
+    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    const pinCaps = getProviderModelCapabilities(
+      entry.snapshot.models,
+      resolvedSlug,
+      entry.driverKind,
     );
+    const pinOptions = withImplicitFastModeDefault(pinCaps, pin.options);
+    const nextModelSelection = createModelSelection(pin.provider, resolvedSlug, pinOptions);
+    if (multipleModelSelections !== null) {
+      handleMultipleModelSelectionsChangeStable(null);
+    }
+    const draftStore = useComposerDraftStore.getState();
+    draftStore.setModelSelection(composerDraftTarget, nextModelSelection, {
+      explicit: true,
+      replaceOptions: true,
+    });
+    draftStore.setStickyModelSelection(nextModelSelection);
+    draftStore.setProviderModelOptions(composerDraftTarget, entry.driverKind, pinOptions ?? [], {
+      instanceId: pin.provider,
+      model: resolvedSlug,
+      persistSticky: true,
+    });
+    void applyThreadModelPick(composerDraftTarget);
+    setComposerModeOverride({
+      scopeKey: composerPinModeScopeKey,
+      mode: "custom",
+    });
+    scheduleComposerFocus();
   };
-  const handleSubmitWithPinnedModelStable = useStableCallback(handleSubmitWithPinnedModel);
+  const handleSelectPinnedModelStable = useStableCallback(handleSelectPinnedModel);
   const submitCitationAndSend = () => {
     return submitComposer(
       undefined,
@@ -3672,46 +3602,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
-      getSendContext: () => {
-        const override = pendingSendModelOverrideRef.current;
-        return {
-          answeringPendingUserInput: activePendingProgress !== null,
-          shownPendingApprovalIds: pendingApprovals
-            .map((approval) => approval.requestId)
-            .filter((requestId) => !heldRequestIds.has(requestId)),
-          prompt: promptRef.current,
-          images: composerImagesRef.current,
-          files: composerFilesRef.current,
-          terminalContexts: composerTerminalContextsRef.current,
-          previewAnnotations: composerPreviewAnnotations,
-          reviewComments: composerReviewComments,
-          threadContexts: composerThreadContexts,
-          environmentContexts: composerEnvironmentContexts,
-          selectedPromptEffort: override ? override.selectedPromptEffort : selectedPromptEffort,
-          selectedModelSelection: override
-            ? override.selectedModelSelection
-            : selectedModelSelection,
-          multipleModelSelections: override
-            ? null
-            : routeKind === "draft" && multipleModelSelections !== null
-              ? multipleModelSelections.map((selection) =>
-                  selection.instanceId === selectedModelSelection.instanceId &&
-                  selection.model === selectedModelSelection.model
-                    ? selectedModelSelection
-                    : selection,
-                )
-              : null,
-          providerAvailable: override
-            ? override.providerAvailable
-            : multipleModelSelections !== null ||
-              (!noProviderAvailable && providerSendBlockReason === null),
-          selectedProvider: override ? override.selectedProvider : selectedProvider,
-          selectedModel: override ? override.selectedModel : selectedModel,
-          selectedProviderModels: override
-            ? override.selectedProviderModels
-            : selectedProviderModels,
-        };
-      },
+      getSendContext: () => ({
+        answeringPendingUserInput: activePendingProgress !== null,
+        shownPendingApprovalIds: pendingApprovals
+          .map((approval) => approval.requestId)
+          .filter((requestId) => !heldRequestIds.has(requestId)),
+        prompt: promptRef.current,
+        images: composerImagesRef.current,
+        files: composerFilesRef.current,
+        terminalContexts: composerTerminalContextsRef.current,
+        previewAnnotations: composerPreviewAnnotations,
+        reviewComments: composerReviewComments,
+        threadContexts: composerThreadContexts,
+        environmentContexts: composerEnvironmentContexts,
+        selectedPromptEffort,
+        selectedModelSelection,
+        multipleModelSelections:
+          routeKind === "draft" && multipleModelSelections !== null
+            ? multipleModelSelections.map((selection) =>
+                selection.instanceId === selectedModelSelection.instanceId &&
+                selection.model === selectedModelSelection.model
+                  ? selectedModelSelection
+                  : selection,
+              )
+            : null,
+        providerAvailable:
+          multipleModelSelections !== null ||
+          (!noProviderAvailable && providerSendBlockReason === null),
+        selectedProvider,
+        selectedModel,
+        selectedProviderModels,
+      }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
         const validationMessage = getComposerSubmissionValidationMessage({
@@ -4306,26 +4227,49 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <TooltipPopup side="top">{modeSwapLabel}</TooltipPopup>
                     </Tooltip>
                   ) : null;
-                  const customModelAndSubmitActions = (
+                  const rightFooterActions = (
                     <div
                       data-chat-composer-actions="right"
                       data-chat-composer-transition-actions="true"
                       data-chat-composer-primary-actions-compact={
                         isComposerPrimaryActionsCompact ? "true" : "false"
                       }
-                      className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center justify-end gap-2",
+                        showCustomControlsInBottomRow ? "flex-nowrap" : "flex-wrap",
+                      )}
                     >
-                      <div
-                        ref={attachExpandedComposerControls}
-                        data-chat-composer-controls="footer"
-                        data-chat-composer-footer-controls="true"
-                        className={cn(
-                          "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
-                          dictationTakesFooter && "hidden",
-                        )}
-                      >
-                        {composerControls}
-                      </div>
+                      {showCustomControlsInBottomRow ? (
+                        <div
+                          ref={attachExpandedComposerControls}
+                          data-chat-composer-controls="footer"
+                          data-chat-composer-footer-controls="true"
+                          className={cn(
+                            "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                            dictationTakesFooter && "hidden",
+                          )}
+                        >
+                          {composerControls}
+                        </div>
+                      ) : (
+                        <ComposerPinnedModelsRow
+                          environmentId={environmentId}
+                          showProviderUnavailable={showProviderUnavailable}
+                          providerCatalogPending={providerCatalogPending}
+                          disabled={!canOperateThread}
+                          providerInstanceEntries={providerInstanceEntries}
+                          modelOptionsByInstance={modelOptionsByInstance}
+                          getModelDisabledReason={getModelDisabledReason}
+                          onSelectPin={handleSelectPinnedModelStable}
+                          pendingPinnedModel={pendingPinnedModel}
+                          onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
+                          inline
+                          className={cn(
+                            "ms-auto in-data-[pinned-models-wrapped=true]:mx-auto",
+                            dictationTakesFooter && "hidden",
+                          )}
+                        />
+                      )}
                       <ComposerFooterPrimaryActions
                         // Stop state belongs to one thread; the composer stays mounted across threads.
                         key={`${environmentId}:${activeThreadId ?? "new"}`}
@@ -4453,40 +4397,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         onCancelDownload={() => void speechInput.setup.cancelDownload()}
                         onStartRecording={() => void speechInput.setup.startRecording()}
                       />
-                      {showCustomControlsInBottomRow ? (
-                        customModelAndSubmitActions
-                      ) : (
-                        <ComposerPinnedModelsRow
-                          environmentId={environmentId}
-                          showProviderUnavailable={showProviderUnavailable}
-                          providerCatalogPending={providerCatalogPending}
-                          isSendBusy={isSendBusy}
-                          canSubmit={
-                            canOperateThread &&
-                            environmentUnavailable === null &&
-                            !projectSelectionRequired &&
-                            !isSendBusy &&
-                            !composerSendHeld &&
-                            activePendingProgress === null &&
-                            attachmentBlockReason === null &&
-                            runtimeModeCeilingDenial === undefined &&
-                            externalSendDisabledReason === null &&
-                            !speechInput.preparing &&
-                            (hasMessageToSend || voiceInputActive)
-                          }
-                          providerInstanceEntries={providerInstanceEntries}
-                          modelOptionsByInstance={modelOptionsByInstance}
-                          getModelDisabledReason={getModelDisabledReason}
-                          onSubmitWithPin={handleSubmitWithPinnedModelStable}
-                          pendingPinnedModel={pendingPinnedModel}
-                          onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
-                          inline
-                          className={cn(
-                            "ms-auto in-data-[pinned-models-wrapped=true]:mx-auto",
-                            dictationTakesFooter && "hidden",
-                          )}
-                        />
-                      )}
+                      {rightFooterActions}
                     </div>
                   );
                 })()}

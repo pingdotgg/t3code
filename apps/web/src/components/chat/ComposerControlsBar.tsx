@@ -35,7 +35,6 @@ import {
 } from "@t3tools/shared/model";
 import { modelPinsEqual } from "@t3tools/shared/serverSettings";
 import {
-  useEnvironmentIdentificationMode,
   useEnvironmentModelPreferences,
   useRenameEnvironmentModelPin,
   useToggleEnvironmentModelPin,
@@ -44,7 +43,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "../../localApi";
 import { getProviderModelCapabilities } from "../../providerModels";
-import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
+import { Button } from "../ui/button";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -115,23 +114,15 @@ function PinnedModelRenameInput(props: {
   );
 }
 
-const PINNED_MODEL_SUBMIT_PILL =
-  "group/model-trigger relative isolate inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full ps-3 pe-2.75 font-medium text-base whitespace-nowrap shadow-xs transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background sm:h-8 sm:pe-2.25 sm:text-sm";
-
 export function ComposerPinnedModelsRow(props: {
   environmentId: EnvironmentId;
   showProviderUnavailable: boolean;
   providerCatalogPending: boolean;
-  isSendBusy: boolean;
-  canSubmit: boolean;
+  disabled?: boolean;
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
-  onSubmitWithPin: (
-    pin: ModelPin,
-    resolvedSlug: string,
-    event: ReactMouseEvent<HTMLButtonElement>,
-  ) => void;
+  onSelectPin: (pin: ModelPin, resolvedSlug: string) => void;
   pendingPinnedModel?: {
     pin: ModelPin;
     phase: "waiting" | "entering";
@@ -146,12 +137,11 @@ export function ComposerPinnedModelsRow(props: {
     environmentId,
     showProviderUnavailable,
     providerCatalogPending,
-    isSendBusy,
-    canSubmit,
+    disabled = false,
     providerInstanceEntries,
     modelOptionsByInstance,
     getModelDisabledReason,
-    onSubmitWithPin,
+    onSelectPin,
     pendingPinnedModel = null,
     onPendingPinnedModelEntered,
     filter = "all",
@@ -163,8 +153,6 @@ export function ComposerPinnedModelsRow(props: {
   const togglePin = useToggleEnvironmentModelPin(environmentId);
   const renamePin = useRenameEnvironmentModelPin(environmentId);
   const [renamingPinKey, setRenamingPinKey] = useState<string | null>(null);
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   if (showProviderUnavailable || (pins.length === 0 && !pendingPinnedModel)) {
     return null;
@@ -241,8 +229,8 @@ export function ComposerPinnedModelsRow(props: {
     const showInstanceBadge = shouldShowInstanceBadge(entry, providerInstanceEntries);
     const pinKey = `${pin.provider}:${pin.model}:${JSON.stringify(pin.options ?? [])}`;
     const isRenaming = renamingPinKey === pinKey;
-    const submitTargetLabel = [triggerLabel, pinEffort.detail].filter(Boolean).join(" \u00b7 ");
-    const tooltipSuffix = [`\u00b7 ${submitTargetLabel}`, disabledReason]
+    const selectTargetLabel = [triggerLabel, pinEffort.detail].filter(Boolean).join(" \u00b7 ");
+    const tooltipSuffix = [`\u00b7 ${selectTargetLabel}`, disabledReason]
       .filter(Boolean)
       .join(" \u00b7 ");
     const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
@@ -271,7 +259,7 @@ export function ComposerPinnedModelsRow(props: {
       const bounds = event.currentTarget.getBoundingClientRect();
       openPinContextMenu(pin, pinKey, { x: bounds.left, y: bounds.bottom });
     };
-    const tooltipIconElement = (
+    const pinIconElement = (
       <ProviderInstanceIcon
         driverKind={entry.driverKind}
         displayName={entry.displayName}
@@ -285,117 +273,73 @@ export function ComposerPinnedModelsRow(props: {
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-2.5 min-w-2.5 px-0.5 text-5xs"
       />
     );
-    const upArrowIcon = (
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 14 14"
-        fill="none"
-        aria-hidden="true"
-        className="ms-0.5 size-3.5 shrink-0 pointer-events-none"
-      >
-        <path
-          d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-    const backdropArt = stageBackdropVariant ? (
-      <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-        <StageBackdropButtonArt variant={stageBackdropVariant} />
-      </span>
-    ) : null;
-    const toneClassName = stageBackdropVariant
-      ? "bg-transparent text-white"
-      : "bg-message-action text-message-action-foreground";
     if (isRenaming) {
       return [
         <div
           key={pinKey}
           data-chat-model-pin="true"
-          className={cn(PINNED_MODEL_SUBMIT_PILL, toneClassName)}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-(--control-radius) border border-input bg-popover px-2 text-sm font-medium text-foreground shadow-xs/5 sm:h-7 dark:bg-input/32"
         >
-          {backdropArt}
-          <span className="flex min-w-0 items-center gap-1.5">
-            <PinnedModelRenameInput
-              initialValue={pin.label ?? defaultTriggerTitle}
-              placeholder={defaultTriggerTitle}
-              onCommit={(nextValue) => {
-                setRenamingPinKey(null);
-                const trimmed = nextValue.trim();
-                const nextLabel =
-                  trimmed.length === 0 || trimmed === defaultTriggerTitle ? null : trimmed;
-                if ((nextLabel ?? undefined) === pin.label) return;
-                void renamePin(pin.provider, pin.model, pin.options, nextLabel);
-              }}
-              onCancel={() => setRenamingPinKey(null)}
-            />
-            {upArrowIcon}
-          </span>
+          {pinIconElement}
+          <PinnedModelRenameInput
+            initialValue={pin.label ?? defaultTriggerTitle}
+            placeholder={defaultTriggerTitle}
+            onCommit={(nextValue) => {
+              setRenamingPinKey(null);
+              const trimmed = nextValue.trim();
+              const nextLabel =
+                trimmed.length === 0 || trimmed === defaultTriggerTitle ? null : trimmed;
+              if ((nextLabel ?? undefined) === pin.label) return;
+              void renamePin(pin.provider, pin.model, pin.options, nextLabel);
+            }}
+            onCancel={() => setRenamingPinKey(null)}
+          />
         </div>,
       ];
     }
-    const isHardDisabled = providerCatalogPending || isSendBusy || Boolean(disabledReason);
-    const isActionReady = !isHardDisabled && canSubmit;
+    const isDisabled = providerCatalogPending || disabled || Boolean(disabledReason);
     const isEntering =
       pendingPinnedModel?.phase === "entering" && modelPinsEqual(pin, pendingPinnedModel.pin);
     const button = (
-      <button
+      <Button
         key={pinKey}
         type="button"
-        aria-disabled={!isActionReady || undefined}
-        aria-label={gt("Submit with {model}", { model: submitTargetLabel })}
+        variant="outline"
+        size="sm"
+        aria-label={gt("Select {model}", { model: selectTargetLabel })}
         data-chat-model-pin="true"
-        disabled={isHardDisabled}
-        onClick={(event) => {
-          if (!isActionReady) {
-            event.preventDefault();
-            return;
-          }
-          onSubmitWithPin(pin, resolvedSlug, event);
+        disabled={isDisabled}
+        onClick={() => {
+          if (isDisabled) return;
+          onSelectPin(pin, resolvedSlug);
         }}
         onContextMenu={handleContextMenu}
         onKeyDown={handleKeyDown}
-        onTransitionEnd={isEntering ? () => onPendingPinnedModelEntered?.() : undefined}
-        style={
-          isEntering
-            ? { transitionTimingFunction: "cubic-bezier(0.215, 0.61, 0.355, 1)" }
-            : undefined
-        }
-        className={cn(
-          PINNED_MODEL_SUBMIT_PILL,
-          toneClassName,
-          isActionReady
-            ? cn(
-                "cursor-pointer inset-shadow-control-highlight hover:scale-[1.02] active:inset-shadow-control-pressed active:shadow-none",
-                stageBackdropVariant
-                  ? "shadow-black/24 hover:brightness-110"
-                  : "shadow-message-action/24 hover:bg-message-action-hover",
-              )
-            : "opacity-64 shadow-none",
-          "disabled:opacity-64 disabled:shadow-none",
-          isEntering &&
-            "origin-center duration-200 ease-out starting:scale-80 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-100 motion-reduce:starting:opacity-100",
-        )}
       >
-        {backdropArt}
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="max-w-40 min-w-0 truncate">{triggerTitle}</span>
-          {!hasCustomName ? pinEffort.suffix : null}
-          {upArrowIcon}
-        </span>
-      </button>
+        {pinIconElement}
+        <span className="max-w-40 min-w-0 truncate">{triggerTitle}</span>
+        {!hasCustomName ? pinEffort.suffix : null}
+      </Button>
+    );
+    const wrappedButton = isEntering ? (
+      <span
+        key={pinKey}
+        onTransitionEnd={() => onPendingPinnedModelEntered?.()}
+        style={{ transitionTimingFunction: "cubic-bezier(0.215, 0.61, 0.355, 1)" }}
+        className="inline-flex origin-center transition-all duration-200 ease-out starting:scale-80 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:scale-100 motion-reduce:starting:opacity-100"
+      >
+        {button}
+      </span>
+    ) : (
+      button
     );
     return [
       <Tooltip key={pinKey}>
-        <TooltipTrigger render={button} />
+        <TooltipTrigger render={wrappedButton} />
         <TooltipPopup side="top">
           <span className="inline-flex flex-wrap items-center gap-1">
-            <T>Submit with</T>
-            {tooltipIconElement}
+            <T>Select</T>
+            {pinIconElement}
             <span>{tooltipSuffix}</span>
           </span>
         </TooltipPopup>
