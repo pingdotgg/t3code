@@ -766,14 +766,22 @@ mod tests {
     fn menu_and_launcher_share_one_item_list() {
         let items = panel_menu_items(&[RightPanelTab::Browser, RightPanelTab::Tasks], true);
         let order: Vec<RightPanelTab> = items.iter().map(|item| item.tab).collect();
-        assert_eq!(order, RightPanelTab::MENU_ORDER.to_vec());
+        let expected: Vec<RightPanelTab> = RightPanelTab::MENU_ORDER
+            .into_iter()
+            .filter(|tab| crate::panels::is_tab_enabled(*tab))
+            .collect();
+        assert_eq!(order, expected);
         let available: Vec<&str> = items
             .iter()
             .filter(|item| item.available)
             .map(|item| item.label)
             .collect();
         assert_eq!(available, ["Browser", "Tasks"]);
-        assert_eq!(items[8].slug(), "pull-request");
+        let pull_request = items
+            .iter()
+            .find(|item| item.tab == RightPanelTab::PullRequest)
+            .expect("pull request item");
+        assert_eq!(pull_request.slug(), "pull-request");
         assert_eq!(items[0].icon, panel_tab_icon_path(RightPanelTab::Browser));
     }
 
@@ -788,12 +796,20 @@ mod tests {
         };
         let with = labels(true);
         let without = labels(false);
-        for label in ["Files", "MCP", "API"] {
+        let project_gated = [
+            "Files",
+            #[cfg(feature = "panel-mcp")]
+            "MCP",
+            #[cfg(feature = "panel-api")]
+            "API",
+        ];
+        for label in project_gated {
             assert!(with.contains(&label), "{label}");
             assert!(!without.contains(&label), "{label}");
         }
+        #[cfg(feature = "panel-database")]
         assert!(without.contains(&"Database"));
-        assert_eq!(without.len(), with.len() - 3);
+        assert_eq!(without.len(), with.len() - project_gated.len());
     }
 
     #[test]

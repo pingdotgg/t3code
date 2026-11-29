@@ -98,6 +98,7 @@ fn a_linked_environments_agent_drives_its_own_threads_panel(cx: &mut TestAppCont
 /// in conn-state's `environments.rs`): the sidebar lists the primary's `T`. A linked agent's
 /// request for its own `T`, even `run: true` SQL while the primary `T` shows, never reaches the
 /// primary `T`'s panel or its Database editor; the same request from the primary does.
+#[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn a_linked_agent_never_drives_the_primary_thread_with_the_same_id(cx: &mut TestAppContext) {
     let (window, app) = mount_two_thread_app(cx);
@@ -201,6 +202,7 @@ fn a_linked_agent_never_drives_the_primary_thread_with_the_same_id(cx: &mut Test
 
 /// Past the cap of waiting queries, a new thread's query is refused with a reason; the queries
 /// already accepted all stay.
+#[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn the_thirty_third_waiting_query_is_refused_and_the_first_kept(cx: &mut TestAppContext) {
     let (window, app) = mount_two_thread_app(cx);
@@ -417,6 +419,7 @@ fn the_primary_keeps_its_panels_by_its_last_environment_id(cx: &mut TestAppConte
 /// An agent's request for the primary is refused, with a reason to retry, until the server
 /// confirmed its environment id on this connection: before the first snapshot, and again after
 /// a reconnect until the next one. It is never filed under the id from before.
+#[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn the_primarys_agent_requests_wait_for_the_server_to_say_who_it_is(cx: &mut TestAppContext) {
     let (window, app) = mount_two_thread_app(cx);
@@ -565,6 +568,7 @@ fn quitting_during_a_write_leaves_the_final_layout_on_disk(cx: &mut TestAppConte
 /// `.env` at the same path, that is not the thread's database: the panel offers no `.env`
 /// connection for it, and an agent's SQL with no connection chosen for that environment is
 /// refused, never run against the local database.
+#[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn a_linked_threads_sql_never_uses_this_macs_env(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!(

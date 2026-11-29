@@ -277,7 +277,7 @@ impl ConnApp {
     }
 
     /// What the primary connection dropping does: its identity needs confirming again.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "panel-database"))]
     pub(crate) fn primary_disconnected_for_test(&mut self, cx: &mut Context<'_, Self>) {
         self.apply_event_for_test(
             conn_client::ClientEvent::Status(conn_client::ConnectionStatus::Reconnecting {

@@ -154,12 +154,20 @@ use crate::a11y::ConnA11yExt as _;
 /// Whether a right-panel surface is compiled into this build.
 #[must_use]
 pub(crate) const fn is_tab_enabled(tab: RightPanelTab) -> bool {
-    match tab {
-        RightPanelTab::Api => cfg!(feature = "panel-api"),
-        RightPanelTab::Database => cfg!(feature = "panel-database"),
-        RightPanelTab::Mcp => cfg!(feature = "panel-mcp"),
-        _ => true,
+    #[cfg(not(feature = "panel-api"))]
+    if matches!(tab, RightPanelTab::Api) {
+        return false;
     }
+    #[cfg(not(feature = "panel-database"))]
+    if matches!(tab, RightPanelTab::Database) {
+        return false;
+    }
+    #[cfg(not(feature = "panel-mcp"))]
+    if matches!(tab, RightPanelTab::Mcp) {
+        return false;
+    }
+    let _ = tab;
+    true
 }
 
 /// What the right panel asks of the shell.

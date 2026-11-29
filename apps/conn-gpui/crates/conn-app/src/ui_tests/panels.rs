@@ -17,6 +17,7 @@ use super::{
 };
 
 /// A database the test never reaches: a SQLite file that does not exist.
+#[cfg(feature = "panel-database")]
 fn unreachable_database() -> conn_database::api::PanelConnection {
     let mut connection = conn_database::api::new_connection(None);
     connection.name = "test".to_owned();
@@ -29,6 +30,7 @@ fn unreachable_database() -> conn_database::api::PanelConnection {
 /// editor (`openDatabaseQuery`). It lands only once that thread shows, its project's
 /// connections have loaded and one is chosen; an older Vault load answering late does not
 /// count. Running it needs the panel on screen, so the agent hears where the query is.
+#[cfg(feature = "panel-database")]
 #[gpui_kit::test]
 fn a_background_database_query_waits_for_its_thread_and_connections(cx: &mut TestAppContext) {
     let (window, app) = mount_two_thread_app(cx);
@@ -154,7 +156,13 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
         })
     });
     render_frames(cx, window);
-    let project_gated = [RightPanelTab::Files, RightPanelTab::Mcp, RightPanelTab::Api];
+    let project_gated = [
+        RightPanelTab::Files,
+        #[cfg(feature = "panel-mcp")]
+        RightPanelTab::Mcp,
+        #[cfg(feature = "panel-api")]
+        RightPanelTab::Api,
+    ];
     cx.update(|cx| {
         let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
         for tab in project_gated {
@@ -169,6 +177,7 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
         for tab in project_gated {
             assert!(!offered.contains(&tab), "General does not offer {tab:?}");
         }
+        #[cfg(feature = "panel-database")]
         assert!(offered.contains(&RightPanelTab::Database));
         assert!(offered.contains(&RightPanelTab::Tasks));
     });
