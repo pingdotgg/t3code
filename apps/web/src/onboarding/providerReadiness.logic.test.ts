@@ -227,6 +227,7 @@ describe("resolveProviderTerminalCommand", () => {
       `powershell -ExecutionPolicy ByPass -c "irm 'https://cli.kiro.dev/install.ps1' | iex"`,
     ],
     ["fx", "windows", {}, null],
+    ["opencode", "windows", {}, null],
     ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
     ["acpRegistry", "linux", {}, null],
     ["constructor", "darwin", {}, null],

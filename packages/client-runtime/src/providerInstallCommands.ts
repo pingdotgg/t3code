@@ -2,10 +2,8 @@ import type { ExecutionEnvironmentPlatformOs, ServerProvider } from "@t3tools/co
 
 interface InstallCommands {
   readonly posix: string;
-  /** A vendor's PowerShell installer, run through powershell so any Windows terminal shell works. */
+  /** The vendor's PowerShell installer; unset when it publishes no Windows install. */
   readonly powershell?: string;
-  /** A Windows command that runs in any shell. Neither is set when the vendor has no Windows install. */
-  readonly windows?: string;
 }
 
 // Each vendor's own recommended installer. Native scripts need no Node/npm, and provider
@@ -27,10 +25,9 @@ const INSTALL_COMMANDS: Readonly<Record<string, InstallCommands>> = {
     posix: "curl -fsSL https://x.ai/cli/install.sh | bash",
     powershell: "irm https://x.ai/cli/install.ps1 | iex",
   },
-  // `opencode.ai/install` still serves 1.x. OpenCode ships no Windows script for 2.x.
+  // `opencode.ai/install` still serves 1.x. OpenCode 2.x supports no Windows installer or package manager.
   opencode: {
     posix: "curl -fsSL https://opencode.ai/v2/install | bash",
-    windows: "npm install -g @opencode/cli",
   },
   antigravity: {
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
@@ -74,8 +71,8 @@ export function resolveProviderInstallCommand(
   const commands = INSTALL_COMMANDS[provider.driver]!;
   if (!platform || platform === "unknown") return null;
   if (platform !== "windows") return commands.posix;
+  if (!commands.powershell) return null;
   // T3CODE_TERMINAL_SHELL can make the setup terminal Git Bash or cmd, where `irm | iex` does not exist.
   // oxlint-disable-next-line t3code/no-untranslated-copy -- a shell command, not UI copy
-  if (commands.powershell) return `powershell -ExecutionPolicy ByPass -c "${commands.powershell}"`;
-  return commands.windows ?? null;
+  return `powershell -ExecutionPolicy ByPass -c "${commands.powershell}"`;
 }
