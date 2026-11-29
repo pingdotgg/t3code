@@ -2748,6 +2748,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 if (turn.taskListCalls.has(id)) return;
                 if (turn.taskListCalls.size < 128) {
                   turn.taskListCalls.set(id, "started");
+                  turn.toolArgs.set(id, event["args"]);
+                  turn.toolStartedAt.set(id, yield* DateTime.now);
                   return;
                 }
               }

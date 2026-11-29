@@ -708,8 +708,13 @@ describe("PiAdapterV2", () => {
           modelSelection,
           runtimePolicy,
         });
-        const start = (id: string) =>
-          fake.emit({ type: "tool_execution_start", toolName: "update_plan", toolCallId: id });
+        const start = (id: string, args?: Record<string, unknown>) =>
+          fake.emit({
+            type: "tool_execution_start",
+            toolName: "update_plan",
+            toolCallId: id,
+            args,
+          });
         const end = (
           id: string,
           params: Record<string, unknown> = {},
@@ -752,8 +757,10 @@ describe("PiAdapterV2", () => {
             events.push(event);
             return event.type === "turn.terminal";
           });
-          return events.filter((event) => event.type === "plan.updated").map((event) => event.plan);
+          return events;
         });
+        const plansFrom = (events: ProviderAdapter.ProviderAdapterV2Event[]) =>
+          events.filter((event) => event.type === "plan.updated").map((event) => event.plan);
         yield* driveTurn(1);
         yield* end("orphan");
         yield* start("nested");
@@ -762,9 +769,26 @@ describe("PiAdapterV2", () => {
         yield* end("wrong-version", { version: 2 });
         yield* start("bad-steps");
         yield* end("bad-steps", { plan: [{ step: "Wrong", status: "running" }] });
-        yield* start("error");
+        const failedArgs = { plan: [{ step: "Try again", status: "pending" }] };
+        const extensionArgs = { message: "Extension input" };
+        const startedAt = yield* DateTime.now;
+        yield* start("error", failedArgs);
+        yield* start("wrong-source", extensionArgs);
+        yield* fake.emit({
+          type: "extension_ui_request",
+          method: "setStatus",
+          statusKey: "task-list-test",
+          statusText: "Started",
+        });
+        yield* takeEvent(
+          (event) =>
+            event.type === "provider_session.updated" &&
+            event.providerSession.extensionStatuses?.some(({ key }) => key === "task-list-test") ===
+              true,
+        );
+        yield* TestClock.adjust(Duration.seconds(1));
+        const completedAt = yield* DateTime.now;
         yield* end("error", {}, { isError: true });
-        yield* start("wrong-source");
         yield* end(
           "wrong-source",
           {},
@@ -778,7 +802,19 @@ describe("PiAdapterV2", () => {
         yield* start("clear");
         yield* end("clear", { plan: [] });
         yield* start("late");
-        const first = yield* settle();
+        const firstEvents = yield* settle();
+        const fallbacks = firstEvents.flatMap((event) => {
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool") {
+            return [];
+          }
+          const { input, status, startedAt, completedAt } = event.turnItem;
+          return [{ input, status, startedAt, completedAt }];
+        });
+        assert.deepEqual(fallbacks, [
+          { input: failedArgs, status: "failed", startedAt, completedAt },
+          { input: extensionArgs, status: "completed", startedAt, completedAt },
+        ]);
+        const first = plansFrom(firstEvents);
         assert.lengthOf(first, 2);
         assert.equal(first[0]?.id, first[1]?.id);
         assert.deepInclude(first[0], {
@@ -789,7 +825,7 @@ describe("PiAdapterV2", () => {
         yield* end("late");
         yield* start("next");
         yield* end("next", { plan: [{ step: "Verify", status: "completed" }] });
-        const second = yield* settle();
+        const second = plansFrom(yield* settle());
         assert.lengthOf(second, 1);
         assert.notEqual(second[0]?.id, first[0]?.id);
         assert.notEqual(second[0]?.runId, first[0]?.runId);
