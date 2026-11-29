@@ -31,6 +31,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -216,6 +217,17 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
             : []),
         ])}
       </GroupedSection>
+      {members.map((member) => (
+        <ProjectRepositoriesSection
+          key={`${member.environmentId}:${member.id}`}
+          member={member}
+          title={
+            members.length === 1
+              ? "Repositories"
+              : `Repositories · ${labelOf(member) ?? "Environment"}`
+          }
+        />
+      ))}
       <GroupedSection>
         <ConfirmRow
           icon="trash"
