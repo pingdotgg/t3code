@@ -132,7 +132,6 @@ import {
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { openSettings } from "../settings/settings-navigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
-import { SideChatTabsBar } from "./SideChatTabsBar";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -186,6 +185,7 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
 
 interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
   readonly inspectorPresentation?: ThreadInspectorPresentation;
+  readonly inspectorList?: ReactNode;
   readonly onReturnToThread?: () => void;
   readonly renderInspector?: () => ReactNode;
 }
@@ -303,6 +303,15 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     ) : (
       content
     );
+
+  if (props.inspectorPresentation && props.inspectorList !== undefined) {
+    return (
+      <>
+        <ThreadInspectorHeader title={gt("Side chats")} {...props.inspectorPresentation} />
+        <ThreadScreenFallback>{props.inspectorList}</ThreadScreenFallback>
+      </>
+    );
+  }
 
   if (environmentId === null || threadIdRaw === null) {
     return withInspectorHeader(<OpeningThreadLoadingScreen />);
@@ -527,14 +536,6 @@ function ThreadRouteContent(
   const previewThreadEnvironmentId =
     previewTarget?.type === "thread" ? previewTarget.environmentId : null;
   const previewThreadId = previewTarget?.type === "thread" ? previewTarget.threadId : null;
-  const previewThread = useThreadShell(
-    previewThreadEnvironmentId === null || previewThreadId === null
-      ? null
-      : scopeThreadRef(
-          EnvironmentId.make(previewThreadEnvironmentId),
-          ThreadId.make(previewThreadId),
-        ),
-  );
   const shownPreviewThreadRef = useRef<{
     readonly environmentId: string;
     readonly threadId: string;
@@ -686,10 +687,6 @@ function ThreadRouteContent(
     );
   };
 
-  const isOwnSideChatPreview =
-    selectedThread !== null &&
-    previewThread?.lineage.sideChat === true &&
-    previewThread.lineage.parentThreadId === threadId;
   const handlePreviewHidden = () => {
     if (previewTarget?.type !== "thread") return;
     if (discardUnusedSideChat(previewTarget)) {
@@ -703,40 +700,19 @@ function ThreadRouteContent(
         renderThread={(screen) => <ThreadRouteScreen {...screen} />}
         onClose={toggleAuxiliaryPane}
         onHidden={handlePreviewHidden}
-        {...(isOwnSideChatPreview && composer.sideChatUnavailableReason === null
-          ? { onNewSideChat: startEmptySideChat }
-          : {})}
-        {...(isOwnSideChatPreview && selectedThread !== null && previewThread !== null
-          ? {
-              sideChatTabs: {
-                parentEnvironmentId: selectedThread.environmentId,
-                parentThreadId: selectedThread.id,
-                activeSideChatId: previewThread.id,
-                onSelectSideChat: (nextThreadId) =>
-                  navigation.setParams({
-                    inspector: {
-                      type: "thread",
-                      environmentId: String(selectedThread.environmentId),
-                      threadId: String(nextThreadId),
-                    },
-                  }),
-                onActiveDeleted: (nextThreadId) => {
-                  if (nextThreadId !== null) {
-                    navigation.setParams({
-                      inspector: {
-                        type: "thread",
-                        environmentId: String(selectedThread.environmentId),
-                        threadId: String(nextThreadId),
-                      },
-                    });
-                  } else {
-                    navigation.setParams({ inspector: undefined });
-                    toggleAuxiliaryPane();
-                  }
+        sideChats={
+          selectedThread !== null
+            ? {
+                parent: scopeThreadRef(selectedThread.environmentId, selectedThread.id),
+                onNewSideChat:
+                  composer.sideChatUnavailableReason === null ? startEmptySideChat : undefined,
+                onLastSideChatRemoved: () => {
+                  navigation.setParams({ inspector: undefined });
+                  toggleAuxiliaryPane();
                 },
-              },
-            }
-          : {})}
+              }
+            : undefined
+        }
         onOpen={(inspector) => {
           if (
             inspector.type === "thread" &&
@@ -1100,16 +1076,11 @@ function ThreadRouteContent(
     connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
   );
   const inspectorHeader = props.inspectorPresentation ? (
-    <>
-      <ThreadInspectorHeader
-        title={selectedThread?.title ?? gt("Thread")}
-        subtitle={threadStatusLabel ?? undefined}
-        {...props.inspectorPresentation}
-      />
-      {"onMaximize" in props.inspectorPresentation && props.inspectorPresentation.sideChatTabs ? (
-        <SideChatTabsBar {...props.inspectorPresentation.sideChatTabs} />
-      ) : null}
-    </>
+    <ThreadInspectorHeader
+      title={selectedThread?.title ?? gt("Thread")}
+      subtitle={threadStatusLabel ?? undefined}
+      {...props.inspectorPresentation}
+    />
   ) : null;
   if (!environmentId || !threadId || !selectedThread) {
     return (

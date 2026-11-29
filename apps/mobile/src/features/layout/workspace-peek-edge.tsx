@@ -33,7 +33,8 @@ export function WorkspacePeekEdge(props: {
 
   const [gesture] = useState(() => {
     const pan = Gesture.Pan()
-      .activeOffsetX(leading ? [6, 999] : [-999, -6])
+      .activeOffsetX(leading ? 6 : -6)
+      .failOffsetX(leading ? -20 : 20)
       .failOffsetY([-28, 28])
       .onBegin(() => {
         pressed.set(1);

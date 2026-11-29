@@ -1,64 +1,124 @@
 import { useGT } from "gt-react-native";
-import { useEffectEvent, useState } from "react";
-import { Platform, Pressable, StyleSheet, View, type AccessibilityActionEvent } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { runOnJS } from "react-native-reanimated";
+import { useEffectEvent } from "react";
+import { Platform, StyleSheet, View, type AccessibilityActionEvent } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { cn } from "../../lib/cn";
+import {
+  ANDROID_WORKSPACE_CONTENT_END_GAP,
+  constrainAuxiliaryPaneWidth,
+  type AuxiliaryPaneResize,
+} from "../../lib/layout";
 
 const ACCESSIBILITY_RESIZE_STEP = 24;
+const HAIRLINE_WIDTH = StyleSheet.hairlineWidth;
 
-interface WorkspacePaneDividerProps {
+type WorkspacePaneDividerProps = {
   readonly accessibilityLabel: string;
   readonly currentWidth: number;
   readonly resizeDirection: 1 | -1;
-  readonly onResizeStart?: () => void;
-  readonly onResizeBy: (delta: number) => void;
-  readonly onResizeEnd?: () => void;
-}
+} & (
+  | {
+      readonly resize?: undefined;
+      readonly onResizeStart?: () => void;
+      readonly onResizeBy: (delta: number) => void;
+    }
+  | {
+      readonly resize: AuxiliaryPaneResize;
+      readonly renderedWidth: SharedValue<number>;
+      readonly dragWidth: SharedValue<number | null>;
+      readonly onResizeEnd: (width: number) => void;
+    }
+);
 
 export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
   const gt = useGT();
-  const [dragging, setDragging] = useState(false);
-  const handleResizeStart = useEffectEvent(() => {
-    setDragging(true);
-    props.onResizeStart?.();
+  const android = Platform.OS === "android";
+  const { resize, resizeDirection, currentWidth } = props;
+  const dragWidth = resize === undefined ? undefined : props.dragWidth;
+  const renderedWidth = resize === undefined ? undefined : props.renderedWidth;
+  const dragging = useSharedValue(false);
+  const origin = useSharedValue({ x: 0, width: 0 });
+  const startNativeResize = useEffectEvent(() => {
+    if (props.resize === undefined) props.onResizeStart?.();
   });
-  const handleResize = useEffectEvent((translationX: number) => {
-    props.onResizeBy(translationX * props.resizeDirection);
+  const resizeNative = useEffectEvent((delta: number) => {
+    if (props.resize === undefined) props.onResizeBy(delta);
   });
-  const handleResizeEnd = useEffectEvent(() => {
-    setDragging(false);
-    props.onResizeEnd?.();
+  const endResize = useEffectEvent((width: number) => {
+    if (props.resize !== undefined) props.onResizeEnd(width);
   });
-  const [resizeGesture] = useState(() =>
-    Gesture.Pan()
-      .activeOffsetX([-4, 4])
-      .failOffsetY([-24, 24])
-      .onStart(() => {
-        runOnJS(handleResizeStart)();
-      })
-      .onUpdate((event) => {
-        runOnJS(handleResize)(event.translationX);
-      })
-      .onFinalize(() => {
-        runOnJS(handleResizeEnd)();
-      }),
-  );
+
+  const resizeGesture = usePanGesture({
+    activeOffsetX: [-4, 4],
+    failOffsetY: [-24, 24],
+    onActivate: (event) => {
+      "worklet";
+      dragging.set(true);
+      if (dragWidth === undefined || renderedWidth === undefined) {
+        scheduleOnRN(startNativeResize);
+        return;
+      }
+      const width = renderedWidth.get();
+      origin.set({ x: event.absoluteX, width });
+      dragWidth.set(width);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (dragWidth === undefined || resize === undefined) {
+        scheduleOnRN(resizeNative, event.translationX * resizeDirection);
+      } else if (dragWidth.get() !== null) {
+        // The handle moves with the row, so measure the touch in window coordinates.
+        const start = origin.get();
+        const delta = (event.absoluteX - start.x) * resizeDirection;
+        dragWidth.set(constrainAuxiliaryPaneWidth(start.width + delta, resize));
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      dragging.set(false);
+      if (dragWidth === undefined) return;
+      const width = dragWidth.get();
+      if (!event.canceled && width !== null && width !== currentWidth) {
+        scheduleOnRN(endResize, width);
+      } else {
+        dragWidth.set(null);
+      }
+    },
+  });
 
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
-    props.onResizeStart?.();
-    if (event.nativeEvent.actionName === "increment") {
-      props.onResizeBy(ACCESSIBILITY_RESIZE_STEP);
-    } else if (event.nativeEvent.actionName === "decrement") {
-      props.onResizeBy(-ACCESSIBILITY_RESIZE_STEP);
+    const action = event.nativeEvent.actionName;
+    if (action !== "increment" && action !== "decrement") return;
+    const delta = action === "increment" ? ACCESSIBILITY_RESIZE_STEP : -ACCESSIBILITY_RESIZE_STEP;
+    if (props.resize === undefined) {
+      props.onResizeStart?.();
+      props.onResizeBy(delta);
+    } else {
+      props.onResizeEnd(constrainAuxiliaryPaneWidth(currentWidth + delta, props.resize));
     }
-    props.onResizeEnd?.();
   };
+
+  const pillStyle = useAnimatedStyle(() => ({
+    width: android ? 3 : dragging.get() ? 2 : HAIRLINE_WIDTH,
+  }));
+  const activeStyle = useAnimatedStyle(() => ({ opacity: dragging.get() ? 1 : 0 }));
 
   return (
     <GestureDetector gesture={resizeGesture}>
-      <Pressable
-        className="relative z-[100] -mx-[22px] w-[44px] self-stretch justify-center"
+      <View
+        accessible
+        collapsable={false}
+        className={cn(
+          "relative z-[100] items-center justify-center",
+          android ? "-mx-[24px] h-[56px] w-[48px] self-center" : "-mx-[22px] w-[44px] self-stretch",
+        )}
+        style={android ? styles.androidTarget : undefined}
         accessibilityActions={[
           { name: "increment", label: gt("Make pane wider") },
           { name: "decrement", label: gt("Make pane narrower") },
@@ -66,31 +126,26 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
         accessibilityLabel={props.accessibilityLabel}
         accessibilityRole="adjustable"
         accessibilityValue={{
-          now: Math.round(props.currentWidth),
-          text: gt("{width} points wide", { width: Math.round(props.currentWidth) }),
+          now: Math.round(currentWidth),
+          text: gt("{width} points wide", { width: Math.round(currentWidth) }),
         }}
         onAccessibilityAction={handleAccessibilityAction}
       >
-        <View
-          className={cn(
-            "h-full self-center bg-border opacity-70",
-            dragging ? "w-0.5 bg-primary opacity-100" : "w-px",
-            Platform.OS === "android" && !dragging && "opacity-0",
-          )}
-          style={[styles.line, dragging && styles.activeLine]}
-        />
-      </Pressable>
+        <Animated.View
+          pointerEvents="none"
+          className={cn("overflow-hidden", android ? "h-9 rounded-full" : "h-full")}
+          style={pillStyle}
+        >
+          <View className="absolute inset-0 bg-border opacity-80" />
+          <Animated.View className="absolute inset-0 bg-primary" style={activeStyle} />
+        </Animated.View>
+      </View>
     </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
-  line: {
-    alignSelf: "center",
-    height: "100%",
-    width: StyleSheet.hairlineWidth,
-  },
-  activeLine: {
-    width: 2,
+  androidTarget: {
+    transform: [{ translateX: -ANDROID_WORKSPACE_CONTENT_END_GAP / 2 }],
   },
 });

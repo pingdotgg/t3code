@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ANDROID_WORKSPACE_CONTENT_END_GAP,
   alignListPaneToHinge,
+  constrainAuxiliaryPaneWidth,
   deriveFileInspectorPaneLayout,
   deriveLayout,
   deriveThreadArrangementSizing,
@@ -189,23 +191,27 @@ describe("deriveWorkspacePaneLayout", () => {
     },
   );
 
-  it("sizes the Android inspector against the workspace and steps the sidebar aside for it", () => {
+  it("resizes the tablet inspector inside its pair while keeping room for the page", () => {
     const width = 1_210;
     const layout = deriveLayout({ width, height: 800 });
-    const panes = (auxiliaryPanePreferredWidth?: number) =>
+    const panes = (auxiliaryPaneWidthFraction: number | null) =>
       deriveWorkspacePaneLayout({
         layout,
         viewportWidth: width,
         primarySidebarPreferredVisible: true,
         auxiliaryPanePreferredVisible: true,
-        auxiliaryPanePreferredWidth,
+        auxiliaryPaneWidthFraction,
+        contentEndGap: ANDROID_WORKSPACE_CONTENT_END_GAP,
       });
 
-    expect(panes()).toMatchObject({ auxiliaryPaneWidth: 484, primarySidebarVisible: true });
-    expect(panes(10_000)).toMatchObject({
-      auxiliaryPaneWidth: width * 0.6,
-      primarySidebarVisible: false,
-      primarySidebarSuppressedByAuxiliary: true,
+    expect(panes(null)).toMatchObject({
+      auxiliaryPaneWidth: 332,
+      primarySidebarVisible: true,
+    });
+    expect(panes(1)).toMatchObject({
+      carousel: "none",
+      auxiliaryPaneWidth: 506,
+      primarySidebarVisible: true,
     });
   });
 
@@ -259,7 +265,8 @@ describe("foldable inspector carousel", () => {
     readonly inspector?: boolean;
     readonly focus?: WorkspaceCarouselFocus;
     readonly hinge?: VerticalHinge | null;
-    readonly preferredWidth?: number;
+    readonly fraction?: number | null;
+    readonly contentEndGap?: number;
   }) => {
     const rail = input.rail ?? RAIL;
     const layout = alignListPaneToHinge({
@@ -277,7 +284,8 @@ describe("foldable inspector carousel", () => {
         viewportWidth,
         primarySidebarPreferredVisible: input.sidebar ?? true,
         auxiliaryPanePreferredVisible: input.inspector ?? true,
-        auxiliaryPanePreferredWidth: input.preferredWidth,
+        auxiliaryPaneWidthFraction: input.fraction,
+        contentEndGap: input.contentEndGap,
         hinge: input.hinge,
         leadingWidth: rail,
         carouselFocus: input.focus,
@@ -291,8 +299,7 @@ describe("foldable inspector carousel", () => {
     { device: "Galaxy Z Fold portrait", width: 704, rail: RAIL, inspector: 304 },
     { device: "Galaxy Z Fold portrait, floating tabs", width: 704, rail: 0, inspector: 340 },
     { device: "Galaxy Z Fold landscape", width: 932, rail: RAIL, inspector: 418 },
-    // The page keeps its minimum, so the narrowest fold splits slightly unevenly.
-    { device: "Pixel Fold portrait", width: 680, rail: RAIL, inspector: 288 },
+    { device: "Pixel Fold portrait", width: 680, rail: RAIL, inspector: 292 },
     { device: "Pixel Fold landscape", width: 744, rail: RAIL, inspector: 324 },
   ])(
     "splits the $device between the page and the inspector after the sidebar's peek",
@@ -308,10 +315,75 @@ describe("foldable inspector carousel", () => {
         primarySidebarRevealedWidth: WORKSPACE_PEEK_WIDTH,
         primarySidebarSuppressedByAuxiliary: true,
       });
-      expect(Math.abs(pageWidth(panes) - inspector)).toBeLessThanOrEqual(8);
+      expect(Math.abs(pageWidth(panes) - inspector)).toBeLessThanOrEqual(1);
       expect(pageWidth(panes)).toBeGreaterThanOrEqual(260);
     },
   );
+
+  it.each([
+    { width: 701, pairWidth: 677, maxWidth: 413 },
+    { width: 841, pairWidth: 817, maxWidth: 553 },
+    { width: 932, pairWidth: 908, maxWidth: 644 },
+  ])("drags both ways on a seamless $width dp fold", ({ width, pairWidth, maxWidth }) => {
+    const options = {
+      width,
+      rail: 0,
+      contentEndGap: ANDROID_WORKSPACE_CONTENT_END_GAP,
+      hinge: { x: width / 2, width: 0 },
+    };
+    const { panes } = panesFor(options);
+    const resize = panes.auxiliaryPaneResize;
+    expect(resize).toEqual({ pairWidth, minWidth: 260, maxWidth });
+    if (!resize) throw new Error("Expected a resizable inspector");
+
+    const startWidth = panes.auxiliaryPaneWidth ?? 0;
+    expect(startWidth).toBe(Math.round(pairWidth / 2));
+    expect(constrainAuxiliaryPaneWidth(startWidth + 40, resize)).toBe(startWidth + 40);
+    expect(constrainAuxiliaryPaneWidth(startWidth - 40, resize)).toBe(startWidth - 40);
+    expect(constrainAuxiliaryPaneWidth(startWidth + pairWidth, resize)).toBe(maxWidth);
+    expect(constrainAuxiliaryPaneWidth(startWidth - pairWidth, resize)).toBe(260);
+
+    const widest = panesFor({ ...options, fraction: maxWidth / pairWidth }).panes;
+    expect(widest.auxiliaryPaneRevealedWidth).toBe(maxWidth);
+    expect(pageWidth(widest) - ANDROID_WORKSPACE_CONTENT_END_GAP).toBe(260);
+    const narrowest = panesFor({ ...options, fraction: 260 / pairWidth }).panes;
+    expect(narrowest.auxiliaryPaneRevealedWidth).toBe(260);
+    expect(pageWidth(narrowest) - ANDROID_WORKSPACE_CONTENT_END_GAP).toBe(pairWidth - 264);
+  });
+
+  it("restores the dragged fraction across rotation without resizing the sidebar pair", () => {
+    const settings = { rail: 0, contentEndGap: ANDROID_WORKSPACE_CONTENT_END_GAP };
+    const fraction = 630 / (932 - WORKSPACE_PEEK_WIDTH);
+    const landscape = panesFor({ ...settings, width: 932, fraction });
+    const portrait = panesFor({ ...settings, width: 701, fraction });
+    expect(landscape.panes.auxiliaryPaneRevealedWidth).toBe(630);
+    expect(portrait.panes.auxiliaryPaneRevealedWidth).toBe(413);
+
+    for (const width of [701, 841, 932, 1_100]) {
+      const { layout, viewportWidth, panes } = panesFor({
+        ...settings,
+        width,
+        fraction,
+        focus: "sidebar",
+      });
+      expect(panes).toMatchObject({
+        carousel: "sidebar",
+        primarySidebarRevealedWidth: layout.listPaneWidth,
+        auxiliaryPaneRevealedWidth: WORKSPACE_PEEK_WIDTH,
+        auxiliaryPaneResize: null,
+      });
+      expect(pageWidth(panes)).toBe(
+        viewportWidth - (layout.listPaneWidth ?? 0) - WORKSPACE_PEEK_WIDTH,
+      );
+      expect(
+        panesFor({ ...settings, width, fraction, focus: "inspector" }).panes
+          .auxiliaryPaneRevealedWidth,
+      ).toBe(panes.auxiliaryPaneWidth);
+    }
+    expect(panesFor({ ...settings, width: 932, fraction }).panes.auxiliaryPaneRevealedWidth).toBe(
+      630,
+    );
+  });
 
   it.each([
     { width: 704, rail: RAIL },
@@ -384,7 +456,7 @@ describe("foldable inspector carousel", () => {
     { device: "iPad landscape without native columns", width: 1_194, height: 834, rail: 0 },
   ])("keeps all three columns on a $device", ({ width, height, rail }) => {
     const { layout, viewportWidth, panes } = panesFor({ width, height, rail });
-    const inspector = Math.round(viewportWidth * 0.4);
+    const inspector = Math.round((viewportWidth - (layout.listPaneWidth ?? 0)) * 0.4);
     expect(panes).toMatchObject({
       carousel: "none",
       primarySidebarVisible: true,
@@ -453,11 +525,12 @@ describe("foldable inspector carousel", () => {
     const hinge = { x: 340, width: 24 };
 
     it("starts the inspector after a hinge gap and keeps it from being resized across it", () => {
-      const { panes } = panesFor({ width: 704, rail: 0, hinge, preferredWidth: 500 });
+      const { panes } = panesFor({ width: 704, rail: 0, hinge, fraction: 0.85 });
       expect(panes).toMatchObject({
         carousel: "inspector",
         auxiliaryPaneWidth: 340,
         auxiliaryPaneGap: 24,
+        auxiliaryPaneResize: null,
       });
       // The page ends at the hinge and the inspector starts after it.
       expect(WORKSPACE_PEEK_WIDTH + pageWidth(panes)).toBe(hinge.x);
