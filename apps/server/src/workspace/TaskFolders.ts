@@ -1452,11 +1452,13 @@ const make = Effect.gen(function* () {
           isWithinRoot(path, repositoryPath, taskFolder.projectRoot) &&
           repositoryPath !== taskFolder.projectRoot;
         // The link can be the path itself or a folder above it.
-        const realPathOf = (target: string) =>
-          fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => null));
+        const linkedTo = insideLinkedProject
+          ? yield* fileSystem.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null))
+          : null;
         const wasLinked =
-          insideLinkedProject &&
-          ((yield* realPathOf(worktreePath)) ?? "") === (yield* realPathOf(repositoryPath));
+          linkedTo !== null &&
+          linkedTo ===
+            (yield* fileSystem.realPath(repositoryPath).pipe(Effect.orElseSucceed(() => null)));
         const opened = insideLinkedProject
           ? yield* openLinkedPath(
               taskFolder.projectRoot,
