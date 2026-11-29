@@ -237,7 +237,9 @@ function HomeOffRows({ environmentId, home }: { environmentId: EnvironmentId; ho
       description={
         isDefault
           ? messages(HOME_DESCRIPTION)
-          : gt("Its folder and notes are kept. Turning it off let go of the chats you added to it.")
+          : gt(
+              "Its folder and notes are kept. Turning it off lets go of the chats you added to it.",
+            )
       }
       control={
         <div className="flex flex-wrap items-center justify-end gap-1.5">

@@ -155,7 +155,7 @@ it("titles the default Home's first row like a group's, and says what turning a 
   expect(screen.getByText("Coordinator chat").elements()).toHaveLength(2);
   await expect
     .element(
-      screen.getByText("Turning it off let go of the chats you added to it.", { exact: false }),
+      screen.getByText("Turning it off lets go of the chats you added to it.", { exact: false }),
     )
     .toBeVisible();
 });

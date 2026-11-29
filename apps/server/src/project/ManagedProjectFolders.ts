@@ -4,7 +4,7 @@ import {
   GitCommandError,
   type GitManagerServiceError,
   type Home,
-  type HomeId,
+  HomeId,
   ProjectId,
   type ProjectScript,
   type ThreadId,
@@ -154,11 +154,10 @@ export class ManagedProjectFolders extends Context.Service<
       NamedProjectError
     >;
     /**
-     * Deletes a Home's T3 project and its threads so it leaves every project
-     * picker. The folder and its notes stay; `ensureHomeProject` makes a new
-     * project over them. Nothing happens when the Home has no project.
+     * Every group folder on disk, removed groups included: removing a group
+     * keeps its folder, notes and project, which no picker may list.
      */
-    readonly removeHomeProject: (homeId: HomeId) => Effect.Effect<void, NamedProjectError>;
+    readonly groupHomeFolders: Effect.Effect<Record<HomeId, string>>;
   }
 >()("t3/project/ManagedProjectFolders") {}
 
@@ -690,35 +689,15 @@ const make = Effect.gen(function* () {
     return { projectId: bootstrapped.project.id, workspaceRoot };
   });
 
-  const removeHomeProject: ManagedProjectFolders["Service"]["removeHomeProject"] = Effect.fn(
-    "ManagedProjectFolders.removeHomeProject",
-  )(function* (homeId) {
-    const workspaceRoot = homeFolder(homeId);
-    // A Home that never started has no folder, and so no project to find.
-    const hasFolder = yield* fileSystem
-      .exists(workspaceRoot)
-      .pipe(
-        Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
-      );
-    if (!hasFolder) return;
-    const project = yield* projects
-      .getByWorkspaceRoot(workspaceRoot)
-      .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
-    if (Option.isNone(project)) return;
-    const id = yield* random
-      .uuidV4()
-      .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
-    yield* projects
-      .delete({
-        commandId: CommandId.make(`home-project-remove:${id}`),
-        projectId: project.value.id,
-        force: true,
-      })
-      .pipe(
-        Effect.asVoid,
-        Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
-      );
-  });
+  const groupHomeFolders = fileSystem.readDirectory(groupsFolder).pipe(
+    Effect.map((names) =>
+      Object.fromEntries(
+        names.filter(Schema.is(HomeId)).map((name) => [name, path.join(groupsFolder, name)]),
+      ),
+    ),
+    // No group was ever made.
+    Effect.orElseSucceed((): Record<HomeId, string> => ({})),
+  );
 
   return ManagedProjectFolders.of({
     scratchRoot,
@@ -736,7 +715,7 @@ const make = Effect.gen(function* () {
       );
     }),
     ensureHomeProject,
-    removeHomeProject,
+    groupHomeFolders,
   });
 });
 

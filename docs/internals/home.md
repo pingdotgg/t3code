@@ -34,11 +34,11 @@ their folder, their instructions and the threads they watch. User guide:
 - The default Home's folder is `home/` under the base dir. A group's is
   `homes/<id>/`, beside it rather than inside it, because providers also read
   AGENTS.md files in parent folders and a nested group would read "You are
-  Home". Removing a group deletes its T3 project, so no picker lists the folder, but
-  keeps the folder: recreating the same name makes a new project over it and
-  brings its notes back.
+  Home". Removing a group keeps its folder, notes, project and chats, which may
+  include chats the user started there. Recreating the same name reuses all of
+  them.
 - No thread launches into any Home's folder, a removed group's included, and
-  every advertised Home folder is kept out of project pickers. A folder's
+  every advertised Home folder is kept out of project pickers. `homeFolders` lists every folder under `homes/`, so a removed group's project stays out too. A folder's
   AGENTS.md tells the agent it is that Home, so a Home must name a project or
   pass `scratch:true`.
 - Every Home's thread id starts with `home:` so any client can label Home

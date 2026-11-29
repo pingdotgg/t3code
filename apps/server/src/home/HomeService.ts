@@ -380,11 +380,8 @@ const make = Effect.gen(function* () {
       return yield* withLock(
         Effect.gen(function* () {
           yield* requireAvailable;
+          // The folder, notes, project and chats stay; a group of the same name finds them again.
           yield* turnOff(homeId, true);
-          // The folder and notes stay; only the project goes, so no picker lists it.
-          yield* folders
-            .removeHomeProject(homeId)
-            .pipe(Effect.mapError((error) => fail(error.message)));
         }),
       );
     }),

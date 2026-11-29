@@ -35,8 +35,8 @@ group starts at once and gets its own row in the sidebar.
   threads it started or was given, and leaves other threads alone unless you ask.
 - Turning a group off stops it and drops the threads it was watching. Turn it on
   again from **Settings → Home**.
-- **Remove** forgets the group. Its notes stay on disk: create a group with the
-  same name to get them back.
+- **Remove** forgets the group. Its folder, notes and chats stay: create a group
+  with the same name to get them back.
 
 ## What Home does on its own
 

@@ -1913,11 +1913,19 @@ export const layerWsRpc = (
           ),
         );
 
-      /** Every Home's folder, the default Home's even while it is off. */
+      /** Every Home's folder, the default Home's even while it is off, and removed groups' too. */
       const homeFoldersFor = (homes: ReadonlyArray<Home>) =>
         Effect.forEach(new Set([DEFAULT_HOME_ID, ...homes.map((entry) => entry.id)]), (homeId) =>
           Effect.map(managedFolders.homeFolder(homeId), (folder) => [homeId, folder]),
-        ).pipe(Effect.map((entries): Record<HomeId, string> => Object.fromEntries(entries)));
+        ).pipe(
+          Effect.zipWith(
+            managedFolders.groupHomeFolders,
+            (entries, onDisk): Record<HomeId, string> => ({
+              ...onDisk,
+              ...Object.fromEntries(entries),
+            }),
+          ),
+        );
 
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;

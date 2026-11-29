@@ -43,7 +43,6 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
   // Threads with a running turn, to model a Home that is busy when it is replaced.
   const running = new Set<string>();
   const projects: Array<{ id: string; name: string; instructions: string | undefined }> = [];
-  const removedProjects: Array<string> = [];
   const shell = (threadId: ThreadId) =>
     ({
       id: threadId,
@@ -65,10 +64,6 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
           ensureHomeProject: (home, instructions) => {
             projects.push({ id: home.id, name: home.name, instructions });
             return Effect.succeed({ projectId: homeProjectId, workspaceRoot: `/${home.id}` });
-          },
-          removeHomeProject: (homeId) => {
-            removedProjects.push(homeId);
-            return Effect.void;
           },
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -99,7 +94,7 @@ const makeHome = (config: Partial<ServerConfig.ServerConfig["Service"]> = { mode
       ),
     ),
   );
-  return { layer, launched, sent, dispatched, sendFailures, running, projects, removedProjects };
+  return { layer, launched, sent, dispatched, sendFailures, running, projects };
 };
 
 const event = (threadId: string, kind: HomeWatchEvent["kind"]): HomeWatchEvent => ({
@@ -373,20 +368,18 @@ it.effect("creating groups names each by a unique slug and seeds its instruction
 });
 
 it.effect("removing a group revokes it and forgets it, and Home itself cannot be removed", () => {
-  const { layer, dispatched, removedProjects } = makeHome();
+  const { layer, dispatched } = makeHome();
   return Effect.gen(function* () {
     const home = yield* HomeService.HomeService;
     yield* home.enable(enableHome);
     const work = yield* home.create(group("Automations"));
     yield* home.remove({ homeId: work.homeId });
-    expect(removedProjects).toEqual(["automations"]);
     expect(yield* isHome(work.threadId)).toBe(false);
     expect(dispatched).toMatchObject([{ type: "queue.hold", threadId: work.threadId }]);
     const { homes } = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
     expect(homes.map((entry) => entry.id)).toEqual(["home"]);
     const error = yield* home.remove(target).pipe(Effect.flip);
     expect(error.message).toContain("cannot be removed");
-    expect(removedProjects).toEqual(["automations"]);
     const missing = yield* home
       .enable({ homeId: HomeId.make("automations"), modelSelection })
       .pipe(Effect.flip);

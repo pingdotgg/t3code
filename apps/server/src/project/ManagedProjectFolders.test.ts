@@ -3,14 +3,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  DEFAULT_HOME_ID,
   HomeId,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   VcsProcessSpawnError,
   VcsProcessTimeoutError,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,7 +28,10 @@ import * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as HomeService from "../home/HomeService.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -99,6 +104,9 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | ServerConfig.ServerConfig
+    | ServerSettings.ServerSettingsService
+    | SecureRandom.SecureRandom
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -136,7 +144,7 @@ it.effect("knows which paths are Home's folder or inside it", () =>
   ),
 );
 
-it.effect("removing a group's project keeps its folder and notes for a re-created group", () =>
+it.effect("a re-created group reuses its project, notes and AGENTS.md", () =>
   withScratch(({ baseDir }) =>
     Effect.gen(function* () {
       const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -147,18 +155,13 @@ it.effect("removing a group's project keeps its folder and notes for a re-create
       const folder = path.resolve(baseDir, "homes", group.id);
       const first = yield* folders.ensureHomeProject(group, "Owns the schedules.");
       yield* fileSystem.writeFileString(path.join(folder, "notes.md"), "keep me");
-      assert.isTrue(Option.isSome(yield* projects.getByWorkspaceRoot(folder)));
-
-      yield* folders.removeHomeProject(group.id);
-      assert.isTrue(Option.isNone(yield* projects.getByWorkspaceRoot(folder)));
-      assert.isFalse((yield* projects.snapshot).projects.some((p) => p.workspaceRoot === folder));
-      // Nothing to remove the second time, and the default Home has none yet.
-      yield* folders.removeHomeProject(group.id);
-      yield* folders.removeHomeProject(DEFAULT_HOME_ID);
 
       const again = yield* folders.ensureHomeProject(group, "A new description.");
-      assert.notStrictEqual(again.projectId, first.projectId);
-      assert.isTrue(Option.isSome(yield* projects.getByWorkspaceRoot(folder)));
+      assert.strictEqual(again.projectId, first.projectId);
+      assert.lengthOf(
+        (yield* projects.snapshot).projects.filter((p) => p.workspaceRoot === folder),
+        1,
+      );
       assert.strictEqual(
         yield* fileSystem.readFileString(path.join(folder, "notes.md")),
         "keep me",
@@ -170,6 +173,88 @@ it.effect("removing a group's project keeps its folder and notes for a re-create
     }),
   ),
 );
+
+it.effect("lists every group folder on disk, removed groups included", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      assert.deepEqual(yield* folders.groupHomeFolders, {});
+      const group = { id: HomeId.make("automations"), name: "Automations" };
+      yield* folders.ensureHomeProject(group);
+      yield* fileSystem.makeDirectory(path.join(baseDir, "homes", "Not A Home Id"));
+      assert.deepEqual(yield* folders.groupHomeFolders, {
+        [group.id]: path.resolve(baseDir, "homes", group.id),
+      });
+    }),
+  ),
+);
+
+it.effect("removing a group keeps its project, its threads and its chats", () => {
+  const deletedProjects: Array<string> = [];
+  const dispatched: Array<string> = [];
+  return withScratch(
+    () =>
+      Effect.gen(function* () {
+        const home = yield* HomeService.HomeService;
+        const projects = yield* ProjectService.ProjectService;
+        const { homeId } = yield* home.create({
+          name: "Automations",
+          instructions: "",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        });
+        yield* home.remove({ homeId });
+        assert.deepEqual(deletedProjects, []);
+        assert.deepEqual(dispatched, ["queue.hold"]);
+        const homeProject = (yield* projects.snapshot).projects.filter(
+          (p) => p.title === "Automations",
+        );
+        assert.lengthOf(homeProject, 1);
+      }).pipe(
+        Effect.provide(
+          HomeService.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.effect(
+                  ServerConfig.ServerConfig,
+                  ServerConfig.ServerConfig.pipe(
+                    Effect.map((config) => ({ ...config, homeEnabled: true })),
+                  ),
+                ),
+                Layer.mock(ThreadLaunch.ThreadLaunchService)({
+                  launch: (input) =>
+                    Effect.succeed({ threadId: input.threadId } as ThreadLaunch.ThreadLaunchResult),
+                }),
+                Layer.mock(ThreadManagement.ThreadManagementService)({
+                  getThreadShell: (threadId) =>
+                    Effect.succeed({
+                      id: threadId,
+                      deletedAt: null,
+                      archivedAt: null,
+                      activeRunId: null,
+                    } as unknown as OrchestrationV2ThreadShell),
+                  dispatch: (command) => {
+                    dispatched.push(command.type);
+                    return Effect.succeed({} as never);
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    {
+      projects: (real) => ({
+        ...real,
+        delete: (input) => {
+          deletedProjects.push(input.projectId);
+          return real.delete(input);
+        },
+      }),
+    },
+  );
+});
 
 it.effect("offers nothing, and says why once, when the data dir sits inside a Git checkout", () => {
   const warnings: string[] = [];
