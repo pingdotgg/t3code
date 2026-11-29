@@ -204,9 +204,12 @@ export function retainTerminalSnapshotHistory(history: string, maxBytes: number)
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
   const pending = history.slice(start);
-  return historyEncoder.encode(pending).byteLength <= maxBytes
-    ? { history: pending }
-    : { history: retained, historySequenceState: state };
+  const pendingBytes = historyEncoder.encode(pending).byteLength;
+  if (pendingBytes > maxBytes) return { history: retained, historySequenceState: state };
+  // Keep controls recovered from the clipped prefix that still fit beside the pending sequence.
+  return {
+    history: retainedTerminalHistory(history.slice(0, start), maxBytes - pendingBytes) + pending,
+  };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;

@@ -57,6 +57,12 @@ describe("terminal snapshot replay after a clipped CSI", () => {
       history: "\r\n",
       historySequenceState: state,
     });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[31", 6)).toEqual({
+      history: "\r\n\u001b[31",
+    });
+    expect(retainTerminalSnapshotHistory("\u001b[3\r\n\u001b[3\r\n1", 8)).toEqual({
+      history: "\r\n\u001b[3\r\n1",
+    });
   });
 });
 
