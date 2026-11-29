@@ -56,8 +56,8 @@ it.layer(NodeServices.layer)("Claude CLI proxy settings", (it) => {
       );
       const conflict = yield* check(proxyEnv);
       assert.equal(conflict, CLI_PROXY_CLAUDE_CONFLICT);
-      assert.notInclude(conflict, "proxy-secret-sentinel");
-      assert.notInclude(conflict, "other.example.test");
+      assert.notInclude(conflict ?? "", "proxy-secret-sentinel");
+      assert.notInclude(conflict ?? "", "other.example.test");
       assert.isUndefined(yield* check({}));
     }),
   );

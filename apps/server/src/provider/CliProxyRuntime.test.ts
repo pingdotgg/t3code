@@ -254,13 +254,15 @@ describe("registry CLI proxy wiring", () => {
         expect(JSON.stringify(logs)).not.toContain(key);
       }).pipe(
         Effect.scoped,
-        Effect.provide(Layer.mock(SecretResolver.SecretResolver)({})),
         Effect.provide(
-          Logger.layer([
-            Logger.make(({ message }) => {
-              logs.push(message);
-            }),
-          ]),
+          Layer.merge(
+            Layer.mock(SecretResolver.SecretResolver)({}),
+            Logger.layer([
+              Logger.make(({ message }) => {
+                logs.push(message);
+              }),
+            ]),
+          ),
         ),
       );
     }),

@@ -37,7 +37,7 @@ export const cliProxyDriver = (entry: ProviderInstanceConfig) =>
 
 export const selectCliProxy = Effect.fn("CliProxyRuntime.select")(function* (
   connection: CliProxyConnection | undefined,
-) {
+): Effect.fn.Return<CliProxyResolution> {
   if (!connection?.addresses.length) return { error: CLI_PROXY_UNCONFIGURED } as const;
   const resolver = yield* Effect.serviceOption(SecretResolver.SecretResolver);
   const key = isSecretReference(connection.apiKey)
