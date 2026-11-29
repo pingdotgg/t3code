@@ -71,7 +71,9 @@ test(
           return null;
         });
         await browser.keyboard.press("ControlOrMeta+v");
-        return browser.evaluate(() => (window as { pastedDigest?: Promise<string> }).pastedDigest);
+        return browser.evaluate(
+          () => (window as { pastedDigest?: Promise<string> }).pastedDigest ?? null,
+        );
       };
       await app.screenshot(`pasted-${name}`);
       const expected = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(contents));
