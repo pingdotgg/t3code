@@ -128,6 +128,37 @@ it.effect("finds Android Studio Java for a non-interactive SSH session", () =>
   }),
 );
 
+it.effect("finds Android Studio Java on macOS when the java launcher has no JDK", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-java-"));
+      try {
+        // The macOS java launcher exits with an error when no JDK is installed.
+        await executable(
+          NodePath.join(home, "bin/java"),
+          "echo 'Unable to locate a Java Runtime.' >&2; exit 1",
+        );
+        const javaHome = NodePath.join(
+          home,
+          "Applications/Android Studio.app/Contents/jbr/Contents/Home",
+        );
+        await executable(NodePath.join(javaHome, "bin/java"));
+        const result = await exec(
+          "/bin/sh",
+          ["-c", `${remoteDeviceEnvironment}\necho "$JAVA_HOME"`],
+          {
+            env: { HOME: home, PATH: NodePath.join(home, "bin"), JAVA_HOME: "" },
+          },
+        );
+        expect(result.stdout.trim()).toBe(javaHome);
+      } finally {
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    });
+  }),
+);
+
 it.effect("preserves shell metacharacters and newlines in remote arguments", () =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
