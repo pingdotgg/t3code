@@ -74,6 +74,8 @@ import * as Budget from "./KinBudget.ts";
 import * as KinIdentity from "../chat/KinIdentity.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
 import * as Memory from "../memory/Memory.ts";
+import { MemoryLanderHooks } from "../memory/MemoryLander.ts";
+import * as SecretScan from "../memory/secretScan.ts";
 import * as MemoryConfig from "../memory/MemoryConfig.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -733,6 +735,8 @@ describe("WakeupRunner", () => {
       const writer = Layer.succeed(
         Writer.MemoryWriter,
         Writer.MemoryWriter.of({
+          readRulesBook: () => Effect.die("Unused"),
+          saveRulesBook: () => Effect.die("Unused"),
           stagedDeferral: () => Effect.die("unused"),
           dropStagedDeferral: () => Effect.die("unused"),
           dreamBase: () => Effect.die("unused"),
@@ -1445,6 +1449,8 @@ describe("WakeupRunner", () => {
       const writer = Layer.succeed(
         Writer.MemoryWriter,
         Writer.MemoryWriter.of({
+          readRulesBook: () => Effect.die("Unused"),
+          saveRulesBook: () => Effect.die("Unused"),
           stagedDeferral: () => Effect.die("unused"),
           dropStagedDeferral: () => Effect.die("unused"),
           dreamBase: () => Effect.die("unused"),
@@ -1711,6 +1717,8 @@ describe("WakeupRunner", () => {
               Effect.gen(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 return Writer.MemoryWriter.of({
+                  readRulesBook: () => Effect.die("Unused"),
+                  saveRulesBook: () => Effect.die("Unused"),
                   stagedDeferral: () => Effect.die("unused"),
                   dropStagedDeferral: () => Effect.die("unused"),
                   stage: () => Effect.die("unused"),
@@ -2567,6 +2575,164 @@ describe("WakeupRunner", () => {
         assert.strictEqual(reads[0], undefined);
       }).pipe(Effect.provide(carryHarness({ beforeTurn })), provideDeterministicTestRuntime);
     },
+  );
+
+  it.live.each(["disjoint", "conflicting"] as const)(
+    "a %s journal push race completes the wake and keeps the session",
+    (race) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const vcs = yield* VcsProcess.VcsProcess;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const source = `${root}/source`;
+        const remote = `${root}/memory.git`;
+        yield* fs.makeDirectory(source);
+        const git = (cwd: string, args: ReadonlyArray<string>) =>
+          vcs
+            .run({ operation: "WakeupTest.git", command: "git", cwd, args })
+            .pipe(Effect.map(({ stdout }) => stdout.trim()));
+        const commit = [
+          "-c",
+          "user.name=Quill Vale",
+          "-c",
+          "user.email=quill@example.invalid",
+          "commit",
+          "-am",
+        ];
+        const journal = "journal/2026/11-08.md";
+        yield* git(source, ["init", "-b", "main"]);
+        yield* fs.writeFileString(`${source}/rules.md`, "Use the first ledger.\n");
+        yield* fs.makeDirectory(`${source}/journal/2026`, { recursive: true });
+        yield* fs.writeFileString(`${source}/${journal}`, "Original journal.\n");
+        yield* git(source, ["add", "--", "rules.md", journal]);
+        yield* git(source, [...commit, "Initial memory"]);
+        yield* git(root, ["clone", "--bare", "--", source, remote]);
+        const outside = race === "disjoint" ? "rules.md" : journal;
+        yield* fs.writeFileString(`${source}/${outside}`, "Use the violet ledger.\n");
+        yield* git(source, [...commit, "Outside edit"]);
+        const outsidePush = git(source, ["push", "--", remote, "main"]);
+        let raced = false;
+        const intercepted = Layer.succeed(VcsProcess.VcsProcess, {
+          run: Effect.fn("WakeupTest.remoteRace")(function* (input: VcsProcess.VcsProcessInput) {
+            if (
+              !raced &&
+              input.args.includes("push") &&
+              input.args.some((arg) => arg.endsWith(":refs/heads/main"))
+            ) {
+              raced = true;
+              yield* outsidePush.pipe(Effect.orDie);
+            }
+            return yield* vcs.run(input);
+          }),
+        });
+        const outcomes = yield* Queue.unbounded<void>();
+        const notices: string[] = [];
+        const recovery = Layer.succeed(Memory.MemoryRecoveryHooks, {
+          notify: (notice) =>
+            Effect.sync(() => {
+              if (notice.owner !== undefined) notices.push(notice.owner);
+            }),
+        });
+        const config = Layer.succeed(MemoryConfig.MemoryConfig, {
+          baseDirectory: root,
+          directMainPush: true,
+          repositories: [{ orgId, repoUrl: remote, path: "fixture" }],
+        });
+        const memoryLayer = Memory.layer.pipe(Layer.provide(recovery));
+        let memory: Memory.Memory["Service"] | undefined;
+        let rules = "";
+        const writer = Writer.layer.pipe(
+          Layer.provide(Layer.succeed(Writer.MemoryWriterHooks, { notify: () => Effect.void })),
+          Layer.provide(
+            Layer.succeed(MemoryLanderHooks, {
+              settled: () => Queue.offer(outcomes, undefined).pipe(Effect.asVoid),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(Writer.MemoryWriterAuthority, {
+              resolve: (orgId, wakeupId) =>
+                Effect.succeed({
+                  orgId,
+                  wakeupId,
+                  agentId,
+                  level: "L1",
+                  timeZone: "UTC",
+                  startedAt: "2026-11-08T00:00:00.000Z",
+                  eventIds: [],
+                  sources: new Map(),
+                }),
+            }),
+          ),
+          Layer.provide(
+            memoryLayer.pipe(
+              Layer.tap((context) =>
+                Effect.sync(() => {
+                  memory = Context.get(context, Memory.Memory);
+                }),
+              ),
+            ),
+          ),
+          Layer.provide(recovery),
+          Layer.provide(SecretScan.layer),
+          Layer.provide(config),
+          Layer.provide(intercepted),
+          Layer.provide(NodeServices.layer),
+        );
+        const reads: string[] = [];
+        yield* Effect.gen(function* () {
+          yield* seedCarry;
+          yield* wake("fixture-race-first");
+          yield* Queue.take(outcomes);
+          const [first] = yield* carryRows;
+          assert.strictEqual(first?.status, "completed");
+          assert.isTrue(raced);
+          const stored = yield* git(root, [`--git-dir=${remote}`, "show", `main:${journal}`]);
+          if (race === "disjoint") {
+            assert.include(stored, `wake-up ${first!.wakeupId}`);
+            assert.deepStrictEqual(notices, []);
+          } else {
+            assert.strictEqual(stored, "Use the violet ledger.");
+            assert.lengthOf(notices, 1);
+          }
+          yield* wake("fixture-race-second");
+          yield* Queue.take(outcomes);
+          assert.include((yield* carryRows).at(-1), { status: "completed", sent: "carried" });
+          assert.deepStrictEqual(yield* sessions(), [1, 1]);
+          if (race === "disjoint") assert.include(reads[0], "Use the violet ledger.");
+          else assert.lengthOf(notices, 1);
+        }).pipe(
+          Effect.provide(
+            carryHarness({
+              writer,
+              prepare: (orgId, wakeupId) =>
+                Effect.gen(function* () {
+                  if (memory === undefined) return yield* Effect.die("No real memory service");
+                  const pin = yield* memory.prepareWakeup(orgId, wakeupId);
+                  rules = (yield* memory.readPromptSnapshot(orgId, pin.head)).rules;
+                  return pin;
+                }),
+              memoryChanges: {
+                changedItems: (...args) =>
+                  memory?.changedItems?.(...args) ?? Effect.die("No real memory service"),
+                standingChange: (...args) =>
+                  memory?.standingChange(...args) ?? Effect.die("No real memory service"),
+              },
+              standingRules: () => rules,
+              beforeTurn: ({ threadId, runOrdinal }) =>
+                runOrdinal === 2
+                  ? readCarryHook(threadId).pipe(
+                      Effect.tap((note) => Effect.sync(() => reads.push(note))),
+                      Effect.asVoid,
+                    )
+                  : Effect.void,
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+        Effect.scoped,
+        provideDeterministicTestRuntime,
+      ),
   );
 
   const longStanding = "Quote amounts with the currency code. ".repeat(140).trimEnd();

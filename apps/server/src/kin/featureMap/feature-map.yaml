@@ -459,6 +459,7 @@ features:
     proof:
       - apps/server/src/kin/memory/Memory.test.ts
       - apps/server/src/kin/memory/MemoryWriter.test.ts
+      - apps/server/src/kin/memory/MemoryChanges.test.ts
 
   # ── Tasks ──────────────────────────────────────────────────────────────────────────────────
   - id: tasks
@@ -1911,6 +1912,8 @@ features:
 unlisted:
   "phone:KinBillsAdd": Where a photo or PDF shared into Kin lands; it opens the chat bills are added in at once.
   "web:team": Old address; opens the Settings modal on Team.
+  "rpc:kin.memory.readRules": Owner-only rulebook reader; editor client ships separately.
+  "rpc:kin.memory.saveRules": Owner-only rulebook editor; editor client ships separately.
   "web:memory": Old address; opens the Settings modal on Memory.
   "web:settings/approvals": The app's old address; opens Kin's Settings → Approvals.
   "web:settings/company": The app's old address; opens Kin's Settings → Company details.

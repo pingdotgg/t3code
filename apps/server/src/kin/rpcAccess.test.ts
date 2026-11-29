@@ -242,6 +242,8 @@ it.layer(layerKinAuthTest("kin-rpc-access-"))("KIN_RPC_ACCESS", (it) => {
           methods.filter((method) => !table.coOwner.includes(method)),
           [
             "kin.host.cacheDaily",
+            "kin.memory.readRules",
+            "kin.memory.saveRules",
             "kin.people.setAccess",
             "kin.people.setOwnerName",
             // What Kin suggested to the owner, and his answers: his alone.

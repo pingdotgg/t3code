@@ -117,7 +117,7 @@ interface MemoryPullRequestInput {
    * the repo's guard rails up to date: only the owner may approve it, so it stays open, its head
    * untouched (a push would dismiss his approval), and every landing run tries to merge it again.
    */
-  readonly kind: "batch" | "guard-rails";
+  readonly kind: "batch" | "guard-rails" | "standing-rules";
 }
 
 export interface OpenMemoryPullRequest {
@@ -325,6 +325,7 @@ export const make = Effect.fn("MemoryPullRequests.make")(function* (options: {
       input.repo,
     );
     const guardRails = input.kind === "guard-rails";
+    const reviewable = input.kind !== "batch";
     const describe = (answer: { status: number; message: string }) =>
       `HTTP ${answer.status}${answer.message ? `: ${answer.message}` : ""}`;
     const openFromBranch = call(
@@ -334,8 +335,8 @@ export const make = Effect.fn("MemoryPullRequests.make")(function* (options: {
     ).pipe(Effect.map((listed) => Option.getOrUndefined(decodePulls(listed.body))?.[0]));
 
     // The guard-rails PR is opened once and found again on every later run.
-    let pull = guardRails ? yield* openFromBranch : undefined;
-    if (guardRails && pull === undefined) {
+    let pull = reviewable ? yield* openFromBranch : undefined;
+    if (reviewable && pull === undefined) {
       const listed = yield* call(
         "pulls.list",
         "GET",
@@ -351,7 +352,9 @@ export const make = Effect.fn("MemoryPullRequests.make")(function* (options: {
         base: input.base,
         body: guardRails
           ? `Kin's memory repo guard rails, as its server now ships them: \`.github/CODEOWNERS\` and \`.github/workflows/memory-check.yml\`, nothing else. Kin pushed \`${input.sha}\` and merges this itself once you approve it and \`${MEMORY_CHECK_NAME}\` passes. It never pushes to this branch again, so your approval stays; if the head differs, close it.`
-          : `Kin merges this once \`${MEMORY_CHECK_NAME}\` passes on the commit it pushed.`,
+          : input.kind === "standing-rules"
+            ? `Standing rules saved by the company owner in Kin. Kin merges the exact commit once \`${MEMORY_CHECK_NAME}\` and the repository’s review requirements are satisfied.`
+            : `Kin merges this once \`${MEMORY_CHECK_NAME}\` passes on the commit it pushed.`,
         maintainer_can_modify: false,
       });
       pull = opened.status === 201 ? Option.getOrUndefined(decodePull(opened.body)) : undefined;
@@ -370,7 +373,7 @@ export const make = Effect.fn("MemoryPullRequests.make")(function* (options: {
       );
     // A batch PR is closed on any refusal; the guard-rails PR waits, open, for what can change it.
     const hold = (reason: string, waitsOnOwner = false) =>
-      guardRails
+      reviewable
         ? Effect.succeed({ _tag: "held", url, reason, waitsOnOwner } as const)
         : refuseAndClose(reason, waitsOnOwner);
 
