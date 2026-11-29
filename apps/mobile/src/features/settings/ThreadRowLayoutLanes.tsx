@@ -222,7 +222,7 @@ export function ThreadRowLayoutLanes(props: {
               {lineLabels[line]}
             </Text>
             <View className="min-w-0 flex-1 flex-row flex-wrap gap-1.5">
-              {tokens.length === 0 && !target ? (
+              {tokens.length === 0 ? (
                 <Text className="py-1.5 text-sm text-foreground-tertiary">
                   {line === "hidden"
                     ? gt("Drag an item here to hide it.")
