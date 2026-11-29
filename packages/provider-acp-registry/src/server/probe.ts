@@ -59,8 +59,13 @@ const MODEL_DISCOVERY_BATCH_TIMEOUT = "30 seconds";
 const MODEL_DISCOVERY_BATCH_SIZE = 24;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const boundedText = (value: string, maximumLength: number): string =>
-  value.trim().slice(0, maximumLength);
+const boundedText = (value: string, maximumLength: number): string => {
+  const text = value.trim();
+  const splitsPair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(
+    text.slice(maximumLength - 1, maximumLength + 1),
+  );
+  return text.slice(0, splitsPair ? maximumLength - 1 : maximumLength);
+};
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
