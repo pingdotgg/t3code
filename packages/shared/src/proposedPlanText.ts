@@ -4,7 +4,7 @@ import { unified } from "unified";
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {
-  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/);
+  const heading = line.match(/^ {0,3}#{1,6}([ \t].*)?$/s);
   if (!heading) return null;
   const text = heading[1] ?? "";
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
