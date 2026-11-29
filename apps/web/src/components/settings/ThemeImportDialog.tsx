@@ -409,6 +409,7 @@ function ThemeImportBody({
 
   const handleJsonChange = (nextJson: string) => {
     setJson(nextJson);
+    setFileName(null);
     setError(null);
   };
 
