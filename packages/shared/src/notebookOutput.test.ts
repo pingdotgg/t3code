@@ -13,6 +13,7 @@ it.each([
   ["\t\t\t\u001b[1CX\u001b[K", " ".repeat(25) + "X"],
   [("\t".repeat(8) + "X\r\u001b[2K").repeat(20) + "Done", "Done"],
   ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\r\u001b[2KDone", "Done"],
+  ["\t".repeat(8) + "waiting" + "\rZ\u001b[72G\u001b[1K".repeat(100) + "\r\u001b[2KDone", "Done"],
   ["\t".repeat(8) + "waiting" + "\u001b[1K".repeat(20) + "\rZ\u001b[1Kdone\u001b[K", " done"],
   ["\u009b31mStatus: waiting\r\u009b9G\u009bKdone", "Status: done"],
   ["HELLO\u001b[s\u001b[1G\u001b[KX\u001b[u!", "X    !"],

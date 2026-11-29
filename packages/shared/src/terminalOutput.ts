@@ -1150,8 +1150,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let length = 0;
   let col = 0;
   let savedCol: number | undefined;
-  // Columns before this boundary are already blank, including any attached marks.
+  // Columns in the cleared prefix are blank except for the span written since the erase.
   let clearedPrefix = 0;
+  let dirtyStart = Infinity;
+  let dirtyEnd = 0;
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
@@ -1174,6 +1176,20 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     columns[at] = 0;
   };
 
+  const clearRange = (start: number, end: number): boolean => {
+    if (start >= end) return true;
+    eraseBudget -= end - start;
+    if (eraseBudget < 0) return false;
+    columns.fill(0, start, end);
+    if (prefixes.size > 0 || suffixes.size > 0) {
+      for (let at = start; at < end; at += 1) {
+        prefixes.delete(at);
+        suffixes.delete(at);
+      }
+    }
+    return true;
+  };
+
   const erase = (mode: number): boolean => {
     plainParts = undefined;
     base = undefined;
@@ -1184,30 +1200,31 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       columns.fill(0, 0, length);
       length = 0;
       clearedPrefix = 0;
+      dirtyStart = Infinity;
+      dirtyEnd = 0;
       prefixes.clear();
       suffixes.clear();
       return true;
     }
     const boundary = Math.min(length, mode === 0 ? col : col + 1);
-    const start = mode === 0 ? boundary : Math.min(clearedPrefix, boundary);
-    const end = mode === 0 ? length : boundary;
-    if (mode === 0) prefixes.delete(end);
-    if (start === end) return true;
-    eraseBudget -= end - start;
-    if (eraseBudget < 0) return false;
-
-    clearBoundary(boundary);
-    columns.fill(0, start, end);
-    if (prefixes.size > 0 || suffixes.size > 0) {
-      for (let at = start; at < end; at += 1) {
-        prefixes.delete(at);
-        suffixes.delete(at);
-      }
-    }
     if (mode === 0) {
+      prefixes.delete(length);
+      clearBoundary(boundary);
+      if (!clearRange(boundary, length)) return false;
       length = boundary;
       clearedPrefix = Math.min(clearedPrefix, boundary);
-    } else clearedPrefix = boundary;
+      dirtyEnd = Math.min(dirtyEnd, boundary);
+    } else {
+      clearBoundary(boundary);
+      if (!clearRange(dirtyStart, Math.min(dirtyEnd, boundary))) return false;
+      if (!clearRange(clearedPrefix, boundary)) return false;
+      clearedPrefix = Math.max(clearedPrefix, boundary);
+      dirtyStart = Math.max(dirtyStart, boundary);
+    }
+    if (dirtyStart >= dirtyEnd) {
+      dirtyStart = Infinity;
+      dirtyEnd = 0;
+    }
     return true;
   };
 
@@ -1285,7 +1302,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     if (point === 0x7f) continue;
     const character = String.fromCodePoint(point);
     const width = characterWidth(character);
-    if (col < clearedPrefix) clearedPrefix = col;
+    if (col < clearedPrefix) {
+      dirtyStart = Math.min(dirtyStart, col);
+      dirtyEnd = Math.max(dirtyEnd, Math.min(clearedPrefix, col + Math.max(1, width)));
+    }
     if (width === 0) {
       if (base === undefined) {
         prefixes.set(col, (prefixes.get(col) ?? "") + character);
