@@ -369,7 +369,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           .apply({
             repoRoot: box,
             worktreePath: worktree,
-            handoffId: "h6b",
+            handoffId: "h6",
             bundlePath: packed.bundlePath,
             branch: packed.branch,
             tip: packed.tip,
@@ -377,6 +377,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           })
           .pipe(Effect.flip);
         assert.equal(occupied._tag, "HandoffGitStepError");
+        assert.include(occupied.message, "already sits");
         assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
 
         // A caller whose own next step fails leaves neither the checkout nor the branch.

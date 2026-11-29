@@ -763,13 +763,20 @@ const make = Effect.gen(function* () {
           acceptedAt: DateTime.formatIso(yield* DateTime.now),
         };
         yield* setHandoff(input.threadId, current, pending, "pending");
-        yield* recordRequest(request, "accepted", accepted);
+        // The move is reserved: a card that cannot be written must not leave it unsettled.
+        yield* recordRequest(request, "accepted", accepted).pipe(Effect.ignoreCause({ log: true }));
         // The turn may have ended while the other machine was asked about its projects.
         yield* settle(input.threadId);
         const settled = yield* threads
           .getThreadRecords(input.threadId, [])
           .pipe(Effect.mapError(notFound));
-        return settled.thread.handoff ?? pending;
+        if (settled.thread.handoff === undefined) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "A message sent in the meantime keeps this thread here.",
+          });
+        }
+        return settled.thread.handoff;
       }
       if (yield* subagentsStillWork(input.threadId)) {
         return yield* new ThreadHandoffError({ reason: "refused", message: SUBAGENTS_STILL_WORK });

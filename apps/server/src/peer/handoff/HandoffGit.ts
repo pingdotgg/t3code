@@ -352,6 +352,13 @@ const make = Effect.gen(function* () {
       );
       // The working tree as it was, untracked files included, then the
       // index back on the tip so the changes show as uncommitted.
+      // The branch may have moved between the check above and the checkout.
+      if ((yield* out(input.worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {
+        return yield* new HandoffGitStepError({
+          step: "worktree",
+          detail: "The branch moved while the handed-off work was being checked out.",
+        });
+      }
       // A sparse checkout would otherwise leave out handed-off files outside its patterns.
       yield* git(input.worktreePath, [
         "checkout",

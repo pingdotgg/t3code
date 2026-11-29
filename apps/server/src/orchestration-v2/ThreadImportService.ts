@@ -193,7 +193,15 @@ const make = Effect.gen(function* () {
           ),
           // The checkout was made for a thread that now does not exist.
           Effect.tapError(() => workspace?.undo ?? Effect.void),
-          Effect.onInterrupt(() => workspace?.undo ?? Effect.void),
+          // An interrupt can land after the write committed; the thread then owns the checkout.
+          Effect.onInterrupt(() =>
+            threads.getThreadShell(threadId).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.flatMap((written) =>
+                written === null ? (workspace?.undo ?? Effect.void) : Effect.void,
+              ),
+            ),
+          ),
           Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
         );
     }
