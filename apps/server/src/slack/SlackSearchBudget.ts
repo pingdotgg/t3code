@@ -7,6 +7,8 @@ import * as Ref from "effect/Ref";
 const MILLISECONDS_PER_SECOND = 1_000;
 const MINUTE_MS = 60 * MILLISECONDS_PER_SECOND;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+/** Matches the live-event reconnect ceiling, so a bad `retry_after` cannot park searches for hours. */
+const MAX_UPSTREAM_PAUSE_MS = 300_000;
 
 export class SlackSearchBudget extends Context.Service<
   SlackSearchBudget,
@@ -75,14 +77,15 @@ export const make: Effect.Effect<SlackSearchBudget["Service"]> = Effect.gen(func
   const reportRateLimited = Effect.fn("SlackSearchBudget.reportRateLimited")(function* (
     retryAfterSeconds: number,
   ) {
-    if (!(retryAfterSeconds > 0 && retryAfterSeconds <= Number.MAX_SAFE_INTEGER)) return;
+    if (!(retryAfterSeconds > 0 && Number.isFinite(retryAfterSeconds))) return;
 
     const clock = yield* Clock.Clock;
     yield* Ref.update(state, (current) => ({
       ...current,
       pauseUntil: Math.max(
         current.pauseUntil,
-        clock.currentTimeMillisUnsafe() + retryAfterSeconds * MILLISECONDS_PER_SECOND,
+        clock.currentTimeMillisUnsafe() +
+          Math.min(retryAfterSeconds * MILLISECONDS_PER_SECOND, MAX_UPSTREAM_PAUSE_MS),
       ),
     }));
   });

@@ -111,6 +111,7 @@ const ROW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 const SETTLE_WAIT = "10 seconds";
 const READ_CONCURRENCY = 2;
 const CATCH_UP_LIMIT = 20;
+const EVENT_BACKLOG = 256;
 const ALL_TABS: ReadonlyArray<SlackListTab> = ["dms", "threads", "channels"];
 const ALL_CHANNEL_TYPES = ["public_channel", "private_channel", "mpim", "im"] as const;
 const CHANNEL_TYPES_WITHOUT_MPIM = ["public_channel", "private_channel", "im"] as const;
@@ -147,6 +148,7 @@ function makeFence() {
     ticket.generation === generation && ticket.seq > (floors.get(key) ?? 0);
   return {
     admits,
+    catchingUp: () => catchUps > 0,
     issue(key: string): Ticket {
       outstanding.set(key, (outstanding.get(key) ?? 0) + 1);
       return { seq: ++sequence, generation };
@@ -231,7 +233,12 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   const store = yield* SlackLocalState;
   const scope = yield* Effect.scope;
 
-  const events = yield* PubSub.unbounded<SlackStreamEvent>();
+  const events = yield* PubSub.sliding<{
+    readonly sequence: number;
+    readonly event: SlackStreamEvent;
+  }>(EVENT_BACKLOG);
+  const sequencing = yield* Semaphore.make(1);
+  let published = 0;
   const invalidations = yield* PubSub.unbounded<ReadonlyArray<SlackListTab>>();
   const identity = yield* SubscriptionRef.make<SlackIdentity | undefined>(undefined);
   const status = yield* Ref.make<SlackConnectionStatus>({ _tag: "reconnecting" });
@@ -241,7 +248,10 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   const restarts = yield* Semaphore.make(1);
   let confirmed: SlackIdentity | undefined;
 
-  const publish = (event: SlackStreamEvent) => PubSub.publish(events, event);
+  const publish = (event: SlackStreamEvent) =>
+    sequencing.withPermits(1)(
+      Effect.suspend(() => PubSub.publish(events, { sequence: ++published, event })),
+    );
 
   const setStatus = Effect.fnUntraced(function* (
     next: SlackConnectionStatus,
@@ -584,7 +594,15 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       const pending = pendingRead(key);
       let plan: ReadPlan;
       if (kind === "message_changed") {
-        if (entry?.dismissed === true || (entry === undefined && pending === undefined)) return;
+        // A running catch-up may insert this message from a search taken before the edit.
+        const mayBeInCatchUp =
+          fence.catchingUp() && READ_REASONS.some((candidate) => reasons.includes(candidate));
+        if (
+          entry?.dismissed === true ||
+          (entry === undefined && pending === undefined && !mayBeInCatchUp)
+        ) {
+          return;
+        }
         if (entry === undefined && (yield* store.isDismissed(key))) return;
         const merged = [...(entry === undefined ? (pending?.reasons ?? []) : []), ...reasons];
         const reason = READ_REASONS.find((candidate) => merged.includes(candidate));
@@ -724,16 +742,38 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     )
     .pipe(Effect.withSpan("SlackActivity.restart"));
 
+  const snapshot: Effect.Effect<SlackStreamEvent> = Effect.gen(function* () {
+    return {
+      _tag: "snapshot",
+      status: yield* Ref.get(status),
+      activity: visibleRows(yield* Ref.get(rows)),
+    };
+  });
+
+  // A subscriber that lags past EVENT_BACKLOG loses its oldest events; the sequence gap tells it so,
+  // and it resumes from a fresh snapshot with every list marked stale.
   const eventStream: Stream.Stream<SlackStreamEvent> = Stream.unwrap(
     Effect.gen(function* () {
       yield* awaitSettled;
-      const subscription = yield* PubSub.subscribe(events);
-      const snapshot: SlackStreamEvent = {
-        _tag: "snapshot",
-        status: yield* Ref.get(status),
-        activity: visibleRows(yield* Ref.get(rows)),
-      };
-      return Stream.concat(Stream.make(snapshot), Stream.fromSubscription(subscription));
+      const { subscription, next } = yield* sequencing.withPermits(1)(
+        Effect.gen(function* () {
+          return { subscription: yield* PubSub.subscribe(events), next: published + 1 };
+        }),
+      );
+      let expected = next;
+      const live = Stream.fromSubscription(subscription).pipe(
+        Stream.mapEffect(
+          Effect.fnUntraced(function* (item) {
+            const lagged = item.sequence !== expected;
+            expected = item.sequence + 1;
+            if (!lagged) return [item.event];
+            const resync: SlackStreamEvent = { _tag: "lists-invalidated", tabs: ALL_TABS };
+            return [yield* snapshot, resync, item.event];
+          }),
+        ),
+        Stream.flattenIterable,
+      );
+      return Stream.concat(Stream.fromEffect(snapshot), live);
     }),
   );
 

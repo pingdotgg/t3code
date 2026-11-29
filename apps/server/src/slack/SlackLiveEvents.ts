@@ -104,7 +104,11 @@ export const run = (
           const stop = STOP_REASONS[error.reason];
           const attempt: Attempt =
             stop === undefined
-              ? { _tag: "Retry", error, floorMs: (error.retryAfterSeconds ?? 0) * 1_000 }
+              ? {
+                  _tag: "Retry",
+                  error,
+                  floorMs: Math.min((error.retryAfterSeconds ?? 0) * 1_000, MAX_BACKOFF_MS),
+                }
               : { _tag: "Stop", reason: stop, error };
           return attempt;
         }
