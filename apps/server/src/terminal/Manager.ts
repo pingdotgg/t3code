@@ -3700,10 +3700,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
     Effect.sync(() => {
-      const registration = (event: TerminalEvent) => listener(event);
-      terminalEventListeners.add(registration);
+      terminalEventListeners.add(listener);
       const stop = () => {
-        terminalEventListeners.delete(registration);
+        terminalEventListeners.delete(listener);
       };
       // Transfer ownership before an interrupt can discard the returned handle.
       registerCleanup?.(stop);

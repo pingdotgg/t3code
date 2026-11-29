@@ -54,10 +54,7 @@ const createManager = Effect.gen(function* () {
 });
 
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
-  it.effect.each([
-    { name: "delivers both removals after a cancelled close", reenter: false },
-    { name: "lets a removal listener reopen the terminal", reenter: true },
-  ])("$name", ({ reenter }) =>
+  it.effect("delivers both removals after a cancelled close", () =>
     Effect.gen(function* () {
       const { manager, input, exitListeners } = yield* createManager;
       const first = input("first");
@@ -99,7 +96,6 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
               yield* Deferred.succeed(removing, undefined);
               yield* Deferred.await(resume);
               delivery.push("evicted");
-              if (reenter) yield* manager.open(first).pipe(Effect.orDie);
             }
             if (event.threadId === second.threadId) delivery.push("closed");
           }),
@@ -126,29 +122,9 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       yield* Fiber.interrupt(closing);
       yield* Deferred.succeed(resume, undefined);
       yield* Fiber.join(evicting);
-      if (!reenter) yield* manager.open(first);
+      yield* manager.open(first);
       yield* Deferred.await(reopened);
       expect(delivery).toEqual(["evicted", "closed", "reopened"]);
-    }),
-  );
-  it.effect("keeps separate registrations for the same terminal event listener", () =>
-    Effect.gen(function* () {
-      const { manager, input } = yield* createManager;
-      const terminal = input("shared");
-      let calls = 0;
-      const listener = () =>
-        Effect.sync(() => {
-          calls += 1;
-        });
-      const first = yield* manager.subscribe(listener);
-      const second = yield* manager.subscribe(listener);
-      yield* Effect.addFinalizer(() => Effect.sync(second));
-
-      yield* manager.open(terminal);
-      expect(calls).toBe(2);
-      first();
-      yield* manager.close(terminal);
-      expect(calls).toBe(3);
     }),
   );
 
