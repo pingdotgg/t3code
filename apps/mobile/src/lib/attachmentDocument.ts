@@ -98,7 +98,11 @@ export function useAttachmentDocument(input: {
   readonly attachment: FileBackedComposerAttachment | null;
 }) {
   const resolve = useMessages();
-  const kind = filePreviewKind(input, { richDocuments: false });
+  const richKind = filePreviewKind(input);
+  const kind =
+    richKind === "epub" && !input.attachment && input.environmentId
+      ? "epub"
+      : filePreviewKind(input, { richDocuments: false });
   const delimiter = filePreviewDelimiter(input);
   const shareController = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight attachment share download when the component unmounts
@@ -140,7 +144,10 @@ export function useAttachmentDocument(input: {
     ? (Option.getOrNull(AsyncResult.error(text))?.message ??
       resolve(msg("Could not read this file.")))
     : null;
-  const table = content && delimiter ? parseDelimitedPreview(content.text, delimiter) : null;
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
   const presentation = attachmentDocumentPresentation({
     kind,
     hasTable: table !== null,

@@ -26,6 +26,7 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -135,6 +136,7 @@ export function AttachmentFilePreview(props: {
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const messages = useMessages();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
@@ -323,8 +325,13 @@ export function AttachmentFilePreview(props: {
       <DelimitedTablePreview
         name={props.name}
         text={content.text}
+<<<<<<< abeb6d8a29f9345fa2ecb1644942c9eb262054ac
         delimiter={delimiter}
         revealLine={props.rowLine?.(true) ?? null}
+=======
+        truncated={content.truncated}
+        delimiter={delimiter}
+>>>>>>> 81be055b39367b5040a5c8bf8b580aab9dd46009
       />
     ) : kind === "mermaid" && rendered ? (
       <Suspense fallback={<FileSurfaceLoading />}>
@@ -466,7 +473,7 @@ export function AttachmentFilePreview(props: {
             <WrapTextIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
-        {content || streamsText ? (
+        {failure === null && (content || streamsText) ? (
           <FileSurfaceAction
             label={
               isCopied
@@ -531,7 +538,7 @@ export function AttachmentFilePreview(props: {
           {props.sizeBytes > 0
             ? gt(
                 "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
-                { size: props.sizeBytes.toLocaleString() },
+                { size: sizeFormat.format(props.sizeBytes) },
               )
             : gt("Preview limited to the first 1 MB. Save the file to read it in full.")}
         </FileSurfaceNotice>
