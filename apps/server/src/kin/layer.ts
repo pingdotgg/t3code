@@ -57,6 +57,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type { ServerSettingsService } from "../serverSettings.ts";
 import * as KinMcp from "./mcp/layer.ts";
 import * as SessionCarry from "./lead/sessionCarry.ts";
+import { KinCacheSessions } from "./host/cacheSessions.ts";
 import { KinSessionContext } from "./lead/turn/sessionContext.ts";
 import * as KinTasksKeyMcp from "./tasksKey/mcp.ts";
 import * as Render from "./gendocs/render.ts";
@@ -92,7 +93,7 @@ const enabled = <E, R>(seal: Layer.Layer<KeySeal.KinKeySeal, E, R>) =>
   Layer.effect(
     KinServer,
     Effect.gen(function* () {
-      const services = yield* Effect.context<Services | KinSessionContext>();
+      const services = yield* Effect.context<Services | KinSessionContext | KinCacheSessions>();
       yield* requireRefreshObserver(services);
       const chat = yield* KinChatService;
       yield* (yield* KinRecords.KinRecords).attachClosing((subject) =>
@@ -339,7 +340,9 @@ const middleware = HttpRouter.middleware<{ provides: KinServer }>()(
 export const layerWithSeal = <E, R>(seal: Layer.Layer<KeySeal.KinKeySeal, E, R>) =>
   middleware.pipe(
     Layer.provideMerge(runtime(seal)),
-    Layer.provideMerge(Layer.merge(SessionCarry.layer, KinSessionContext.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(SessionCarry.layer, KinSessionContext.layer, KinCacheSessions.layer),
+    ),
   );
 
 export const layer = layerWithSeal(KeySeal.layer);

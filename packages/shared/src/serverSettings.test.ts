@@ -91,6 +91,17 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
+  it("leaves the host's upkeep setting unchanged when clients patch settings", () => {
+    for (const on of [true, false]) {
+      const current = { ...DEFAULT_SERVER_SETTINGS, kinSessionUpkeep: on };
+      const patch = decodeServerSettingsPatch({ kinSessionUpkeep: !on, kinSessionCarry: false });
+      expect(applyServerSettingsPatch(current, patch)).toMatchObject({
+        kinSessionUpkeep: on,
+        kinSessionCarry: false,
+      });
+    }
+  });
+
   it("translates a shipped client's idle compaction switch into a mode", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
     expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);

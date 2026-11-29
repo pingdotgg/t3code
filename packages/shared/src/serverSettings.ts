@@ -401,6 +401,8 @@ export function applyServerSettingsPatch(
     backgroundActivity,
     worktreeCleanup: worktreeCleanupPatch,
     kinBackgroundModelSelection,
+    // Keep existing clients wire-compatible; only the host settings file sets this.
+    kinSessionUpkeep: _hostOnlyUpkeep,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,

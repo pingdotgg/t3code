@@ -4307,7 +4307,10 @@ it.effect(
         VALUES (${agentId}, ${orgId}, 'Lead', 0, '{}', '[]', ${chatId})`;
       yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, status, event_ids)
         VALUES ('earlier', ${orgId}, ${agentId}, 'model', 100, 'completed', '[]')`;
-      const react = (messageId: string, emoji: string, at: number, woke: number | null = null) =>
+      // A keep-warm request after the reaction is not a turn the lead saw it in.
+      yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, status, event_ids, kind)
+        VALUES ('kin-upkeep:fixture', ${orgId}, ${agentId}, 'model', 550, 'completed', '[]', 'upkeep')`;
+      const react =(messageId: string, emoji: string, at: number, woke: number | null = null) =>
         sql`INSERT INTO kin_reactions (org_id, chat_id, message_id, member_id, emoji, created_at, removed_at, woke_at)
           VALUES (${orgId}, ${chatId}, ${messageId}, ${memberId}, ${emoji}, ${at}, NULL, ${woke})`;
       yield* react("landed", "❤️", 500);
