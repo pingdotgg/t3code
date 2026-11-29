@@ -6976,6 +6976,101 @@ it("hides an older wake's answer under its closed fold once a turn follows it", 
   ).toEqual(collapsed);
 });
 
+describe("scheduled runs under the wake-ups answer rules", () => {
+  const taskId = ScheduledTaskId.make("monitor-task");
+  // "scheduled-first": a scheduled run with a failed command, then a typed turn.
+  // "stopped-first": a typed turn that was stopped, then a scheduled run at the thread's end.
+  const build = (order: "scheduled-first" | "stopped-first") => {
+    const fixture = makeStreamingTimelineFixture("Draft ready");
+    const visibleTurnItems = fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem => {
+        const item = row.item;
+        const inHistory = item.runId === fixture.historyRunId;
+        if (item.type === "user_message") {
+          return inHistory === (order === "scheduled-first")
+            ? { ...row, item: { ...item, scheduledTaskId: taskId, freshContext: true } }
+            : row;
+        }
+        if (item.type === "assistant_message" && inHistory && order === "stopped-first") {
+          return {
+            ...row,
+            item: {
+              ...fixture.base("history-interrupt", fixture.historyRunId, 3),
+              type: "run_interrupt_result",
+              message: "Stopped",
+            },
+          };
+        }
+        if (item.type === "assistant_message") {
+          const text = inHistory ? "No change since the last check.\nNothing new." : "Draft ready";
+          return { ...row, item: { ...item, text, streaming: false, status: "completed" } };
+        }
+        return row;
+      },
+    );
+    const input = {
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId: fixture.runId,
+        status: "completed" as const,
+        startedAt: fixture.time(5),
+        completedAt: fixture.time(8),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      hasPendingRequest: false,
+      hasThreadError: false,
+      turnWorkFold: true,
+    };
+    return { fixture, input, original: deriveMessagesTimelineRows(input) };
+  };
+
+  it("folds a scheduled run past a failed command and hides its answer once a turn follows", () => {
+    const { fixture, input, original } = build("scheduled-first");
+    const nextTurn = original.findIndex(
+      (row) => row.kind === "message" && row.message.runId === fixture.runId,
+    );
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    expect(collapsed[0]).toMatchObject({
+      kind: "background-activity",
+      runIds: [fixture.historyRunId],
+      automations: [taskId],
+      foldedAnswer: "No change since the last check.",
+      endsTurn: true,
+    });
+    expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
+
+    // Opened, the failed command is back on the rail and the next turn follows the answer.
+    const opened = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+    });
+    expect(opened[0]).toMatchObject({ expanded: true });
+    expect(opened[0]).not.toHaveProperty("endsTurn");
+    expect(opened.slice(1)).toEqual(original);
+  });
+
+  it("keeps a turn gap under a stopped turn above a fold, and none under a fold that keeps its answer", () => {
+    const { fixture, input, original } = build("stopped-first");
+    const grouped = applyBackgroundActivityGroups(original, input);
+    const foldIndex = grouped.findIndex((row) => row.kind === "background-activity");
+    expect(grouped[foldIndex]).toMatchObject({ runIds: [fixture.runId] });
+    expect(grouped[foldIndex]).not.toHaveProperty("endsTurn");
+    expect(grouped[foldIndex]).not.toHaveProperty("foldedAnswer");
+    expect(grouped[foldIndex - 1]).toMatchObject({ kind: "turn-fold", endsTurn: true });
+    expect(grouped[foldIndex + 1]).toMatchObject({
+      kind: "message",
+      message: { role: "assistant", runId: fixture.runId },
+    });
+    // Without the fold the stopped turn's row keeps its spacing.
+    expect(original.find((row) => row.kind === "turn-fold")).not.toHaveProperty("endsTurn");
+  });
+});
+
 describe("live subagents after their parent turn settles", () => {
   const runId = RunId.make("parent-run");
   const threadId = ThreadId.make("parent-thread");

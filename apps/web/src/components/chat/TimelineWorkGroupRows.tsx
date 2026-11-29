@@ -883,8 +883,10 @@ export function BackgroundActivityTimelineRow({
   );
   // Once something follows the fold, its first answer line says what the wake-ups came to.
   const answer = row.foldedAnswer ? markdownPlainText(row.foldedAnswer) : "";
-  const summary =
-    answer || [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
+  const tasks = taskTitles.join(", ");
+  const summary = answer
+    ? [answer, ...taskTitles].join(", ")
+    : [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
@@ -903,11 +905,23 @@ export function BackgroundActivityTimelineRow({
           {row.expanded ? null : answer ? (
             <Tooltip>
               <TooltipTrigger
-                render={<span className="min-w-0 flex-1 truncate text-body text-dim-foreground" />}
+                render={
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
+                }
               >
-                {answer}
+                <span className="max-w-full shrink-0 truncate">{answer}</span>
+                {/* The tasks that ran give way first, so a narrow row keeps the answer. */}
+                {tasks ? (
+                  <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                    <CalendarClockIcon aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">{tasks}</span>
+                  </span>
+                ) : null}
               </TooltipTrigger>
-              <TooltipPopup>{answer}</TooltipPopup>
+              <TooltipPopup>
+                {answer}
+                {tasks ? <span className="block">{tasks}</span> : null}
+              </TooltipPopup>
             </Tooltip>
           ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>

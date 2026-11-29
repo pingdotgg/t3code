@@ -565,6 +565,8 @@ export type MessagesTimelineRow = MessagesTimelineRowContent & {
   /** A work row or closed fold directly above a prompt keeps a full turn gap below it. */
   readonly precedesPrompt?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  /** A closed fold, or a turn's closing row above one, that the next turn sits a turn gap below. */
+  readonly endsTurn?: boolean;
 };
 
 export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
@@ -3374,8 +3376,10 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
         (row.kind !== "background-activity" || !row.expanded) && timelineRowIsUserPrompt(next);
       const isWorkLog = timelineRowIsWorkLog(row);
       const continuesWorkLog = isWorkLog && timelineRowIsWorkLog(next);
+      const endsTurn = row.kind === "background-activity" && foldEndsTurn(row, next);
       if (
         (row.precedesPrompt ?? false) === precedesPrompt &&
+        (row.endsTurn ?? false) === endsTurn &&
         (!isWorkLog || (row.continuesWorkLog ?? false) === continuesWorkLog)
       ) {
         return row;
@@ -3383,10 +3387,16 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
       return {
         ...row,
         precedesPrompt,
+        ...((row.endsTurn ?? false) !== endsTurn ? { endsTurn } : {}),
         ...(isWorkLog && (row.continuesWorkLog ?? false) !== continuesWorkLog
           ? { continuesWorkLog }
           : {}),
       };
+    }
+    // A turn that ends without an answer keeps a turn gap above the fold that follows it.
+    if (row.kind === "turn-fold") {
+      const endsTurn = !row.expanded && next?.kind === "background-activity";
+      return (row.endsTurn ?? false) === endsTurn ? row : { ...row, endsTurn };
     }
     if (row.kind !== "message" || !timelineRowIsUserPrompt(row)) return row;
     const own = timelineRowIsOwnUserMessage(row);
@@ -3402,6 +3412,19 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
     }
     return { ...row, continuesPromptStack, groupedWithNext, groupedWithPrevious };
   });
+}
+
+/** A closed fold with none of its own rows under it is where its turn ends. */
+function foldEndsTurn(
+  row: Extract<MessagesTimelineRow, { kind: "background-activity" }>,
+  next: MessagesTimelineRow | undefined,
+): boolean {
+  if (row.expanded || row.active || next === undefined) return false;
+  const keptAnswer =
+    (next.kind === "message" || next.kind === "assistant-meta") &&
+    next.message.runId != null &&
+    row.runIds.includes(next.message.runId);
+  return !keptAnswer;
 }
 
 function timelineRowIsUserPrompt(row: MessagesTimelineRow | undefined): boolean {
@@ -3947,13 +3970,8 @@ export function applyBackgroundActivityGroups(
     ) {
       excluded.add(runId);
     }
-    // A scheduled run folds once it settles; a stopped one stays in view.
-    if (
-      scheduledRunIds.has(runId) &&
-      (runId === activeRunId || item?.type === "run_interrupt_result")
-    ) {
-      excluded.add(runId);
-    }
+    // A scheduled run folds once it settles.
+    if (scheduledRunIds.has(runId) && runId === activeRunId) excluded.add(runId);
   }
   const latestRunId = input.latestRun?.runId ?? activeRunId;
   if (
@@ -4438,6 +4456,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   if (a.superseded !== b.superseded) return false;
   if (a.continuesWorkLog !== b.continuesWorkLog) return false;
   if (a.precedesPrompt !== b.precedesPrompt) return false;
+  if (a.endsTurn !== b.endsTurn) return false;
 
   switch (a.kind) {
     case "background-activity": {
