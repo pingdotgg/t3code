@@ -22,4 +22,14 @@ describe("truncate", () => {
     expect(truncate("บ้านที่", 6)).toBe("บ้าน...");
     expect(truncate("\u26A0\uFE0F\u26A0\uFE0F", 3)).toBe("\u26A0\uFE0F...");
   });
+
+  it("moves the cut back so flag emoji stay whole", () => {
+    expect(truncate(`${"a".repeat(49)}\uD83C\uDDFA\uD83C\uDDF8 trip`)).toBe(`${"a".repeat(49)}...`);
+    expect(truncate("Trip \uD83C\uDDEF\uD83C\uDDF5\uD83C\uDDF0\uD83C\uDDF7 plans", 6)).toBe(
+      "Trip...",
+    );
+    expect(truncate("Trip \uD83C\uDDEF\uD83C\uDDF5\uD83C\uDDF0\uD83C\uDDF7 plans", 7)).toBe(
+      "Trip \uD83C\uDDEF\uD83C\uDDF5...",
+    );
+  });
 });
