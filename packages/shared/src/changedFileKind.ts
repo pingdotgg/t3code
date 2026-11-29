@@ -4,7 +4,6 @@ export type ChangedFileKind = keyof NonNullable<PullRequestChangeBreakdown>;
 
 export function summarizeChangedFiles(
   files: ReadonlyArray<{ path: string; additions: number; deletions: number }>,
-  gitPaths = false,
 ): NonNullable<PullRequestChangeBreakdown> {
   const empty = () => ({ additions: 0, deletions: 0 });
   const breakdown = {
@@ -15,7 +14,7 @@ export function summarizeChangedFiles(
     docs: empty(),
   };
   for (const file of files) {
-    const bucket = breakdown[classifyChangedFile(file.path, gitPaths)];
+    const bucket = breakdown[classifyChangedFile(file.path)];
     bucket.additions += file.additions;
     bucket.deletions += file.deletions;
   }
@@ -89,13 +88,14 @@ const NOT_DOCS_NAME = /^(requirements.*|constraints.*|CMakeLists|robots|llms)\.t
  * output count as generated, and test support (mocks, fixtures, snapshots) is kept apart from the
  * tests themselves, and prose (Markdown, plain text) is its own kind, so a reviewer can see how much of a change is logic.
  */
-export function isTestGitChangedFile(path: string): boolean {
-  const kind = classifyChangedFile(path, true);
+export function isTestChangedFile(path: string): boolean {
+  const kind = classifyChangedFile(path);
   return kind === "tests" || kind === "mocks";
 }
 
-export function classifyChangedFile(path: string, gitPaths = false): ChangedFileKind {
-  const segments = (gitPaths ? path : path.replaceAll("\\", "/")).split("/");
+// Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
+export function classifyChangedFile(path: string): ChangedFileKind {
+  const segments = path.split("/");
   const name = segments.pop() ?? "";
   const dirs = segments.map((segment) => segment.toLowerCase());
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));

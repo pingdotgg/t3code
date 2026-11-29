@@ -50,7 +50,7 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
-import { isTestGitChangedFile as isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import {
   useFocusEffect,
   useNavigation,
