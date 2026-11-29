@@ -32,12 +32,12 @@ import {
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
+import { serveTailscaleInForeground } from "@t3tools/tailscale";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import * as DesktopWslTailscaleServe from "../wsl/DesktopWslTailscaleServe.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
@@ -687,7 +687,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
             Effect.catchTags({ BackendReadinessTimeoutError: () => Effect.succeed(false) }),
             Effect.repeat({ while: (ready) => !ready }),
           );
-          yield* DesktopWslTailscaleServe.publish({
+          yield* serveTailscaleInForeground({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
           });
@@ -695,8 +695,6 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           Effect.catch((cause) =>
             Effect.logWarning("Could not publish WSL Tailscale HTTPS.", { cause }),
           ),
-          Effect.andThen(Effect.never),
-          Effect.scoped,
         )
       : Effect.void;
   const readinessFiber = yield* probeReadiness().pipe(

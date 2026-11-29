@@ -397,7 +397,7 @@ export function buildTailscaleHttpsBaseUrl(input: {
 
 const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function* (
   args: readonly string[],
-  timeoutInput: Duration.Input,
+  timeoutInput?: Duration.Input,
 ): Effect.fn.Return<void, TailscaleCommandError, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostPlatform = yield* HostProcess.Platform;
@@ -407,8 +407,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
     subcommand: "serve" as const,
     argumentCount: args.length,
   };
-  const timeout = Duration.fromInputUnsafe(timeoutInput);
-  return yield* Effect.gen(function* () {
+  const run = Effect.gen(function* () {
     const child = yield* spawner
       .spawn(ChildProcess.make(executable, args, { forceKillAfter: TAILSCALE_KILL_GRACE }))
       .pipe(
@@ -438,8 +437,10 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
           : {}),
       });
     }
-  }).pipe(
-    Effect.scoped,
+  }).pipe(Effect.scoped);
+  if (timeoutInput === undefined) return yield* run;
+  const timeout = Duration.fromInputUnsafe(timeoutInput);
+  return yield* run.pipe(
     Effect.timeout(timeout),
     Effect.catchTags({
       TimeoutError: (cause) =>
@@ -483,6 +484,43 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   const args = ["serve", "--bg", `--https=${servePort}`, `http://${localHost}:${input.localPort}`];
   return yield* runTailscaleCommand(args, TAILSCALE_SERVE_TIMEOUT);
 });
+
+/** Serves loopback until interrupted, preserving existing roots and TCP forwards. */
+export const serveTailscaleInForeground = Effect.fn("tailscale.serveTailscaleInForeground")(
+  function* (input: { readonly localPort: number; readonly servePort: number }) {
+    const status = yield* readTailscaleStatus;
+    if (status.httpsServeEnabled === false) return yield* new TailscaleServeHttpsDisabledError();
+    if (status.magicDnsName === null) {
+      return yield* new TailscaleStatusParseError({ cause: "missing MagicDNS name" });
+    }
+    const raw = yield* readTailscaleOutput("serve", ["serve", "status", "--json"]);
+    const decoded = decodeTailscaleServeStatusJson(raw);
+    if (Option.isNone(decoded)) {
+      return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+    }
+    const current = decoded.value;
+    const hostPort = `${status.magicDnsName.toLowerCase()}:${input.servePort}`;
+    const configurations = [current, ...Object.values(current?.Foreground ?? {})];
+    const occupied = configurations.some(
+      (config) =>
+        config?.TCP?.[String(input.servePort)]?.TCPForward !== undefined ||
+        Object.entries(config?.Web ?? {}).some(
+          ([host, site]) => host.toLowerCase() === hostPort && site.Handlers?.["/"] !== undefined,
+        ),
+    );
+    if (occupied) {
+      yield* Effect.logWarning("Tailscale HTTPS port already serves another route.", {
+        servePort: input.servePort,
+      });
+      return;
+    }
+    yield* runTailscaleCommand([
+      "serve",
+      `--https=${input.servePort}`,
+      `http://127.0.0.1:${input.localPort}`,
+    ]);
+  },
+);
 
 /** A Serve route: a web handler at `mount` on `servePort`, or a TCP forward without one. */
 export interface TailscaleServeRoute {

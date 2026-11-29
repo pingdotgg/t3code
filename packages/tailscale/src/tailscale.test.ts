@@ -22,6 +22,7 @@ import {
   probeTailscaleHttpsEndpoint,
   readTailscaleSshEnabled,
   readTailscaleStatus,
+  serveTailscaleInForeground,
   TailscaleCommandExitError,
   TailscaleCommandSpawnError,
   TailscaleStatusParseError,
@@ -102,6 +103,46 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
+  it.effect.each([
+    {
+      scenario: "a manual root on the current name",
+      status: {
+        Web: {
+          "desktop.tail.ts.net:8443": {
+            Handlers: { "/": { Proxy: "http://localhost:3773/custom" } },
+          },
+        },
+      },
+    },
+    {
+      scenario: "a TCP forward on the port",
+      status: { TCP: { "8443": { TCPForward: "127.0.0.1:9229" } } },
+    },
+    {
+      scenario: "a root held by another foreground session",
+      status: {
+        Foreground: {
+          session: {
+            Web: {
+              "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } },
+            },
+          },
+        },
+      },
+    },
+  ])("preserves $scenario when starting foreground HTTPS", ({ status }) =>
+    serveTailscaleInForeground({ localPort: 3773, servePort: 8443 }).pipe(
+      Effect.provide(
+        layerMockSpawner((executable, args) => {
+          assert.equal(executable, "tailscale");
+          if (args[0] === "status") return { stdout: tailscaleStatusJson };
+          assert.deepEqual(args, ["serve", "status", "--json"]);
+          return { stdout: JSON.stringify(status) };
+        }),
+      ),
+    ),
+  );
+
   it.effect("does not treat a non-T3 response on the HTTPS probe path as reachable", () =>
     Effect.gen(function* () {
       for (const [body, status] of [

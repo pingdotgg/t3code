@@ -545,10 +545,9 @@ describe("DesktopBackendManager", () => {
   );
 
   it.effect.each([
-    { scenario: "fresh route", existing: false, late: false, rename: false },
-    { scenario: "leftover route", existing: true, late: false, rename: false },
-    { scenario: "late forwarding", existing: false, late: true, rename: false },
-    { scenario: "name changes before shutdown", existing: false, late: false, rename: true },
+    { scenario: "fresh route", formerRoot: false, late: false },
+    { scenario: "former-name route", formerRoot: true, late: false },
+    { scenario: "late forwarding", formerRoot: false, late: true },
   ])("publishes the verified WSL backend on Windows Tailscale: $scenario", (test) =>
     Effect.gen(function* () {
       const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
@@ -556,8 +555,7 @@ describe("DesktopBackendManager", () => {
       const loopbackProbed = yield* Ref.make(false);
       const firstLoopbackProbe = yield* Deferred.make<void>();
       const forwarding = yield* Ref.make(!test.late);
-      const renamed = yield* Ref.make(false);
-      const route = yield* Ref.make(test.existing);
+      const route = yield* Ref.make(false);
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
           assert.isTrue(ChildProcess.isStandardCommand(command));
@@ -571,31 +569,19 @@ describe("DesktopBackendManager", () => {
           if (args[0] === "status") {
             stdout = '{"Self":{"DNSName":"windows.example.ts.net.","TailscaleIPs":[]}}';
           } else if (args[1] === "status") {
-            const web = (yield* Ref.get(renamed))
-              ? {
-                  "former.example.ts.net:8443": {
-                    Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
-                  },
-                  "windows.example.ts.net:8443": {
-                    Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } },
-                  },
-                }
-              : (yield* Ref.get(route))
-                ? {
-                    "windows.example.ts.net:8443": {
-                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
-                    },
-                  }
-                : {};
-            stdout = JSON.stringify({ Web: web });
-          } else if (args.includes("--bg")) {
-            assert.isTrue(yield* Ref.get(loopbackProbed));
-            assert.deepEqual(args, ["serve", "--bg", "--https=8443", "http://127.0.0.1:3773"]);
-            yield* Ref.set(route, true);
-            yield* Deferred.succeed(published, undefined);
+            stdout = test.formerRoot
+              ? '{"Web":{"former.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3773"}}}}}'
+              : "{}";
           } else {
-            assert.deepEqual(args, ["serve", "--https=8443", "--set-path=/", "off"]);
-            yield* Ref.set(route, false);
+            assert.isTrue(yield* Ref.get(loopbackProbed));
+            assert.deepEqual(args, ["serve", "--https=8443", "http://127.0.0.1:3773"]);
+            return yield* Effect.acquireRelease(
+              Ref.set(route, true).pipe(
+                Effect.andThen(Deferred.succeed(published, undefined)),
+                Effect.as(makeProcess({ exitCode: Effect.never })),
+              ),
+              () => Ref.set(route, false),
+            );
           }
           return makeProcess({ stdout: Stream.encodeText(Stream.make(stdout)) });
         }),
@@ -664,10 +650,9 @@ describe("DesktopBackendManager", () => {
           endpoints.map(({ httpBaseUrl, status }) => [httpBaseUrl, status]),
           [["https://windows.example.ts.net:8443/", "available"]],
         );
-        yield* Ref.set(renamed, test.rename);
         yield* Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0));
         yield* Fiber.join(backend);
-        assert.equal(yield* Ref.get(route), test.rename);
+        assert.isFalse(yield* Ref.get(route));
       }).pipe(Effect.provide(services));
     }),
   );
