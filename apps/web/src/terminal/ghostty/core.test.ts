@@ -71,6 +71,16 @@ describe("GhosttyTerminalCore snapshots", () => {
     return core;
   }
 
+  // regression: #37145 the shell's directory was never read, so links ignored `cd`
+  it("reads the directory the shell last reported", async () => {
+    const core = await createCore();
+    expect(core.pwd()).toBe("");
+    core.write("\x1b]1337;CurrentDir=/repo/s\u00fcb\x07");
+    expect(core.pwd()).toBe("/repo/s\u00fcb");
+    core.write("\x1b]7;file://host/repo/a%20b\x1b\\");
+    expect(core.pwd()).toBe("file://host/repo/a%20b");
+  });
+
   function createSession(history: string) {
     return applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",

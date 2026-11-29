@@ -72,7 +72,9 @@ const POWERSHELL_ARGS = [
   "-NoLogo",
   "-NoExit",
   "-Command",
-  "[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new()",
+  expect.stringMatching(
+    /^\[Console\]::OutputEncoding = \$OutputEncoding = \[System\.Text\.UTF8Encoding\]::new\(\); .*1337;CurrentDir=\$\(\$location\.ProviderPath\)/,
+  ),
 ];
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -269,6 +271,7 @@ interface CreateManagerOptions {
   >[0]["resolveProviderInstanceEnvironment"];
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  shellIntegrationDir?: string;
 }
 
 interface ManagerFixture {
@@ -322,6 +325,9 @@ const createManager = (
         ...(options.resolveProviderInstanceEnvironment !== undefined
           ? { resolveProviderInstanceEnvironment: options.resolveProviderInstanceEnvironment }
           : {}),
+        ...(options.shellIntegrationDir === undefined
+          ? {}
+          : { shellIntegrationDir: options.shellIntegrationDir }),
         ...(options.managedBinaryCacheDir === undefined
           ? {}
           : {
@@ -2877,6 +2883,71 @@ it.layer(
       expect(ptyAdapter.spawnInputs.at(-1)?.shell).toBe("C:\\Windows\\System32\\cmd.exe");
       expect(ptyAdapter.processes[0]?.writes).toEqual([]);
       expect(ptyAdapter.processes[0]?.killed).toBe(true);
+    }),
+  );
+
+  // regression: #37145 no shell reported its directory, so links resolved against the launch one
+  it.effect("asks each shell to report its directory at the prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const integration = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-shell-" });
+      const posix = `printf '\\033]1337;CurrentDir=%s\\a' "$PWD"`;
+      const msys = `printf '\\033]1337;CurrentDir=%s\\a' "$(pwd -W 2>/dev/null)"`;
+      const cmd = "$E]1337;CurrentDir=$P$E\\";
+      for (const [platform, shell, env, expected] of [
+        ["linux", "/bin/bash", {}, { PROMPT_COMMAND: posix }],
+        [
+          "darwin",
+          "/bin/bash",
+          { PROMPT_COMMAND: "history -a" },
+          { PROMPT_COMMAND: `${posix};history -a` },
+        ],
+        [
+          "win32",
+          "C:\\Program Files\\Git\\bin\\bash.exe",
+          {},
+          { PROMPT_COMMAND: msys, PROMPT: `${cmd}$P$G` },
+        ],
+        [
+          "win32",
+          "cmd.exe",
+          { Prompt: "$G", prompt_command: "x" },
+          { prompt_command: `${msys};x`, Prompt: `${cmd}$G` },
+        ],
+        [
+          "darwin",
+          "/bin/zsh",
+          { ZDOTDIR: "/dotfiles" },
+          { ZDOTDIR: `${integration}/zsh`, T3CODE_USER_ZDOTDIR: "/dotfiles" },
+        ],
+        ["linux", "/usr/bin/zsh", {}, { ZDOTDIR: `${integration}/zsh`, T3CODE_USER_ZDOTDIR: "" }],
+        [
+          "linux",
+          "/usr/bin/fish",
+          {},
+          { XDG_DATA_DIRS: `${integration}:/usr/local/share:/usr/share` },
+        ],
+        [
+          "linux",
+          "/usr/bin/fish",
+          { XDG_DATA_DIRS: "/opt" },
+          { XDG_DATA_DIRS: `${integration}:/opt` },
+        ],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env,
+          shellResolver: () => shell,
+          shellIntegrationDir: integration,
+        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
+        yield* manager.open(openInput());
+        expect.soft(ptyAdapter.spawnInputs[0]?.env, `${platform} ${shell}`).toMatchObject(expected);
+      }
+      expect(yield* fs.readFileString(`${integration}/zsh/.zshenv`)).toContain(
+        "add-zsh-hook precmd",
+      );
+      expect(yield* fs.readFileString(`${integration}/fish/vendor_conf.d/t3code.fish`)).toContain(
+        "--on-event fish_prompt",
+      );
     }),
   );
 

@@ -610,6 +610,30 @@ function joinWindowsPath(...parts: ReadonlyArray<string>): string {
 const POWERSHELL_UTF8_SETUP =
   "[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new()";
 
+// Shells report their directory at each prompt (OSC 1337 CurrentDir), which clients resolve
+// relative links against; a shell's directory is not always its process's, as in PowerShell.
+// The user's prompt runs first so it still sees `$?` from the user's command.
+const POWERSHELL_DIRECTORY_REPORT =
+  "$global:__t3codePrompt = $function:prompt; function global:prompt { $prompt = & $global:__t3codePrompt; $location = $executionContext.SessionState.Path.CurrentLocation; if ($location.Provider.Name -eq 'FileSystem') { [Console]::Write(\"$([char]27)]1337;CurrentDir=$($location.ProviderPath)$([char]7)\") }; $prompt }";
+// MSYS bash reports the Windows path the server can open; `pwd -W` is its builtin.
+const bashDirectoryReport = (platform: NodeJS.Platform) =>
+  `printf '\\033]1337;CurrentDir=%s\\a' "${platform === "win32" ? "$(pwd -W 2>/dev/null)" : "$PWD"}"`;
+const CMD_DIRECTORY_REPORT = "$E]1337;CurrentDir=$P$E\\";
+// zsh has no environment hook: this stands in for the user's .zshenv, then hands startup back.
+const ZSH_DIRECTORY_REPORT = `if [[ -n $T3CODE_USER_ZDOTDIR ]]; then ZDOTDIR=$T3CODE_USER_ZDOTDIR; else unset ZDOTDIR; fi
+unset T3CODE_USER_ZDOTDIR
+[[ -r \${ZDOTDIR:-$HOME}/.zshenv ]] && source "\${ZDOTDIR:-$HOME}/.zshenv"
+if [[ -o interactive ]]; then
+  __t3code_report_directory() { printf '\\033]1337;CurrentDir=%s\\a' "$PWD" }
+  autoload -Uz add-zsh-hook && add-zsh-hook precmd __t3code_report_directory
+fi
+`;
+// fish reads vendor configuration from XDG_DATA_DIRS; before 4.0 it reports only to some terminals.
+const FISH_DIRECTORY_REPORT = `function __t3code_report_directory --on-event fish_prompt
+  printf '\\033]1337;CurrentDir=%s\\a' "$PWD"
+end
+`;
+
 function shellCandidateFromCommand(
   command: string | null,
   platform: NodeJS.Platform,
@@ -617,7 +641,15 @@ function shellCandidateFromCommand(
   if (!command || command.length === 0) return null;
   const shellName = basenameForPlatform(command, platform).toLowerCase();
   if (platform === "win32" && (shellName === "pwsh.exe" || shellName === "powershell.exe")) {
-    return { shell: command, args: ["-NoLogo", "-NoExit", "-Command", POWERSHELL_UTF8_SETUP] };
+    return {
+      shell: command,
+      args: [
+        "-NoLogo",
+        "-NoExit",
+        "-Command",
+        `${POWERSHELL_UTF8_SETUP}; ${POWERSHELL_DIRECTORY_REPORT}`,
+      ],
+    };
   }
   if (platform === "win32" && (shellName === "bash.exe" || shellName === "bash")) {
     return { shell: command, args: ["--login", "-i"] };
@@ -1767,6 +1799,19 @@ function createTerminalSpawnEnv(
   if (!spawnEnv.COLORTERM && runtimeEnv?.COLORTERM === undefined) {
     spawnEnv.COLORTERM = "truecolor";
   }
+  const envKey = (name: string) =>
+    (platform === "win32"
+      ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === name.toLowerCase())
+      : undefined) ?? name;
+  const promptCommandKey = envKey("PROMPT_COMMAND");
+  const promptCommand = spawnEnv[promptCommandKey];
+  spawnEnv[promptCommandKey] = promptCommand
+    ? `${bashDirectoryReport(platform)};${promptCommand}`
+    : bashDirectoryReport(platform);
+  if (platform === "win32") {
+    const promptKey = envKey("PROMPT");
+    spawnEnv[promptKey] = `${CMD_DIRECTORY_REPORT}${spawnEnv[promptKey] || "$P$G"}`;
+  }
   // fish 4.1+ can wait 10s at startup for a DA1 reply before a renderer can answer.
   // Skip the query unless the user or provider already chose `query-term` or `no-query-term`.
   const fishFeaturesKey =
@@ -1799,6 +1844,7 @@ interface TerminalManagerOptions {
   env?: NodeJS.ProcessEnv;
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  shellIntegrationDir?: string;
   subprocessInspector?: TerminalSubprocessInspector;
   processTable?: Effect.Effect<
     ReadonlyArray<ResourceMonitorProcessTableEntry>,
@@ -1899,6 +1945,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     ),
     managedBinaryCacheDir: providerStatusCacheDir,
     managedBinaryToolsDir: path.join(baseDir, "tools"),
+    shellIntegrationDir: path.join(baseDir, "shell-integration"),
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
@@ -2058,6 +2105,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
   yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
+  const shellIntegrationDir =
+    options.shellIntegrationDir === undefined || platform === "win32"
+      ? undefined
+      : yield* Effect.gen(function* () {
+          const directory = options.shellIntegrationDir!;
+          for (const [file, content] of [
+            [path.join("zsh", ".zshenv"), ZSH_DIRECTORY_REPORT],
+            [path.join("fish", "vendor_conf.d", "t3code.fish"), FISH_DIRECTORY_REPORT],
+          ] as const) {
+            yield* fileSystem.makeDirectory(path.dirname(path.join(directory, file)), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(path.join(directory, file), content);
+          }
+          return directory;
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("failed to write shell directory reports", { error }).pipe(
+              Effect.as(undefined),
+            ),
+          ),
+        );
 
   const managerId = NodeCrypto.randomUUID();
   const managerStateRef = yield* SynchronizedRef.make<TerminalManagerState>({
@@ -2939,12 +3008,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    const shellName = path.basename(candidate.shell);
+    const candidateEnv =
+      shellIntegrationDir === undefined
+        ? spawnEnv
+        : shellName === "zsh"
+          ? {
+              ...spawnEnv,
+              ZDOTDIR: path.join(shellIntegrationDir, "zsh"),
+              T3CODE_USER_ZDOTDIR: spawnEnv.ZDOTDIR ?? "",
+            }
+          : shellName === "fish"
+            ? {
+                ...spawnEnv,
+                XDG_DATA_DIRS: `${shellIntegrationDir}:${spawnEnv.XDG_DATA_DIRS || "/usr/local/share:/usr/share"}`,
+              }
+            : spawnEnv;
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
         args: candidate.args ?? [],
         name: "terminal",
-        env: spawnEnv,
+        env: candidateEnv,
         survivesRestart: true,
       })
       .pipe(withShellPreparationTimeout);
@@ -2956,7 +3041,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: session.cwd,
         cols: session.cols,
         rows: session.rows,
-        env: spawnEnv,
+        env: candidateEnv,
       }),
     );
 

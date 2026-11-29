@@ -569,6 +569,20 @@ export class GhosttyTerminalCore {
     );
   }
 
+  /** The directory the shell last reported (OSC 7, OSC 9;9 or OSC 1337), as it was sent. */
+  pwd(): string {
+    this.ensureActive();
+    this.runtime.bytes(this.scratch, 8).fill(0);
+    if (
+      this.runtime.call("ghostty_terminal_get", this.terminal, 13, this.scratch) !== GHOSTTY_SUCCESS
+    ) {
+      return "";
+    }
+    const view = this.runtime.view(this.scratch, 8);
+    const length = view.getUint32(4, true);
+    return length === 0 ? "" : decoder.decode(this.runtime.bytes(view.getUint32(0, true), length));
+  }
+
   isApplicationCursorKeys(): boolean {
     this.ensureActive();
     return this.modeEnabled(1);

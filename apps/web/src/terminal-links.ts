@@ -1,4 +1,5 @@
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 import { isMacPlatform } from "./lib/utils";
 
 export type TerminalLinkKind = "url" | "path";
@@ -217,13 +218,37 @@ export function isTerminalUrl(value: string): boolean {
 }
 
 /**
- * Explicit OSC 8 targets may be `file://` URIs; everything else is a path relative to `cwd`.
+ * The directory relative links are relative to: the one the shell last reported (a path, quoted
+ * by some OSC 9;9 prompts, or the `file://` URI of OSC 7), else the launch `cwd`. A directory on
+ * another host is not this environment's.
+ */
+export function terminalLinkDirectory(reported: string, cwd: string, hostname?: string): string {
+  const uri = parseFileUrlHref(reported, hostname);
+  let directory = reported.replace(/^"(.*)"$/su, "$1");
+  if (uri) {
+    try {
+      directory = decodeURIComponent(uri.path);
+    } catch {
+      return cwd;
+    }
+  }
+  return isAbsolutePath(directory) && !isNetworkPath(directory) ? directory : cwd;
+}
+
+/**
+ * Explicit OSC 8 targets may be `file://` URIs; everything else is a path relative to `directory`.
  * `hostname` is the terminal's environment's, which producers such as GNU `ls` put in the URI.
  * A URI's path is the exact filename, so only its `#L12C3` hash is a position.
+ * Home is inferred from the launch `cwd`, which the shell's directory may have left.
  */
-export function resolveTerminalLinkTarget(text: string, cwd: string, hostname?: string): string {
+export function resolveTerminalLinkTarget(
+  text: string,
+  cwd: string,
+  hostname?: string,
+  directory = cwd,
+): string {
   const fileUrl = /^file:\/\//iu.test(text) ? parseFileUrlHref(text, hostname) : null;
-  if (!fileUrl) return resolvePathLinkTarget(text, cwd);
+  if (!fileUrl) return resolvePathLinkTarget(text, /^~[\\/]/u.test(text) ? cwd : directory);
   // Keep URI identity until consumers decode the filename, separately from its position.
   const uri = new URL(text);
   if (!fileUrl.path.startsWith("\\")) uri.hostname = "";

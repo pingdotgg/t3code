@@ -6,6 +6,7 @@ import {
   extractTerminalLinks,
   isTerminalUrl,
   resolveTerminalLinkTarget,
+  terminalLinkDirectory,
   type TerminalBufferLineLike,
 } from "./terminal-links";
 
@@ -486,5 +487,29 @@ describe("resolvePathLinkTarget", () => {
     expect(resolvePathLinkTarget("file:notes.md", "/workspace/project")).toBe(
       "/workspace/project/file:notes.md",
     );
+  });
+});
+
+// regression: #37145 relative links kept resolving against the launch directory after `cd`
+describe("terminalLinkDirectory", () => {
+  it.each([
+    ["/repo/sub", "/repo/sub"],
+    ["C:/repo/sub", "C:/repo/sub"],
+    [String.raw`"C:\repo\sub"`, String.raw`C:\repo\sub`],
+    ["file://myhost/repo/a%20b", "/repo/a b"],
+    ["file://elsewhere/repo/sub", "/repo"],
+    ["file:///repo/%E0%A4%A", "/repo"],
+    ["kitty-shell-cwd://myhost/repo/sub", "/repo"],
+    ["", "/repo"],
+  ])("reads the shell's report %s", (reported, directory) => {
+    expect(terminalLinkDirectory(reported, "/repo", "myhost")).toBe(directory);
+  });
+
+  it("resolves relative links against the shell's directory and home against the launch", () => {
+    const resolve = (text: string) =>
+      resolveTerminalLinkTarget(text, "/Users/me/repo", undefined, "/tmp/sub");
+    expect(resolve("./package.json:2")).toBe("/tmp/sub/package.json:2");
+    expect(resolve("/etc/hosts")).toBe("/etc/hosts");
+    expect(resolve("~/notes.md")).toBe("/Users/me/notes.md");
   });
 });

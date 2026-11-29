@@ -1114,6 +1114,10 @@ export class GhosttyTerminalSurface {
     return this.core.isAlternateScreen();
   }
 
+  pwd(): string {
+    return this.core.pwd();
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
