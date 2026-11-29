@@ -2700,6 +2700,14 @@ export class KinLeadPrompt extends Context.Service<
             },
           );
         }
+        // A carried session gets a rulebook edit as a note, so the carry key leaves these out.
+        const rulesParts =
+          snapshot === undefined || snapshot.rules.trim() === ""
+            ? []
+            : [
+                ownerPart(promptSectionPlaces.standingRules, PROMPT_HEADINGS.standingRules),
+                ownerPart("standing", snapshot.rules),
+              ];
         const parts: ReadonlyArray<PromptPart> = [
           // Before the rules and memory, so it shapes how the agent sounds and nothing else.
           ...(seat?.character === undefined
@@ -2711,12 +2719,7 @@ export class KinLeadPrompt extends Context.Service<
           ...(snapshot === undefined
             ? []
             : [
-                ...(snapshot.rules.trim() === ""
-                  ? []
-                  : [
-                      ownerPart(promptSectionPlaces.standingRules, PROMPT_HEADINGS.standingRules),
-                      ownerPart("standing", snapshot.rules),
-                    ]),
+                ...rulesParts,
                 ownerPart(promptSectionPlaces.memoryIndex, PROMPT_HEADINGS.memoryIndex),
                 memoryIndexPart(snapshot.index),
                 ...(snapshot.index === "" ? [ownerPart("standing", "index unavailable")] : []),
@@ -3092,12 +3095,15 @@ export class KinLeadPrompt extends Context.Service<
             : []),
         ];
         if (ownerOnly && input.observePrompt !== undefined) {
+          const rules = new Set<PromptPart>(rulesParts);
           const standing = parts.flatMap((part) =>
-            part.place === "legacyHeader"
-              ? part.lines.flatMap((line) => (line.place === "standing" ? [line.text] : []))
-              : part.place === "standing" && part.index === undefined
-                ? [part.key ?? part.text]
-                : [],
+            rules.has(part)
+              ? []
+              : part.place === "legacyHeader"
+                ? part.lines.flatMap((line) => (line.place === "standing" ? [line.text] : []))
+                : part.place === "standing" && part.index === undefined
+                  ? [part.key ?? part.text]
+                  : [],
           );
           input.observePrompt(
             fingerprintPrompt(

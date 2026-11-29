@@ -26,6 +26,7 @@ const clean: CarryFacts = {
   sameLead: true,
   sameMembers: true,
   paused: false,
+  sameStanding: true,
   missed: false,
 };
 
@@ -48,7 +49,8 @@ describe("decides carry only when every condition holds", () => {
     ["tool_list", { sameToolList: false, sameLead: false }],
     ["lead", { sameLead: false, sameMembers: false }],
     ["members", { sameMembers: false, paused: true }],
-    ["paused", { paused: true, missed: true }],
+    ["paused", { paused: true, sameStanding: false }],
+    ["standing", { sameStanding: false, missed: true }],
     ["missed", { missed: true }],
   ] satisfies ReadonlyArray<readonly [string, Partial<CarryFacts>]>)(
     "%s wins over later failures",
@@ -136,6 +138,7 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
       instructionsSha: null,
       bootId: "fixture",
       toolListSha: null,
+      standing: null,
       enabled: false,
       now,
       wallNow: now,

@@ -2432,6 +2432,7 @@ const make = Effect.gen(function* () {
                         .digest("hex"),
                 bootId,
                 toolListSha,
+                standing: promptFingerprint.standing,
                 enabled: hostSettings.kinSessionCarry,
                 ...(yield* carryClocks),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
@@ -2537,10 +2538,7 @@ const make = Effect.gen(function* () {
                 cursor,
                 cursorCaptured: false,
               });
-              const fingerprint = yield* encodeShadowJson({
-                ...facts.fingerprint,
-                standing: promptFingerprint.standing,
-              });
+              const fingerprint = yield* encodeShadowJson(facts.fingerprint);
               const index =
                 promptFingerprint.index === null
                   ? null

@@ -3852,6 +3852,7 @@ describe("WakeupRunner", () => {
           instructionsSha: decodeStandingInstructions(second!.standing_key).instructions,
           bootId: started.bootId,
           toolListSha: toolHash,
+          standing: null,
           enabled: true,
           now: refreshAt + CARRY_LIFETIME_MS - 1,
           wallNow: refreshAt + CARRY_LIFETIME_MS + 1,
