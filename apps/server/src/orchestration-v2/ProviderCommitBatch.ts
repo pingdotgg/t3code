@@ -18,7 +18,30 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
-const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// Sizes a value as JSON without encoding it: streamed snapshots resend their whole text on every
+// flush, so encoding each one made a long reply's ingestion quadratic. Strings count UTF-16 units,
+// which undercounts escapes and non-ASCII text.
+function jsonSize(value: unknown): number {
+  if (typeof value === "string") return value.length + 2;
+  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
+  if (typeof value === "boolean") return value ? 4 : 5;
+  if (value === null || typeof value !== "object") return 4;
+  if ("toJSON" in value && typeof value.toJSON === "function") return jsonSize(value.toJSON());
+  if (Array.isArray(value)) {
+    let size = 1 + Math.max(1, value.length);
+    for (const item of value) size += item === undefined ? 4 : jsonSize(item);
+    return size;
+  }
+  let size = 1;
+  let fields = 0;
+  for (const [key, item] of Object.entries(value)) {
+    if (item === undefined || typeof item === "function" || typeof item === "symbol") continue;
+    size += key.length + 4 + jsonSize(item);
+    fields++;
+  }
+  return fields === 0 ? 2 : size;
+}
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
@@ -465,12 +488,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
-            const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
               snapshotEntity(snapshot),
-              bytes,
+              jsonSize(snapshot),
               false,
             );
           } else {
