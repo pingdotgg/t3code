@@ -390,6 +390,42 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// `build:2026` is a legal folder name; JetBrains would open the missing `build` folder.
+it.effect.skipIf(windowsHost)("opens a colon-number project folder in JetBrains as a folder", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-project-" });
+    yield* fileSystem.writeFileString(path.join(binDir, "idea"), "#!/bin/sh\n");
+    yield* fileSystem.chmod(path.join(binDir, "idea"), 0o755);
+    const colonProject = path.join(project, "build:2026");
+    yield* fileSystem.makeDirectory(colonProject);
+    const file = `${path.join(project, "file.ts")}:3:7`;
+
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchEditor({ editor: "idea", cwd: colonProject });
+      yield* launcher.launchEditor({ editor: "idea", cwd: file });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, DISPLAY: ":0" },
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, { PATH: binDir, DISPLAY: ":0" }),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => command.args),
+      [[colonProject], ["--line", "3", "--column", "6", path.join(project, "file.ts")]],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 // Windows drive letters cannot resolve the POSIX editor stub.
 it.effect.skipIf(windowsHost)(
   "a Linux editor launch without a display takes the desktop session's display from the systemd user manager",
