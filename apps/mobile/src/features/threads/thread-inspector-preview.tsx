@@ -33,6 +33,8 @@ export function ThreadInspectorPreview(props: {
   readonly target: ThreadInspectorTarget;
   readonly onClose: () => void;
   readonly onOpen: (target: ThreadInspectorTarget) => void;
+  /** Starts another side chat from the side chat's parent; absent where it cannot start one. */
+  readonly onNewSideChat?: () => void;
   readonly renderThread: (
     props: StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }> & {
       readonly inspectorPresentation: ThreadInspectorPresentation;
@@ -95,6 +97,7 @@ export function ThreadInspectorPreview(props: {
                         environmentId: route.params.environmentId,
                         threadId: route.params.threadId,
                       }),
+                    ...(props.onNewSideChat ? { onNewSideChat: props.onNewSideChat } : {}),
                   },
                 })
               }

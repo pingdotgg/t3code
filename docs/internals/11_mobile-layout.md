@@ -19,9 +19,13 @@ screen never asks which platform or window width it is on.
 2. **Workspace shell.** [`features/layout`](../../apps/mobile/src/features/layout/) owns placement
    and widths, from the width class in [`layout.ts`](../../apps/mobile/src/lib/layout.ts):
    - _Expanded_: sidebar, content and inspector columns.
-   - _Medium_ (600–720pt wide): the sidebar sits beside a list and floats over a page.
+   - _Medium_ (600–720pt wide): the sidebar sits beside a list, floats over a standalone page, and
+     joins the sliding strip when an inspector is open.
    - _Compact_ (under 600pt either way): the sidebar is the root, and pages push.
-   - Where the inspector column does not fit, the inspector is a sheet.
+   - Where the inspector column fits beside the page but all three columns cannot fit at once
+     (JS/Android split layouts such as unfolded foldables), sidebar, content, and inspector form one
+     sliding strip with a tappable peek edge for the tucked column. On compact screens or native
+     split views where the inspector column does not fit, the inspector is a sheet.
 
    The workspace tabs, dock and toolbars live in `features/layout/workspace`. Stacks nested in a
    sheet or popover, and screens rendered under a route of their own, also come from here.

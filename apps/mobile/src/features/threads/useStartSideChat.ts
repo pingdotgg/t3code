@@ -14,13 +14,16 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react-native";
+import { useRef } from "react";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -30,12 +33,14 @@ export type SideChatMessage = Pick<
 > & { readonly titleSeed: string };
 
 /**
- * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
- * it like any linked thread. Resolves false when the side chat did not start. `settings` are
- * what the parent's composer would send, which its thread gets only on its next send.
+ * Forks `source` at its latest stable point into a side chat, sends `message` there when there
+ * is one, and opens it like any linked thread. Resolves false when the side chat did not start,
+ * or another one is still starting. `settings` are what the parent's composer would send, which
+ * its thread gets only on its next send.
  */
 export function useStartSideChat() {
   const gt = useGT();
+  const pendingRef = useRef(false);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
@@ -51,9 +56,9 @@ export function useStartSideChat() {
     Dialog.alert(gt("Side chat not started"), errorDisplayMessage(error, m) ?? fallback);
   };
 
-  return async (
+  const start = async (
     source: ScopedThreadRef,
-    message: SideChatMessage,
+    message: SideChatMessage | undefined,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ): Promise<boolean> => {
     const targetThreadId = ThreadId.make(uuidv4());
@@ -106,25 +111,44 @@ export function useStartSideChat() {
         return false;
       }
     }
-    const { titleSeed, ...content } = message;
-    const turn = await startTurn({
-      environmentId: source.environmentId,
-      input: {
-        threadId: targetThreadId,
-        message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
+    if (message) {
+      const { titleSeed, ...content } = message;
+      const turn = await startTurn({
+        environmentId: source.environmentId,
+        input: {
+          threadId: targetThreadId,
+          message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
+          modelSelection: settings.modelSelection,
+          titleSeed,
+          runtimeMode: settings.runtimeMode,
+          interactionMode: "default",
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (turn._tag === "Failure") {
+        alertFailure(turn, gt("Could not send the side chat message."));
+        discard();
+        return false;
+      }
+    } else {
+      // An empty side chat's first send carries the model its parent's composer had picked.
+      updateComposerDraftSettings(scopedThreadKey(source.environmentId, targetThreadId), {
         modelSelection: settings.modelSelection,
-        titleSeed,
-        runtimeMode: settings.runtimeMode,
-        interactionMode: "default",
-        createdAt: new Date().toISOString(),
-      },
-    });
-    if (turn._tag === "Failure") {
-      alertFailure(turn, gt("Could not send the side chat message."));
-      discard();
-      return false;
+      });
     }
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
+  };
+
+  return (
+    source: ScopedThreadRef,
+    message: SideChatMessage | undefined,
+    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+  ): Promise<boolean> => {
+    if (pendingRef.current) return Promise.resolve(false);
+    pendingRef.current = true;
+    return start(source, message, settings).finally(() => {
+      pendingRef.current = false;
+    });
   };
 }

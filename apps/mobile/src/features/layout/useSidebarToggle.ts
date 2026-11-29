@@ -10,7 +10,9 @@ export function useSidebarToggle() {
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
   if (role !== "content" || !sidebarToggleable) return null;
-  const maximizes = panes.primarySidebarVisible && layout.variant !== "medium";
+  // The carousel's sidebar end gives way to the inspector rather than maximizing the page.
+  const maximizes =
+    panes.primarySidebarVisible && layout.variant !== "medium" && panes.carousel === "none";
   return {
     visible: panes.primarySidebarVisible,
     accessibilityLabel: panes.primarySidebarVisible

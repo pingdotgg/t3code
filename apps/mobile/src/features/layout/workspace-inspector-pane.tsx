@@ -35,6 +35,9 @@ export function WorkspaceInspectorPane(props: {
   const inspectorSupported = props.content !== undefined && inspectorWidth !== null;
   const inspectorVisible =
     inspectorSupported && panes.auxiliaryPaneVisible && (props.active ?? true);
+  // Tucked behind its peek edge, the pane stays mounted at full width so its draft and scroll
+  // survive; only its leading edge shows.
+  const interactive = inspectorVisible && panes.carousel !== "sidebar";
   const resizeStartWidth = useRef(0);
   const [resizing, setResizing] = useState(false);
 
@@ -52,15 +55,15 @@ export function WorkspaceInspectorPane(props: {
         }
       }),
     );
-    const targetWidth = inspectorVisible ? (inspectorWidth ?? 0) : 0;
+    const targetWidth = inspectorVisible ? panes.auxiliaryPaneRevealedWidth : 0;
     renderedInspectorWidth.set(
       resizing ? targetWidth : withTiming(targetWidth, WORKSPACE_PANE_TIMING),
     );
   }, [
     inspectorProgress,
     inspectorVisible,
-    inspectorWidth,
     onClosed,
+    panes.auxiliaryPaneRevealedWidth,
     renderedInspectorWidth,
     resizing,
   ]);
@@ -94,7 +97,8 @@ export function WorkspaceInspectorPane(props: {
 
   return (
     <>
-      {inspectorVisible ? (
+      {/* A hinge gap can't be dragged across, so a hinge-aligned inspector keeps its width. */}
+      {interactive && panes.auxiliaryPaneGap === 0 ? (
         <WorkspacePaneDivider
           accessibilityLabel={gt("Resize detail pane")}
           currentWidth={inspectorWidth ?? 0}
@@ -107,10 +111,10 @@ export function WorkspaceInspectorPane(props: {
       {inspectorSupported ? (
         <Animated.View
           className="shrink-0 overflow-hidden"
-          accessibilityElementsHidden={!inspectorVisible}
+          accessibilityElementsHidden={!interactive}
           collapsable={false}
-          importantForAccessibility={inspectorVisible ? "auto" : "no-hide-descendants"}
-          pointerEvents={inspectorVisible ? "auto" : "none"}
+          importantForAccessibility={interactive ? "auto" : "no-hide-descendants"}
+          pointerEvents={interactive ? "auto" : "none"}
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>

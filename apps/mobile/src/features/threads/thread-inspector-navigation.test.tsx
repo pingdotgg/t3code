@@ -157,6 +157,37 @@ it("opens a completion link in the parent inspector", () => {
   });
 });
 
+it.each([true, false])(
+  "opens a new side chat beside its parent, or over it without an inspector (%s)",
+  (inspectorSupported) => {
+    using screen = setup(false, false, inspectorSupported);
+    screen.openLinked("side-chat");
+    if (inspectorSupported) {
+      expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+      expect(screen.state.routes.at(-1)).toMatchObject({
+        key: screen.parentKey,
+        params: {
+          ...screen.source,
+          prompt: "retained prompt",
+          inspector: {
+            type: "thread",
+            environmentId: screen.source.environmentId,
+            threadId: "side-chat",
+          },
+        },
+      });
+      return;
+    }
+    expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
+    expect(screen.state.routes[1]).toMatchObject({ key: screen.parentKey, params: screen.source });
+    expect(screen.state.routes[1]?.params).not.toHaveProperty("inspector");
+    expect(screen.state.routes.at(-1)?.params).toEqual({
+      environmentId: screen.source.environmentId,
+      threadId: "side-chat",
+    });
+  },
+);
+
 it.each([
   { inspectorSupported: true, fromAgents: false },
   { inspectorSupported: true, fromAgents: true },

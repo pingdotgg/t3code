@@ -1,11 +1,16 @@
 import { useGT } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 
 /** A thread shown outside its route: in the inspector pane, or presented full screen with a close. */
 export type ThreadInspectorPresentation =
-  | { readonly onMaximize: () => void }
+  | {
+      readonly onMaximize: () => void;
+      /** Offered on a side chat beside its parent, which forks the parent again. */
+      readonly onNewSideChat?: () => void;
+    }
   | { readonly onClose: () => void };
 
 export function ThreadInspectorHeader(
@@ -18,6 +23,15 @@ export function ThreadInspectorHeader(
         title={props.title}
         subtitle={props.subtitle}
         actions={[
+          ...(props.onNewSideChat
+            ? [
+                {
+                  accessibilityLabel: gt("New side chat"),
+                  icon: "plus",
+                  onPress: props.onNewSideChat,
+                } satisfies AppBarAction,
+              ]
+            : []),
           {
             accessibilityLabel: gt("Maximize thread"),
             icon: "arrow.up.left.and.arrow.down.right",
