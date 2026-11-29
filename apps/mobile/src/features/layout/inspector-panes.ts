@@ -41,8 +41,23 @@ export function useMountedInspectorPanes(
       if (opened.size !== 1 || !opened.has(active)) {
         setOpened(new Set([active]));
       }
-    } else if (!opened.has(active)) {
-      setOpened(new Set([...opened, active]));
+    } else {
+      const prewarmKeys = new Set(prewarms.map((pane) => pane.key));
+      let hasStale = false;
+      for (const key of opened) {
+        if (!prewarmKeys.has(key)) {
+          hasStale = true;
+          break;
+        }
+      }
+      if (!opened.has(active) || hasStale) {
+        const next = new Set<string>();
+        for (const key of opened) {
+          if (prewarmKeys.has(key)) next.add(key);
+        }
+        next.add(active);
+        setOpened(next);
+      }
     }
   }
 

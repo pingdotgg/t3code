@@ -737,10 +737,19 @@ function ThreadDetailBody(
       );
     }
   };
-  const [goalCommandPending, setGoalCommandPending] = useState(false);
+  const [pendingGoalThreadKeys, setPendingGoalThreadKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const goalCommandPending = pendingGoalThreadKeys.has(selectedThreadKey);
   const runGoalCommand = async (command: string) => {
-    if (goalCommandPending || !props.canOperateThread) return;
-    setGoalCommandPending(true);
+    const threadKey = selectedThreadKey;
+    if (pendingGoalThreadKeys.has(threadKey) || !props.canOperateThread) return;
+    setPendingGoalThreadKeys((current) => {
+      if (current.has(threadKey)) return current;
+      const next = new Set(current);
+      next.add(threadKey);
+      return next;
+    });
     // No `finally`: React Compiler cannot lower it.
     try {
       await props.onSendCommand(command);
@@ -750,7 +759,12 @@ function ThreadDetailBody(
         error instanceof Error ? error.message : gt("Try again."),
       );
     }
-    setGoalCommandPending(false);
+    setPendingGoalThreadKeys((current) => {
+      if (!current.has(threadKey)) return current;
+      const next = new Set(current);
+      next.delete(threadKey);
+      return next;
+    });
   };
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
@@ -835,7 +849,6 @@ function ThreadDetailBody(
     if (anchorMessageId !== null) setAnchorMessageId(null);
     if (!isAtEnd) setIsAtEnd(true);
     if (sendingWithKeyboard) setSendingWithKeyboard(false);
-    if (goalCommandPending) setGoalCommandPending(false);
   }
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus(

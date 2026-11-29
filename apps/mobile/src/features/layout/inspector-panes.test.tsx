@@ -48,8 +48,17 @@ describe("useMountedInspectorPanes", () => {
     act(() => root.render(<Probe content={makeContent("preview")} visible />));
     expect(mountedKeys).toEqual(["preview"]);
 
-    // Closing the inspector unmounts the remaining pane.
-    act(() => root.render(<Probe content={makeContent("preview")} visible={false} />));
+    // Switching back to a prewarmed pane drops the heavy preview instead of keeping it mounted.
+    act(() => root.render(<Probe content={makeContent("files")} visible />));
+    expect(mountedKeys).toEqual(["files"]);
+
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(mountedKeys).toEqual(["files", "git"]);
+
+    // Closing the inspector unmounts the remaining panes.
+    act(() => root.render(<Probe content={makeContent("files")} visible={false} />));
     expect(mountedKeys).toEqual([]);
   });
 });

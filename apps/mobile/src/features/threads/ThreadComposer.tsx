@@ -260,6 +260,30 @@ function SendActionButton(props: {
   );
 }
 
+function adjustScopedCountRecord(
+  current: Readonly<Record<string, number>>,
+  ownerKey: string,
+  delta: number,
+): Readonly<Record<string, number>> {
+  const prev = current[ownerKey] ?? 0;
+  const next = Math.max(0, prev + delta);
+  if (next === prev) return current;
+  if (next === 0) {
+    const { [ownerKey]: _, ...rest } = current;
+    return rest;
+  }
+  return { ...current, [ownerKey]: next };
+}
+
+function adjustScopedCountMap(map: Map<string, number>, ownerKey: string, delta: number): void {
+  const next = Math.max(0, (map.get(ownerKey) ?? 0) + delta);
+  if (next === 0) {
+    map.delete(ownerKey);
+  } else {
+    map.set(ownerKey, next);
+  }
+}
+
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -272,10 +296,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
-  const pendingPastedTextAttachmentCountRef = useRef(0);
-  const pendingNativeImagePasteCountRef = useRef(0);
-  const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
-  const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
+  const pendingPastedTextCountsRef = useRef(new Map<string, number>());
+  const pendingNativeImagePasteCountsRef = useRef(new Map<string, number>());
+  const pendingNativeImageDecodeOwnersRef = useRef<Array<{ ownerKey: string; count: number }>>([]);
+  const [pendingNativeImageCounts, setPendingNativeImageCounts] = useState<
+    Readonly<Record<string, number>>
+  >({});
+  const [pendingPastedTextCounts, setPendingPastedTextCounts] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
@@ -302,6 +331,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
+  const pendingNativeImageCount = pendingNativeImageCounts[composerOwnerKey] ?? 0;
+  const pendingPastedTextAttachmentCount = pendingPastedTextCounts[composerOwnerKey] ?? 0;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
     text: draftMessage,
@@ -315,21 +346,33 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (queuedEdit?.existingAttachments.length ?? 0) > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
-  const [resumingQueue, setResumingQueue] = useState(false);
+  const [resumingOwnerKeys, setResumingOwnerKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const resumingQueue = resumingOwnerKeys.has(composerOwnerKey);
   const [activeComposerOwnerKey, setActiveComposerOwnerKey] = useState(composerOwnerKey);
   if (activeComposerOwnerKey !== composerOwnerKey) {
     setActiveComposerOwnerKey(composerOwnerKey);
     if (previewFile !== null) setPreviewFile(null);
     if (previewVideo !== null) setPreviewVideo(null);
-    if (resumingQueue) setResumingQueue(false);
   }
   const showResumeAction =
     !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
   const handleResumeQueue = async () => {
-    if (resumingQueue || onResumeQueue === null) return;
-    setResumingQueue(true);
-    await onResumeQueue();
-    setResumingQueue(false);
+    const ownerKey = composerOwnerKey;
+    if (resumingOwnerKeys.has(ownerKey) || onResumeQueue === null) return;
+    setResumingOwnerKeys((current) => {
+      if (current.has(ownerKey)) return current;
+      const next = new Set(current);
+      next.add(ownerKey);
+      return next;
+    });
+    await onResumeQueue().finally(() => {
+      setResumingOwnerKeys((current) => {
+        if (!current.has(ownerKey)) return current;
+        const next = new Set(current);
+        next.delete(ownerKey);
+        return next;
+      });
+    });
   };
 
   const operateDenied = useEnvironmentScopeDenied(
@@ -570,7 +613,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
-    if (pendingPastedTextAttachmentCountRef.current > 0) return;
+    if ((pendingPastedTextCountsRef.current.get(composerOwnerKey) ?? 0) > 0) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
@@ -583,8 +626,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
+        (pendingPastedTextCountsRef.current.get(threadKey) ?? 0) === 0 &&
+        (pendingNativeImagePasteCountsRef.current.get(threadKey) ?? 0) === 0 &&
         draft.text === draftAtSend.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
@@ -933,16 +976,51 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {
                     if (isSubmissionLocked) return;
-                    pendingNativeImagePasteCountRef.current += 1;
-                    setPendingNativeImageCount((count) => count + uris.length);
+                    const ownerKey = composerOwnerKey;
+                    adjustScopedCountMap(pendingNativeImagePasteCountsRef.current, ownerKey, 1);
+                    setPendingNativeImageCounts((current) =>
+                      adjustScopedCountRecord(current, ownerKey, uris.length),
+                    );
                     void nativeImageSubmit.pasteImages(uris).finally(() => {
-                      pendingNativeImagePasteCountRef.current -= 1;
-                      setPendingNativeImageCount((count) => count - uris.length);
+                      adjustScopedCountMap(pendingNativeImagePasteCountsRef.current, ownerKey, -1);
+                      setPendingNativeImageCounts((current) =>
+                        adjustScopedCountRecord(current, ownerKey, -uris.length),
+                      );
                     });
                   }}
-                  onPasteImagesPending={(delta) =>
-                    setPendingNativeImageCount((count) => count + delta)
-                  }
+                  onPasteImagesPending={(delta) => {
+                    if (delta > 0) {
+                      const ownerKey = composerOwnerKey;
+                      pendingNativeImageDecodeOwnersRef.current.push({ ownerKey, count: delta });
+                      setPendingNativeImageCounts((current) =>
+                        adjustScopedCountRecord(current, ownerKey, delta),
+                      );
+                      return;
+                    }
+                    if (delta < 0) {
+                      let remaining = -delta;
+                      const queue = pendingNativeImageDecodeOwnersRef.current;
+                      const decrements: Array<{ ownerKey: string; amount: number }> = [];
+                      while (remaining > 0 && queue.length > 0) {
+                        const head = queue[0]!;
+                        const take = Math.min(head.count, remaining);
+                        decrements.push({ ownerKey: head.ownerKey, amount: take });
+                        head.count -= take;
+                        remaining -= take;
+                        if (head.count === 0) queue.shift();
+                      }
+                      if (remaining > 0) {
+                        decrements.push({ ownerKey: composerOwnerKey, amount: remaining });
+                      }
+                      setPendingNativeImageCounts((current) => {
+                        let next = current;
+                        for (const entry of decrements) {
+                          next = adjustScopedCountRecord(next, entry.ownerKey, -entry.amount);
+                        }
+                        return next;
+                      });
+                    }
+                  }}
                   onPasteText={(paste) => {
                     if (isSubmissionLocked) return;
                     const insertPaste = () => {
@@ -981,17 +1059,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       }) === "attachment"
                     ) {
                       if (canAttach) {
-                        pendingPastedTextAttachmentCountRef.current += 1;
-                        setPendingPastedTextAttachmentCount(
-                          pendingPastedTextAttachmentCountRef.current,
+                        const ownerKey = composerOwnerKey;
+                        adjustScopedCountMap(pendingPastedTextCountsRef.current, ownerKey, 1);
+                        setPendingPastedTextCounts((current) =>
+                          adjustScopedCountRecord(current, ownerKey, 1),
                         );
                         const finishAttachment = () => {
-                          pendingPastedTextAttachmentCountRef.current = Math.max(
-                            0,
-                            pendingPastedTextAttachmentCountRef.current - 1,
-                          );
-                          setPendingPastedTextAttachmentCount(
-                            pendingPastedTextAttachmentCountRef.current,
+                          adjustScopedCountMap(pendingPastedTextCountsRef.current, ownerKey, -1);
+                          setPendingPastedTextCounts((current) =>
+                            adjustScopedCountRecord(current, ownerKey, -1),
                           );
                         };
                         void props
