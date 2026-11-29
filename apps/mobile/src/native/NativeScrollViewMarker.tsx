@@ -3,6 +3,7 @@ import { createContext, use, type ComponentProps } from "react";
 import { Platform, ScrollView, type ViewProps } from "react-native";
 // oxlint-disable-next-line eslint/no-restricted-imports -- The wrapper every screen must use.
 import { ScrollViewMarker } from "react-native-screens";
+import { useSheetScrollRange } from "../components/ui/useSheetScrollRange";
 import { nativeHeaderScrollEdgeEffects } from "./scrollEdgeEffects";
 
 type ScrollEdgeEffects = ComponentProps<typeof ScrollViewMarker>["scrollEdgeEffects"];
@@ -40,8 +41,8 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
   return ScrollEdgeBleed ? <ScrollEdgeBleed style={props.style}>{marker}</ScrollEdgeBleed> : marker;
 }
 
-export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
-  const scrollView = <ScrollView {...props} />;
+export function NativeScrollView(props: Omit<ComponentProps<typeof ScrollView>, "ref">) {
+  const scrollView = <ScrollView {...useSheetScrollRange(props)} />;
   return Platform.OS === "ios" ? (
     <NativeScrollViewMarker style={{ flex: 1 }}>{scrollView}</NativeScrollViewMarker>
   ) : (

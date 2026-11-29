@@ -17,8 +17,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState } from "react";
-import type { ScrollViewInstance } from "react-native";
+import { use, useEffect, useState } from "react";
 import { RefreshControl } from "../../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 
@@ -27,7 +26,6 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { groupedListInsets } from "../../../components/ui/listMetrics";
-import { useSheetScrollRange } from "../../../components/ui/useSheetScrollRange";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { SheetPane } from "../../../components/ui/SheetPane";
 import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
@@ -335,8 +333,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   // Background refreshes also report pending; using that query flag would stick the RefreshControl spinner.
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  const scrollRange = useSheetScrollRange(scrollRef);
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await gitActions.refreshSelectedThreadGitStatus();
@@ -350,13 +346,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       className="flex-1 bg-screen"
       contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
-      ref={scrollRef}
-      onLayout={scrollRange.onLayout}
-      onScrollEndDrag={scrollRange.onScrollEnd}
-      onMomentumScrollEnd={scrollRange.onScrollEnd}
       contentContainerStyle={{
         ...groupedListInsets(isInspector),
-        minHeight: scrollRange.minContentHeight,
         paddingTop: 8,
         paddingBottom: Math.max(insets.bottom, 18) + 18,
       }}

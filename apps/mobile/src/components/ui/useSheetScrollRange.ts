@@ -1,37 +1,55 @@
-import { type RefObject, use, useState } from "react";
-import { type LayoutChangeEvent, Platform, type ScrollViewInstance } from "react-native";
+import { type ComponentProps, type RefObject, use, useRef, useState } from "react";
+import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  type ScrollView,
+  type ScrollViewInstance,
+} from "react-native";
 
 import { BottomSheetContext } from "./BottomSheetContext";
 
-type ScrollEndEvent = {
-  readonly nativeEvent: {
-    readonly contentSize: { readonly height: number };
-    readonly layoutMeasurement: { readonly height: number };
-  };
-};
+type ScrollViewProps = Omit<ComponentProps<typeof ScrollView>, "ref">;
+type ScrollEndEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
 /**
  * An Android bottom sheet drags only through its scroll view's nested scroll, which a ScrollView
  * whose content fits never starts. One pixel of range starts it; the list then returns from that
  * pixel, since a drag starting scrolled stops at the top instead of moving the sheet.
  */
-export function useSheetScrollRange(ref: RefObject<ScrollViewInstance | null>): {
-  readonly onLayout?: (event: LayoutChangeEvent) => void;
-  readonly onScrollEnd?: (event: ScrollEndEvent) => void;
-  readonly minContentHeight?: number;
-} {
+export function useSheetScrollRange(
+  props: ScrollViewProps,
+): ScrollViewProps & { readonly ref?: RefObject<ScrollViewInstance | null> } {
   const inBottomSheet = use(BottomSheetContext);
   const [height, setHeight] = useState<number | null>(null);
-  if (Platform.OS !== "android" || !inBottomSheet) return {};
+  const scrollView = useRef<ScrollViewInstance | null>(null);
+  if (Platform.OS !== "android" || !inBottomSheet) return props;
+  const { onLayout, onScrollEndDrag, onMomentumScrollEnd } = props;
+  const returnFromAddedPixel = (event: ScrollEndEvent) => {
+    const { contentSize, layoutMeasurement } = event.nativeEvent;
+    // The added pixel rounds to whole device pixels.
+    if (contentSize.height - layoutMeasurement.height < 2) {
+      scrollView.current?.scrollTo({ y: 0, animated: false });
+    }
+  };
   return {
-    onLayout: (event) => setHeight(event.nativeEvent.layout.height),
-    onScrollEnd: (event) => {
-      const { contentSize, layoutMeasurement } = event.nativeEvent;
-      // The added pixel rounds to whole device pixels.
-      if (contentSize.height - layoutMeasurement.height < 2) {
-        ref.current?.scrollTo({ y: 0, animated: false });
-      }
+    ...props,
+    ref: scrollView,
+    onLayout: (event) => {
+      setHeight(event.nativeEvent.layout.height);
+      onLayout?.(event);
     },
-    minContentHeight: height === null ? undefined : height + 1,
+    onScrollEndDrag: (event) => {
+      returnFromAddedPixel(event);
+      onScrollEndDrag?.(event);
+    },
+    onMomentumScrollEnd: (event) => {
+      returnFromAddedPixel(event);
+      onMomentumScrollEnd?.(event);
+    },
+    contentContainerStyle: [
+      props.contentContainerStyle,
+      height === null ? undefined : { minHeight: height + 1 },
+    ],
   };
 }
