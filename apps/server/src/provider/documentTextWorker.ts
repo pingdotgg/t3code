@@ -128,8 +128,8 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  xlsxNamespace?: string;
-  xlsxWorksheetAlternateContent?: { branch?: XmlNode };
+  xlsxNamespace?: string | null;
+  xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
@@ -198,7 +198,7 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
 }
 
 function isSpreadsheetElement(node: XmlNode) {
-  return node.xlsxNamespace === "" || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
+  return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
 
 function odfAttribute(
@@ -335,15 +335,17 @@ function xml(
   parser.on("opentag", (tag) => {
     if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
     rootTagName ??= tag.name;
+    const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
-      name: tag.name.split(":").at(-1)!,
+      name,
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
           // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
           return (extension === ".epub" &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
-            ((odf || xlsx || extension === ".docx") && local === "xmlns")
+            ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
+            (xlsx && name === "col")
             ? [[key, String(value)]]
             : [
                 [key, String(value)],
@@ -364,16 +366,17 @@ function xml(
     ) {
       const namespace = namespaceOf(tag.name, stack);
       if (namespace !== undefined) node.xlsxNamespace = namespace;
-      else if (!tag.name.includes(":")) node.xlsxNamespace = "";
+      else if (!tag.name.includes(":")) node.xlsxNamespace = null;
       if (
         node.name === "AlternateContent" &&
         namespace === MARKUP_COMPATIBILITY_NS &&
-        ((parent.name === "worksheet" && stack.length === 3 && isSpreadsheetElement(parent)) ||
+        ((isSpreadsheetElement(parent) &&
+          ((parent.name === "worksheet" && stack.length === 3) || parent.name === "cols")) ||
           (parent.xlsxNamespace === MARKUP_COMPATIBILITY_NS &&
             (parent.name === "Choice" || parent.name === "Fallback") &&
-            stack.at(-3)?.xlsxWorksheetAlternateContent))
+            stack.at(-3)?.xlsxColumnAlternateContent))
       ) {
-        node.xlsxWorksheetAlternateContent = {};
+        node.xlsxColumnAlternateContent = {};
       }
     }
     if (
@@ -457,10 +460,10 @@ function xml(
   parser.on("closetag", (tag) => {
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
-    const worksheetAlternateContent = parent.xlsxWorksheetAlternateContent;
+    const columnAlternateContent = parent.xlsxColumnAlternateContent;
     if (
-      worksheetAlternateContent &&
-      !worksheetAlternateContent.branch &&
+      columnAlternateContent &&
+      !columnAlternateContent.branch &&
       node.xlsxNamespace === MARKUP_COMPATIBILITY_NS
     ) {
       // Column definitions carry attributes without text, so the text-based fallback rule below
@@ -476,7 +479,7 @@ function xml(
               SPREADSHEETML_NAMESPACES.has(namespaceOf(`${prefix}:_`, [...stack, node]) ?? ""),
             ))
       ) {
-        worksheetAlternateContent.branch = node;
+        columnAlternateContent.branch = node;
       }
     }
     if (extension === ".docx" && node.name === "hMerge" && parent.name === "tcPr") {
@@ -747,11 +750,14 @@ function childNamed(node: XmlNode | undefined, name: string) {
   );
 }
 
-function* worksheetColumnGroups(worksheet: XmlNode | undefined): Generator<XmlNode, void> {
-  for (const child of children(worksheet)) {
-    if (child.name === "cols" && isSpreadsheetElement(child)) yield child;
-    else if (child.xlsxWorksheetAlternateContent?.branch)
-      yield* worksheetColumnGroups(child.xlsxWorksheetAlternateContent.branch);
+function* worksheetColumnChildren(
+  parent: XmlNode | undefined,
+  name: "cols" | "col",
+): Generator<XmlNode, void> {
+  for (const child of children(parent)) {
+    if (child.name === name && isSpreadsheetElement(child)) yield child;
+    else if (child.xlsxColumnAlternateContent?.branch)
+      yield* worksheetColumnChildren(child.xlsxColumnAlternateContent.branch, name);
   }
 }
 
@@ -1941,10 +1947,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const worksheet = read(resolveWorkbookPart(target));
         const columnLimit = 512;
         const columnStyles: Array<string | undefined> = [];
-        for (const group of worksheetColumnGroups(childNamed(worksheet, "worksheet"))) {
-          for (const col of children(group)) {
-            if (col.name !== "col" || !isSpreadsheetElement(col) || col.attrs.style === undefined)
-              continue;
+        for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
+          for (const col of worksheetColumnChildren(group, "col")) {
+            if (col.attrs.style === undefined) continue;
             const min = Number(col.attrs.min);
             const max = Number(col.attrs.max);
             if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min) continue;
