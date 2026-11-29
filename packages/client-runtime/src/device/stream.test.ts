@@ -38,6 +38,95 @@ describe("AvccDemuxer", () => {
   });
 });
 
+describe("device scroll input", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function connect(platform: "ios" | "android") {
+    const sent: unknown[] = [];
+    let opened!: (socket: Socket) => void;
+    const connected = new Promise<Socket>((resolve) => {
+      opened = resolve;
+    });
+    class Socket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        opened(this);
+      }
+      send(packet: Uint8Array | string) {
+        sent.push(
+          typeof packet === "string"
+            ? JSON.parse(packet)
+            : [packet[0], JSON.parse(new TextDecoder().decode(packet.subarray(1)))],
+        );
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("VideoDecoder", vi.fn());
+    vi.stubGlobal("EncodedVideoChunk", vi.fn());
+    vi.stubGlobal("fetch", async () => new Response("frame"));
+    const client = createDeviceStreamClient(
+      {
+        platform,
+        deviceId: "scroll-device",
+        preferMjpeg: platform === "ios",
+        access: {
+          httpBase: "https://device.test",
+          wsBase: "wss://device.test",
+          credentials: false,
+          query: {},
+        },
+      },
+      { getContext: () => null } as unknown as HTMLCanvasElement,
+      {
+        onStatus() {},
+        onScreen() {},
+        onUnauthorized() {},
+        onMjpegFallback() {},
+        onInputConnected() {},
+      },
+    );
+    return { client, connected, sent };
+  }
+
+  it("sends a native scroll to an iOS simulator once it passes the touch slop", async () => {
+    const { client, connected, sent } = connect("ios");
+    try {
+      client.start();
+      (await connected).onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      client.sendScroll({ dx: 0, dy: 0.005, x: 0.4, y: 0.6 });
+      expect(sent).toEqual([]);
+      client.sendScroll({ dx: 0, dy: 0.1, x: 0.4, y: 0.6 });
+      expect(sent).toEqual([[0x0b, { dx: 0, dy: expect.closeTo(0.105), x: 0.4, y: 0.6 }]]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("drags an Android emulator on its own pointer and lifts the finger when the stream stops", async () => {
+    vi.useFakeTimers();
+    const { client, connected, sent } = connect("android");
+    client.start();
+    await connected;
+    client.sendScroll({ dx: 0, dy: 0.05, x: 0.5, y: 0.5 });
+    client.stop();
+    vi.runAllTimers();
+    expect(sent).toEqual([
+      { type: "touch", action: "down", x: 0.5, y: 0.5, pointerId: 1 },
+      { type: "touch", action: "move", x: 0.5, y: 0.45, pointerId: 1 },
+      { type: "touch", action: "up", x: 0.5, y: 0.45, pointerId: 1 },
+    ]);
+  });
+});
+
 describe("native device stream transport", () => {
   afterEach(() => {
     vi.useRealTimers();
