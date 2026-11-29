@@ -1881,6 +1881,16 @@ describe("question answer paths", () => {
               '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"><text:p>Scale 1:500</text:p></draw:image><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
               "## Slide 1\nRoutes\nPier A\nScale 1:500\nHarbour map Piers A to D",
             ],
+            [
+              "odp",
+              "<office:presentation><draw:page><draw:custom-shape><svg:title>Arrow</svg:title><svg:desc>Points to the exit</svg:desc><text:p>Exit</text:p></draw:custom-shape></draw:page></office:presentation>",
+              "## Slide 1\nArrow Points to the exit\nExit",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:title>Arrow</svg:title><svg:desc>Points left</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+              "Turn left Arrow Points left here.",
+            ],
           ] as const
         ).map(([ext, body, exact]) => ({
           ext,

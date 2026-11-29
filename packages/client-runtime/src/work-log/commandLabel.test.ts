@@ -18,6 +18,11 @@ describe("commandProgramName", () => {
     ["bash -c $'ls\\nnpm test'", "ls"],
     ["bash -c $'\\x6e\\160m test'", "npm"],
     ['powershell -NoP -exec bypass -c "git status"', "git"],
+    ["cmd /c env FOO=1 git status", "git"],
+    ["cmd /c bash -lc 'git status'", "git"],
+    ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
+    ['powershell -Command "git;pwd" > out.txt', "git"],
+    ['cmd /c "git&&npm test" 2>&1', "git"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -174,6 +179,8 @@ describe("commandProgramName", () => {
     ["whoami>/dev/null", "whoami"],
     ["cat</etc/hosts", "cat"],
     ["whoami&>/dev/null", "whoami"],
+    ["2>|/dev/null git --version", "git"],
+    ["cd /tmp && >|/tmp/log deno test", "deno"],
     ["'my>tool' arg", "my>tool"],
     ["my\\>tool arg", "my>tool"],
   ])("handles redirections around commands: %s", (command, program) => {
