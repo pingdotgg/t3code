@@ -995,8 +995,6 @@ it("a standing note is outside the data quote, and hostile fields stay on one li
     is: hostile,
   } as const;
   const rendered = sessionPrompt.renderStandingRuleChanges([note], at, "UTC");
-  expect(rendered._tag).toBe("ready");
-  if (rendered._tag !== "ready") return;
   const changes = sessionPrompt.renderSessionChanges(
     [
       'list "Expenses": changed; it is now "fields: costCentre (text)", and what it was no longer applies: "fields: none"',
@@ -1022,13 +1020,15 @@ it("a standing note is outside the data quote, and hostile fields stay on one li
   expect([...lines[2]!.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([field]) => JSON.parse(field))).toEqual(
     [hostile],
   );
-  expect(
-    sessionPrompt.renderStandingRuleChanges(
-      Array.from({ length: 31 }, () => note),
-      at,
-      "UTC",
-    ),
-  ).toEqual({ _tag: "overflow" });
+  const rulebook = "Invented rule line that the owner wrote.\n".repeat(300);
+  const long = sessionPrompt.renderStandingRuleChanges(
+    [{ subject: { kind: "standing", key: "rules.md" }, at, change: "added", is: rulebook }],
+    at,
+    "UTC",
+  );
+  expect(long.text).toContain(
+    JSON.stringify(rulebook).replaceAll(String.raw`\n`, String.raw`\u000a`),
+  );
 });
 
 it("a session restarted from its summary, and a keep-warm request, read Kin's own words", () => {
@@ -1400,6 +1400,10 @@ it.effect(
           ...memory,
           readPromptSnapshot: (org, head, options) => {
             const size = head === "carry-170" ? 170 : head === "carry-171" ? 171 : undefined;
+            if (head === "carry-rules")
+              return memory
+                .readPromptSnapshot(org, "carry-small", options)
+                .pipe(Effect.map((snapshot) => ({ ...snapshot, rules: "Invented edited rule." })));
             return size === undefined
               ? memory.readPromptSnapshot(org, head, options)
               : memory.readPromptSnapshot(org, "head-one", options).pipe(
@@ -1439,6 +1443,20 @@ it.effect(
       expect(changed.standingKey).toBe(reindexed.standingKey);
       expect(fingerprints).toHaveLength(3);
       expect(fingerprints[2]!.standing).toBe(fingerprints[1]!.standing);
+      // A rulebook edit reaches a carried session as its own note, so it is not in this key.
+      const rulesEdited = yield* prompt.buildSession({ ...given, memoryHead: "carry-rules" });
+      expect(rulesEdited.full).toContain("Invented edited rule.");
+      expect(fingerprints.at(-1)!.standing).toBe(fingerprints[2]!.standing);
+      const state = Effect.all([
+        sql`SELECT * FROM kin_record_cursors ORDER BY org_id, agent_id, chat_id`,
+        sql`SELECT * FROM kin_wakeups WHERE wakeup_id = ${given.wakeupId}`,
+        sql`SELECT * FROM kin_wakeup_sensitive_reads WHERE wakeup_id = ${given.wakeupId}`,
+      ]);
+      const beforeInspection = yield* state;
+      expect(yield* prompt.inspectStanding({ ...given, memoryHead: "carry-rules" })).toBe(
+        fingerprints[2]!.standing,
+      );
+      expect(yield* state).toEqual(beforeInspection);
       expect(changed.standing).not.toBe(reindexed.standing);
       expect(changed.full).not.toBe(reindexed.full);
       const cursor = yield* readCursor(orgId, KinChatId.make("fixture-direct"), null, agentId);
@@ -1463,6 +1481,7 @@ it.effect(
       yield* sql`UPDATE kin_leads SET charter = 'Invented changed charter'`;
       const charter = yield* prompt.buildSession({ ...given, memoryHead: "carry-small" });
       expect(charter.standingKey).not.toBe(original.standingKey);
+      expect(fingerprints.at(-1)!.standing).not.toBe(fingerprints[2]!.standing);
     }).pipe(
       Effect.provide(
         KinLeadPrompt.layer.pipe(

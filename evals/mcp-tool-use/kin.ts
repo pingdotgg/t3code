@@ -1094,8 +1094,6 @@ const fillNotes = (text: string) =>
           now,
           input.zone,
         );
-        if (standing._tag === "overflow")
-          throw new Error("Standing rule notes exceed the carry bound");
         const data = notes
           .filter((note) => !isStandingRuleChange(note))
           .map((note) => changeNoteLine(note, now, input.zone));

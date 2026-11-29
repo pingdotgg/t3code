@@ -101,7 +101,12 @@ import { OFFERINGS_NONE, offeringsArchived, offeringsPromptIndex } from "../work
 import { playbookIndex } from "../work/playbooks.ts";
 import { issuedNumber } from "../work/recordRows.ts";
 import { billTurn } from "../work/billTurn.ts";
-import { entriesShown, sensitiveShown, sourcesShown } from "../work/sensitiveReads.ts";
+import {
+  entriesShown,
+  heldSensitiveMarks,
+  sensitiveShown,
+  sourcesShown,
+} from "../work/sensitiveReads.ts";
 import { KIN_OWNER_LEVEL, listNumberSeenBy, personSees, viewerOfPeople } from "../work/teamView.ts";
 import { personConnections, promptLine as connectionsLine } from "../connections/ConnectionRows.ts";
 import { mailboxPerson } from "../connections/turnMailbox.ts";
@@ -400,6 +405,9 @@ export class KinLeadPrompt extends Context.Service<
   KinLeadPrompt,
   {
     readonly build: (input: KinLeadPromptInput) => Effect.Effect<string, KinLeadPromptError>;
+    readonly inspectStanding: (
+      input: Pick<KinLeadPromptInput, "orgId" | "agentId" | "wakeupId" | "memoryHead" | "lane">,
+    ) => Effect.Effect<string | null, KinLeadPromptError>;
     readonly buildSession: (
       input: SessionPromptInput,
     ) => Effect.Effect<
@@ -1744,6 +1752,7 @@ export class KinLeadPrompt extends Context.Service<
       const collectParts = Effect.fnUntraced(function* (
         given: KinLeadPromptInput,
         continued = false,
+        inspectingStanding = false,
       ) {
         // A stranger's pull request's review reads nothing of the owner's chat it answers in.
         const confined = yield* outsideGitHub(given).pipe(
@@ -1788,16 +1797,17 @@ export class KinLeadPrompt extends Context.Service<
         );
         // A shared turn gets none of the owner's private context: no other chats, and of memory
         // only what the team can know.
-        yield* recordAudience(
-          input,
-          yield* turnAudience(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
-        ).pipe(
-          Effect.provideService(SqlClient.SqlClient, sql),
-          Effect.mapError(
-            (cause) =>
-              new KinLeadPromptError({ orgId, reason: "Could not record the audience", cause }),
-          ),
-        );
+        if (!inspectingStanding)
+          yield* recordAudience(
+            input,
+            yield* turnAudience(input).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+          ).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(
+              (cause) =>
+                new KinLeadPromptError({ orgId, reason: "Could not record the audience", cause }),
+            ),
+          );
         // An outsider's pull request is reviewed knowing nothing private: its own facts and diff,
         // the review rules and the agent's name. Anything woken with it fails the turn closed.
         if (confined !== undefined) {
@@ -1836,9 +1846,9 @@ export class KinLeadPrompt extends Context.Service<
           };
         }
         // Once found shared, a rebuilt prompt for the same turn stays shared.
-        const audience = yield* effectiveAudience(input).pipe(
-          Effect.provideService(SqlClient.SqlClient, sql),
-        );
+        const audience = yield* (
+          inspectingStanding ? turnAudience(input) : effectiveAudience(input)
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         const ownerOnly = audience === "owner_only";
         // A shared turn reads the lane only when it was asked there: a reminder from a group
         // answers in the owner's direct chat, whose history stays the owner's.
@@ -2123,7 +2133,7 @@ export class KinLeadPrompt extends Context.Service<
             ? undefined
             : { orgId, agentId, chatId: input.lane.chatId, now, wakeupId: input.wakeupId };
         const workContext =
-          ownerOnly && workInput !== undefined
+          !inspectingStanding && ownerOnly && workInput !== undefined
             ? yield* readWorkContext(workInput, continued).pipe(
                 Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.catch(readFailed("Kin Work section unavailable")),
@@ -2701,6 +2711,14 @@ export class KinLeadPrompt extends Context.Service<
             },
           );
         }
+        // A carried session gets a rulebook edit as a note, so the carry key leaves these out.
+        const rulesParts =
+          snapshot === undefined || snapshot.rules.trim() === ""
+            ? []
+            : [
+                ownerPart(promptSectionPlaces.standingRules, PROMPT_HEADINGS.standingRules),
+                ownerPart("standing", snapshot.rules),
+              ];
         const parts: ReadonlyArray<PromptPart> = [
           // Before the rules and memory, so it shapes how the agent sounds and nothing else.
           ...(seat?.character === undefined
@@ -2712,12 +2730,7 @@ export class KinLeadPrompt extends Context.Service<
           ...(snapshot === undefined
             ? []
             : [
-                ...(snapshot.rules.trim() === ""
-                  ? []
-                  : [
-                      ownerPart(promptSectionPlaces.standingRules, PROMPT_HEADINGS.standingRules),
-                      ownerPart("standing", snapshot.rules),
-                    ]),
+                ...rulesParts,
                 ownerPart(promptSectionPlaces.memoryIndex, PROMPT_HEADINGS.memoryIndex),
                 memoryIndexPart(snapshot.index),
                 ...(snapshot.index === "" ? [ownerPart("standing", "index unavailable")] : []),
@@ -3093,12 +3106,15 @@ export class KinLeadPrompt extends Context.Service<
             : []),
         ];
         if (ownerOnly && input.observePrompt !== undefined) {
+          const rules = new Set<PromptPart>(rulesParts);
           const standing = parts.flatMap((part) =>
-            part.place === "legacyHeader"
-              ? part.lines.flatMap((line) => (line.place === "standing" ? [line.text] : []))
-              : part.place === "standing" && part.index === undefined
-                ? [part.key ?? part.text]
-                : [],
+            rules.has(part)
+              ? []
+              : part.place === "legacyHeader"
+                ? part.lines.flatMap((line) => (line.place === "standing" ? [line.text] : []))
+                : part.place === "standing" && part.index === undefined
+                  ? [part.key ?? part.text]
+                  : [],
           );
           input.observePrompt(
             fingerprintPrompt(
@@ -3130,7 +3146,24 @@ export class KinLeadPrompt extends Context.Service<
           standingRules,
         };
       });
-      return KinLeadPrompt.of({ build, buildSession, steer, attachments });
+      const inspectStanding = Effect.fn("KinLeadPrompt.inspectStanding")(function* (
+        input: Parameters<KinLeadPrompt["Service"]["inspectStanding"]>[0],
+      ) {
+        let fingerprint: string | null = null;
+        yield* collectParts(
+          {
+            ...input,
+            events: [],
+            observePrompt: ({ standing }) => {
+              fingerprint = standing;
+            },
+          },
+          false,
+          true,
+        ).pipe(Effect.provideService(heldSensitiveMarks, []));
+        return fingerprint;
+      });
+      return KinLeadPrompt.of({ build, buildSession, inspectStanding, steer, attachments });
     }),
   ).pipe(Layer.provide(MemoryCache.layer));
 }
@@ -3941,11 +3974,9 @@ export const renderStandingRuleChanges = (
   now: number,
   zone: string | undefined,
 ) => {
-  if (notes.length > SESSION_CHANGES_CAP) return { _tag: "overflow" } as const;
-  if (notes.length === 0) return { _tag: "ready", text: undefined, count: 0 } as const;
+  if (notes.length === 0) return { text: undefined, count: 0 } as const;
   const heading = PROMPT_HEADINGS.standingRuleChanges;
   const lines = [];
-  let chars = heading.length + 1;
   for (const note of notes) {
     const at = chatClock(note.at ?? now, now, zone);
     const line =
@@ -3954,11 +3985,9 @@ export const renderStandingRuleChanges = (
         : note.change === "added"
           ? `The owner's standing rules were added at ${at}. They are, in full: ${encoded(note.is)}`
           : `The owner's standing rules changed at ${at}. They are now, in full: ${encoded(note.is)} This replaces every standing rule you read earlier in this session.`;
-    chars += line.length + 1;
-    if (chars > SESSION_CONTEXT_CHARS) return { _tag: "overflow" } as const;
     lines.push(line);
   }
-  return { _tag: "ready", text: `${heading}\n\n${lines.join("\n")}`, count: lines.length } as const;
+  return { text: `${heading}\n\n${lines.join("\n")}`, count: lines.length };
 };
 
 /** The whole message of a keep-warm request, after the seat's first block (`sessionUpkeep.ts`). */

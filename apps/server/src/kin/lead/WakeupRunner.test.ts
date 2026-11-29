@@ -194,7 +194,7 @@ const decodeDeltaStats = Schema.decodeUnknownEffect(
   ),
 );
 const decodeStandingInstructions = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ instructions: Schema.String })),
+  Schema.fromJsonString(Schema.Struct({ instructions: Schema.String, standing: Schema.String })),
 );
 const decodeHead = Schema.decodeUnknownSync(MemoryItemHead);
 const fixtureHead = (orgId: string, id: string, title: string) =>
@@ -2584,12 +2584,13 @@ describe("WakeupRunner", () => {
         yield* wake("tidewater-second");
         assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
         assert.deepStrictEqual(yield* sessions(), [1, 1]);
+        // The stamp's name is a git author string the pusher chose, so the line names no one.
         assert.match(
           reads[0]!,
           /^# Standing rules changed since your previous turn\n\nThe owner's standing rules (changed|were added|were withdrawn) at /m,
         );
+        assert.notInclude(reads[0], "Rhea");
         assert.include(reads[0], note);
-        assert.notInclude(reads[0], 'by "Rhea"');
         if (before !== "") assert.notInclude(reads[0], before);
         assert.notMatch(reads[0]!, /^> .*The owner's standing rules/m);
       }).pipe(
@@ -2599,24 +2600,36 @@ describe("WakeupRunner", () => {
     },
   );
 
-  it.effect("starts fresh rather than sending a cut standing rule change", () => {
-    let rules = "Use the ISO currency code.";
-    const reads: string[] = [];
-    const beforeTurn = ({ threadId }: ProviderAdapterV2TurnInput) =>
-      readCarryHook(threadId).pipe(Effect.tap((text) => Effect.sync(() => reads.push(text))));
-    return Effect.gen(function* () {
-      yield* seedCarry;
-      yield* wake("tidewater-first");
-      rules = `${"Fit all stored words. ".repeat(525)}Final part of the rule.`;
-      yield* wake("tidewater-second");
-      assert.include((yield* carryRows).at(-1), { sent: "fresh", reason: "rules_overflow" });
-      assert.deepStrictEqual(yield* sessions(), [1, 2]);
-      assert.strictEqual(reads.at(-1), "");
-    }).pipe(
-      Effect.provide(carryHarness({ beforeTurn, standingRules: () => rules })),
-      provideDeterministicTestRuntime,
-    );
-  });
+  it.effect(
+    "a rule note past the hook's bound goes in the turn's message, still outside every quote",
+    () => {
+      let rules = "Use the ISO currency code.";
+      const reads: string[] = [];
+      const beforeTurn = ({ threadId }: ProviderAdapterV2TurnInput) =>
+        readCarryHook(threadId).pipe(Effect.tap((text) => Effect.sync(() => reads.push(text))));
+      return Effect.gen(function* () {
+        yield* seedCarry;
+        yield* wake("tidewater-first");
+        const oldRules = rules;
+        rules = `${"Fit all stored words. ".repeat(525)}Final part of the rule.`;
+        yield* wake("tidewater-second");
+        assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
+        assert.deepStrictEqual(yield* sessions(), [1, 1]);
+        assert.strictEqual(reads.at(-1), "");
+        const text = carriedSend(yield* carryProjection).text!;
+        assert.match(
+          text,
+          /^# Standing rules changed since your previous turn\n\nThe owner's standing rules changed at /m,
+        );
+        assert.include(text, `They are now, in full: ${JSON.stringify(rules)}`);
+        assert.notInclude(text, oldRules);
+        assert.notMatch(text, /^> .*The owner's standing rules/m);
+      }).pipe(
+        Effect.provide(carryHarness({ beforeTurn, standingRules: () => rules })),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
 
   it.effect.each(["list", "budget", "recipe", "zone"] as const)(
     "a %s definition change continues the session with its line",
@@ -2715,6 +2728,28 @@ describe("WakeupRunner", () => {
       );
     }).pipe(
       Effect.provide(carryHarness({ beforeTurn, memoryIndex: () => index })),
+      provideDeterministicTestRuntime,
+    );
+  });
+
+  // Only the rulebook has a note; every other standing part a session was briefed with still ends it.
+  it.effect.each([
+    [
+      '- Standing permissions from the owner: "Pay Harborview invoices under $500".',
+      "- Standing permissions from the owner: none.",
+    ],
+    ['- "Meera": co-owner', '- "Meera": member'],
+  ] as const)("a standing part besides the rules still starts fresh (%s)", ([before, after]) => {
+    let part: string = before;
+    return Effect.gen(function* () {
+      yield* seedCarry;
+      yield* wake("tidewater-first");
+      part = after;
+      yield* wake("tidewater-second");
+      assert.include((yield* carryRows).at(-1), { sent: "fresh", reason: "standing" });
+      assert.deepStrictEqual(yield* sessions(), [1, 2]);
+    }).pipe(
+      Effect.provide(carryHarness({ standingParts: () => [part] })),
       provideDeterministicTestRuntime,
     );
   });
@@ -3331,14 +3366,19 @@ describe("WakeupRunner", () => {
     "failed",
     "chat only",
     "marked",
+    "standing changed while idle",
     "org paused",
     "agent paused",
     "at limit",
     "off",
     "running",
     "too cold",
-  ] as const)("compaction keeps a single warm receipt and respects %s", (scenario) =>
-    Effect.gen(function* () {
+  ] as const)("compaction keeps a single warm receipt and respects %s", (scenario) => {
+    const oldRule = "Use the old Tidewater code.";
+    const newRule = "Use the new Juniper code.";
+    let rules = oldRule;
+    let standingPart = "Owner permission is active.";
+    return Effect.gen(function* () {
       const sql = yield* seedCarry;
       yield* wake("tidewater-first");
       yield* wake("tidewater-work");
@@ -3350,6 +3390,7 @@ describe("WakeupRunner", () => {
         WHERE wakeup_id = ${first!.wakeupId}`;
       yield* sql`UPDATE kin_wakeups SET context_tokens = 46_000, cache_part = ${fingerprint}
         WHERE wakeup_id = ${last!.wakeupId}`;
+      if (scenario === "standing changed while idle") standingPart = "Owner permission is gone.";
       if (scenario === "marked") yield* markOutside({ orgId, wakeupId: first!.wakeupId }, "file");
       if (scenario === "org paused")
         yield* sql`INSERT INTO kin_org_state (org_id,paused,paused_at,paused_by)
@@ -3418,6 +3459,7 @@ describe("WakeupRunner", () => {
         assert.notEqual((yield* carryRows).at(-1)?.reason, "summary");
         return;
       }
+      rules = newRule;
       yield* wake("tidewater-restarted");
       const next = (yield* carryRows).findLast((one) => one.reason === "summary");
       assert.isDefined(next, JSON.stringify(yield* carryRows));
@@ -3425,12 +3467,16 @@ describe("WakeupRunner", () => {
       assert.isTrue(sent.run.freshContext);
       assert.match(
         sent.text!,
-        /# Standing rules\n\ninvented standing[\s\S]*# This chat so far[\s\S]*open rate question/,
+        /# Standing rules\n\nUse the new Juniper code\.[\s\S]*# This chat so far[\s\S]*open rate question/,
       );
+      assert.notInclude(sent.text!, oldRule);
+      assert.notInclude(sent.text!, "# Standing rules changed since your previous turn");
     }).pipe(
       Effect.provide(
         carryHarness({
           includeRulebook: true,
+          standingRules: () => rules,
+          standingParts: () => [standingPart],
           toolOutputs:
             scenario === "chat only"
               ? []
@@ -3439,7 +3485,49 @@ describe("WakeupRunner", () => {
         }),
       ),
       provideDeterministicTestRuntime,
-    ),
+    );
+  });
+
+  it.effect.each([
+    [
+      "owner permission withdrawn",
+      "Standing permissions from the owner: pay invoices under 500 USD.",
+      "Standing permissions from the owner: none.",
+    ],
+    ["co-owner demoted", '"Meera": co-owner', '"Meera": member'],
+    ["older snapshot", "Owner permissions unchanged.", "Owner permissions unchanged."],
+  ] as const)(
+    "a changed standing part starts fresh across a restart: %s",
+    ([name, before, after]) => {
+      let part: string = before;
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        yield* wake("tidewater-first");
+        if (name === "older snapshot")
+          yield* sql`UPDATE kin_session_seen SET snapshot_json = json_remove(snapshot_json, '$.standing')`;
+        part = after;
+        yield* wake("tidewater-after-restart").pipe(
+          Effect.provide(
+            Layer.fresh(WakeupRunner.layer).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  Layer.fresh(KinSessionContext.layer).pipe(Layer.provide(presentFixtureSession)),
+                  Layer.succeed(KinBoot, "new-boot"),
+                ),
+              ),
+            ),
+          ),
+        );
+        assert.include((yield* carryRows).at(-1), {
+          sent: "fresh",
+          reason: name === "older snapshot" ? "unseen" : "standing",
+        });
+        assert.deepStrictEqual(yield* sessions(), [1, 2]);
+      }).pipe(
+        Effect.provide(carryHarness({ standingParts: () => [part] })),
+        provideDeterministicTestRuntime,
+      );
+    },
   );
 
   it.effect("a restart and three-hour gap continue a small session", () => {
@@ -3974,6 +4062,7 @@ describe("WakeupRunner", () => {
         (wakeup_id, org_id, agent_id, thread_id, model, started_at, status, event_ids, kind, carry_json, last_request_at, last_request_kin_at, context_tokens)
         VALUES ('shadow-refresh', ${orgId}, ${agentId}, ${second!.thread_id}, ${selection.model}, ${refreshAt},
           'completed', '[]', 'upkeep', ${first!.carry_json}, ${refreshAt}, ${refreshAt}, 120)`;
+      const storedKey = decodeStandingInstructions(second!.standing_key);
       const compare = carryFacts(
         { orgId, agentId, wakeupId: KinWakeupId.make("candidate") },
         {
@@ -3981,8 +4070,10 @@ describe("WakeupRunner", () => {
           ownerThread: true,
           driver: "claudeAgent",
           model: selection,
-          instructionsSha: decodeStandingInstructions(second!.standing_key).instructions,
+          instructionsSha: storedKey.instructions,
           toolListSha: toolHash,
+          standing: storedKey.standing,
+          seenStanding: { key: storedKey.standing, wakeupId: KinWakeupId.make(second!.wakeup_id) },
           enabled: true,
           now: refreshAt + WARM_SESSION_MS - 1,
           wallNow: refreshAt + WARM_SESSION_MS + 1,

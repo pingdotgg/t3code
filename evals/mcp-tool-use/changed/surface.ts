@@ -72,7 +72,7 @@ export const runnerHash = () =>
   );
 
 /** The runner this file's part list was checked against. */
-export const REVIEWED_RUNNER = "c204ebe9ac639c3b";
+export const REVIEWED_RUNNER = "bfde7f3b2c6c0929";
 
 export const CaseSurface = Schema.Struct({
   /** The case as run.json hashes it, and its first request as run.json hashes it. */

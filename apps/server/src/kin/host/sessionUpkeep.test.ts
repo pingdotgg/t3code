@@ -207,6 +207,21 @@ it.effect("a ping that rewrote the block prices the next one", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a compaction receipt is neither the last ping sample nor new demand", () =>
+  Effect.gen(function* () {
+    yield* seed([10, ...Array<number>(20).fill(65)]);
+    const sql = yield* SqlClient.SqlClient;
+    const expensive = JSON.stringify({ ...usage, read: 40_000, written: 30_000 });
+    const at = now - minute;
+    // Even a receipt attributed to this part must not be mistaken for its most recent ping.
+    yield* sql`INSERT INTO kin_wakeups (wakeup_id, org_id, agent_id, model, started_at, ended_at,
+        status, event_ids, kind, carry_json, tokens_json, last_request_at, cache_part, cache_request_started_at)
+      VALUES ('kin-compaction:fixture', ${orgId}, ${agentId}, ${model}, ${at}, ${at}, 'completed',
+        '[]', 'upkeep', '{"action":"compaction"}', ${expensive}, ${at}, ${part.fingerprint}, ${at})`;
+    assert.deepEqual(yield* run(), [part.fingerprint]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a ping's cost reaches the day's spend exactly once", () =>
   Effect.gen(function* () {
     yield* seed([10, ...Array<number>(20).fill(65)]);

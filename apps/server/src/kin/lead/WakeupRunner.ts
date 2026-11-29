@@ -243,7 +243,7 @@ const RunningRow = Schema.Struct({
   startedAt: Schema.Number,
 });
 const encodeShadowJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-type PendingSnapshot = Pick<SessionSnapshot, "sections" | "index" | "seen">;
+type PendingSnapshot = Pick<SessionSnapshot, "sections" | "index" | "seen" | "standing">;
 const decodeLead = Schema.decodeUnknownEffect(LeadRow);
 const decodeRunning = Schema.decodeUnknownEffect(RunningRow);
 const decodeTaskIds = Schema.decodeUnknownOption(
@@ -1010,6 +1010,7 @@ const make = Effect.gen(function* () {
                 {
                   ...snapshotSignatures(snapshot),
                   seen: snapshot.seen,
+                  ...(snapshot.standing === undefined ? {} : { standing: snapshot.standing }),
                   ...cursor.value,
                   ...(roster === undefined ? {} : { roster }),
                 },
@@ -1747,7 +1748,6 @@ const make = Effect.gen(function* () {
       cursor.at,
       zone,
     );
-    if (standing._tag === "overflow") return { _tag: "rules_overflow" } as const;
     const list = yield* sessionChanges({
       orgId: row.orgId,
       agentId: row.agentId,
@@ -1783,7 +1783,6 @@ const make = Effect.gen(function* () {
           _tag: "ready" as const,
           rendered: renderSessionChanges(list.lines, list.overflow, standing.text),
           lines: list.shown + standing.count,
-          ruleChanged,
           overflow: list.overflow.length > 0,
         };
   });
@@ -2481,6 +2480,10 @@ const make = Effect.gen(function* () {
                         .digest("hex"),
                 summaryAvailable: stored?.summary != null && stored.summaryAt !== null,
                 toolListSha,
+                standing: promptFingerprint.standing,
+                ...(stored?.standing === undefined
+                  ? {}
+                  : { seenStanding: { wakeupId: stored.wakeupId, key: stored.standing } }),
                 enabled: hostSettings.kinSessionCarry,
                 ...(yield* carryClocks),
                 stopRevision: refreshHub?.stopRevision(orgId) ?? 0,
@@ -2536,43 +2539,32 @@ const make = Effect.gen(function* () {
                   reason = "unseen";
                 } else if (!hasCursor) {
                   reason = "changes";
+                } else if (!decision.carry) {
+                  if (
+                    decision.reason === "summary" &&
+                    stored.summary !== null &&
+                    stored.summaryAt !== null
+                  ) {
+                    const note = summaryNote(
+                      stored.summary,
+                      stored.summaryAt,
+                      cursor.at,
+                      seen.zone,
+                    );
+                    text = `${full}\n\n${note}`;
+                  }
                 } else {
                   const changes = yield* changesFor(
                     claimed,
                     facts,
                     cursor,
                     cursorChat,
-                    decision.carry && !decision.refill ? built.workChanges : built.fullWorkChanges,
+                    decision.refill ? built.fullWorkChanges : built.workChanges,
                     { before: previous.seen, after: seen },
                   );
                   if (changes === undefined) reason = "changes";
                   else if (changes._tag !== "ready") reason = changes._tag;
-                  else if (
-                    changes.ruleChanged &&
-                    withSessionChanges(
-                      decision.carry && !decision.refill ? built.delta : "",
-                      changes.rendered,
-                    ).length > SESSION_CONTEXT_CHARS
-                  )
-                    reason = "rules_overflow";
-                  else if (!decision.carry) {
-                    if (
-                      decision.reason === "summary" &&
-                      stored.summary !== null &&
-                      stored.summaryAt !== null
-                    ) {
-                      const note = summaryNote(
-                        stored.summary,
-                        stored.summaryAt,
-                        cursor.at,
-                        seen.zone,
-                      );
-                      text =
-                        changes.ruleChanged && changes.rendered !== undefined
-                          ? `${full}\n\n${changes.rendered}\n\n${note}`
-                          : `${full}\n\n${note}`;
-                    }
-                  } else if (!(yield* sessionContext.present(stored))) {
+                  else if (!(yield* sessionContext.present(stored))) {
                     reason = "no_file";
                   } else {
                     if (decision.refill) {
@@ -2621,10 +2613,7 @@ const make = Effect.gen(function* () {
                 cursor,
                 cursorCaptured: false,
               });
-              const fingerprint = yield* encodeShadowJson({
-                ...facts.fingerprint,
-                standing: promptFingerprint.standing,
-              });
+              const fingerprint = yield* encodeShadowJson(facts.fingerprint);
               const index =
                 promptFingerprint.index === null
                   ? null
@@ -2673,6 +2662,9 @@ const make = Effect.gen(function* () {
               snapshot = {
                 sections: built.sections,
                 index: built.index,
+                ...(promptFingerprint.standing === null
+                  ? {}
+                  : { standing: promptFingerprint.standing }),
                 ...(send.seen === undefined ? {} : { seen: send.seen }),
               };
             const { text, attachments, fileShown } =

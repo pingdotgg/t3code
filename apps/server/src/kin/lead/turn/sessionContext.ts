@@ -25,6 +25,7 @@ type PreparedContext = {
 
 const SessionSnapshot = Schema.Struct({
   sections: Schema.Record(Schema.String, Schema.String),
+  standing: Schema.optionalKey(Schema.String),
   seen: Schema.optionalKey(SessionDefinitions),
   roster: Schema.optionalKey(SavedRoster),
   index: Schema.String,

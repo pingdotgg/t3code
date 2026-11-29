@@ -98,6 +98,7 @@ const estimate = Effect.fn("KinSessionUpkeep.estimate")(function* (part: Candida
     status: "failed" | "completed";
   }>`SELECT tokens_json AS tokens, ended_at AS "endedAt", status
     FROM kin_wakeups WHERE cache_part = ${part.fingerprint} AND kind = 'upkeep'
+      AND COALESCE(json_extract(carry_json, '$.action'), 'ping') = 'ping'
       AND status IN ('completed', 'failed') AND started_at >= ${cutoff}
     ORDER BY cache_request_started_at DESC, wakeup_id DESC LIMIT 1`;
   // A warm ordinary opening bounds the ping's shorter input until the ping has its own measurement.

@@ -26,6 +26,7 @@ const clean: CarryFacts = {
   sameLead: true,
   sameMembers: true,
   paused: false,
+  sameStanding: true,
   missed: false,
 };
 
@@ -43,7 +44,9 @@ describe("decides carry only when every condition holds", () => {
     ["tool_list", { sameToolList: false, sameLead: false }],
     ["lead", { sameLead: false, sameMembers: false }],
     ["members", { sameMembers: false, paused: true }],
-    ["paused", { paused: true, missed: true }],
+    ["paused", { paused: true, sameStanding: false }],
+    ["standing", { sameStanding: false, missed: true }],
+    ["unseen", { sameStanding: undefined, missed: true }],
     ["missed", { missed: true }],
   ] satisfies ReadonlyArray<readonly [string, Partial<CarryFacts>]>)(
     "%s wins over later failures",
@@ -125,6 +128,7 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
       model: selection,
       instructionsSha: null,
       toolListSha: null,
+      standing: null,
       enabled: false,
       now,
       wallNow: now,
@@ -134,9 +138,11 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
     const compare = carryFacts(wakeup, input);
     const withoutUpkeep = yield* compare;
     yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, kind,
-      started_at, ended_at, last_request_at, last_request_kin_at, status, event_ids)
+      started_at, ended_at, last_request_at, last_request_kin_at, status, event_ids, carry_json)
       VALUES (${orgId}, ${agentId}, 'tidewater-upkeep', ${selection.model}, 'upkeep',
-        ${now}, ${now}, ${now}, ${now}, 'completed', '[]')`;
+        ${now}, ${now}, ${now}, ${now}, 'completed', '[]', NULL),
+        (${orgId}, ${agentId}, 'tidewater-compaction', ${selection.model}, 'upkeep',
+          ${now}, ${now}, ${now}, ${now}, 'completed', '[]', '{"action":"compaction"}')`;
     const withUpkeep = yield* compare;
     expect(withUpkeep.previousWakeupId).toBe(prior!.wakeupId);
     expect(withUpkeep.facts.gapMs).toBe(withoutUpkeep.facts.gapMs);

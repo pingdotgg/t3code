@@ -304,6 +304,7 @@ type HarnessOptions = {
   readonly prompts?: Array<KinLeadPromptInput>;
   readonly standingRules?: () => string;
   readonly includeRulebook?: boolean;
+  readonly standingParts?: () => ReadonlyArray<string>;
   readonly memoryIndex?: () => string;
   /** Called on every `readyLeads` pass the runner makes. */
   readonly onReadyLeads?: () => void;
@@ -882,7 +883,7 @@ function parts(options: HarnessOptions) {
             yield* recordAudience(input, yield* turnAudience(input));
             input.observePrompt?.(
               fingerprintPrompt(
-                [options.standingRules?.() ?? "invented standing"],
+                options.standingParts?.() ?? ["invented standing"],
                 options.memoryIndex?.() ?? "invented index",
               ),
             );
@@ -894,6 +895,12 @@ function parts(options: HarnessOptions) {
         );
         return KinLeadPrompt.of({
           build,
+          inspectStanding: () =>
+            Effect.sync(
+              () =>
+                fingerprintPrompt(options.standingParts?.() ?? ["invented standing"], undefined)
+                  .standing,
+            ),
           buildSession: Effect.fn("test.buildLeadSession")(function* (input) {
             const full = yield* build(input);
             const index = yield* encodeJson(options.memoryIndex?.() ?? "invented index").pipe(

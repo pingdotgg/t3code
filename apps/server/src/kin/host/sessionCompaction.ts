@@ -15,7 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { KinRefreshHub } from "../chat/KinRefreshHub.ts";
 import { KinBudget } from "../lead/KinBudget.ts";
-import { renderStandingRuleChanges } from "../lead/LeadPrompt.ts";
+import { KinLeadPrompt } from "../lead/LeadPrompt.ts";
 import { driverOf, turnModel } from "../lead/leadModels.ts";
 import {
   carryFacts,
@@ -24,10 +24,8 @@ import {
   WARM_SESSION_MS,
   warmSession,
 } from "../lead/sessionCarry.ts";
-import { standingRuleChanges } from "../lead/sessionChanges.ts";
 import { KinSessionContext, type SeenSession } from "../lead/turn/sessionContext.ts";
 import { leadThreadInstructions } from "../lead/turn/session.ts";
-import { Memory } from "../memory/Memory.ts";
 import { KinCacheSessions } from "./cacheSessions.ts";
 import { recordUse, type CachePart } from "./cacheParts.ts";
 import { PingUsage, send, type Ping } from "./sessionUpkeepQuery.ts";
@@ -65,7 +63,7 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
   const context = Option.getOrUndefined(yield* Effect.serviceOption(KinSessionContext));
   if (context === undefined) return;
   const budget = yield* KinBudget;
-  const memory = yield* Memory;
+  const prompt = yield* KinLeadPrompt;
   const refresh = Option.getOrUndefined(yield* Effect.serviceOption(KinRefreshHub));
   const settings = yield* input.settings;
   if (!settings.kinSessionUpkeep || !settings.kinSessionCarry) return;
@@ -91,6 +89,7 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
         const wakeupId = KinWakeupId.make(`kin-compaction:${candidate.wakeupId}`);
         if (
           prior?.seen === undefined ||
+          prior.standing === undefined ||
           prior.wakeupId !== candidate.wakeupId ||
           prior.compactionStartedAt !== null ||
           !(yield* context.present(prior))
@@ -116,7 +115,7 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
               AND kind = 'turn' AND status = 'running')`;
           if (idle === undefined || (yield* budget.admit(orgId, "P1")).atLimit) return false;
           const own = Option.getOrUndefined(decodeModel(candidate.modelsJson));
-          if (own === undefined || prior.seen === undefined) return false;
+          if (own === undefined || prior.standing === undefined) return false;
           const model = (yield* turnModel(orgId, own)).model;
           const driver = driverOf(settings, model);
           const toolListSha = input.roster(candidate);
@@ -129,6 +128,8 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
               driver,
               model,
               toolListSha,
+              standing: prior.standing,
+              seenStanding: { wakeupId: prior.wakeupId, key: prior.standing },
               enabled: true,
               idleChat: prior.chatId,
               now: time,
@@ -148,18 +149,18 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
             (facts.facts.conversationTokens ?? 0) <= SMALL_CONVERSATION_TOKENS
           )
             return false;
-          const rules = yield* memory.readRules(orgId).pipe(Effect.option);
-          if (Option.isNone(rules)) return false;
-          const standing = renderStandingRuleChanges(
-            standingRuleChanges(
-              prior.seen.standingRules,
-              rules.value.trim() === "" ? "" : rules.value,
-              undefined,
-            ),
-            time,
-            prior.seen.zone,
-          );
-          if (standing._tag === "overflow") return false;
+          const memoryHead = facts.previousCursor.memoryHead;
+          if (memoryHead === null) return false;
+          const standing = yield* prompt
+            .inspectStanding({
+              orgId,
+              agentId,
+              wakeupId: prior.wakeupId,
+              memoryHead,
+              lane: { chatId: prior.chatId, mode: "reply" },
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (standing !== prior.standing) return false;
           const wakes = facts.sessionWakeupIds.filter((id) => id !== wakeupId);
           if (wakes.length === 0) return false;
           const [worked] = yield* sql`

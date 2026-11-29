@@ -43,6 +43,7 @@ export interface CarryFacts {
   readonly sameLead: boolean;
   readonly sameMembers: boolean;
   readonly paused: boolean;
+  readonly sameStanding: boolean | undefined;
   readonly missed: boolean;
 }
 
@@ -84,9 +85,13 @@ export function decideCarry(facts: CarryFacts) {
                             ? "members"
                             : facts.paused
                               ? "paused"
-                              : facts.missed
-                                ? "missed"
-                                : undefined;
+                              : facts.sameStanding === undefined
+                                ? "unseen"
+                                : !facts.sameStanding
+                                  ? "standing"
+                                  : facts.missed
+                                    ? "missed"
+                                    : undefined;
   if (reason !== undefined) return { carry: false as const, reason };
   if (facts.summaryAvailable) return { carry: false as const, reason: "summary" as const };
   if (
@@ -126,6 +131,7 @@ const Fingerprint = Schema.Struct({
   instructions: Schema.NullOr(Schema.String),
   lead: Schema.String,
   members: Schema.String,
+  standing: Schema.optional(Schema.NullOr(Schema.String)),
   stop: Schema.Number,
 });
 const decodeFingerprint = Schema.decodeUnknownOption(Schema.fromJsonString(Fingerprint));
@@ -198,6 +204,9 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly idleChat?: string;
     readonly summaryAvailable?: boolean;
     readonly toolListSha: string | null;
+    /** The briefing's standing parts besides the rulebook, whose edits arrive as a note. */
+    readonly standing: string | null;
+    readonly seenStanding?: { readonly wakeupId: KinWakeupId; readonly key: string };
     readonly enabled: boolean;
     readonly now: number;
     readonly wallNow: number;
@@ -238,6 +247,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     instructions: input.instructionsSha,
     lead: fingerprintJson(lead ?? null),
     members: fingerprintJson(members),
+    standing: input.standing,
     stop: input.stopRevision,
   };
   // Even a released or unstamped wake may already have sent text to the provider.
@@ -397,6 +407,12 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
                     : !sessionExists
                       ? "session_missing"
                       : undefined;
+  // Shadow mode never opens a stored session; its predecessor stamp is enough to price the decision.
+  const seenStanding = !input.enabled
+    ? priorFingerprint?.standing
+    : input.seenStanding?.wakeupId === previous?.wakeupId
+      ? input.seenStanding?.key
+      : undefined;
   const facts = {
     enabled: input.enabled,
     provider: input.driver,
@@ -433,6 +449,11 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     sameMembers:
       members.length <= FINGERPRINT_ROWS_LIMIT && fingerprint.members === priorFingerprint?.members,
     paused: stop?.paused === 1 || fingerprint.stop !== priorFingerprint?.stop,
+    sameStanding:
+      seenStanding == null || priorFingerprint?.standing == null
+        ? undefined
+        : fingerprint.standing === priorFingerprint.standing &&
+          fingerprint.standing === seenStanding,
     missed: prior?.missed === true,
   } satisfies CarryFacts;
   return {
