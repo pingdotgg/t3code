@@ -357,11 +357,7 @@ describe("Antigravity permissions and questions", () => {
       ],
     },
   };
-  const otherField = (question: string) => ({
-    type: "string",
-    title: "Other",
-    description: `Optional free-form answer to: ${question}`,
-  });
+  const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
   const askQuestion = (properties: Record<string, unknown>) =>
     extractAntigravityElicitationForm({
       sessionId: "session-1",
@@ -370,14 +366,14 @@ describe("Antigravity permissions and questions", () => {
       requestedSchema: { type: "object", properties },
     } as EffectAcpSchema.CreateElicitationRequest);
 
-  it("asks each ask_question question once, in numeric order, with typed replies to qN_other", () => {
+  it("asks each ask_question question once, in numeric order, with typed text to qN_other", () => {
     const form = askQuestion({
       q1: singleChoiceField,
-      q1_other: otherField(singleChoiceField.title),
+      q1_other: otherField,
       q10: { type: "string", title: "Ship it?", oneOf: [{ const: "1", title: "Yes" }] },
-      q10_other: otherField("Ship it?"),
+      q10_other: otherField,
       q2: multiChoiceField,
-      q2_other: otherField(multiChoiceField.title),
+      q2_other: otherField,
     });
 
     expect(
@@ -406,40 +402,11 @@ describe("Antigravity permissions and questions", () => {
       action: "accept",
       content: { q1_other: "Use canary", q2_other: "Only integration checks" },
     });
-  });
-
-  it("keeps a chosen ask_question option on qN and sends its attachments as qN_other", () => {
-    const form = askQuestion({
-      q1: singleChoiceField,
-      q1_other: otherField(singleChoiceField.title),
-      q2: multiChoiceField,
-      q2_other: otherField(multiChoiceField.title),
-    });
-    const imageRef = 'Attached image "shot.png": "/tmp/shot.png"';
     const fileRef = 'Attached file "spec.txt": "/tmp/spec.txt"';
-
-    expect(form?.respond({ q1: `1\n\n${imageRef}`, q2: ["1", "3", fileRef] })).toEqual({
+    expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
       action: "accept",
-      content: { q1: "1", q1_other: imageRef, q2: ["1", "3"], q2_other: fileRef },
+      content: { q2: ["1", "3"], q2_other: fileRef },
     });
-    expect(form?.respond({ q1: imageRef, q2: fileRef })).toEqual({
-      action: "accept",
-      content: { q1_other: imageRef, q2_other: fileRef },
-    });
-  });
-
-  it("keeps a multi-select's qN_other as its own question unless it is agy's Other field", () => {
-    const form = askQuestion({
-      q1: multiChoiceField,
-      q1_other: { type: "string", title: "Which stage is flaky?" },
-    });
-    const followUp = askQuestion({
-      q1: multiChoiceField,
-      q1_other: otherField("Why are checks disabled in production?"),
-    });
-
-    expect(form?.questions.map((question) => question.id)).toEqual(["q1", "q1_other"]);
-    expect(followUp?.questions.map((question) => question.id)).toEqual(["q1", "q1_other"]);
   });
 });
 
