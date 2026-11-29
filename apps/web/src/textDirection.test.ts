@@ -43,6 +43,7 @@ describe("textDirection", () => {
     ],
     ["Arabic after an unspaced em dash", "English—مرحبا بالعالم", "rtl"],
     ["a sentence tie after an unspaced em dash", "Done. Hi—זה באמת עובד", "rtl"],
+    ["Hebrew words split by a zero-width space", "A שלום\u200Bעולם", "rtl"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });
