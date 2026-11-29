@@ -9,10 +9,8 @@ import {
 import {
   DISPLAY_MODES,
   type DisplayMode,
-  NORMAL_DISPLAY,
   NORMAL_DISPLAY_MODE,
-  type ThreadDisplay,
-  threadDisplay,
+  resolveDisplayMode,
 } from "@t3tools/shared/displayModes";
 import {
   isAtomCommandInterrupted,
@@ -31,37 +29,28 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SubThreadViewContext } from "../subThreads/subThreadsState";
 import { applyDisplayMode } from "./displayModeTimeline";
 
-/** A Dashboard item's id names the state that a click sets, so a stale menu sets what it showed. */
-export type DisplayModeMenuId =
-  | "display-mode"
-  | `display-mode:${string}`
-  | "dashboard:on"
-  | "dashboard:off";
+export type DisplayModeMenuId = "display-mode" | `display-mode:${string}`;
 
 const noSettingsAtom = Atom.make<ServerSettings | null>(null);
 
-/** Returns the thread's mode and Dashboard switch. A draft thread is Normal with no Dashboard. */
-export function useThreadDisplay(threadRef: ScopedThreadRef | null): ThreadDisplay {
+/** Returns the thread's mode. A draft thread is Normal. */
+export function useThreadDisplayMode(threadRef: ScopedThreadRef | null): DisplayMode {
   const settings = useAtomValue(
     threadRef === null
       ? noSettingsAtom
       : serverEnvironment.settingsValueAtom(threadRef.environmentId),
   );
-  return threadRef === null ? NORMAL_DISPLAY : threadDisplay(settings, threadRef.threadId);
+  return threadRef === null
+    ? NORMAL_DISPLAY_MODE
+    : resolveDisplayMode(settings?.threadDisplayModes[threadRef.threadId]);
 }
 
-/** Returns the thread's mode. A draft thread is Normal. */
-export const useThreadDisplayMode = (threadRef: ScopedThreadRef | null): DisplayMode =>
-  useThreadDisplay(threadRef).mode;
-
-const MODE_SURFACE_KINDS = ["replies", "dashboard"] as const;
+const MODE_SURFACE_KINDS = ["replies"] as const;
 export type ModeSurfaceKind = (typeof MODE_SURFACE_KINDS)[number];
 
-/** The right-panel tabs that `display` has, in menu order. */
-export const modeSurfaces = (display: ThreadDisplay): ReadonlyArray<ModeSurfaceKind> => [
-  ...(display.mode.subThreads ? (["replies"] as const) : []),
-  ...(display.dashboard ? (["dashboard"] as const) : []),
-];
+/** The right-panel tabs that `mode` has, in menu order. */
+export const modeSurfaces = (mode: DisplayMode): ReadonlyArray<ModeSurfaceKind> =>
+  mode.subThreads ? ["replies"] : [];
 
 /**
  * Returns the rows that the thread's mode draws from `entries`. `repliesChosen` is true when the
@@ -91,17 +80,14 @@ export function useDisplayModeTimeline(
   };
 }
 
-/** The thread's mode and Dashboard switch, read outside React. */
-export const readThreadDisplay = (threadRef: ScopedThreadRef) =>
-  threadDisplay(
-    appAtomRegistry.get(serverEnvironment.settingsValueAtom(threadRef.environmentId)),
-    threadRef.threadId,
+/** The thread's mode, read outside React. */
+export const readThreadDisplayMode = (threadRef: ScopedThreadRef): DisplayMode =>
+  resolveDisplayMode(
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(threadRef.environmentId))
+      ?.threadDisplayModes[threadRef.threadId],
   );
 
-/**
- * Returns the Display mode submenu and the Enable Dashboard switch beside it, each only when the
- * server can store it.
- */
+/** Returns the Display mode submenu when the server can store it. */
 export function displayModeMenuItems(
   threadRef: ScopedThreadRef,
 ): ReadonlyArray<ContextMenuItem<DisplayModeMenuId>> {
@@ -110,53 +96,39 @@ export function displayModeMenuItems(
     .get(threadRef.environmentId)?.environment.capabilities;
   return displayMenuItems({
     modes: capabilities?.threadDisplayModes === true,
-    dashboard: capabilities?.threadDashboards === true,
-    current: readThreadDisplay(threadRef),
+    current: readThreadDisplayMode(threadRef),
     disabled: !readEnvironmentScope(threadRef.environmentId, AuthSettingsWriteScope),
   });
 }
 
-/** The items `displayModeMenuItems` returns, for a server that can store `modes` and `dashboard`. */
+/** The items `displayModeMenuItems` returns, for a server that can store `modes`. */
 export function displayMenuItems(input: {
   readonly modes: boolean;
-  readonly dashboard: boolean;
-  readonly current: ThreadDisplay;
+  readonly current: DisplayMode;
   readonly disabled: boolean;
 }): ReadonlyArray<ContextMenuItem<DisplayModeMenuId>> {
   const { current, disabled } = input;
-  return [
-    ...(input.modes
-      ? [
-          {
-            id: "display-mode" as const,
-            label: "Display mode",
-            icon: "message-square",
-            disabled,
-            children: DISPLAY_MODES.map((mode) => ({
-              id: `display-mode:${mode.id}` as const,
-              label: mode.label,
-              checked: mode === current.mode,
-            })),
-          },
-        ]
-      : []),
-    ...(input.dashboard
-      ? [
-          {
-            id: current.dashboard ? ("dashboard:off" as const) : ("dashboard:on" as const),
-            label: "Enable Dashboard",
-            checked: current.dashboard,
-            disabled,
-          },
-        ]
-      : []),
-  ];
+  return input.modes
+    ? [
+        {
+          id: "display-mode" as const,
+          label: "Display mode",
+          icon: "message-square",
+          disabled,
+          children: DISPLAY_MODES.map((mode) => ({
+            id: `display-mode:${mode.id}` as const,
+            label: mode.label,
+            checked: mode === current,
+          })),
+        },
+      ]
+    : [];
 }
 
 type DisplayModeAction = Exclude<DisplayModeMenuId, "display-mode">;
 
 const isDisplayModeAction = (action: string): action is DisplayModeAction =>
-  action.startsWith("display-mode:") || action === "dashboard:on" || action === "dashboard:off";
+  action.startsWith("display-mode:");
 
 /**
  * Returns the settings patch for a menu item, which writes only that item's key, or null when the
@@ -168,17 +140,15 @@ export function displayModePatch(
   storedModeId: string | undefined,
 ): ServerSettingsPatch | null {
   const { threadId } = threadRef;
-  if (action === "dashboard:on" || action === "dashboard:off")
-    return { threadDashboards: { [threadId]: action === "dashboard:on" ? true : null } };
   const modeId = action.slice("display-mode:".length);
   // An older server can store a removed mode, which shows as Normal; choosing Normal clears it.
   if (modeId === (storedModeId ?? NORMAL_DISPLAY_MODE.id)) return null;
   return { threadDisplayModes: { [threadId]: modeId === NORMAL_DISPLAY_MODE.id ? null : modeId } };
 }
 
-/** Closes the thread's Replies and Dashboard tabs that `display` does not have. */
-export function closeModeSurfacesOutside(threadRef: ScopedThreadRef, display: ThreadDisplay): void {
-  const kept = modeSurfaces(display);
+/** Closes the thread's Replies tab when `mode` does not have it. */
+export function closeModeSurfacesOutside(threadRef: ScopedThreadRef, mode: DisplayMode): void {
+  const kept = modeSurfaces(mode);
   const store = useRightPanelStore.getState();
   const panel = selectThreadRightPanelState(store.byThreadKey, threadRef);
   for (const kind of MODE_SURFACE_KINDS) {
@@ -189,8 +159,8 @@ export function closeModeSurfacesOutside(threadRef: ScopedThreadRef, display: Th
 }
 
 /**
- * Returns a menu handler. For a Display mode or Dashboard item, the handler saves what the item sets
- * and resolves to true, even when the save fails. For any other item, it resolves to false.
+ * Returns a menu handler. For a Display mode item, the handler saves what the item sets and
+ * resolves to true, even when the save fails. For any other item, it resolves to false.
  */
 export function useDisplayModeMenuAction() {
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
@@ -210,7 +180,10 @@ export function useDisplayModeMenuAction() {
       input: { patch },
     });
     if (result._tag === "Success") {
-      closeModeSurfacesOutside(threadRef, threadDisplay(result.value, threadRef.threadId));
+      closeModeSurfacesOutside(
+        threadRef,
+        resolveDisplayMode(result.value.threadDisplayModes[threadRef.threadId]),
+      );
     }
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

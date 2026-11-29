@@ -143,7 +143,6 @@ import {
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import { resolveAssistantCitationCommentDismissal } from "./chat/assistantCitationCommentDismissal";
-import { focusDashboardCitationSource } from "../fork/dashboard/dashboardCitation";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
   importPastedComposerText,
@@ -539,9 +538,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     const to = removeOnCancel.after && doc.textBetween(end, end + 1) === " " ? end + 1 : end;
     // A read-only composer (dictation) can still receive a new citation, so Cancel must undo it.
     const chain = editor.chain();
-    const focusComposer =
-      !focusDashboardCitationSource(citation, commentTarget?.sourceAnchor) && editor.isEditable;
-    (focusComposer ? chain.focus() : chain).deleteRange({ from, to }).run();
+    (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
   };
 
   const sentRef = useRef(false);

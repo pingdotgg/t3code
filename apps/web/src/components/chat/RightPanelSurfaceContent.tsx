@@ -14,8 +14,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
-import { ThreadDashboardPanel } from "../../fork/dashboard/ThreadDashboardPanel";
-import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
 import { SubThreadsPanel } from "../../fork/subThreads/SubThreadsPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -90,7 +88,6 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
-  readonly onCiteAssistantText: CiteAssistantText;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
@@ -238,14 +235,6 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
-    case "dashboard":
-      return (
-        <ThreadDashboardPanel
-          threadRef={threadRef}
-          cwd={props.files.workspaceRoot}
-          onCite={props.onCiteAssistantText}
-        />
-      );
     case "replies":
       return (
         <SubThreadsPanel

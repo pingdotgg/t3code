@@ -171,7 +171,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Items that open the tabs of the thread's display mode and Dashboard switch, such as Replies. */
+  /** Items that open the tabs of the thread's display mode, such as Replies. */
   modeSurfaceActions?: ReadonlyArray<ModeSurfaceAction> | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -650,7 +650,6 @@ function surfaceTitle(
         surface,
         resolve(msg("Thread on {label}", { label: surface.label })),
       );
-    case "dashboard":
     case "replies":
     case "whiteboard":
       return modeSurfaceLabel(surface.kind);
@@ -748,7 +747,6 @@ function SurfaceIcon({
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
-    case "dashboard":
     case "replies":
     case "whiteboard":
       return <ModeSurfaceIcon kind={surface.kind} />;

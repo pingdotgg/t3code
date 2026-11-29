@@ -14,18 +14,16 @@ import { applyServerSettingsPatch } from "../../serverSettings.ts";
 
 import {
   CHAT_REPLIES_DISPLAY_MODE,
+  compactionDisplayNote,
   type DisplayEvent,
-  type DisplayMode,
   displayEventFromTurnItem,
   displayModeShowsText,
   displayNote,
-  displayStateNote,
   foldCores,
   foldSentTexts,
   isReplaceSendCall,
   freshFirstPointer,
   isWebTypedMessage,
-  NORMAL_DISPLAY,
   NORMAL_DISPLAY_MODE,
   recapText,
   resolveDisplayMode,
@@ -33,8 +31,6 @@ import {
   shortId,
   SUB_THREAD_RECORD_KIND,
   subThreadCores,
-  threadDisplay,
-  toldKey,
   type VisibleCore,
   withoutRemovedDisplayModes,
 } from "./displayModes.ts";
@@ -639,130 +635,90 @@ describe("resolveDisplayMode", () => {
   });
 });
 
-/** The display of a thread whose settings hold `mode` and the Dashboard switch `dashboard`. */
-const displayOf = (mode: DisplayMode, dashboard: boolean) =>
-  threadDisplay({ threadDisplayModes: { t: mode.id }, threadDashboards: { t: dashboard } }, "t");
-
-describe("threadDisplay", () => {
-  const settings = {
-    threadDisplayModes: { normalOn: "normal", chatOff: "chat-replies", retired: "retired-mode" },
-    threadDashboards: { normalOn: true, chatOff: false, missing: false },
-  };
-
-  it.each([
-    ["normalOn", NORMAL_DISPLAY_MODE, true],
-    ["chatOff", CHAT_REPLIES_DISPLAY_MODE, false],
-    ["retired", NORMAL_DISPLAY_MODE, false],
-    ["missing", NORMAL_DISPLAY_MODE, false],
-  ])("reads the mode and the Dashboard of thread %s", (threadId, mode, dashboard) => {
-    expect(threadDisplay(settings, threadId)).toEqual({ mode, dashboard });
-  });
-
-  it("gives the same object for the same display, and Normal without settings", () => {
-    expect(threadDisplay(settings, "normalOn")).toBe(displayOf(NORMAL_DISPLAY_MODE, true));
-    expect(threadDisplay(settings, "missing")).toBe(NORMAL_DISPLAY);
-    expect(threadDisplay(null, "normalOn")).toBe(NORMAL_DISPLAY);
-  });
-});
-
 describe("displayNote", () => {
-  const RULES =
-    "They see this thread's Dashboard beside the chat, six slots in this order: decide (needs their decision), waiting, working, autoreview, humanreview, merged. Read it with dashboard_get. To change a slot, call dashboard_set with the slot's current text as old_text and the whole new text as new_text. In your messages, the link [Dashboard](t3-dashboard:) opens it for them.";
-  const ON = `<t3-display-mode>The user turned on this thread's Dashboard. ${RULES}</t3-display-mode>`;
-  const OFF =
-    "<t3-display-mode>The user turned off this thread's Dashboard. They no longer see it, and dashboard_get and dashboard_set are refused.</t3-display-mode>";
-  const ON_STATE = `<t3-display-mode>This thread's Dashboard is on. ${RULES}</t3-display-mode>`;
-  const OFF_STATE =
-    "<t3-display-mode>This thread's Dashboard is off. The user does not see it, and dashboard_get and dashboard_set are refused.</t3-display-mode>";
   const NORMAL = NORMAL_DISPLAY_MODE;
   const CHAT = CHAT_REPLIES_DISPLAY_MODE;
 
-  it.each<readonly [string, string, boolean, ReadonlyArray<string> | null]>([
-    ["chat-replies@4+dashboard@2", "chat-replies", true, null],
-    ["normal", "chat-replies", false, [CHAT.notice]],
-    ["normal", "normal", true, [ON]],
-    ["chat-replies@4+dashboard@2", "chat-replies", false, [OFF]],
-    ["normal", "chat-replies", true, [CHAT.notice, ON]],
-    ["chat-replies@4", "normal", true, [NORMAL.notice, ON]],
-    ["unknown", "chat-replies", true, [CHAT.stateNotice, ON_STATE]],
-    ["messages-dashboard", "chat-replies", true, [CHAT.stateNotice, ON_STATE]],
-    ["messages-dashboard", "chat-replies", false, [CHAT.stateNotice, OFF_STATE]],
-    ["chat-replies@3", "chat-replies", false, [CHAT.stateNotice, OFF_STATE]],
-    ["chat-replies@4+dashboard", "chat-replies", true, [CHAT.stateNotice, ON_STATE]],
-    ["chat-replies@4+dashboard", "chat-replies", false, [CHAT.stateNotice, OFF_STATE]],
-  ])("brings an agent told %s up to %s with the Dashboard on: %s", (told, modeId, on, notes) => {
-    expect(displayNote(told, displayOf(resolveDisplayMode(modeId), on))).toBe(
-      notes?.join("\n") ?? null,
-    );
+  it.each<readonly [string, string, string | null]>([
+    ["chat-replies@4", "chat-replies", null],
+    ["normal", "normal", null],
+    ["normal", "chat-replies", CHAT.notice],
+    ["chat-replies@4", "normal", NORMAL.notice],
+    ["unknown", "chat-replies", CHAT.stateNotice],
+    ["unknown", "normal", NORMAL.stateNotice],
+    ["chat-replies@3", "chat-replies", CHAT.stateNotice],
+  ])("brings an agent told %s up to %s", (told, modeId, note) => {
+    expect(displayNote(told, resolveDisplayMode(modeId))).toBe(note);
   });
 
-  it("states the Dashboard after a compaction only when it is on", () => {
-    expect(displayStateNote(displayOf(CHAT, true))).toBe(`${CHAT.stateNotice}\n${ON_STATE}`);
-    expect(displayStateNote(displayOf(CHAT, false))).toBe(CHAT.stateNotice);
-  });
-
-  it("records what the agent was told in one key per display", () => {
-    expect([NORMAL_DISPLAY, displayOf(CHAT, true)].map(toldKey)).toEqual([
-      "normal",
+  it("retires legacy per-thread dashboard instructions once when migrating legacy markers", () => {
+    for (const marker of [
       "chat-replies@4+dashboard@2",
-    ]);
+      "chat-replies@4+dashboard",
+      "messages-dashboard",
+      "unknown+dashboard@retired",
+    ]) {
+      const chatMigration = displayNote(marker, CHAT);
+      expect(chatMigration).toContain(CHAT.stateNotice);
+      expect(chatMigration).toContain("dashboard_get/dashboard_set");
+    }
+
+    const normalMigration = displayNote("normal+dashboard@2", NORMAL);
+    expect(normalMigration).toContain(NORMAL.stateNotice);
+    expect(normalMigration).toContain("dashboard_get/dashboard_set");
+
+    const compactionMigration = compactionDisplayNote("normal+dashboard@2", NORMAL);
+    expect(compactionMigration).toContain(NORMAL.stateNotice);
+    expect(compactionMigration).toContain("dashboard_get/dashboard_set");
+    expect(compactionDisplayNote("normal", NORMAL)).toBe(NORMAL.stateNotice);
   });
 });
 
 describe("withoutRemovedDisplayModes", () => {
   const settings = (
     threadDisplayModes: Record<string, string>,
-    threadDashboards: Record<string, boolean> = {},
     newThreadDisplayMode = "normal",
-  ) => ({ threadDisplayModes, threadDashboards, newThreadDisplayMode });
+  ) => ({ threadDisplayModes, newThreadDisplayMode });
 
   it.each([
     [
-      "Messages + Dashboard and Messages only threads to Chat, with a Dashboard where it was on",
-      settings({ a: "messages-dashboard", b: "messages-only", c: "normal" }, { c: true }),
-      settings({ a: "chat-replies", b: "chat-replies", c: "normal" }, { a: true, c: true }),
-    ],
-    [
-      "an older client's Messages only on a thread with the Dashboard on to Chat with it off",
-      settings({ a: "messages-only" }, { a: true, b: true }),
-      settings({ a: "chat-replies" }, { b: true }),
+      "Messages + Dashboard and Messages only threads to Chat",
+      settings({ a: "messages-dashboard", b: "messages-only", c: "normal" }),
+      settings({ a: "chat-replies", b: "chat-replies", c: "normal" }),
     ],
     [
       "a removed new-thread mode to Chat",
-      settings({}, {}, "messages-dashboard"),
-      settings({}, {}, "chat-replies"),
+      settings({}, "messages-dashboard"),
+      settings({}, "chat-replies"),
     ],
   ])("moves %s", (_name, before, after) => {
     expect(withoutRemovedDisplayModes(before)).toEqual(after);
   });
 
   it("returns settings without a removed id unchanged, so a second run changes nothing", () => {
-    const current = settings({ a: "chat-replies" }, { a: true }, "chat-replies");
+    const current = settings({ a: "chat-replies" }, "chat-replies");
     expect(withoutRemovedDisplayModes(current)).toBe(current);
     const once = withoutRemovedDisplayModes(settings({ a: "messages-dashboard" }));
     expect(withoutRemovedDisplayModes(once)).toBe(once);
   });
 });
 
-describe("threadDisplayModes and threadDashboards settings", () => {
+describe("threadDisplayModes settings", () => {
   it("sets and clears one thread without touching the others", () => {
     const set = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       threadDisplayModes: { "thread-a": "chat-replies", "thread-b": "chat-replies" },
-      threadDashboards: { "thread-a": true, "thread-b": true },
     });
     const cleared = applyServerSettingsPatch(set, {
       threadDisplayModes: { "thread-a": null },
-      threadDashboards: { "thread-a": null },
     });
-    expect([cleared.threadDisplayModes, cleared.threadDashboards]).toEqual([
-      { "thread-b": "chat-replies" },
-      { "thread-b": true },
-    ]);
+    expect(cleared.threadDisplayModes).toEqual({ "thread-b": "chat-replies" });
   });
 
-  it("decodes settings written before the settings existed", () => {
-    const decoded = decodeServerSettings({});
-    expect([decoded.threadDisplayModes, decoded.threadDashboards]).toEqual([{}, {}]);
+  it("decodes settings written before the settings existed or with removed threadDashboards", () => {
+    const decoded = decodeServerSettings({
+      threadDashboards: { "thread-a": true },
+    } as Record<string, unknown>);
+    expect(decoded.threadDisplayModes).toEqual({});
   });
 });
 

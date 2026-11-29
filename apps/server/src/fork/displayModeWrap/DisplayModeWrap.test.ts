@@ -21,12 +21,10 @@ import {
   CHAT_REPLIES_DISPLAY_MODE,
   type DisplayMode,
   displayNote,
-  NORMAL_DISPLAY,
   NORMAL_DISPLAY_MODE,
   recapLine,
   shortId,
   SUB_THREAD_RECORD_KIND,
-  toldKey,
 } from "@t3tools/shared/displayModes";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,8 +47,6 @@ import { layerNoProviders } from "./DisplayModeWrap.testkit.ts";
 const sourceId = ThreadId.make("thread:display-wrap:source");
 const forkId = ThreadId.make("thread:display-wrap:fork");
 const deletedId = ThreadId.make("thread:display-wrap:deleted");
-const deletedDashboardId = ThreadId.make("thread:display-wrap:deleted-dashboard");
-const dashboardId = ThreadId.make("thread:display-wrap:dashboard");
 const rolledBackId = ThreadId.make("thread:display-wrap:rolled-back");
 const longId = ThreadId.make("thread:display-wrap:long");
 const busyId = ThreadId.make("thread:display-wrap:busy");
@@ -89,7 +85,6 @@ const settings = ServerSettings.layerTest({
     [rewrittenId]: "chat-replies",
     [repliesId]: "chat-replies",
   },
-  threadDashboards: { [deletedDashboardId]: true, [dashboardId]: true },
 });
 const providers = Layer.mock(ProviderRegistry.ProviderRegistry)({
   getProviders: Effect.succeed([
@@ -328,9 +323,8 @@ const typedInChat = (text: string) => inMainList(`message:${text}`, text);
 /** The first message that the user types after the thread switched to Chat mode. */
 const told = (text: string) => `${CHAT_REPLIES_DISPLAY_MODE.notice}\n${text}`;
 
-/** The first message that the user types after the agent may have lost its note, with no Dashboard. */
-const stated = (mode: DisplayMode, text: string) =>
-  `${displayNote("unknown", { mode, dashboard: false })}\n${text}`;
+/** The first message that the user types after the agent may have lost its note. */
+const stated = (mode: DisplayMode, text: string) => `${displayNote("unknown", mode)}\n${text}`;
 
 /** Returns the text that a provider gets for a message, and accepts the turn. */
 const deliver = Effect.fn("deliver")(function* (input: {
@@ -997,20 +991,19 @@ it.effect("tells the agent about the mode on the first typed message after each 
     );
     assert.strictEqual(yield* send(switchId, "Next"), "Next");
 
-    const dashboardOn = { mode: NORMAL_DISPLAY_MODE, dashboard: true };
-    const dashboard = (on: true | null) =>
-      serverSettings.updateSettings({ threadDashboards: { [switchId]: on } });
-    yield* dashboard(true);
-    assert.strictEqual(
-      yield* send(switchId, "Show the Dashboard"),
-      `${displayNote(toldKey(NORMAL_DISPLAY), dashboardOn)}\nShow the Dashboard`,
-    );
-    assert.strictEqual(yield* send(switchId, "Anything new?"), "Anything new?");
-    yield* dashboard(null);
-    assert.strictEqual(
-      yield* send(switchId, "Hide it"),
-      `${displayNote(toldKey(dashboardOn), NORMAL_DISPLAY)}\nHide it`,
-    );
+    // Legacy Dashboard markers survive forgetNotes so the next turn still retires them once.
+    const sql = yield* SqlClient.SqlClient;
+    const wrap = yield* DisplayModeWrap.DisplayModeWrap;
+    for (const marker of ["normal+dashboard@2", "messages-dashboard"]) {
+      yield* sql`INSERT INTO fork_display_mode_told (thread_id, mode_id)
+        VALUES (${switchId}, ${marker})
+        ON CONFLICT (thread_id) DO UPDATE SET mode_id = excluded.mode_id`;
+      yield* wrap.forgetNotes(switchId);
+      const afterForget = yield* send(switchId, `After rollback ${marker}`);
+      assert.include(afterForget, NORMAL_DISPLAY_MODE.stateNotice);
+      assert.include(afterForget, "dashboard_get/dashboard_set");
+      assert.strictEqual(yield* send(switchId, `Follow up ${marker}`), `Follow up ${marker}`);
+    }
   }).pipe(Effect.provide(Layer.mergeAll(store, settings, wrapper))),
 );
 
@@ -1392,22 +1385,19 @@ it.effect("finds a rewritten send by its new text, with the rewrite many rows la
   ),
 );
 
-it.effect("drops the mode and the Dashboard of a deleted thread and keeps the others", () =>
+it.effect("drops the mode of a deleted thread and keeps the others", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     yield* projections.apply(threadCreated(now, sourceId, null));
     yield* projections.apply(threadCreated(now, deletedId, null));
-    yield* projections.apply(threadCreated(now, deletedDashboardId, null));
     yield* sql`UPDATE orchestration_v2_projection_threads
       SET deleted_at = ${DateTime.formatIso(now)}
-      WHERE thread_id IN (${deletedId}, ${deletedDashboardId})`;
+      WHERE thread_id = ${deletedId}`;
     yield* DisplayModeWrap.pruneDeletedThreadDisplays();
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const pruned = yield* serverSettings.getSettings;
-    // The thread with only a Dashboard entry proves the prune reads both records.
-    assert.deepEqual(pruned.threadDashboards, { [dashboardId]: true });
     assert.deepEqual(pruned.threadDisplayModes, {
       [sourceId]: "chat-replies",
       [forkId]: "chat-replies",

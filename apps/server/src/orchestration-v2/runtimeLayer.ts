@@ -68,7 +68,6 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as FyiWakeWorker from "../fork/fyi/FyiWakeWorker.ts";
-import * as ThreadDashboard from "../fork/threadDashboard/ThreadDashboard.ts";
 import * as UserView from "../fork/userView/UserView.ts";
 import * as SubThreads from "../fork/subThreads/SubThreads.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -479,7 +478,6 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(DisplayModeWrap.layer),
-  Layer.provideMerge(ThreadDashboard.layer),
   Layer.provideMerge(UserView.layer),
   Layer.provideMerge(SubThreads.layer),
   Layer.provideMerge(layerEventInfrastructure),

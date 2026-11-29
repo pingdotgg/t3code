@@ -1,6 +1,5 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  THREAD_DASHBOARD_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   type WsRpcGroup,
@@ -276,8 +275,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceDetail]: "device",
   [WS_METHODS.deviceAction]: "device",
   [WS_METHODS.subscribeDeviceState]: "device",
-  [THREAD_DASHBOARD_WS_METHODS.subscribe]: "orchestration",
-  [THREAD_DASHBOARD_WS_METHODS.markSeen]: "orchestration",
   [THREAD_SUB_THREADS_WS_METHODS.subscribe]: "orchestration",
   [THREAD_SUB_THREADS_WS_METHODS.markRead]: "orchestration",
   [WS_METHODS.subscribeServerConfig]: "server",

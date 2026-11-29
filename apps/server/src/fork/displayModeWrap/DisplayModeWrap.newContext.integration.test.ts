@@ -17,7 +17,6 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import {
   CHAT_REPLIES_DISPLAY_MODE,
   displayNote,
-  NORMAL_DISPLAY,
   NORMAL_DISPLAY_MODE,
 } from "@t3tools/shared/displayModes";
 import * as DateTime from "effect/DateTime";
@@ -550,7 +549,7 @@ describe("display mode note at turn start", () => {
         );
         assert.strictEqual(
           yield* Ref.get(inFork),
-          `${displayNote("unknown", NORMAL_DISPLAY)}\nRequest in the fork`,
+          `${displayNote("unknown", NORMAL_DISPLAY_MODE)}\nRequest in the fork`,
         );
       }),
   );
@@ -569,7 +568,7 @@ describe("display mode note at turn start", () => {
       );
       assert.strictEqual(
         yield* Ref.get(back),
-        `${displayNote("unknown", NORMAL_DISPLAY)}\nRequest 3`,
+        `${displayNote("unknown", NORMAL_DISPLAY_MODE)}\nRequest 3`,
       );
     }),
   );

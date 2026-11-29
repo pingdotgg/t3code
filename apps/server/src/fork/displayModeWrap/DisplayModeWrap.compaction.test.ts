@@ -207,8 +207,8 @@ const runCompleted = (driver: string) =>
     threadDisposition: "reusable",
   });
 
-/** The note for an agent that may have lost its notes in this thread, which has no Dashboard. */
-const stateNote = displayNote("unknown", { mode: CHAT_REPLIES_DISPLAY_MODE, dashboard: false });
+/** The note for an agent that may have lost its notes in this thread. */
+const stateNote = displayNote("unknown", CHAT_REPLIES_DISPLAY_MODE);
 
 let sent = 0;
 /** The note before the Chat mode block of the next typed message, which then counts as told. */

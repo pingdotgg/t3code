@@ -36,7 +36,6 @@ export {
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
 export * from "./fork/compactIdleChoice.ts";
-export * from "./fork/threadDashboard.ts";
 export * from "./fork/threadSubThreads.ts";
 export * from "./fork/threadUserView.ts";
 export * from "./fork/fyi.ts";

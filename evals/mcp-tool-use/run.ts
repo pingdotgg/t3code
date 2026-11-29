@@ -53,7 +53,6 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { isHiddenClaudeTool, withoutCodexSubagentTools } from "./fork/hiddenNativeTools.ts";
-import { DashboardToolkit } from "../../apps/server/src/fork/threadDashboard/DashboardTools.ts";
 import { SendToUserToolkit } from "../../apps/server/src/fork/userMessageTools/SendToUser.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
@@ -521,7 +520,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   // McpHttpServer registers the fork's send_to_user in place of upstream's MessageToolkit.
   SendToUserToolkit,
-  DashboardToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(

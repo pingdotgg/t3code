@@ -93,7 +93,6 @@ import { chatAnchorPanelLinks } from "../fork/rightPanelSplit/chatAnchorLink";
 import { openedSync } from "../fork/rightPanelSplit/linkSources";
 import { type OpenedSurface, startPanelLinkDrag } from "../fork/rightPanelSplit/panelLinkDrag";
 import { showBoardRef } from "../fork/whiteboard/boardChannel";
-import { DashboardLinkChip, parseDashboardHref } from "../fork/dashboard/dashboardLink";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -284,8 +283,6 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
-  // Fork: other file paths shown alongside this text; parent suffixes disambiguate against them too.
-  fileLinkPeerPaths?: readonly string[] | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -442,7 +439,7 @@ type MarkdownComponents = {
 
 // react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
 const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
-export function safeUrl(value: string): string {
+function safeUrl(value: string): string {
   const colon = value.indexOf(":");
   const before = (character: string) => {
     const at = value.indexOf(character);
@@ -463,7 +460,6 @@ function markdownUrlTransform(href: string) {
   if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (href.startsWith("board://")) return href;
-  if (parseDashboardHref(href) !== null) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
@@ -541,12 +537,11 @@ function fileLinkSourcesKey(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   streamingBlocks: ReadonlyArray<string> | null,
-  peerPaths: readonly string[] = [],
   hostFileOrigins: readonly string[] = [],
 ): string {
   if (!streamingBlocks) {
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, hostFileOrigins);
-    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)], peerPaths]);
+    return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
   const config = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${hostFileOrigins.join("\u0001")}\u0000`;
   const hrefs = new Set<string>();
@@ -570,7 +565,7 @@ function fileLinkSourcesKey(
     for (const href of sources.hrefs) hrefs.add(href);
     for (const span of sources.spans) spans.add(span);
   }
-  return JSON.stringify([[...hrefs], [...spans], peerPaths]);
+  return JSON.stringify([[...hrefs], [...spans]]);
 }
 
 function resolveFileLinkSources(
@@ -578,7 +573,7 @@ function resolveFileLinkSources(
   cwd: string | undefined,
   imageBaseDir: string | undefined,
 ) {
-  const [hrefs, spans, peerPaths] = JSON.parse(key) as [string[], string[], string[]];
+  const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
     const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd);
@@ -590,7 +585,6 @@ function resolveFileLinkSources(
     if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
   }
   const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
-    ...peerPaths,
     ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
     ...[...inlineCodeFileLinkMetaByText.values()].map((meta) => meta.filePath),
   ]);
@@ -618,7 +612,6 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
-    fileLinkPeerPaths,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -821,7 +814,7 @@ function useChatMarkdownState(
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // A file chip opens in a thread, so only a thread's links to its environment's files become chips.
   const hostFileOrigins = useHostFileOrigins(threadRef?.environmentId ?? null);
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, fileLinkPeerPaths, hostFileOrigins)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null, hostFileOrigins)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const fileLinkPrefix = useFileLinkPrefix(fileLinkParentSuffixByPath, environmentId);
@@ -1367,9 +1360,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       ) : (
         <span>{label ?? gt("Thread")}</span>
       );
-    }
-    if (href && parseDashboardHref(href)) {
-      return <DashboardLinkChip threadRef={threadRef} node={node} href={href} />;
     }
     const contextReference = href ? parseComposerContextHref(href) : null;
     if (contextReference) {

@@ -7,7 +7,7 @@ import {
   setMenuChoice,
 } from "./menu.logic";
 
-// Today's menu: the upstream items' own letters, then the fork's Replies, Dashboard and Whiteboard.
+// Today's menu: the upstream items' own letters, then the fork's Replies and Whiteboard.
 const TODAY: ReadonlyArray<readonly [RightPanelMenuItemId, string]> = [
   ["browser", "B"],
   ["terminal", "T"],
@@ -18,7 +18,6 @@ const TODAY: ReadonlyArray<readonly [RightPanelMenuItemId, string]> = [
   ["device", "M"],
   ["side-chat", "S"],
   ["replies", ""],
-  ["dashboard", ""],
   ["whiteboard", "W"],
 ];
 
@@ -68,19 +67,19 @@ describe("arrangeSurfaceActions", () => {
     },
     {
       name: "a machine letter beats a built-in one",
-      machine: { dashboard: { key: "B" } },
-      letters: { dashboard: "B", browser: "" },
+      machine: { replies: { key: "B" } },
+      letters: { replies: "B", browser: "" },
     },
     {
       name: "a browser letter beats a machine one",
-      machine: { dashboard: { key: "Q" } },
+      machine: { whiteboard: { key: "Q" } },
       browser: { replies: { key: "Q" } },
-      letters: { replies: "Q" },
+      letters: { replies: "Q", whiteboard: "" },
     },
     {
       name: "the earlier item wins a tie within a layer",
-      browser: { dashboard: { key: "Q" }, replies: { key: "Q" } },
-      letters: { replies: "Q" },
+      browser: { whiteboard: { key: "Q" }, replies: { key: "Q" } },
+      letters: { replies: "Q", whiteboard: "" },
     },
     {
       name: "an available item keeps its letter over a disabled item's browser choice",

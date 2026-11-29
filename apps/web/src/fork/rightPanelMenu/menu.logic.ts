@@ -11,7 +11,6 @@ export const RIGHT_PANEL_MENU_ITEM_IDS = [
   "device",
   "side-chat",
   "replies",
-  "dashboard",
   "whiteboard",
 ] as const;
 export type RightPanelMenuItemId = (typeof RIGHT_PANEL_MENU_ITEM_IDS)[number];

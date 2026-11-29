@@ -19,10 +19,8 @@ vi.mock(import("../displayMode/useThreadDisplayMode"), async (importOriginal) =>
   ...(await importOriginal()),
   useThreadDisplayMode: (() =>
     state.chat ? CHAT_REPLIES_DISPLAY_MODE : NORMAL_DISPLAY_MODE) as never,
-  readThreadDisplay: (() => ({
-    mode: state.chat ? CHAT_REPLIES_DISPLAY_MODE : NORMAL_DISPLAY_MODE,
-    dashboard: false,
-  })) as never,
+  readThreadDisplayMode: (() =>
+    state.chat ? CHAT_REPLIES_DISPLAY_MODE : NORMAL_DISPLAY_MODE) as never,
 }));
 
 // The main list has loaded the first messages of sub-threads A and B, not of C.

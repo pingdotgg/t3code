@@ -1,21 +1,7 @@
-import {
-  type AssistantCitation,
-  DASHBOARD_SLOT_IDS,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
-import {
-  formatAssistantCitationHref,
-  parseAssistantCitationHref,
-} from "@t3tools/shared/assistantCitations";
+import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  dashboardCitationSourceProps,
-  isDashboardCitation,
-  timelineCitation,
-} from "./dashboardCitation";
+import { isDashboardCitation, timelineCitation } from "./dashboardCitation";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -34,18 +20,9 @@ const quote = (messageId: string): AssistantCitation => ({
   comment: "A, please",
 });
 
-describe("a Dashboard quote", () => {
-  it.each(DASHBOARD_SLOT_IDS)("names slot %s in the link the agent reads", (slot) => {
-    const source = dashboardCitationSourceProps(threadRef, slot)["data-assistant-citation-source"];
-    const href = formatAssistantCitationHref(quote(source));
-
-    expect(href).toContain(`/environment/thread/dashboard-slot-${slot}?`);
-    const parsed = parseAssistantCitationHref(href);
-    expect(parsed).toEqual(quote(source));
-    expect(timelineCitation(parsed)).toBeNull();
-  });
-
+describe("a historical Dashboard quote", () => {
   it("keeps every id in the reserved namespace out of the timeline", () => {
+    expect(isDashboardCitation(quote("dashboard-slot-decide"))).toBe(true);
     expect(timelineCitation(quote("dashboard-slot-x"))).toBeNull();
   });
 

@@ -88,10 +88,6 @@ import {
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
-  WsSubscribeThreadDashboardRpc,
-  WsThreadDashboardMarkSeenRpc,
-} from "./fork/threadDashboard.ts";
-import {
   WsSubscribeThreadSubThreadsRpc,
   WsThreadSubThreadsMarkReadRpc,
 } from "./fork/threadSubThreads.ts";
@@ -2739,8 +2735,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
   WsSubscribeDeviceStateRpc,
-  WsSubscribeThreadDashboardRpc,
-  WsThreadDashboardMarkSeenRpc,
   WsSubscribeThreadSubThreadsRpc,
   WsThreadSubThreadsMarkReadRpc,
   WsSubscribeServerConfigRpc,

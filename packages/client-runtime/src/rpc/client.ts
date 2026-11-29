@@ -14,7 +14,6 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   ORCHESTRATION_V2_WS_METHODS,
-  THREAD_DASHBOARD_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -81,7 +80,6 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribePreviewEvents
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
-  | typeof THREAD_DASHBOARD_WS_METHODS.subscribe
   | typeof THREAD_SUB_THREADS_WS_METHODS.subscribe
   | typeof WS_METHODS.subscribeResourceTelemetry
   | typeof WS_METHODS.pullRequestsSubscribeRefreshes

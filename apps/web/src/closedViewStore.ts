@@ -64,7 +64,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "diff":
     case "files":
     case "pull-requests":
-    case "dashboard":
     case "replies":
     case "whiteboard":
       return surface.id === surface.kind;
@@ -126,6 +125,15 @@ const renamedSideChatTab = (entry: unknown): unknown => {
   return { ...view, surface: decodeThreadSurface(view.surface) };
 };
 
+const migrateClosedViews = (persisted: unknown) => {
+  const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)?.entries;
+  return {
+    entries: Array.isArray(entries)
+      ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+      : [],
+  };
+};
+
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
     (set) => ({
@@ -156,15 +164,8 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
       version: 3,
-      migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
-        return {
-          entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
-            : [],
-        };
-      },
+      migrate: migrateClosedViews,
+      merge: (persisted, current) => ({ ...current, ...migrateClosedViews(persisted) }),
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

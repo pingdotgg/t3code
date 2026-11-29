@@ -21,9 +21,6 @@ export const SEND_TO_USER_PAYLOAD_LIKE = `%"toolName":"%${SEND_TO_USER_TOOL_NAME
 export const SEND_TO_USER_MAX_BYTES = 2_000;
 /** An ack only says that the agent got the message and is on it. */
 export const ACK_MAX_BYTES = 200;
-export const DASHBOARD_SET_TOOL_NAME = "dashboard_set";
-export const DASHBOARD_GET_TOOL_NAME = "dashboard_get";
-export const DASHBOARD_LINK_HREF = "t3-dashboard:";
 
 /** The kind of the context record that a user's reply carries: `{ first }`, the id of its sub-thread's first message. */
 export const SUB_THREAD_RECORD_KIND = "fork-reply";
@@ -390,88 +387,39 @@ export function resolveDisplayMode(id: string | undefined): DisplayMode {
   return DISPLAY_MODES.find((mode) => mode.id === id) ?? NORMAL_DISPLAY_MODE;
 }
 
-/** What a thread's screen shows. The Dashboard is on or off in any mode. */
-export interface ThreadDisplay {
-  readonly mode: DisplayMode;
-  readonly dashboard: boolean;
-}
-
-export const NORMAL_DISPLAY: ThreadDisplay = { mode: NORMAL_DISPLAY_MODE, dashboard: false };
-
-// Bump when DASHBOARD_RULES changes, so threads told the old rules hear them again.
-const DASHBOARD_TOLD_ID = "dashboard@2";
-const DASHBOARD_RULES = `They see this thread's Dashboard beside the chat, six slots in this order: decide (needs their decision), waiting, working, autoreview, humanreview, merged. Read it with dashboard_get. To change a slot, call dashboard_set with the slot's current text as old_text and the whole new text as new_text. In your messages, the link [Dashboard](${DASHBOARD_LINK_HREF}) opens it for them.`;
-
-/**
- * What the server records once the agent knows `display`: the mode's `toldId`, then
- * `+${DASHBOARD_TOLD_ID}` when the Dashboard is on.
- */
-export function toldKey(display: ThreadDisplay): string {
-  return display.dashboard ? `${display.mode.toldId}+${DASHBOARD_TOLD_ID}` : display.mode.toldId;
-}
-
-/** Every display by its told key, so equal displays are one object and keep React identities stable. */
-const DISPLAYS: ReadonlyMap<string, ThreadDisplay> = new Map(
-  DISPLAY_MODES.flatMap((mode) =>
-    [false, true].map((dashboard) => {
-      const display =
-        mode === NORMAL_DISPLAY_MODE && !dashboard ? NORMAL_DISPLAY : { mode, dashboard };
-      return [toldKey(display), display] as const;
-    }),
-  ),
+/** Known display modes by `toldId`, so `displayNote` can tell an active mode from an older/unknown one. */
+const MODES_BY_TOLD_ID: ReadonlyMap<string, DisplayMode> = new Map(
+  DISPLAY_MODES.map((mode) => [mode.toldId, mode] as const),
 );
 
-/** No settings, an unknown mode id, and a Dashboard entry other than `true` read as Normal and off. */
-export function threadDisplay(
-  settings: Pick<ServerSettings, "threadDisplayModes" | "threadDashboards"> | null | undefined,
-  threadId: string,
-): ThreadDisplay {
-  const mode = resolveDisplayMode(settings?.threadDisplayModes[threadId]);
-  const dashboard = settings?.threadDashboards[threadId] === true;
-  return DISPLAYS.get(toldKey({ mode, dashboard })) ?? NORMAL_DISPLAY;
-}
+const LEGACY_DASHBOARD_RETIREMENT_NOTE =
+  "<t3-display-mode>The per-thread Dashboard and its dashboard_get/dashboard_set tools have been removed; do not call them.</t3-display-mode>";
 
-const DASHBOARD_ON_NOTICE = `<t3-display-mode>The user turned on this thread's Dashboard. ${DASHBOARD_RULES}</t3-display-mode>`;
-const DASHBOARD_OFF_NOTICE =
-  "<t3-display-mode>The user turned off this thread's Dashboard. They no longer see it, and dashboard_get and dashboard_set are refused.</t3-display-mode>";
-const DASHBOARD_ON_STATE_NOTICE = `<t3-display-mode>This thread's Dashboard is on. ${DASHBOARD_RULES}</t3-display-mode>`;
-const DASHBOARD_OFF_STATE_NOTICE =
-  "<t3-display-mode>This thread's Dashboard is off. The user does not see it, and dashboard_get and dashboard_set are refused.</t3-display-mode>";
-
-/** All of `display`, for an agent that may have lost its notes. An off Dashboard adds nothing. */
-export function displayStateNote(display: ThreadDisplay): string {
-  return display.dashboard
-    ? `${display.mode.stateNotice}\n${DASHBOARD_ON_STATE_NOTICE}`
-    : display.mode.stateNotice;
+function withLegacyDashboardRetirement(told: string | undefined, note: string): string {
+  return told !== undefined && (told.includes("+dashboard") || told === "messages-dashboard")
+    ? `${note}\n${LEGACY_DASHBOARD_RETIREMENT_NOTE}`
+    : note;
 }
 
 /**
- * The note that brings an agent told `told` up to `display`, or null when it knows it. It compares
- * what the agent knows with now, so a change undone before the next message needs no note. A told
- * value that names no display, such as `unknown` or an older rules version, gets the whole state.
+ * The note that brings an agent told `told` up to `mode`, or null when it already knows it. A told
+ * value that names no current mode, such as `unknown` or an older rules version, gets `stateNotice`.
  */
-export function displayNote(told: string, display: ThreadDisplay): string | null {
-  if (told === toldKey(display)) return null;
-  const known = DISPLAYS.get(told);
-  if (known === undefined)
-    return display.dashboard
-      ? displayStateNote(display)
-      : `${display.mode.stateNotice}\n${DASHBOARD_OFF_STATE_NOTICE}`;
-  return [
-    ...(known.mode === display.mode ? [] : [display.mode.notice]),
-    ...(known.dashboard === display.dashboard
-      ? []
-      : [display.dashboard ? DASHBOARD_ON_NOTICE : DASHBOARD_OFF_NOTICE]),
-  ].join("\n");
+export function displayNote(told: string, mode: DisplayMode): string | null {
+  if (told === mode.toldId) return null;
+  const base = MODES_BY_TOLD_ID.has(told) ? mode.notice : mode.stateNotice;
+  return withLegacyDashboardRetirement(told, base);
 }
 
-/** Each removed mode id, with the mode that replaces it and whether its Dashboard stays on. */
-const REMOVED_DISPLAY_MODES: ReadonlyMap<
-  string,
-  { readonly id: string; readonly dashboard: boolean }
-> = new Map([
-  ["messages-only", { id: CHAT_REPLIES_DISPLAY_MODE.id, dashboard: false }],
-  ["messages-dashboard", { id: CHAT_REPLIES_DISPLAY_MODE.id, dashboard: true }],
+/** The post-compaction display-mode state note, retiring any legacy `+dashboard@` marker once. */
+export function compactionDisplayNote(previousTold: string | undefined, mode: DisplayMode): string {
+  return withLegacyDashboardRetirement(previousTold, mode.stateNotice);
+}
+
+/** Each removed mode id, with the mode id that replaces it. */
+const REMOVED_DISPLAY_MODES: ReadonlyMap<string, string> = new Map([
+  ["messages-only", CHAT_REPLIES_DISPLAY_MODE.id],
+  ["messages-dashboard", CHAT_REPLIES_DISPLAY_MODE.id],
 ]);
 
 /**
@@ -479,10 +427,7 @@ const REMOVED_DISPLAY_MODES: ReadonlyMap<
  * server runs it on each read and write of its settings, so other readers know only current ids.
  */
 export function withoutRemovedDisplayModes<
-  S extends Pick<
-    ServerSettings,
-    "threadDisplayModes" | "threadDashboards" | "newThreadDisplayMode"
-  >,
+  S extends Pick<ServerSettings, "threadDisplayModes" | "newThreadDisplayMode">,
 >(settings: S): S {
   const removed = Object.entries(settings.threadDisplayModes).flatMap(([threadId, id]) => {
     const replacement = REMOVED_DISPLAY_MODES.get(id);
@@ -491,18 +436,13 @@ export function withoutRemovedDisplayModes<
   const newThreadMode = REMOVED_DISPLAY_MODES.get(settings.newThreadDisplayMode);
   if (removed.length === 0 && newThreadMode === undefined) return settings;
   const threadDisplayModes = { ...settings.threadDisplayModes };
-  const threadDashboards = { ...settings.threadDashboards };
   for (const [threadId, replacement] of removed) {
-    threadDisplayModes[threadId] = replacement.id;
-    // Only an older client writes a removed id now, and its Messages only means no Dashboard.
-    if (replacement.dashboard) threadDashboards[threadId] = true;
-    else delete threadDashboards[threadId];
+    threadDisplayModes[threadId] = replacement;
   }
   return {
     ...settings,
     threadDisplayModes,
-    threadDashboards,
-    newThreadDisplayMode: newThreadMode?.id ?? settings.newThreadDisplayMode,
+    newThreadDisplayMode: newThreadMode ?? settings.newThreadDisplayMode,
   };
 }
 

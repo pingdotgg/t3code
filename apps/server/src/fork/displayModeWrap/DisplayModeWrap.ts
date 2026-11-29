@@ -14,13 +14,12 @@ import {
   isMainListOnItsOwn,
   isWebTypedMessage,
   type MessageOrigin,
-  NORMAL_DISPLAY,
+  NORMAL_DISPLAY_MODE,
   foldCores,
+  resolveDisplayMode,
   SUB_THREAD_WINDOW_CORES,
   subThreadCores,
   subThreadOfRecords,
-  threadDisplay,
-  toldKey,
 } from "@t3tools/shared/displayModes";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -156,20 +155,15 @@ export class DisplayModeWrap extends Context.Service<DisplayModeWrap, DisplayMod
 ) {}
 
 /**
- * Removes the stored mode and Dashboard switch of each deleted thread. A deleted thread keeps its
- * projection row, with `deleted_at` set.
+ * Removes the stored mode of each deleted thread. A deleted thread keeps its projection row, with
+ * `deleted_at` set.
  */
 export const pruneDeletedThreadDisplays = Effect.fn("DisplayModeWrap.pruneDeletedThreadDisplays")(
   function* () {
     const sql = yield* SqlClient.SqlClient;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const settings = yield* serverSettings.getSettings;
-    const threadIds = [
-      ...new Set([
-        ...Object.keys(settings.threadDisplayModes),
-        ...Object.keys(settings.threadDashboards),
-      ]),
-    ];
+    const threadIds = Object.keys(settings.threadDisplayModes);
     if (threadIds.length === 0) return;
     const deleted = yield* sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM orchestration_v2_projection_threads
@@ -179,7 +173,6 @@ export const pruneDeletedThreadDisplays = Effect.fn("DisplayModeWrap.pruneDelete
     const removed = Object.fromEntries(deleted.map((row) => [row.thread_id, null] as const));
     yield* serverSettings.updateSettings({
       threadDisplayModes: removed,
-      threadDashboards: removed,
     });
   },
 );
@@ -347,13 +340,24 @@ export const layer: Layer.Layer<
         ),
       );
 
+    const UNKNOWN_TOLD_LEGACY_DASHBOARD = `${UNKNOWN_TOLD}+dashboard@retired`;
+
     const setTold = (threadId: ThreadId, told: string) =>
       sql`UPDATE fork_display_mode_told SET mode_id = ${told} WHERE thread_id = ${threadId}`;
+
+    const setUncertainTold = (threadId: ThreadId) =>
+      sql`UPDATE fork_display_mode_told
+        SET mode_id = CASE
+          WHEN mode_id LIKE '%+dashboard%' OR mode_id = 'messages-dashboard'
+            THEN ${UNKNOWN_TOLD_LEGACY_DASHBOARD}
+          ELSE ${UNKNOWN_TOLD}
+        END
+        WHERE thread_id = ${threadId}`;
 
     const forgetNotes: DisplayModeWrapShape["forgetNotes"] = Effect.fn(
       "DisplayModeWrap.forgetNotes",
     )(function* (threadId) {
-      yield* setTold(threadId, UNKNOWN_TOLD).pipe(
+      yield* setUncertainTold(threadId).pipe(
         Effect.catchCause((cause) => Effect.logWarning("Display mode notes not reset", { cause })),
       );
     });
@@ -362,11 +366,16 @@ export const layer: Layer.Layer<
       threadId: ThreadId,
       context: NoteContext,
     ) {
-      if (context === "fresh") return yield* setTold(threadId, toldKey(NORMAL_DISPLAY));
-      if (context === "uncertain") return yield* setTold(threadId, UNKNOWN_TOLD);
+      if (context === "fresh") return yield* setTold(threadId, NORMAL_DISPLAY_MODE.toldId);
+      if (context === "uncertain") return yield* setUncertainTold(threadId);
       yield* sql`DELETE FROM fork_display_mode_told WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO fork_display_mode_told (thread_id, mode_id)
-        SELECT ${threadId}, ${UNKNOWN_TOLD} FROM fork_display_mode_told
+        SELECT ${threadId}, CASE
+          WHEN mode_id LIKE '%+dashboard%' OR mode_id = 'messages-dashboard'
+            THEN ${UNKNOWN_TOLD_LEGACY_DASHBOARD}
+          ELSE ${UNKNOWN_TOLD}
+        END
+        FROM fork_display_mode_told
         WHERE thread_id = ${context.copiedFrom}`;
     });
 
@@ -437,13 +446,13 @@ export const layer: Layer.Layer<
           })
         )
           return unchanged;
-        const display = threadDisplay(yield* serverSettings.getSettings, threadId);
-        const { mode } = display;
+        const settings = yield* serverSettings.getSettings;
+        const mode = resolveDisplayMode(settings.threadDisplayModes[threadId]);
         const toldRows = yield* sql<{ readonly mode_id: string }>`
           SELECT mode_id FROM fork_display_mode_told WHERE thread_id = ${threadId}
         `;
-        const note = displayNote(toldRows[0]?.mode_id ?? toldKey(NORMAL_DISPLAY), display);
-        const recordNote = recordTold(threadId, toldKey(display));
+        const note = displayNote(toldRows[0]?.mode_id ?? NORMAL_DISPLAY_MODE.toldId, mode);
+        const recordNote = recordTold(threadId, mode.toldId);
         if (yield* isSlashCommand(threadId, message))
           return note === null
             ? unchanged

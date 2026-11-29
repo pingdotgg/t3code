@@ -108,7 +108,6 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
-  THREAD_DASHBOARD_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -215,7 +214,6 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
-import * as ThreadDashboard from "./fork/threadDashboard/ThreadDashboard.ts";
 import * as SubThreads from "./fork/subThreads/SubThreads.ts";
 import * as NewThreadDisplayMode from "./fork/displayModeWrap/NewThreadDisplayMode.ts";
 import { shownWindow } from "./fork/shownHistory/ShownHistory.ts";
@@ -1534,7 +1532,6 @@ export const layerWsRpc = (
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
-      const threadDashboard = yield* ThreadDashboard.ThreadDashboard;
       const subThreads = yield* SubThreads.SubThreads;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
@@ -3535,8 +3532,6 @@ export const layerWsRpc = (
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-        [THREAD_DASHBOARD_WS_METHODS.subscribe]: (input) => threadDashboard.changes(input.threadId),
-        [THREAD_DASHBOARD_WS_METHODS.markSeen]: (input) => threadDashboard.markSeen(input),
         [THREAD_SUB_THREADS_WS_METHODS.subscribe]: (input) => subThreads.changes(input.threadId),
         [THREAD_SUB_THREADS_WS_METHODS.markRead]: (input) => subThreads.markRead(input),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),

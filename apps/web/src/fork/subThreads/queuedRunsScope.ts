@@ -11,7 +11,7 @@ import { use } from "react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { DraftId } from "../../composerDraftStore";
-import { readThreadDisplay, useThreadDisplayMode } from "../displayMode/useThreadDisplayMode";
+import { readThreadDisplayMode, useThreadDisplayMode } from "../displayMode/useThreadDisplayMode";
 import { subThreadDraftId } from "./subThreadReply";
 import {
   readSubThreadSummaries,
@@ -126,7 +126,7 @@ function editHome(
   threadRef: ScopedThreadRef,
   context: OrchestrationMessageContext | undefined,
 ): ScopedThreadRef | DraftId {
-  if (!readThreadDisplay(threadRef).mode.subThreads) return threadRef;
+  if (!readThreadDisplayMode(threadRef).subThreads) return threadRef;
   const summaries = readSubThreadSummaries(threadRef);
   const first = recordPlace(context, (id) => summaries.has(id));
   return first === null

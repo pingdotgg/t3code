@@ -2,12 +2,9 @@ import type { HookCallbackMatcher, HookEvent } from "@anthropic-ai/claude-agent-
 import type { MessageId, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
-  displayStateNote,
-  NORMAL_DISPLAY,
+  compactionDisplayNote,
   NORMAL_DISPLAY_MODE,
   resolveDisplayMode,
-  threadDisplay,
-  toldKey,
 } from "@t3tools/shared/displayModes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,10 +16,9 @@ import * as ServerSettings from "../../serverSettings.ts";
 
 export interface DisplayModeCompactionNoteShape {
   /**
-   * The note that tells a thread's agent its display mode and Dashboard after a compaction of its
-   * conversation, or `undefined` for a thread that never had a note and is Normal with no Dashboard.
-   * Its callers deliver the note it returns, so it records the display as told. It logs a failure and
-   * returns `undefined`.
+   * The note that tells a thread's agent its display mode after a compaction of its conversation,
+   * or `undefined` for a thread that never had a note and is in Normal mode. Its callers deliver
+   * the note it returns, so it records the mode as told. It logs a failure and returns `undefined`.
    */
   readonly noteAfterCompaction: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   /** Whether the thread is in Normal, or `undefined` when the read fails, which it logs. */
@@ -40,17 +36,18 @@ export const providedCompactionNote = Effect.serviceOption(DisplayModeCompaction
 );
 
 /**
- * What the thread's current agent was last told, as `toldKey` (the mode and the Dashboard switch),
- * or `unknown`. A thread with no row never had a note sent, so no conversation of it holds one. Told
- * nothing counts as told Normal with no Dashboard.
+ * What the thread's current agent was last told, as `mode.toldId` (or `unknown`). A thread with no
+ * row never had a note sent, so no conversation of it holds one. Told nothing counts as told Normal.
  */
-export const createToldTable = Effect.flatMap(
-  SqlClient.SqlClient,
-  (sql) => sql`CREATE TABLE IF NOT EXISTS fork_display_mode_told (
+export const createToldTable = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE IF NOT EXISTS fork_display_mode_told (
     thread_id TEXT PRIMARY KEY,
     mode_id TEXT NOT NULL
-  )`,
-).pipe(Effect.orDie);
+  )`;
+  // Drop the retired per-thread Dashboard table so old slot text does not linger in SQLite.
+  yield* sql`DROP TABLE IF EXISTS fork_thread_dashboard`;
+}).pipe(Effect.orDie);
 
 export const layer: Layer.Layer<
   DisplayModeCompactionNote,
@@ -67,13 +64,19 @@ export const layer: Layer.Layer<
       "DisplayModeCompactionNote.noteAfterCompaction",
     )(function* (threadId) {
       return yield* Effect.gen(function* () {
-        const display = threadDisplay(yield* serverSettings.getSettings, threadId);
-        const told = yield* sql`SELECT 1 FROM fork_display_mode_told WHERE thread_id = ${threadId}`;
-        if (told.length === 0 && toldKey(display) === toldKey(NORMAL_DISPLAY)) return undefined;
+        const settings = yield* serverSettings.getSettings;
+        const mode = resolveDisplayMode(settings.threadDisplayModes[threadId]);
+        const told = yield* sql<{ readonly mode_id: string }>`
+          SELECT mode_id FROM fork_display_mode_told WHERE thread_id = ${threadId}
+        `;
+        const previousTold = told[0]?.mode_id;
+        if (previousTold === undefined && mode.toldId === NORMAL_DISPLAY_MODE.toldId) {
+          return undefined;
+        }
         yield* sql`INSERT INTO fork_display_mode_told (thread_id, mode_id)
-          VALUES (${threadId}, ${toldKey(display)})
+          VALUES (${threadId}, ${mode.toldId})
           ON CONFLICT (thread_id) DO UPDATE SET mode_id = excluded.mode_id`;
-        return displayStateNote(display);
+        return compactionDisplayNote(previousTold, mode);
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Display mode note after compaction skipped", { threadId, cause }).pipe(

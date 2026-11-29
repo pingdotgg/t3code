@@ -331,7 +331,7 @@ describe("Antigravity CLI runtime", () => {
         }),
       );
 
-    for (const tool of ["send_to_user", "replace_send_to_user", "dashboard_get", "dashboard_set"]) {
+    for (const tool of ["send_to_user", "replace_send_to_user"]) {
       const name = `mcp_t3-code_${tool}`;
       assert.deepEqual(
         identity({ name, kind: "other", title: `Run ${name}` }),

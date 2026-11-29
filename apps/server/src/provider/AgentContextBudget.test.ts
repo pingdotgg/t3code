@@ -13,7 +13,6 @@ import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { DisplayModeWrap } from "../fork/displayModeWrap/DisplayModeWrap.ts";
-import { ThreadDashboard } from "../fork/threadDashboard/ThreadDashboard.ts";
 import { UserView } from "../fork/userView/UserView.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
@@ -64,7 +63,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
-  Layer.mock(ThreadDashboard)({}),
   Layer.mock(UserView)({}),
   Layer.mock(DisplayModeWrap)({ forgetNotesAfterCompaction: () => (ingest) => ingest }),
   Layer.mock(DocumentText)({}),

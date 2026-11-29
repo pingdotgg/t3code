@@ -58,7 +58,6 @@ const MENU_ITEM_ROWS = {
   device: { label: "Device", icon: Smartphone, builtInKey: "M" },
   "side-chat": { label: "Side chat", icon: MessagesSquare, builtInKey: "S" },
   replies: forkRow("replies"),
-  dashboard: forkRow("dashboard"),
   whiteboard: forkRow("whiteboard"),
 } satisfies Record<RightPanelMenuItemId, Omit<MenuItemRow, "id">>;
 

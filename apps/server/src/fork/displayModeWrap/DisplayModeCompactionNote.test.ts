@@ -1,11 +1,7 @@
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import {
-  displayStateNote,
-  CHAT_REPLIES_DISPLAY_MODE,
-  NORMAL_DISPLAY_MODE,
-} from "@t3tools/shared/displayModes";
+import { CHAT_REPLIES_DISPLAY_MODE, NORMAL_DISPLAY_MODE } from "@t3tools/shared/displayModes";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -19,14 +15,13 @@ const plainId = ThreadId.make("thread:compaction-note:plain");
 const chatId = ThreadId.make("thread:compaction-note:chat");
 const toldNormalId = ThreadId.make("thread:compaction-note:told-normal");
 const unknownToldId = ThreadId.make("thread:compaction-note:unknown-told");
-const dashboardId = ThreadId.make("thread:compaction-note:dashboard");
+const legacyDashboardId = ThreadId.make("thread:compaction-note:legacy-dashboard");
 
 const notes = DisplayModeCompactionNote.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provideMerge(
     ServerSettings.layerTest({
       threadDisplayModes: { [chatId]: "chat-replies" },
-      threadDashboards: { [dashboardId]: true },
     }),
   ),
 );
@@ -39,33 +34,57 @@ const toldRows = Effect.gen(function* () {
 });
 
 it.layer(notes)("DisplayModeCompactionNote", (it) => {
+  it.effect("states the display once a thread has a told record or a non-Normal mode", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO fork_display_mode_told (thread_id, mode_id)
+        VALUES (${toldNormalId}, 'normal'), (${unknownToldId}, 'unknown')`;
+      const { noteAfterCompaction } = yield* DisplayModeCompactionNote.DisplayModeCompactionNote;
+
+      assert.isUndefined(yield* noteAfterCompaction(plainId));
+      assert.equal(yield* noteAfterCompaction(chatId), CHAT_REPLIES_DISPLAY_MODE.stateNotice);
+      assert.equal(yield* noteAfterCompaction(toldNormalId), NORMAL_DISPLAY_MODE.stateNotice);
+      assert.equal(yield* noteAfterCompaction(unknownToldId), NORMAL_DISPLAY_MODE.stateNotice);
+      // The next typed message compares with these, so a later switch gets its note.
+      assert.deepEqual(
+        (yield* toldRows).map((row) => [row.thread_id, row.mode_id]),
+        [
+          [chatId, "chat-replies@4"],
+          [toldNormalId, "normal"],
+          [unknownToldId, "normal"],
+        ],
+      );
+    }),
+  );
+
   it.effect(
-    "states the display once a thread has a told record, a non-Normal mode or a Dashboard",
+    "retires a legacy +dashboard marker once during compaction and drops the legacy table",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE IF NOT EXISTS fork_thread_dashboard (thread_id TEXT PRIMARY KEY)`;
+        yield* DisplayModeCompactionNote.createToldTable;
+        const legacyTable = yield* sql`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fork_thread_dashboard'
+      `;
+        assert.lengthOf(legacyTable, 0);
+
         yield* sql`INSERT INTO fork_display_mode_told (thread_id, mode_id)
-        VALUES (${toldNormalId}, 'normal'), (${unknownToldId}, 'unknown')`;
+        VALUES (${legacyDashboardId}, 'normal+dashboard@2')`;
         const { noteAfterCompaction } = yield* DisplayModeCompactionNote.DisplayModeCompactionNote;
 
-        assert.isUndefined(yield* noteAfterCompaction(plainId));
-        assert.equal(yield* noteAfterCompaction(chatId), CHAT_REPLIES_DISPLAY_MODE.stateNotice);
-        assert.equal(yield* noteAfterCompaction(toldNormalId), NORMAL_DISPLAY_MODE.stateNotice);
-        assert.equal(yield* noteAfterCompaction(unknownToldId), NORMAL_DISPLAY_MODE.stateNotice);
-        assert.equal(
-          yield* noteAfterCompaction(dashboardId),
-          displayStateNote({ mode: NORMAL_DISPLAY_MODE, dashboard: true }),
-        );
-        // The next typed message compares with these, so a later switch gets its note.
-        assert.deepEqual(
-          (yield* toldRows).map((row) => [row.thread_id, row.mode_id]),
-          [
-            [chatId, "chat-replies@4"],
-            [dashboardId, "normal+dashboard@2"],
-            [toldNormalId, "normal"],
-            [unknownToldId, "normal"],
-          ],
-        );
+        const first = yield* noteAfterCompaction(legacyDashboardId);
+        assert.isDefined(first);
+        assert.include(first!, NORMAL_DISPLAY_MODE.stateNotice);
+        assert.include(first!, "dashboard_get/dashboard_set");
+
+        const second = yield* noteAfterCompaction(legacyDashboardId);
+        assert.equal(second, NORMAL_DISPLAY_MODE.stateNotice);
+
+        const stored = yield* sql<{ readonly mode_id: string }>`
+        SELECT mode_id FROM fork_display_mode_told WHERE thread_id = ${legacyDashboardId}
+      `;
+        assert.deepEqual(stored, [{ mode_id: NORMAL_DISPLAY_MODE.toldId }]);
       }),
   );
 

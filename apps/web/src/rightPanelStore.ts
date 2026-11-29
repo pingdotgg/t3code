@@ -43,7 +43,6 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
-  "dashboard",
   "replies",
   "whiteboard",
 ] as const;
@@ -124,7 +123,6 @@ export type RightPanelSurface =
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
-  | { id: "dashboard"; kind: "dashboard" }
   | { id: "replies"; kind: "replies" }
   | { id: "whiteboard"; kind: "whiteboard" };
 
@@ -329,8 +327,6 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
-    case "dashboard":
-      return { id: "dashboard", kind };
     case "replies":
       return { id: "replies", kind };
     case "whiteboard":
@@ -1450,7 +1446,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-      merge: mergePersistedRightPanelState,
+      merge: (persisted, current) =>
+        mergePersistedRightPanelState(migratePersistedRightPanelState(persisted), current),
     },
   ),
 );

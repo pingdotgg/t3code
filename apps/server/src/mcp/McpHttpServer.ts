@@ -109,7 +109,6 @@ import {
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as SendToUser from "../fork/userMessageTools/SendToUser.ts";
-import * as DashboardTools from "../fork/threadDashboard/DashboardTools.ts";
 import * as UserViewTools from "../fork/userView/UserViewTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1567,7 +1566,6 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  toolkitRegistration(DashboardTools.DashboardToolkit, DashboardTools.layerHandlers),
   toolkitRegistration(UserViewTools.UserViewToolkit, UserViewTools.layerHandlers),
 );
 
