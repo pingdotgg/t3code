@@ -168,7 +168,7 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
     const home = yield* HostProcess.HomeDirectory;
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
-    // A service sees neither the installer's bin dir nor the interactive PATH; the record has both.
+    // The record keeps a shim's path when the service lacks the installer's bin dir and PATH.
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
@@ -176,13 +176,17 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
       ...[
         environment["T3CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
         ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
-      ].map((directory) => path.join(directory, "t3.cmd")),
+      ]
+        .filter((directory) => path.isAbsolute(directory))
+        .map((directory) => path.join(directory, "t3.cmd")),
       ...recorded
         .split(/\r?\n/)
-        .filter((launcher) => path.basename(launcher).toLowerCase() === "t3.cmd"),
+        .filter(
+          (launcher) =>
+            path.isAbsolute(launcher) && path.basename(launcher).toLowerCase() === "t3.cmd",
+        ),
     ]);
     for (const shim of shims) {
-      if (!path.isAbsolute(shim)) continue;
       const contents = yield* fs.readFileString(shim).pipe(Effect.option);
       // Only a shim exactly as the installer writes it; never a user's wrapper or another install.
       const current = Option.isSome(contents)
