@@ -164,6 +164,11 @@ struct Turn {
     positions: HashMap<String, (u32, String)>,
     file_change_kinds: HashMap<String, Value>,
     message_phases: HashMap<String, String>,
+    /// `asyncMessageIds`: agent messages Codex sent mid-turn, apart from the answer.
+    async_message_ids: HashSet<String>,
+    /// `autoReviewDenials`: Auto-review's reason by the command it denied; the declined
+    /// item arrives after it.
+    auto_review_denials: HashMap<String, String>,
     final_answer_ids: Vec<String>,
     completed_final_texts: HashSet<String>,
     running_commands: Vec<RunningCommand>,
@@ -749,6 +754,8 @@ impl<E: Env> Mapper<E> {
             positions: HashMap::new(),
             file_change_kinds: HashMap::new(),
             message_phases: HashMap::new(),
+            async_message_ids: HashSet::new(),
+            auto_review_denials: HashMap::new(),
             final_answer_ids: Vec::new(),
             completed_final_texts: HashSet::new(),
             running_commands: Vec::new(),
@@ -1108,6 +1115,7 @@ impl<E: Env> Mapper<E> {
                 }
             }
             "turn/plan/updated" => self.todo_list(turn_id, p, out),
+            "item/autoApprovalReview/completed" => self.auto_review_completed(turn_id, p),
             "thread/tokenUsage/updated" => self.token_usage(turn_id, p, out),
             "thread/settings/updated" => {
                 let thread = p["threadId"].as_str().unwrap_or_default().to_owned();
@@ -1495,6 +1503,9 @@ impl<E: Env> Mapper<E> {
                 if let Some(phase) = phase {
                     turn.message_phases.insert(id.clone(), phase.to_owned());
                 }
+                if item["delivery"] == "async" {
+                    turn.async_message_ids.insert(id.clone());
+                }
                 if phase.is_none_or(|p| p == "final_answer") && !turn.final_answer_ids.contains(&id)
                 {
                     turn.final_answer_ids.push(id);
@@ -1636,6 +1647,9 @@ impl<E: Env> Mapper<E> {
                 if let Some(turn) = self.turns.get_mut(turn_id) {
                     if let Some(phase) = phase {
                         turn.message_phases.insert(id.clone(), phase.to_owned());
+                    }
+                    if item["delivery"] == "async" {
+                        turn.async_message_ids.insert(id.clone());
                     }
                     if final_answer && !turn.final_answer_ids.contains(&id) {
                         turn.final_answer_ids.push(id.clone());
@@ -2366,6 +2380,33 @@ impl<E: Env> Mapper<E> {
     /// A command of a settled turn ended (`item/completed` with `settled`): its rows, and for
     /// a root turn the continuation (`codexBackgroundCommandDetail`), once per command, unless
     /// the turn is being stopped. The turn is forgotten once no command runs.
+    fn auto_review_completed(&mut self, turn_id: &str, p: &Value) {
+        let (Some(target), Some(rationale)) = (
+            p["targetItemId"].as_str(),
+            trimmed(&p["review"]["rationale"]),
+        ) else {
+            return;
+        };
+        if p["review"]["status"] != "denied" || target.is_empty() {
+            return;
+        }
+        let turn = match self.turns.get_mut(turn_id) {
+            Some(turn) => turn,
+            None => match self
+                .settled
+                .iter_mut()
+                .find(|s| s.turn.native_turn_id == turn_id)
+            {
+                Some(settled) => &mut settled.turn,
+                None => return,
+            },
+        };
+        turn.auto_review_denials.insert(
+            target.to_owned(),
+            format!("Auto-review denied this command: {rationale}"),
+        );
+    }
+
     fn settled_command_completed(&mut self, turn_id: &str, item: &Value, out: &mut Vec<Out>) {
         let Some(at) = self
             .settled
@@ -3048,6 +3089,9 @@ fn agent_artifacts(
     if let Some(phase) = turn.message_phases.get(item) {
         turn_item["phase"] = json!(phase);
     }
+    if turn.async_message_ids.contains(item) {
+        turn_item["delivery"] = json!("async");
+    }
     extend(
         &mut turn_item,
         json!({"messageId": message_id, "text": text, "streaming": !completed}),
@@ -3112,12 +3156,25 @@ fn command_artifacts(env: &mut impl Env, turn: &mut Turn, item: &Value, out: &mu
         completed_at.as_deref(),
         &now,
     );
+    let declined = item["status"] == "declined";
+    let denial = declined
+        .then(|| turn.auto_review_denials.remove(id))
+        .flatten();
+    if declined {
+        turn_item["toolNonExecutionKind"] = json!("declined");
+    }
     extend(
         &mut turn_item,
         json!({"type": "command_execution", "input": item["command"]}),
     );
-    if item["aggregatedOutput"].is_string() {
-        turn_item["output"] = item["aggregatedOutput"].clone();
+    match denial {
+        Some(denial) if item["aggregatedOutput"].as_str().is_none_or(str::is_empty) => {
+            turn_item["output"] = json!(denial);
+        }
+        _ if item["aggregatedOutput"].is_string() => {
+            turn_item["output"] = item["aggregatedOutput"].clone();
+        }
+        _ => {}
     }
     if item["exitCode"].is_number() {
         turn_item["exitCode"] = item["exitCode"].clone();
@@ -3424,6 +3481,9 @@ fn file_change_artifacts(env: &mut impl Env, turn: &mut Turn, item: &Value, out:
         completed_at.as_deref(),
         &now,
     );
+    if item["status"] == "declined" {
+        turn_item["toolNonExecutionKind"] = json!("declined");
+    }
     extend(
         &mut turn_item,
         json!({
@@ -3463,7 +3523,13 @@ fn web_search_artifacts(
         }
         _ => candidates.push(&item["query"]),
     }
-    let patterns: Vec<String> = candidates.into_iter().filter_map(trimmed).collect();
+    // Codex derives the item's `query` from its action, so it often repeats an action value.
+    let mut patterns: Vec<String> = Vec::new();
+    for pattern in candidates.into_iter().filter_map(trimmed) {
+        if !patterns.contains(&pattern) {
+            patterns.push(pattern);
+        }
+    }
     let node = node_json(
         turn,
         &node_id,

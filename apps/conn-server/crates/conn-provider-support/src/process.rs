@@ -59,11 +59,21 @@ pub struct ExitInfo {
 }
 
 impl ExitInfo {
-    pub fn describe(&self) -> String {
+    /// How the child ended, without its stderr.
+    pub fn status(&self) -> String {
         match (self.code, self.signal) {
             (Some(code), _) => format!("exit code {code}"),
             (None, Some(signal)) => format!("signal {signal}"),
             _ => "unknown status".into(),
+        }
+    }
+
+    /// How the child ended and, when its stderr says, what failed.
+    pub fn describe(&self) -> String {
+        let status = self.status();
+        match crate::stderr::excerpt(&self.stderr_tail) {
+            Some(stderr) => format!("{status}: {stderr}"),
+            None => status,
         }
     }
 }
@@ -594,6 +604,8 @@ mod tests {
         };
         assert_eq!(info.code, Some(3));
         assert_eq!(info.stderr_tail, "boom\n");
+        assert_eq!(info.describe(), "exit code 3: boom");
+        assert_eq!(info.status(), "exit code 3");
         assert!(process.has_exited());
     }
 

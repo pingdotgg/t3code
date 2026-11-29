@@ -236,11 +236,7 @@ impl Provider for CodexProvider {
                 self.server.clone(),
                 tx,
                 &self.config,
-                (
-                    Some(launch::selection_model(&input.model_selection)),
-                    input.runtime_policy.cwd.clone(),
-                    self.status.clone(),
-                ),
+                self.status.clone(),
                 input.mcp_servers,
             );
             Ok(OpenedSession {

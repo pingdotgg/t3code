@@ -75,14 +75,9 @@ async fn request(
     {
         let native = native_thread_id(thread)
             .ok_or_else(|| RequestError::Resume(failed(method, "Missing native thread ID")))?;
+        // The thread's own cwd and model, not the shared app-server session's.
         inner
-            .resume(
-                &native,
-                thread.app_thread_id.as_deref(),
-                inner.open_cwd.as_deref(),
-                inner.open_model.as_deref(),
-                true,
-            )
+            .resume(&native, thread.app_thread_id.as_deref(), None, None, true)
             .await
             .map_err(RequestError::Resume)?;
         response = inner.server.request(method, params).await;

@@ -1324,7 +1324,11 @@ read never"#;
     #[tokio::test(flavor = "current_thread")]
     async fn a_crash_fails_pending_requests_and_tells_sessions() {
         let server = AppServer::new(fake(
-            r#"read init; echo '{"id":1,"result":{}}'; read initialized; read req; exit 7"#,
+            r#"read init; echo '{"id":1,"result":{}}'; read initialized; read req
+echo "thread 'main' panicked at core/src/codex.rs:120:5:" >&2
+echo 'called `Option::unwrap()` on a `None` value' >&2
+echo 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace' >&2
+exit 7"#,
         ));
         let (tx, mut inbox) = mpsc::channel(8);
         server.add_session("s1", tx);
@@ -1337,7 +1341,11 @@ read never"#;
         let Some(SessionMsg::Exited(detail)) = inbox.recv().await else {
             panic!("expected an exit notice")
         };
-        assert!(detail.contains("exit code 7"), "{detail}");
+        // The crash names its Rust failure, not the trailing backtrace note.
+        assert_eq!(
+            detail,
+            "The Codex app-server exited unexpectedly (exit code 7: thread 'main' panicked at core/src/codex.rs:120:5: | called `Option::unwrap()` on a `None` value)."
+        );
     }
 
     /// A session that does not read its inbox must not stall responses: streamed deltas

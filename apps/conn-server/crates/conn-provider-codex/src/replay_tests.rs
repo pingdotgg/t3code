@@ -1528,3 +1528,111 @@ fn full_access_auto_accepts_dangerous_commands_unless_managed_network_or_overrid
                 && e["runtimeRequest"]["status"] == "pending")
     );
 }
+
+/// The last `turn_item.updated` for the native item `native`.
+fn last_turn_item(outs: &[Out], native: &str) -> Value {
+    outs.iter()
+        .filter_map(|o| match o {
+            Out::Event(e) => Some(serde_json::to_value(e).unwrap()),
+            _ => None,
+        })
+        .rfind(|e| {
+            e["type"] == "turn_item.updated" && e["turnItem"]["nativeItemRef"]["nativeId"] == native
+        })
+        .unwrap_or_else(|| panic!("no turn item for {native}"))["turnItem"]
+        .clone()
+}
+
+/// Upstream `36f4801cb3`: a file change the user declined shows as declined, not stopped.
+#[test]
+fn a_declined_file_change_is_marked_declined() {
+    let mut mapper = Mapper::new(FixedEnv::default());
+    turn_with_command(&mut mapper);
+    let file_change = |status: &str| {
+        json!({"type": "fileChange", "id": "f1", "status": status,
+            "changes": [{"path": "a.txt", "kind": {"type": "add"}, "diff": "hi\n"}]})
+    };
+    let outs = feed(
+        &mut mapper,
+        &[
+            json!({"method": "item/started", "params": {"threadId": "th", "turnId": "tu",
+                "item": file_change("inProgress")}}),
+            json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "tu",
+                "item": file_change("declined")}}),
+        ],
+    );
+    let item = last_turn_item(&outs, "f1");
+    assert_eq!(item["type"], "file_change");
+    assert_eq!(item["status"], "cancelled");
+    assert_eq!(item["toolNonExecutionKind"], "declined");
+}
+
+/// Upstream `cce3f8bccb`: a command Auto-review denied shows as declined, with the reviewer's
+/// reason as its output.
+#[test]
+fn a_command_auto_review_denied_is_declined_with_its_reason() {
+    let mut mapper = Mapper::new(FixedEnv::default());
+    turn_with_command(&mut mapper);
+    let outs = feed(
+        &mut mapper,
+        &[
+            json!({"method": "item/autoApprovalReview/completed", "params": {"threadId": "th",
+                "turnId": "tu", "reviewId": "r1", "targetItemId": "c1", "decisionSource": "agent",
+                "review": {"status": "denied", "riskLevel": "high",
+                    "rationale": "  Deletes a directory of unknown contents. "}}}),
+            json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "tu",
+                "item": {"type": "commandExecution", "id": "c1", "command": "npm test",
+                    "status": "declined", "aggregatedOutput": null, "exitCode": null}}}),
+        ],
+    );
+    let item = last_turn_item(&outs, "c1");
+    assert_eq!(item["status"], "cancelled");
+    assert_eq!(item["toolNonExecutionKind"], "declined");
+    assert_eq!(
+        item["output"],
+        "Auto-review denied this command: Deletes a directory of unknown contents."
+    );
+
+    // An approved review leaves the command's own output alone.
+    let mut mapper = Mapper::new(FixedEnv::default());
+    turn_with_command(&mut mapper);
+    let outs = feed(
+        &mut mapper,
+        &[
+            json!({"method": "item/autoApprovalReview/completed", "params": {"threadId": "th",
+                "turnId": "tu", "targetItemId": "c1",
+                "review": {"status": "approved", "rationale": "Safe."}}}),
+            json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "tu",
+                "item": {"type": "commandExecution", "id": "c1", "command": "npm test",
+                    "status": "completed", "aggregatedOutput": "ok\n", "exitCode": 0}}}),
+        ],
+    );
+    let item = last_turn_item(&outs, "c1");
+    assert_eq!(item["output"], "ok\n");
+    assert!(item.get("toolNonExecutionKind").is_none(), "{item}");
+}
+
+/// Upstream `0a0389e517`: an async alert without questions stays apart from the final answer.
+#[test]
+#[ignore = "conn-contract's assistant_message has no `delivery` field yet, so decoding drops it"]
+fn an_async_alert_keeps_its_delivery_marker() {
+    let mut mapper = Mapper::new(FixedEnv::default());
+    turn_with_command(&mut mapper);
+    let message = |id: &str, text: &str, delivery: Value| {
+        json!({"method": "item/completed", "params": {"threadId": "th", "turnId": "tu",
+            "item": {"type": "agentMessage", "id": id, "text": text, "phase": "final_answer",
+                "delivery": delivery, "questions": null}}})
+    };
+    let outs = feed(
+        &mut mapper,
+        &[
+            message("alert", "I found an important detail.", json!("async")),
+            message("final", "Here is the final answer.", Value::Null),
+        ],
+    );
+    assert_eq!(last_turn_item(&outs, "alert")["delivery"], "async");
+    assert!(
+        last_turn_item(&outs, "final").get("delivery").is_none(),
+        "the answer has no delivery marker"
+    );
+}

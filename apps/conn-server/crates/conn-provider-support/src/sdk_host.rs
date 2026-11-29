@@ -530,7 +530,7 @@ async fn route(inner: Arc<Inner>, generation: u64, mut rx: mpsc::Receiver<ProcEv
                     let tail: String = tail.chars().rev().collect();
                     eprintln!(
                         "conn-provider-claude: the SDK host exited ({}): {}",
-                        info.describe(),
+                        info.status(),
                         tail.trim()
                     );
                 }

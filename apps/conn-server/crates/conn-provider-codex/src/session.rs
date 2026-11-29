@@ -90,10 +90,6 @@ struct Inner {
     child_check_interval: Duration,
     /// `CodexConfig::goal_continuation_grace`.
     goal_continuation_grace: Duration,
-    /// The model and working folder the session opened with: TS resumes a thread for a
-    /// rollback, and forks one, with the session's own selection and policy.
-    open_model: Option<String>,
-    open_cwd: Option<String>,
     server: Arc<AppServer>,
     catalog: Arc<Mutex<Value>>,
     applied_name: tokio::sync::Mutex<Option<(String, String)>>,
@@ -715,7 +711,7 @@ impl CodexSession {
         server: Arc<AppServer>,
         events: mpsc::Sender<ProviderEvent>,
         config: &crate::CodexConfig,
-        open: (Option<String>, Option<String>, Arc<Mutex<Value>>),
+        catalog: Arc<Mutex<Value>>,
         mcp_servers: Vec<McpServer>,
     ) -> Self {
         let (inbox, rx) = mpsc::channel(EVENT_CAPACITY);
@@ -728,10 +724,8 @@ impl CodexSession {
             abandoned_start_timeout: config.abandoned_start_timeout,
             child_check_interval: config.child_check_interval,
             goal_continuation_grace: config.goal_continuation_grace,
-            open_model: open.0,
-            open_cwd: open.1,
             server,
-            catalog: open.2,
+            catalog,
             applied_name: Default::default(),
             inbox,
             state: Mutex::new(State {
@@ -2054,12 +2048,15 @@ impl Session for CodexSession {
             let mut response = self.inner.server.request(method, params.clone()).await;
             if matches!(&response, Err(CallError::Rpc(e)) if e.code == -32600 && e.message.starts_with("thread not found:"))
             {
+                // The session's cwd and model belong to whichever thread opened this shared
+                // app-server: Codex resumes with the thread's own, and loads that workspace's
+                // project MCP servers.
                 self.inner
                     .resume(
                         &native,
                         input.provider_thread.app_thread_id.as_deref(),
-                        self.inner.open_cwd.as_deref(),
-                        self.inner.open_model.as_deref(),
+                        None,
+                        None,
                         true,
                     )
                     .await?;
@@ -2595,16 +2592,11 @@ impl Session for CodexSession {
                         ),
                     ));
                 }
+                // Like an MCP app request, resume with the thread's saved model and cwd.
                 if !loaded {
                     let app_thread = thread_row["appThreadId"].as_str().map(str::to_owned);
                     inner
-                        .resume(
-                            &native,
-                            app_thread.as_deref(),
-                            inner.open_cwd.as_deref(),
-                            inner.open_model.as_deref(),
-                            true,
-                        )
+                        .resume(&native, app_thread.as_deref(), None, None, true)
                         .await?;
                 }
                 let kept_native_turn_id = row["nativeConversationHeadRef"]["nativeId"]
@@ -2810,8 +2802,10 @@ while IFS= read -r line; do
     *'"method":"mcpServerStatus/list"'*) emit "{\"id\":$id,\"result\":{\"data\":[{\"name\":\"apps-stub\",\"tools\":{\"refresh\":{\"name\":\"refresh\",\"annotations\":{\"readOnlyHint\":true}}}}]}}" ;;
     *'"method":"mcpServer/tool/call"'*) emit "{\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"structuredContent\":{\"ok\":true},\"isError\":false,\"_meta\":{\"stub\":true}}}" ;;
     *'"method":"mcpServer/resource/read"'*'ui://unloaded'*)
-      if [ "${mcp_loaded:-0}" = 0 ]; then emit "{\"id\":$id,\"error\":{\"code\":-32600,\"message\":\"thread not found: th1\"}}"; else emit "{\"id\":$id,\"result\":{\"contents\":[]}}"; fi ;;
-    *'"method":"thread/resume"'*'th1'*) mcp_loaded=1; emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"th1\"}}}" ;;
+      if [ "${mcp_loaded:-0}" = 0 ]; then unloaded=1; emit "{\"id\":$id,\"error\":{\"code\":-32600,\"message\":\"thread not found: th1\"}}"; else emit "{\"id\":$id,\"result\":{\"contents\":[]}}"; fi ;;
+    *'"method":"thread/resume"'*'th1'*)
+      if [ "${unloaded:-0}" = 1 ]; then unloaded=0; printf '%s\n' "$line" >> "$0.mcp-resume"; fi
+      mcp_loaded=1; emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"th1\"}}}" ;;
     *'"method":"mcpServer/resource/read"'*) emit "{\"id\":$id,\"result\":{\"contents\":[{\"uri\":\"ui://stub\",\"text\":\"<h1>Stub</h1>\",\"mimeType\":\"text/html;profile=mcp-app\"}]}}" ;;
     *'"method":"config/read"'*) emit "{\"id\":$id,\"result\":{\"config\":{}}}" ;;
     *'"method":"turn/start"'*'stop late root'*)
@@ -3147,6 +3141,18 @@ done
                     || call["params"]["serverName"] == "apps-stub"
             })
             .collect();
+        // The shared app-server session's cwd and model belong to whichever thread opened it:
+        // Codex resumes this thread with its own, or it loads another project's MCP servers.
+        let resumes: Vec<Value> =
+            std::fs::read_to_string(provider.config.binary.with_extension("mcp-resume"))
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+        assert_eq!(resumes.len(), 1, "{resumes:?}");
+        assert_eq!(resumes[0]["params"]["threadId"], "th1");
+        assert!(resumes[0]["params"].get("cwd").is_none(), "{resumes:?}");
+        assert!(resumes[0]["params"].get("model").is_none(), "{resumes:?}");
         assert!(calls.iter().any(|call| call["method"] == "mcpServerStatus/list" && call["params"] == json!({"threadId":"th1","serverName":"apps-stub","detail":"toolsAndAuthOnly"})));
         assert!(calls.iter().any(|call| call["method"] == "mcpServer/tool/call" && call["params"] == json!({"threadId":"th1","server":"apps-stub","tool":"refresh","arguments":{"city":"Amsterdam"}})));
         session.close().await;

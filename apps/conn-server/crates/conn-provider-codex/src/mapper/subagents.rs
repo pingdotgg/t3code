@@ -974,6 +974,8 @@ impl<E: Env> Mapper<E> {
             positions: HashMap::new(),
             file_change_kinds: HashMap::new(),
             message_phases: HashMap::new(),
+            async_message_ids: HashSet::new(),
+            auto_review_denials: HashMap::new(),
             final_answer_ids: Vec::new(),
             completed_final_texts: HashSet::new(),
             running_commands: Vec::new(),
