@@ -14,7 +14,6 @@ import {
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
-  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
   resolveSelectableProviderInstance,
   shouldShowInstanceBadge,
@@ -60,64 +59,6 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
   capabilities: {},
 });
 
-describe("providerInstanceEntriesFor", () => {
-  it.each(["codex", "claudeAgent", "opencode", "pi"])(
-    "keeps a saved %s account usable while routing new choices through its proxy",
-    (kind) => {
-      const driver = ProviderDriverKind.make(kind);
-      const nativeId = ProviderInstanceId.make(`${kind}_work`);
-      const customId = ProviderInstanceId.make(`${kind}_custom`);
-      const settings = {
-        providerInstances: {
-          [ProviderInstanceId.make(kind)]: {
-            driver,
-            enabled: true,
-            config: { inferenceEnabled: true },
-          },
-          [nativeId]: { driver, enabled: true, config: { homePath: "/native/work" } },
-          [customId]: {
-            driver,
-            enabled: true,
-            config: { launchArgs: '-c model_provider="custom"' },
-            environment: [
-              { name: "ANTHROPIC_BASE_URL", value: "https://custom.example", sensitive: false },
-            ],
-          },
-        },
-        projectSettingsOverrides: {},
-      };
-      const providers = [kind, nativeId, customId].map((instanceId) =>
-        provider({ provider: driver, instanceId, models: [model("model", false, true)] }),
-      );
-      const newChoices = providerInstanceEntriesFor(providers, settings, null);
-
-      expect(newChoices.map((entry) => entry.instanceId)).toEqual(
-        kind === "codex" || kind === "claudeAgent" ? [kind, customId] : [kind, nativeId, customId],
-      );
-      const retainedChoices = providerInstanceEntriesFor(providers, settings, null, [nativeId]);
-      expect(retainedChoices.map((entry) => entry.instanceId)).toEqual([kind, nativeId, customId]);
-      expect(retainedChoices.find((entry) => entry.instanceId === nativeId)?.enabled).toBe(true);
-
-      const nativeSettings = {
-        ...settings,
-        providerInstances: {
-          ...settings.providerInstances,
-          [ProviderInstanceId.make(kind)]: {
-            driver,
-            enabled: true,
-            config: { inferenceEnabled: false },
-          },
-        },
-      };
-      expect(
-        providerInstanceEntriesFor(providers, nativeSettings, null).map(
-          (entry) => entry.instanceId,
-        ),
-      ).toEqual([kind, nativeId, customId]);
-    },
-  );
-});
-
 describe("isProviderInstancePickerReady", () => {
   it("rejects a disabled instance even while its last probe status is ready", () => {
     const [entry] = deriveProviderInstanceEntries([
@@ -131,20 +72,19 @@ describe("isProviderInstancePickerReady", () => {
     expect(entry?.status).toBe("ready");
     expect(entry && isProviderInstancePickerReady(entry)).toBe(false);
   });
-  it.each([
-    { availability: "unavailable" as const },
-    { status: "error" as const },
-    { limitedUntil: "2099-01-01T00:00:00.000Z" },
-  ])("excludes an unusable provider from picks and defaults: %j", (unavailable) => {
-    const snapshot = {
-      ...provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
-      ...unavailable,
-    };
-    const [entry] = deriveProviderInstanceEntries([snapshot]);
-    expect(isProviderInstancePickerReady(entry!)).toBe(false);
-    expect(isProviderInstancePickerVisible(entry!)).toBe(false);
-    expect(resolveSelectableProviderInstance([snapshot], snapshot.instanceId)).toBeUndefined();
-  });
+  it.each([{ availability: "unavailable" as const }, { status: "error" as const }])(
+    "keeps an enabled provider visible even when it is not ready: %j",
+    (state) => {
+      const [entry] = deriveProviderInstanceEntries([
+        {
+          ...provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+          ...state,
+        },
+      ]);
+      expect(isProviderInstancePickerReady(entry!)).toBe(false);
+      expect(isProviderInstancePickerVisible(entry!)).toBe(true);
+    },
+  );
 
   it("offers a warning provider's models on its usable sub-providers only", () => {
     const backendModel = (slug: string, subProvider: string) => ({ ...model(slug), subProvider });
@@ -204,9 +144,6 @@ describe("isProviderInstancePickerReady", () => {
     expect(ready({ ...failed, modelsRetained: true })).toBe(true);
     expect(ready(failed)).toBe(false);
     expect(ready({ ...failed, modelsRetained: true, availability: "unavailable" })).toBe(false);
-    expect(
-      ready({ ...failed, modelsRetained: true, limitedUntil: "2099-01-01T00:00:00.000Z" }),
-    ).toBe(false);
     expect(ready({ ...failed, status: "warning", auth: { status: "unknown" } })).toBe(false);
   });
 });
@@ -450,7 +387,7 @@ describe("resolveSelectableProviderInstance", () => {
     expect(resolveSelectableProviderInstance(providers, undefined)).toBe(ready);
   });
 
-  it("falls back to a healthy instance when the requested probe errored", () => {
+  it("keeps a requested instance even when its probe errored", () => {
     const requested = ProviderInstanceId.make("codex");
     const providers = [
       provider({
@@ -461,7 +398,7 @@ describe("resolveSelectableProviderInstance", () => {
       provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
     ];
 
-    expect(resolveSelectableProviderInstance(providers, requested)).toBe("claudeAgent");
+    expect(resolveSelectableProviderInstance(providers, requested)).toBe(requested);
   });
 
   // regression: #4117 users without Codex got a broken default provider

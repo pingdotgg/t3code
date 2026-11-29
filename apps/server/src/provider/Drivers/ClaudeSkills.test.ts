@@ -5,8 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
+import { CLI_PROXY_IDENTITY_ENV } from "../CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  CLI_PROXY_CLAUDE_CONFLICT,
+  discoverClaudeSkills as discoverSkills,
+} from "./ClaudeSkills.ts";
 import { planClaudeSkillDispatch } from "./ClaudeSkillDispatch.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
@@ -29,8 +33,38 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
+it.layer(NodeServices.layer)("Claude CLI proxy settings", (it) => {
+  it.effect("rejects a settings file redirect without disclosing the configured value", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-proxy-" });
+      const settingsPath = path.join(homePath, "settings.json");
+      const check = (env: NodeJS.ProcessEnv) =>
+        claudeCliProxySettingsConflict({ homePath }, undefined, env).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+      const proxyEnv = {
+        [CLI_PROXY_IDENTITY_ENV]: "hash",
+        ANTHROPIC_AUTH_TOKEN: "proxy-secret-sentinel",
+      };
+      yield* fs.writeFileString(settingsPath, '{"env":{"OTHER":"ok"}}');
+      assert.isUndefined(yield* check(proxyEnv));
+      yield* fs.writeFileString(
+        settingsPath,
+        '{"env":{"ANTHROPIC_BASE_URL":"https://other.example.test"}}',
+      );
+      const conflict = yield* check(proxyEnv);
+      assert.equal(conflict, CLI_PROXY_CLAUDE_CONFLICT);
+      assert.notInclude(conflict ?? "", "proxy-secret-sentinel");
+      assert.notInclude(conflict ?? "", "other.example.test");
+      assert.isUndefined(yield* check({}));
+    }),
+  );
+});
+
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
-  it.effect.each(["current", "other-cache", "other-marketplaces", "other-existing"])(
+  it.effect.each(["current", "other-existing"])(
     "discovers enabled plugin skills with manifest names from %s and ignores skill overrides",
     (location) =>
       Effect.gen(function* () {
@@ -38,21 +72,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         const path = yield* Path.Path;
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
         const configDir = path.join(tempDir, "claude-home");
-        const branch = location === "other-marketplaces" ? "marketplaces" : "cache";
-        // A plugins/cache segment inside the home path must not confuse the rebase.
-        const otherAccount = path.join(tempDir, "plugins", "cache", "other-account");
+        const otherAccount = path.join(tempDir, "other-account");
         const plugin = path.join(
           location === "other-existing" ? otherAccount : configDir,
           "plugins",
-          branch,
+          "cache",
           "shop",
           "plugin",
           "1.0.0",
         );
-        const recorded =
-          location === "current" || location === "other-existing"
-            ? plugin
-            : path.join(tempDir, "deleted-account", "plugins", branch, "shop", "plugin", "1.0.0");
         const disabled = path.join(configDir, "plugins", "disabled");
         yield* writeSkill(path.join(disabled, "skills"), "hidden", "# Hidden");
         yield* writeSkill(path.join(plugin, "skills"), "plain", "# Plain");
@@ -70,7 +98,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           path.join(configDir, "plugins", "installed_plugins.json"),
           JSON.stringify({
             plugins: {
-              "plugin@shop": [{ scope: "user", installPath: recorded }],
+              "plugin@shop": [{ scope: "user", installPath: plugin }],
               "disabled@shop": [{ scope: "user", installPath: disabled }],
               "unconfigured@shop": [{ scope: "user", installPath: disabled }],
             },
@@ -99,38 +127,6 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
             userInvocable: false,
           },
         ]);
-      }),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "discovers profile plugin skills through account links",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-linked-skills-" });
-        const shared = path.join(root, "shared");
-        const account = path.join(root, "account");
-        const plugin = path.join(shared, "plugins", "cache", "shop", "plugin", "1");
-        yield* writeSkill(path.join(plugin, "skills"), "review", "# Review");
-        yield* fs.writeFileString(
-          path.join(shared, "settings.json"),
-          '{"enabledPlugins":{"plugin@shop":true}}',
-        );
-        yield* fs.writeFileString(
-          path.join(shared, "plugins", "installed_plugins.json"),
-          JSON.stringify({
-            plugins: { "plugin@shop": [{ scope: "user", installPath: plugin }] },
-          }),
-        );
-        yield* fs.makeDirectory(account);
-        yield* fs.symlink(path.join(shared, "plugins"), path.join(account, "plugins"));
-        yield* fs.symlink(path.join(shared, "settings.json"), path.join(account, "settings.json"));
-        const skills = yield* discoverClaudeSkills({ homePath: account });
-        assert.deepEqual(
-          skills.map((skill) => skill.name),
-          ["plugin:review"],
-        );
       }),
   );
 

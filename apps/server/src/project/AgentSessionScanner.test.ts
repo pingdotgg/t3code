@@ -629,6 +629,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const claudeHomePath = yield* makeTempDir("t3code-claude-existing-");
           const codexHomePath = yield* makeTempDir("t3code-codex-empty-");
           const configBaseDir = yield* makeTempDir("t3code-private-scanner-");
+          const ownHome = yield* makeTempDir("t3code-claude-account-");
           const ownWorkspace = yield* makeTempDir("t3code-own-workspace-");
           const otherWorkspace = yield* makeTempDir("t3code-other-workspace-");
           yield* writeTranscript({
@@ -637,17 +638,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: 1000,
           });
           yield* writeTranscript({
-            filePath: path.join(
-              configBaseDir,
-              "userdata",
-              "providers",
-              "claude",
-              "private",
-              "cli",
-              "projects",
-              "own",
-              "own.jsonl",
-            ),
+            filePath: path.join(ownHome, "projects", "own", "own.jsonl"),
             contents: claudeSessionLine(ownWorkspace),
             mtimeMs: 2000,
           });
@@ -659,7 +650,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               claudeAgent: { driver: ProviderDriverKind.make("claudeAgent"), enabled: false },
               private: {
                 driver: ProviderDriverKind.make("claudeAgent"),
-                config: { setupMode: "cli", homePath: claudeHomePath },
+                config: { homePath: ownHome },
                 environment: [
                   { name: "CLAUDE_CONFIG_DIR", value: claudeHomePath, sensitive: false },
                 ],

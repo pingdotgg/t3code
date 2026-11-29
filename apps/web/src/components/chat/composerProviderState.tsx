@@ -12,6 +12,7 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  resolveSelectableModel,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 
@@ -25,7 +26,6 @@ import {
 
 type ComposerProviderStateInput = {
   provider: ProviderDriverKind;
-  hostedModelCatalog?: boolean;
   model: string;
   models: ReadonlyArray<ServerProviderModel>;
   promptInjectionState?: ComposerPromptInjectionState;
@@ -46,7 +46,6 @@ type ComposerProviderState = {
 
 type ComposerTraitsTarget = {
   provider: ProviderDriverKind;
-  hostedModelCatalog?: boolean;
   instanceId: ProviderInstanceId;
   threadRef?: ScopedThreadRef | undefined;
   draftId?: DraftId | undefined;
@@ -87,16 +86,18 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     promptInjectionState = "none",
     planModeEnabled,
   } = input;
-  if (keepsUnavailableModelOptions(provider, model, models, input.hostedModelCatalog)) {
-    const preservedOptions = modelOptions?.filter(
-      (option) => planModeEnabled || option.id !== "agent" || option.value !== "plan",
-    );
-    return {
-      provider,
-      promptEffort: null,
-      modelOptionsForDispatch:
-        preservedOptions && preservedOptions.length > 0 ? preservedOptions : undefined,
-    };
+  if (keepsUnavailableModelOptions(provider, model)) {
+    if (resolveSelectableModel(provider, model, models) === null) {
+      const preservedOptions = modelOptions?.filter(
+        (option) => planModeEnabled || option.id !== "agent" || option.value !== "plan",
+      );
+      return {
+        provider,
+        promptEffort: null,
+        modelOptionsForDispatch:
+          preservedOptions && preservedOptions.length > 0 ? preservedOptions : undefined,
+      };
+    }
   }
   const { caps, selections } = resolveComposerOptionSelections(
     models,

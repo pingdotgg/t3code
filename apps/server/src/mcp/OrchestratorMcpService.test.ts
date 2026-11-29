@@ -2722,67 +2722,6 @@ describe("OrchestratorMcpService provider resolution", () => {
     );
   });
 
-  it.effect(
-    "hides cooling providers and rejects new delegations until their cooldown expires",
-    () =>
-      Effect.gen(function* () {
-        const providers: ReadonlyArray<ServerProvider> = [
-          {
-            ...providerSnapshot({
-              instanceId: codexInstanceId,
-              driver: ProviderDriverKind.make("codex"),
-              model: "gpt-5.4",
-            }),
-            limitedUntil: "1970-01-01T00:01:00.000Z",
-          },
-        ];
-        const dependencies = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            hasReceipt: () => Effect.succeed(false),
-            getThreadRecords: () => Effect.succeed(parentProjection([])),
-          }),
-          ServerSettings.layerTest(),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed(providers),
-            refreshInstance: () => Effect.succeed(providers),
-          }),
-          adapterRegistryLayer([codexInstanceId]),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          Layer.mock(ModelEvaluations.ModelEvaluations)({}),
-        );
-        yield* Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          assert.deepEqual((yield* service.capabilities(scope)).providers, []);
-          for (const target of [
-            { providerInstanceId: codexInstanceId },
-            { driverKind: ProviderDriverKind.make("codex") },
-          ]) {
-            const error = yield* service
-              .delegateTask(scope, {
-                task: "Summarize",
-                target,
-                mode: "async",
-                clientRequestId: "cooling",
-              })
-              .pipe(Effect.flip);
-            assert.equal(error.code, "provider_unavailable");
-          }
-          yield* TestClock.adjust("1 minute");
-          assert.deepEqual(
-            (yield* service.capabilities(scope)).providers.map(
-              (provider) => provider.providerInstanceId,
-            ),
-            [codexInstanceId],
-          );
-        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
-      }),
-  );
-
   it.effect("hides standalone providers disabled for the caller's project until reenabled", () =>
     Effect.gen(function* () {
       const workInstanceId = ProviderInstanceId.make("codex_work");
@@ -2882,7 +2821,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           }),
           ServerSettings.layerTest(),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
-            // Delegation reads the registry again after a refresh, as it filters cooling instances.
+            // Delegation reads the registry again after a refresh, after any refresh changes the catalog.
             getProviders: Effect.sync(() => [
               provider(
                 availability === "already advertised" ||
@@ -2939,7 +2878,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       const workspaceRoot = "/work/uni";
       let scanned = false;
       const model = "uni/medium-local";
-      const coolingDown = "uni/cooling-down-local";
       const machineModels = [
         { slug: "opencode/big-pickle", name: "Big Pickle", isCustom: false, capabilities: null },
       ];
@@ -2958,13 +2896,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             models: [
               ...machineModels,
               { slug: model, name: "Medium Local", isCustom: false, capabilities: null },
-              {
-                slug: coolingDown,
-                name: "Cooling Down Local",
-                isCustom: false,
-                isUnavailable: true,
-                capabilities: null,
-              },
             ],
           },
         ],
@@ -3046,15 +2977,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             ?.models.map((listed) => listed.id),
           [model],
         );
-        const unavailable = yield* service
-          .delegateTask(scope, {
-            task: "Review the change.",
-            target: { providerInstanceId: opencodeInstanceId, model: coolingDown },
-            mode: "async",
-            clientRequestId: "cooling-down-folder-model",
-          })
-          .pipe(Effect.flip);
-        assert.equal(unavailable.code, "model_unavailable");
         assert.lengthOf(commands, 1);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
@@ -3468,7 +3390,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             ...codex,
             models: [
               { slug: "claude-opus-4-1", isLegacy: true },
-              { slug: "claude-opus-cooling-down", isUnavailable: true },
               ...Array.from({ length: 9 }, (_, index) => ({ slug: `claude-opus-5-${index + 1}` })),
             ].map((model) => ({ ...model, name: model.slug, isCustom: false, capabilities: null })),
             version: "2.1.302",
@@ -3518,9 +3439,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(updateRequired.code, "model_unavailable");
         assert.include(updateRequired.message, "v2.1.302");
         assert.include(updateRequired.message, "2.1.321");
-
-        const coolingDown = yield* refuse("claude-opus-cooling-down");
-        assert.equal(coolingDown.code, "model_unavailable");
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
@@ -3816,25 +3734,18 @@ describe("OrchestratorMcpService provider resolution", () => {
               ),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Ref.get(accepted).pipe(
-              Effect.map((isAccepted) =>
-                [
-                  providerSnapshot({
-                    instanceId: codexInstanceId,
-                    driver: ProviderDriverKind.make("codex"),
-                    model: "gpt-5.4",
-                  }),
-                  providerSnapshot({
-                    instanceId: altInstanceId,
-                    driver: ProviderDriverKind.make("codex"),
-                    model: "gpt-5.4",
-                  }),
-                ].map((provider) => ({
-                  ...provider,
-                  ...(isAccepted ? { limitedUntil: "2099-01-01T00:00:00.000Z" } : {}),
-                })),
-              ),
-            ),
+            getProviders: Effect.succeed([
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              providerSnapshot({
+                instanceId: altInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ]),
           }),
           adapterRegistryLayer([codexInstanceId, altInstanceId]),
           Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
@@ -3875,19 +3786,12 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect.each(
-    [
-      { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
-      { name: "alternate instance", parentEnabled: false, model: "gpt-5.5" },
-    ].flatMap((scenario) =>
-      (["disabled", "rate limited"] as const).map((availability) => ({
-        ...scenario,
-        availability,
-      })),
-    ),
-  )(
-    "replays accepted creation on the $name without authorizing new $availability work",
-    ({ parentEnabled, model, availability }) =>
+  it.effect.each([
+    { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
+    { name: "alternate instance", parentEnabled: false, model: "gpt-5.5" },
+  ])(
+    "replays accepted creation on the $name without authorizing new disabled work",
+    ({ parentEnabled, model }) =>
       Effect.gen(function* () {
         const altInstanceId = ProviderInstanceId.make("codex-alt");
         const driver = ProviderDriverKind.make("codex");
@@ -4088,22 +3992,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(projection.thread.title, titleCase.expected);
           }
 
-          if (availability === "disabled") {
-            yield* settings.updateSettings({
-              projectSettingsOverrides: {
-                [projectId]: {
-                  providerInstances: {
-                    [codexInstanceId]: { enabled: false },
-                    [altInstanceId]: { enabled: false },
-                  },
+          yield* settings.updateSettings({
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: {
+                  [codexInstanceId]: { enabled: false },
+                  [altInstanceId]: { enabled: false },
                 },
               },
-            });
-          } else {
-            providers.forEach((provider, index) => {
-              providers[index] = { ...provider, limitedUntil: "2099-01-01T00:00:00.000Z" };
-            });
-          }
+            },
+          });
+
           assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
           const after = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(after.thread.modelSelection, selection);
@@ -4123,11 +4022,8 @@ describe("OrchestratorMcpService provider resolution", () => {
               clientRequestId: "empty",
             })
             .pipe(Effect.flip);
-          assert.equal(
-            promptError.code,
-            availability === "disabled" ? "invalid_request" : "provider_unavailable",
-          );
-          assert.include(promptError.message, availability);
+          assert.equal(promptError.code, "invalid_request");
+          assert.include(promptError.message, "disabled");
           const untouched = yield* orchestrator.getThreadProjection(empty.threads[0]!.threadId);
           assert.equal(untouched.messages.length, 0);
           assert.equal(untouched.runs.length, 0);
@@ -5705,7 +5601,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         ];
         const resolved = resolveRoles({
           settings: DEFAULT_SERVER_SETTINGS,
-          nowMs: 0,
           file:
             driver === "codex"
               ? parseModelsFile(

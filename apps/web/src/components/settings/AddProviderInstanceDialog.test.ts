@@ -1,18 +1,10 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderDriverKind,
-  type ServerSettings,
-} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   getProviderIdentityDraft,
-  inferenceAccountHostId,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
-  validateInstanceId,
 } from "./AddProviderInstanceDialog.logic";
 
 describe("resolveWizardNavigation", () => {
@@ -77,48 +69,5 @@ describe("ACP Registry wizard", () => {
       label: "Gemini CLI",
       instanceIdOverride: "acpRegistry_gemini_cli",
     });
-  });
-});
-
-describe("validateInstanceId", () => {
-  it("accepts a free slug and rejects duplicates", () => {
-    expect(validateInstanceId("claudeAgent_work", new Set())).toBeNull();
-    expect(validateInstanceId("claudeAgent_work", new Set(["claudeAgent_work"]))).toBe(
-      "An instance named 'claudeAgent_work' already exists.",
-    );
-  });
-});
-
-describe("proxy account management", () => {
-  it("uses the configured inference host for normal accounts and leaves Traex separate", () => {
-    const current = EnvironmentId.make("consumer");
-    const instances: ServerSettings["providerInstances"] = {
-      [ProviderInstanceId.make("codex")]: {
-        driver: ProviderDriverKind.make("codex"),
-        config: { inferenceEnabled: true, inferenceHostId: "host" },
-      },
-      [ProviderInstanceId.make("claudeAgent")]: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        config: { inferenceEnabled: true },
-      },
-    };
-    expect(inferenceAccountHostId(instances, "codex", current)).toBe("host");
-    expect(inferenceAccountHostId(instances, "claudeAgent", current)).toBe(current);
-    expect(inferenceAccountHostId(instances, "traexBridge", current)).toBeNull();
-    expect(inferenceAccountHostId(instances, "cursor", current)).toBeNull();
-    expect(inferenceAccountHostId({}, "codex", current)).toBeNull();
-    expect(
-      inferenceAccountHostId(
-        {
-          ...instances,
-          [ProviderInstanceId.make("codex")]: {
-            driver: ProviderDriverKind.make("codex"),
-            config: { inferenceEnabled: false, inferenceHostId: "host" },
-          },
-        },
-        "codex",
-        current,
-      ),
-    ).toBeNull();
   });
 });

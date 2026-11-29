@@ -1,18 +1,13 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
-import { Atom, AsyncResult } from "effect/reactivity";
-import * as Cause from "effect/Cause";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { m } from "../../i18n/messages";
 
 const actions = vi.hoisted(() => ({
   toast: vi.fn(),
   onOpenChange: vi.fn(),
   canManageProviders: true,
-  supportsInference: false,
-  enableInference: vi.fn(),
 }));
 const settingsHooks = vi.hoisted(() => ({
   read: vi.fn(() => ({ providerInstances: {} })),
@@ -51,39 +46,6 @@ vi.mock(import("../../state/session"), async (original) => {
     readEnvironmentScope: hasScope as never,
   };
 });
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
-  useServerConfigs: (() =>
-    new Map([
-      [
-        remoteEnvironmentId,
-        { environment: { capabilities: { inferenceProxy: actions.supportsInference } } },
-      ],
-    ])) as never,
-}));
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      inferenceProxy: {
-        ...actual.serverEnvironment.inferenceProxy,
-        canConnect: () => Atom.make(actions.canManageProviders),
-      },
-    },
-  };
-});
-vi.mock(import("../../state/use-atom-command"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useAtomCommand: ((command: Parameters<typeof actual.useAtomCommand>[0], options?: string) => {
-      const invoke = actual.useAtomCommand(command, options);
-      return command.label === "inference:enable-routing" ? actions.enableInference : invoke;
-    }) as never,
-  };
-});
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
@@ -113,23 +75,15 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ProviderWizardAuthenticationStep: (props: {
     environmentId: string;
     instanceId: string;
-    autoOpenBrowser?: boolean;
     onFinish: () => void;
   }) => (
     <section aria-label="Sign-in step">
       {props.environmentId}/{props.instanceId}
-      {props.autoOpenBrowser ? " opens the browser" : null}
       <button type="button" onClick={props.onFinish}>
         Finish sign-in
       </button>
     </section>
   ),
-}));
-vi.mock(import("./CodexSetupSection"), async (original) => ({
-  ...(await original()),
-  AddManagedCodexAccountDialog: ((props: { environmentId: string }) => (
-    <section aria-label="ChatGPT sharing">{props.environmentId}</section>
-  )) as never,
 }));
 
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
@@ -152,25 +106,18 @@ const dialog = () => (
     onOpenChange={actions.onOpenChange}
   />
 );
-const queryButton = (label: string) =>
-  [...document.querySelectorAll("button")].find((element) => element.textContent?.trim() === label);
 function button(label: string) {
-  const found = queryButton(label);
+  const found = [...document.querySelectorAll("button")].find(
+    (element) => element.textContent?.trim() === label,
+  );
   expect(found, `button ${label}`).toBeDefined();
   return found!;
 }
 const click = (label: string) => act(async () => button(label).click());
-// Connection methods are named by their aria-label, which also carries the description.
-const queryRadio = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((element) =>
-    (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().startsWith(name),
+const radio = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (element) => element.textContent?.trim() === label,
   );
-function radio(name: string) {
-  const found = queryRadio(name);
-  expect(found, `radio ${name}`).toBeDefined();
-  return found!;
-}
-const choose = (name: string) => act(async () => radio(name).click());
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
   expect(found, selector).not.toBeNull();
@@ -182,16 +129,10 @@ async function type(selector: string, value: string) {
 }
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
-async function useExistingCodexCli() {
-  await click("Next");
-  await choose("Use existing Codex CLI");
-  await click("Continue");
-}
-
 async function prepareCodexInstance() {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await render(dialog()));
-  await useExistingCodexCli();
+  await click("Configure manually");
   await type("#add-provider-label", "Work");
   await click("Next");
   stack.move();
@@ -200,8 +141,6 @@ async function prepareCodexInstance() {
 
 function setup() {
   actions.canManageProviders = true;
-  actions.supportsInference = false;
-  actions.enableInference.mockReset();
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
@@ -210,82 +149,26 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("routes the default provider and opens the selected host's accounts before settings update", async () => {
+  it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
-    actions.supportsInference = true;
-    actions.enableInference
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No Codex accounts."))))
-      .mockResolvedValueOnce(
-        AsyncResult.success({ environmentId: EnvironmentId.make("studio"), label: "Studio" }),
-      );
+    settingsHooks.read.mockReturnValue({
+      providerInstances: { codex_2: { driver: "codex", enabled: false } },
+    });
     await using _screen = await render(dialog());
-    await choose("Codex");
+    await click("Configure manually");
     await click("Next");
-    await choose("Use inference accounts");
-    await click("Continue");
-    expect(actions.enableInference).toHaveBeenCalledExactlyOnceWith({
-      consumer: { environmentId: remoteEnvironmentId, label: "Remote device" },
-      driver: "codex",
-      environments: expect.any(Array),
-      resolve: m,
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "codex_3",
+      instance: {
+        driver: "codex",
+        enabled: true,
+        displayName: "Codex",
+        config: { setupMode: "existing" },
+      },
     });
-    expect(queryButton("Set up accounts here")).toBeDefined();
-    await click("Back");
-    await choose("Claude");
-    await click("Next");
-    await choose("Use inference accounts");
-    expect(queryButton("Set up accounts here")).toBeUndefined();
-    await click("Continue");
-    expect(actions.enableInference).toHaveBeenLastCalledWith({
-      consumer: { environmentId: remoteEnvironmentId, label: "Remote device" },
-      driver: "claudeAgent",
-      environments: expect.any(Array),
-      resolve: m,
-    });
-    expect(document.body.textContent).toContain("Using Studio for inference.");
-    expect(settingsHooks.mutate).not.toHaveBeenCalled();
   });
-
-  it.each([
-    { driver: "codex", label: "Codex" },
-    { driver: "opencode", label: "OpenCode" },
-    { driver: "pi", label: "Pi" },
-  ])(
-    "adds a native $label account without replacing configured instances",
-    async ({ driver, label }) => {
-      setup();
-      settingsHooks.read.mockReturnValue({
-        providerInstances: {
-          [`${driver}_2`]: { driver, enabled: false },
-          ...(driver === "codex"
-            ? {}
-            : {
-                [driver]: { driver, config: { inferenceEnabled: true, inferenceHostId: "host" } },
-              }),
-        },
-      });
-      await using _screen = await render(dialog());
-      if (driver === "codex") {
-        await useExistingCodexCli();
-      } else {
-        if (!queryRadio(label)) await click("Show more");
-        await choose(label);
-        await click("Next");
-      }
-      await click("Next");
-      await click("Add instance");
-      expect(settingsHooks.mutate).toHaveBeenCalledWith({
-        operation: "create",
-        instanceId: `${driver}_3`,
-        instance: {
-          driver,
-          enabled: true,
-          displayName: label,
-          ...(driver === "codex" ? { config: { setupMode: "existing" } } : {}),
-        },
-      });
-    },
-  );
 
   it("includes the explicitly added default accent color when creating a provider", async () => {
     setup();
@@ -311,7 +194,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     setup();
     await using _screen = await render(dialog());
     expect(radio("Codex")).toBeDefined();
-    expect(queryRadio("fx")).toBeUndefined();
+    expect(radio("fx")).toBeUndefined();
     expect(document.body.textContent).not.toContain("Use Kilo Code");
 
     await click("Show more");

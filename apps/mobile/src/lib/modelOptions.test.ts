@@ -11,11 +11,9 @@ import {
 } from "@t3tools/contracts";
 
 import {
-  buildProviderUpdateRequiredGroups,
   buildModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
-  groupModelOptionsWithProviderNotices,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
@@ -26,45 +24,6 @@ import {
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 
 describe("mobile model options", () => {
-  it("keeps provider update notices when no model rows are visible", () => {
-    const updateRequiredModels = [
-      {
-        slug: "claude-next",
-        name: "Claude Next",
-        minVersion: "2.0.0",
-      },
-    ];
-    const config = {
-      providers: [
-        {
-          instanceId: "claudeAgent_work",
-          driver: "claudeAgent",
-          displayName: "Claude Work",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          models: [],
-          updateRequiredModels,
-        },
-      ],
-    } as unknown as ServerConfig;
-    const options = buildModelOptions(config, null, undefined, null);
-    const providerNotices = buildProviderUpdateRequiredGroups(config, undefined, null);
-
-    expect(options).toEqual([]);
-    expect(groupModelOptionsWithProviderNotices(options, providerNotices)).toEqual([
-      {
-        providerKey: "claudeAgent_work",
-        providerLabel: "Claude Work",
-        models: [],
-        updateRequired: {
-          driver: "claudeAgent",
-          updateRequiredModels,
-        },
-      },
-    ]);
-  });
-
   it("distinguishes same-name OpenCode models without changing their routing", () => {
     const sources = [
       { id: "anthropic", label: "Anthropic" },
@@ -337,12 +296,6 @@ describe("mobile model options", () => {
     } as unknown as ServerConfig;
     const selection = { instanceId: ProviderInstanceId.make("codex_work"), model: "gpt-6.2-sol" };
     const options = buildModelOptions(config, selection, undefined, null);
-    expect(options.map((option) => option.label)).toEqual([
-      "GPT-6.2-Astra",
-      "GPT-6.2-Astra",
-      "GPT-6.2-Sol",
-    ]);
-    expect(options[2]?.selection).toBe(selection);
     expect(options[0]?.providerBadge).toEqual({ displayName: "Personal", showBadge: true });
     expect(options[1]?.providerBadge).toEqual({
       displayName: "Work",
@@ -400,20 +353,18 @@ describe("mobile model options", () => {
     ).toEqual([true, true]);
   });
 
-  it.each(["disabled", "unavailable", "missing", "offline", "limited"] as const)(
+  it.each(["disabled", "unavailable", "missing"] as const)(
     "retains the selected %s provider's fallback in a filtered catalog",
     (state) => {
       const selection = {
-        instanceId: ProviderInstanceId.make("claude_work"),
+        instanceId: ProviderInstanceId.make("google_work"),
         model: "saved-model",
         options: [{ id: "native-option", value: "saved-choice" }],
       };
       const provider = {
         instanceId: selection.instanceId,
-        driver: "claudeAgent",
-        status: state === "offline" ? "error" : "ready",
-        ...(state === "limited" ? { limitedUntil: "2099-01-01T00:00:00.000Z" } : {}),
-        displayName: "Claude Work",
+        driver: "antigravity",
+        displayName: "Google Work",
         enabled: state !== "disabled",
         installed: true,
         availability: state === "unavailable" ? "unavailable" : "available",
@@ -422,15 +373,10 @@ describe("mobile model options", () => {
       };
       const config = {
         providers: state === "missing" ? [] : [provider],
-        settings: {
-          providerInstances: {
-            claude_work: { driver: "claudeAgent", enabled: state !== "disabled" },
-          },
-        },
+        settings: { providerInstances: { google_work: { driver: "antigravity" } } },
       } as unknown as ServerConfig;
       const options = buildModelOptions(config, selection, selection.instanceId, null);
       expect(options).toEqual(buildModelOptions(config, selection, undefined, null));
-      expect(buildModelOptions(config, null, undefined, null)).toEqual([]);
       expect(options).toHaveLength(1);
       expect(options[0]).toMatchObject({ selection, isUnavailable: true });
     },
@@ -475,50 +421,8 @@ describe("mobile model options", () => {
     expect(resolveSelectableModelSelection(config, disabled, null)).toBeNull();
     expect(resolveSelectableModelSelection(config, removed, null)).toBeNull();
     expect(isModelSelectionUnavailable(config, disabled, null)).toBe(true);
-    expect(isModelSelectionUnavailable(config, removed, null)).toBe(true);
+    expect(isModelSelectionUnavailable(config, removed, null)).toBe(false);
     expect(resolveSelectableModelSelection(null, disabled, null)).toBe(disabled);
-    const endpoint = {
-      ...config,
-      providers: config.providers.map((provider) => ({ ...provider, requiresListedModel: true })),
-    };
-    expect(isModelSelectionUnavailable(endpoint, usable, null)).toBe(true);
-    expect(resolveSelectableModelSelection(endpoint, usable, null)).toBeNull();
-    expect(buildModelOptions(endpoint, usable, undefined, null)[0]).toMatchObject({
-      selection: usable,
-      isUnavailable: true,
-    });
-    const cooling = {
-      ...config,
-      providers: config.providers.map((provider) => ({
-        ...provider,
-        models: [
-          {
-            slug: usable.model,
-            name: "GPT-5.6-Sol",
-            isUnavailable: true,
-            isCustom: false,
-            capabilities: null,
-          },
-        ],
-      })),
-    };
-    expect(isModelSelectionUnavailable(cooling, usable, null)).toBe(true);
-    expect(resolveSelectableModelSelection(cooling, usable, null)).toBe(usable);
-    expect(resolveDefaultableModelSelection(cooling, usable, null)).toBeNull();
-    const options = buildModelOptions(cooling, usable, undefined, null);
-    expect(options[0]).toMatchObject({
-      selection: usable,
-      label: "GPT-5.6-Sol",
-      isUnavailable: true,
-    });
-    expect(groupByProvider(options)).toEqual([]);
-    const healthy = {
-      ...options[0]!,
-      key: "codex:gpt-other",
-      isUnavailable: false,
-      selection: { ...usable, model: "gpt-other" },
-    };
-    expect(groupByProvider([...options, healthy])).toMatchObject([{ models: [healthy] }]);
   });
 
   describe("Antigravity selections", () => {
@@ -603,7 +507,7 @@ describe("mobile model options", () => {
       const options = buildModelOptions(changedConfig, selection, undefined, null);
       const missing = options.find((option) => option.selection.model === selection.model);
       expect(missing).toMatchObject({
-        label: "Gemini 3.1 Pro High",
+        label: selection.model,
         providerLabel: "Google Work",
         providerDriver: "antigravity",
         isUnavailable: true,
@@ -653,14 +557,14 @@ describe("mobile model options", () => {
       ]);
     });
 
-    it("keeps the saved label but blocks an instance missing from the available catalog", () => {
+    it("keeps offline selections without assuming that an unknown instance is Antigravity", () => {
       const unknownConfig = { ...config, providers: [] };
 
       expect(resolveDefaultableModelSelection(null, selection, null)).toBe(selection);
       expect(isModelSelectionUnavailable(null, selection, null)).toBe(false);
       expect(buildModelOptions(null, selection, undefined, null)[0]?.selection).toBe(selection);
       expect(buildModelOptions(null, selection, undefined, null)[0]?.isUnavailable).not.toBe(true);
-      expect(isModelSelectionUnavailable(unknownConfig, selection, null)).toBe(true);
+      expect(isModelSelectionUnavailable(unknownConfig, selection, null)).toBe(false);
       expect(resolveSelectableModelSelection(unknownConfig, selection, null)).toBeNull();
     });
   });
@@ -1016,42 +920,5 @@ describe("synchronized mobile model visibility", () => {
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",
       });
     });
-  });
-});
-
-describe("mobile unavailable provider model options", () => {
-  it.each([
-    ["signed out", { auth: { status: "unauthenticated" as const } }],
-    ["not checked yet", { installed: false }],
-  ])("keeps an enabled %s provider listed with unavailable models", (_state, probe) => {
-    const config = {
-      providers: [
-        {
-          instanceId: "claudeAgent",
-          driver: "claudeAgent",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" as const },
-          ...probe,
-          models: [
-            { slug: "claude-opus", name: "Claude Opus", isCustom: false, capabilities: null },
-          ],
-        },
-      ],
-    } as unknown as ServerConfig;
-
-    const options = buildModelOptions(config, null, undefined, null);
-
-    expect(options).toMatchObject([
-      { providerKey: "claudeAgent", providerLabel: "Claude", isUnavailable: true },
-    ]);
-    expect(
-      resolveNewTaskModelSelection({
-        draftSelection: null,
-        projectDefaultSelection: null,
-        stickySelection: null,
-        modelOptions: options,
-      }),
-    ).toBeNull();
   });
 });

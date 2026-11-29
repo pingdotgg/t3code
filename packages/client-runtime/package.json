@@ -55,6 +55,10 @@
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
     },
+    "./thread-row-layout": {
+      "types": "./src/threadRowLayout.ts",
+      "default": "./src/threadRowLayout.ts"
+    },
     "./saved-views": {
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
@@ -178,6 +182,10 @@
     "./connect-device-notices": {
       "types": "./src/connectDeviceNotices.ts",
       "default": "./src/connectDeviceNotices.ts"
+    },
+    "./host-pressure-dismissals": {
+      "types": "./src/hostPressureDismissals.ts",
+      "default": "./src/hostPressureDismissals.ts"
     },
     "./environment": {
       "types": "./src/environment/index.ts",
@@ -362,14 +370,6 @@
     "./state/projects": {
       "types": "./src/state/projects.ts",
       "default": "./src/state/projects.ts"
-    },
-    "./state/provider-account-sync": {
-      "types": "./src/state/providerAccountSync.ts",
-      "default": "./src/state/providerAccountSync.ts"
-    },
-    "./state/inference-proxy": {
-      "types": "./src/state/inferenceProxy.ts",
-      "default": "./src/state/inferenceProxy.ts"
     },
     "./state/provider-instance-display": {
       "types": "./src/state/providerInstanceDisplay.ts",

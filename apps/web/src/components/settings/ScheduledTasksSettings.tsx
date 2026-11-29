@@ -87,7 +87,6 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
@@ -1571,11 +1570,6 @@ function ScheduledTaskEditorForm({
     : task;
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
-  const projectDefault = resolveProjectSettings(
-    settings,
-    selectedProject?.id ?? null,
-    selectedProject,
-  ).settings.defaultModelSelection;
   const automaticBaseRef =
     draft.workspaceMode === "worktree" && !trimAsciiWhitespace(draft.baseRef);
   const automaticBaseRefs = usePaginatedBranches({
@@ -1595,11 +1589,6 @@ function ScheduledTaskEditorForm({
     providers,
     settings,
     selectedProject?.id ?? null,
-    [
-      draftSelection?.instanceId,
-      projectDefault?.instanceId,
-      settings.defaultModelSelection?.instanceId,
-    ],
   );
 
   const firstInstance = instanceEntries[0];

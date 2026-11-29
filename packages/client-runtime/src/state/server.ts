@@ -28,7 +28,6 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { createInferenceProxyAtoms } from "./inferenceProxy.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -1496,6 +1495,13 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     ),
   );
+  // Changes whenever what the tool list reads does: settings or the providers' skill scans.
+  const toolsListInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => [
+      get(settingsValueAtom(environmentId)),
+      get(providersValueAtom(environmentId)),
+    ]),
+  );
   const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverWelcomeStateChanges(environmentId), { initialValue: null })
@@ -1593,7 +1599,6 @@ export function createServerEnvironmentAtoms<R, E>(
   });
 
   return {
-    inferenceProxy: createInferenceProxyAtoms(runtime),
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
@@ -1622,6 +1627,12 @@ export function createServerEnvironmentAtoms<R, E>(
     hiddenThreadTagsAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
+    toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:tools-list",
+      tag: WS_METHODS.toolsList,
+      refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
     providerAuthState: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: EnvironmentRpcInput<typeof WS_METHODS.providerAuthSubscribe>;

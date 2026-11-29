@@ -1,3 +1,9 @@
+import { CLI_PROXY_IDENTITY_ENV } from "../provider/CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  claudeCliProxySettingsOverride,
+  CLI_PROXY_CLAUDE_CONFLICT,
+} from "../provider/Drivers/ClaudeSkills.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -34,9 +40,7 @@ import {
   scopeClaudeModelCatalog,
 } from "../provider/ClaudeModelCatalog.ts";
 import {
-  claudeAccountSettings,
   claudePrivateSettings,
-  parseClaudeAccountDir,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
@@ -300,11 +304,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
       ),
     );
-    const accountSettings = claudeAccountSettings(
-      claudeSettings.setupMode === "cli"
-        ? parseClaudeAccountDir(claudeSettings.homePath)
-        : undefined,
-    );
     const invocationSettings = investigate
       ? investigationSettings(
           yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
@@ -314,23 +313,35 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           launchArgSettings,
         )
       : launchArgSettings;
+    if (claudeEnvironment[CLI_PROXY_IDENTITY_ENV]) {
+      const conflict =
+        (yield* claudeCliProxySettingsConflict(
+          claudeSettings,
+          workingDirectory,
+          claudeEnvironment,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )) ??
+        (claudeCliProxySettingsOverride(invocationSettings)
+          ? CLI_PROXY_CLAUDE_CONFLICT
+          : undefined);
+      if (conflict !== undefined)
+        return yield* new TextGenerationError({ operation, detail: conflict });
+    }
     const settings = claudePrivateSettings({
       ...invocationSettings,
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
-      ...accountSettings,
-      env: {
-        ...(Predicate.isObject(invocationSettings?.env)
-          ? Object.fromEntries(
-              Object.entries(invocationSettings.env).filter(
-                (entry): entry is [string, string] => typeof entry[1] === "string",
-              ),
-            )
-          : {}),
-        ...accountSettings?.env,
-      },
+      env: Predicate.isObject(invocationSettings?.env)
+        ? Object.fromEntries(
+            Object.entries(invocationSettings.env).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          )
+        : {},
     });
     const settingsJson = yield* encodeJsonForOperation(
       operation,
@@ -411,7 +422,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env: claudeEnvironment,
-        extendEnv: false,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {

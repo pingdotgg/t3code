@@ -6,7 +6,6 @@ import type {
   ProviderSetupError,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
@@ -24,14 +23,6 @@ export interface ProviderAuthController {
     stopSessions: Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly isChangingCredentials?: Effect.Effect<boolean>;
-  /**
-   * Export only T3-owned, non-rotating secrets as environment variables, never provider-owned credentials.
-   * Return None when unavailable or already supplied through that variable, which travels separately.
-   */
-  readonly exportStaticCredential?: Effect.Effect<
-    Option.Option<{ readonly name: string; readonly value: string }>,
-    ProviderSetupError
-  >;
   readonly invalidate?: Effect.Effect<void>;
   readonly refreshMethods?: Effect.Effect<void>;
   readonly removeMethod?: (

@@ -15,7 +15,6 @@ const allowListPolicy: OverlayPolicy = {
   ],
   mustBeReal: ["credentials.json"],
   healIfLinked: [],
-  retired: ["settings.json", "plugins"],
 };
 
 const makeHomes = Effect.fn("homeOverlay.test.makeHomes")(function* () {
@@ -45,7 +44,6 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
             sharedRoot,
             accountDir,
             policy: allowListPolicy,
-            active: true,
           });
 
           expect(yield* linkTarget(path.join(accountDir, "settings.json"))).toBe(
@@ -76,7 +74,6 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
           sharedRoot,
           accountDir,
           policy: allowListPolicy,
-          active: true,
         }).pipe(Effect.flip);
 
         expect(error).toMatchObject({
@@ -91,7 +88,7 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const { sharedRoot, accountDir } = yield* makeHomes();
-        const overlay = { sharedRoot, accountDir, policy: allowListPolicy, active: true };
+        const overlay = { sharedRoot, accountDir, policy: allowListPolicy };
         yield* materializeHomeOverlay(overlay);
 
         const mutations: Array<string> = [];
@@ -129,7 +126,6 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
           sharedRoot,
           accountDir,
           policy: allowListPolicy,
-          active: true,
         }).pipe(Effect.provideService(FileSystem.FileSystem, racingFileSystem));
 
         expect(yield* linkTarget(path.join(accountDir, "plugins"))).toBe(
@@ -140,136 +136,6 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
   });
 
   describe("directory adoption", () => {
-    const policy: OverlayPolicy = {
-      ...allowListPolicy,
-      shared: () => [
-        { name: "settings.json", adopt: { _tag: "Conflict" } },
-        {
-          name: "plugins",
-          ensureDirectory: true,
-          adopt: {
-            _tag: "FoldDirectory",
-            children: (name) =>
-              name === "synced"
-                ? {
-                    _tag: "FoldDirectory",
-                    children: (child) => ({
-                      _tag: "Move",
-                      kind: child.startsWith(".bucket-") ? "file" : "directory",
-                    }),
-                  }
-                : name === "plugin-directory-cache-v2.json"
-                  ? { _tag: "Drop" }
-                  : { _tag: "Conflict" },
-          },
-        },
-      ],
-    };
-
-    it.effect.skipIf(!symlinksSupported)(
-      "folds buckets and markers and converges after a published file",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const homes = yield* makeHomes();
-          const local = path.join(homes.accountDir, "plugins");
-          const shared = path.join(homes.sharedRoot, "plugins");
-          yield* fs.makeDirectory(path.join(local, "synced", "org_account"), { recursive: true });
-          yield* fs.makeDirectory(path.join(shared, "synced"), { recursive: true });
-          yield* fs.writeFileString(path.join(local, "synced", "org_account", "skill.md"), "skill");
-          yield* fs.writeFileString(path.join(local, "synced", ".bucket-org_account"), "marker");
-          yield* fs.link(
-            path.join(local, "synced", ".bucket-org_account"),
-            path.join(shared, "synced", ".bucket-org_account"),
-          );
-          yield* fs.writeFileString(path.join(local, "plugin-directory-cache-v2.json"), "cache");
-          const overlay = { ...homes, policy, active: true };
-          yield* materializeHomeOverlay(overlay);
-          yield* materializeHomeOverlay(overlay);
-          expect(yield* fs.readLink(local)).toBe(shared);
-          expect(
-            yield* fs.readFileString(path.join(shared, "synced", "org_account", "skill.md")),
-          ).toBe("skill");
-          expect(yield* fs.readFileString(path.join(shared, "synced", ".bucket-org_account"))).toBe(
-            "marker",
-          );
-          expect(yield* fs.exists(path.join(shared, "plugin-directory-cache-v2.json"))).toBe(false);
-        }),
-    );
-
-    for (const peer of ["file", "symlink"]) {
-      it.effect.skipIf(!symlinksSupported)(
-        `does not overwrite a marker ${peer} published by a peer`,
-        () =>
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const homes = yield* makeHomes();
-            const source = path.join(homes.accountDir, "plugins", "synced", ".bucket-org_account");
-            const target = path.join(homes.sharedRoot, "plugins", "synced", ".bucket-org_account");
-            yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-            yield* fs.writeFileString(source, "account");
-            const racing: FileSystem.FileSystem = {
-              ...fs,
-              link: (from, to) =>
-                (peer === "file" ? fs.writeFileString(to, "peer") : fs.symlink(from, to)).pipe(
-                  Effect.andThen(fs.link(from, to)),
-                ),
-            };
-            const error = yield* materializeHomeOverlay({ ...homes, policy, active: true }).pipe(
-              Effect.provideService(FileSystem.FileSystem, racing),
-              Effect.flip,
-            );
-            expect(error).toMatchObject({
-              _tag: "HomeOverlayEntryConflictError",
-              linkPath: source,
-            });
-            expect(yield* fs.readFileString(source)).toBe("account");
-            if (peer === "file") expect(yield* fs.readFileString(target)).toBe("peer");
-            else expect(yield* fs.readLink(target)).toBe(source);
-          }),
-      );
-    }
-
-    for (const entry of [
-      "settings.json",
-      "plugins/installed_plugins.json",
-      "plugins/synced/.bucket-org_account",
-      "plugins/synced/org_account",
-    ]) {
-      it.effect.skipIf(!symlinksSupported)(
-        `preserves conflicting ${entry} without overwriting shared content`,
-        () =>
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const homes = yield* makeHomes();
-            const source = path.join(homes.accountDir, entry);
-            const target = path.join(homes.sharedRoot, entry);
-            yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-            yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-            const directory = entry.endsWith("/org_account");
-            if (directory) {
-              yield* fs.makeDirectory(source);
-              yield* fs.makeDirectory(target);
-            }
-            const sourceFile = directory ? path.join(source, "skill.md") : source;
-            const targetFile = directory ? path.join(target, "skill.md") : target;
-            yield* fs.writeFileString(sourceFile, "account");
-            yield* fs.writeFileString(targetFile, "shared");
-            const error = yield* materializeHomeOverlay({ ...homes, policy, active: true }).pipe(
-              Effect.flip,
-            );
-            expect(error).toMatchObject({
-              _tag: "HomeOverlayEntryConflictError",
-              linkPath: source,
-            });
-            expect(yield* fs.readFileString(sourceFile)).toBe("account");
-            expect(yield* fs.readFileString(targetFile)).toBe("shared");
-          }),
-      );
-    }
     it.effect.skipIf(!symlinksSupported)(
       "moves an entry once, keeps one of two equal copies, and refuses different ones",
       () =>
@@ -287,15 +153,13 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
           yield* write(homes.accountDir, "same", "equal");
           yield* write(homes.sharedRoot, "same", "equal");
           yield* fs.writeFileString(path.join(homes.sharedRoot, "same", ".DS_Store"), "finder");
-          const move = { _tag: "Move", kind: "directory" } as const;
+          const move = { _tag: "Move" } as const;
           const overlay = (names: ReadonlyArray<string>) => ({
             ...homes,
-            active: true,
             policy: {
               shared: () => names.map((name) => ({ name, adopt: move })),
               mustBeReal: [],
               healIfLinked: [],
-              retired: [],
             },
           });
 
@@ -355,45 +219,6 @@ it.layer(NodeServices.layer)("materializeHomeOverlay", (it) => {
           );
           expect(yield* fs.exists(path.join(homes.accountDir, ".kept.t3-discard"))).toBe(false);
         }),
-    );
-  });
-
-  describe("inactive overlay", () => {
-    it.effect.skipIf(!symlinksSupported)("retires only links into the shared root", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { sharedRoot, accountDir } = yield* makeHomes();
-        const elsewhere = path.join(path.dirname(sharedRoot), "elsewhere");
-        yield* materializeHomeOverlay({
-          sharedRoot,
-          accountDir,
-          policy: allowListPolicy,
-          active: true,
-        });
-        yield* fileSystem.remove(path.join(accountDir, "settings.json"));
-        yield* fileSystem.symlink(
-          path.join(elsewhere, "settings.json"),
-          path.join(accountDir, "settings.json"),
-        );
-        yield* fileSystem.symlink(path.join(sharedRoot, "agents"), path.join(accountDir, "agents"));
-
-        yield* materializeHomeOverlay({
-          sharedRoot,
-          accountDir,
-          policy: allowListPolicy,
-          active: false,
-        });
-
-        expect(yield* fileSystem.exists(path.join(accountDir, "plugins"))).toBe(false);
-        expect(yield* fileSystem.exists(path.join(sharedRoot, "plugins"))).toBe(true);
-        expect(yield* linkTarget(path.join(accountDir, "settings.json"))).toBe(
-          path.join(elsewhere, "settings.json"),
-        );
-        expect(yield* linkTarget(path.join(accountDir, "agents"))).toBe(
-          path.join(sharedRoot, "agents"),
-        );
-      }),
     );
   });
 });

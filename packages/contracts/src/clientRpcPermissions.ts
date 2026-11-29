@@ -85,18 +85,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
 
-  [WS_METHODS.providerInstallStart]: AuthProvidersManageScope,
-  [WS_METHODS.providerInstallCancel]: AuthProvidersManageScope,
-  [WS_METHODS.providerInstallRemove]: AuthProvidersManageScope,
-  // Export returns plaintext provider secrets.
-  [WS_METHODS.inferenceStatus]: AuthProvidersManageScope,
-  [WS_METHODS.inferenceManage]: AuthProvidersManageScope,
-  [WS_METHODS.inferenceGrant]: AuthProvidersManageScope,
-  [WS_METHODS.inferenceConnect]: AuthProvidersManageScope,
-  [WS_METHODS.inferenceRegisterFallback]: AuthProvidersManageScope,
-  [WS_METHODS.providerAccountExport]: AuthProvidersManageScope,
-  [WS_METHODS.providerAccountImport]: AuthProvidersManageScope,
-
   // Starts an agent session on this environment that can read its logs and database.
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,

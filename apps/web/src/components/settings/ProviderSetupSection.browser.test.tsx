@@ -9,7 +9,7 @@ import {
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render, stubGlobal, type Screen } from "../../../test/render";
+import { act, render, type Screen } from "../../../test/render";
 
 const setup = vi.hoisted(() => ({
   auth: null as ProviderAuthState | null,
@@ -24,16 +24,11 @@ const setup = vi.hoisted(() => ({
   startInstall: vi.fn(),
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
-  refreshProviders: vi.fn(),
   confirm: vi.fn(),
-  openExternal: vi.fn(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  const permitted = (command: object) => Object.assign(command, { permissionAtom: () => allowed });
   return {
     ...actual,
     serverEnvironment: {
@@ -45,10 +40,9 @@ vi.mock(import("../../state/server"), async (original) => {
       respondProviderAuth: setup.respondAuth as never,
       cancelProviderAuth: setup.cancelAuth as never,
       logoutProviderAuth: setup.logoutAuth as never,
-      startProviderInstall: permitted(setup.startInstall) as never,
-      cancelProviderInstall: permitted(setup.cancelInstall) as never,
-      removeProviderInstallation: permitted(setup.removeInstall) as never,
-      refreshProviders: setup.refreshProviders as never,
+      startProviderInstall: setup.startInstall as never,
+      cancelProviderInstall: setup.cancelInstall as never,
+      removeProviderInstallation: setup.removeInstall as never,
     },
   };
 });
@@ -81,15 +75,10 @@ const publish = () =>
   });
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () =>
-    ({
-      dialogs: { confirm: setup.confirm },
-      shell: { openExternal: setup.openExternal },
-    }) as never,
+  ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
 }));
 
 import { CodexManagedRuntimeFields } from "./CodexSetupSection";
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
 
 const environmentId = EnvironmentId.make("remote-google");
@@ -316,220 +305,6 @@ const codexInstallation: ProviderInstallState = {
   message: null,
 };
 
-function nativeAuth(options: { autoOpenBrowser?: boolean; provider?: Partial<ServerProvider> }) {
-  return (
-    <ProviderAuthenticationSection
-      environmentId={environmentId}
-      environmentLabel="Remote device"
-      instanceId={nativeInstanceId}
-      provider={{ ...codexProvider, ...options.provider }}
-      readOnly={false}
-      autoOpenBrowser={options.autoOpenBrowser ?? true}
-    />
-  );
-}
-async function renderNativeAuth(options: Parameters<typeof nativeAuth>[0] = {}) {
-  const screen = withQueries(await render(nativeAuth(options)));
-  return Object.assign(screen, {
-    rerenderNativeAuth: (next: Parameters<typeof nativeAuth>[0] = {}) =>
-      screen.rerender(nativeAuth(next)),
-  });
-}
-function spyWindowOpen(value: Window | null) {
-  const open = vi.spyOn(window, "open").mockReturnValue(value);
-  return Object.assign(open, { [Symbol.dispose]: () => open.mockRestore() });
-}
-function reserveTab() {
-  const tab = { location: { href: "" }, opener: {}, close: vi.fn(), closed: false };
-  const open = spyWindowOpen(tab as unknown as Window);
-  return { tab, open, [Symbol.dispose]: () => open[Symbol.dispose]() };
-}
-
-describe("Native Codex sign-in browser", () => {
-  function prepareNativeSignIn() {
-    resetSetup();
-    setup.auth = authState({
-      instanceId: nativeInstanceId,
-      phase: "idle",
-      flowId: null,
-      authorizationUrl: null,
-    });
-    setup.startAuth.mockReset().mockResolvedValue({
-      _tag: "Success",
-      value: { ...setup.auth, phase: "starting", flowId: "native-flow" },
-    });
-    setup.installation = codexInstallation;
-    for (const command of [setup.startInstall, setup.cancelInstall]) {
-      command.mockReset().mockResolvedValue({ _tag: "Success", value: codexInstallation });
-    }
-    setup.refreshProviders.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
-    setup.openExternal.mockReset().mockResolvedValue(undefined);
-  }
-
-  it("installs Codex before sign-in and waits for the instance to report it installed", async () => {
-    prepareNativeSignIn();
-    const missing = {
-      installed: false,
-      setup: { canAuthenticate: true, canInstall: true },
-    } satisfies Partial<ServerProvider>;
-    setup.installation = {
-      ...codexInstallation,
-      phase: "succeeded",
-      installedVersion: "0.156.1",
-      executablePath: "/host/bin/codex",
-      source: "local",
-    };
-    await using screen = await renderNativeAuth({ autoOpenBrowser: false, provider: missing });
-    expect(screen.button("Sign in")?.disabled).toBe(true);
-
-    await screen.click("Install Codex CLI");
-    expect(setup.startInstall).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-
-    setup.installation = {
-      ...setup.installation,
-      operationId: "managed-install",
-      executablePath: "/managed/codex/bin/codex",
-      source: "managed",
-    };
-    await publish();
-    expect(setup.refreshProviders).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-    expect(
-      screen.occurrences("Codex CLI is installed. Checking whether this provider can run it."),
-    ).toBe(1);
-    expect(screen.button("Sign in")?.disabled).toBe(true);
-    await screen.rerenderNativeAuth({ autoOpenBrowser: false, provider: missing });
-    expect(setup.refreshProviders).toHaveBeenCalledOnce();
-
-    await screen.rerenderNativeAuth({
-      autoOpenBrowser: false,
-      provider: { ...missing, installed: true },
-    });
-    expect(screen.button("Sign in")?.disabled).toBe(false);
-  });
-
-  it("updates an authenticated CLI account and refreshes its models after installation", async () => {
-    prepareNativeSignIn();
-    setup.installation = {
-      ...codexInstallation,
-      version: "0.163.0",
-      installedVersion: "0.156.1",
-      source: "managed",
-    };
-    const account = {
-      installed: true,
-      version: "0.156.1",
-      auth: { status: "authenticated" as const },
-    };
-    await using screen = await renderNativeAuth({ autoOpenBrowser: false, provider: account });
-    await expect.element(screen.getByRole("button", { name: "Update Codex CLI" })).toBeVisible();
-    await screen.click("Update Codex CLI");
-    expect(setup.startInstall).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-    setup.installation = { ...setup.installation, phase: "downloading", operationId: "update" };
-    await publish();
-    await expect.element(screen.getByRole("button", { name: "Cancel installation" })).toBeVisible();
-    setup.installation = { ...setup.installation, phase: "succeeded", installedVersion: "0.163.0" };
-    await publish();
-    await vi.waitFor(() =>
-      expect(setup.refreshProviders).toHaveBeenCalledWith({
-        environmentId,
-        input: { instanceId: nativeInstanceId },
-      }),
-    );
-    await screen.rerenderNativeAuth({
-      autoOpenBrowser: false,
-      provider: { ...account, version: "0.163.0" },
-    });
-    await expect
-      .element(screen.getByRole("button", { name: "Update Codex CLI" }))
-      .not.toBeInTheDocument();
-  });
-
-  it("opens the sign-in page only in the client that started sign-in", async () => {
-    prepareNativeSignIn();
-    using reserved = reserveTab();
-    const { tab, open } = reserved;
-    await using screen = await renderNativeAuth();
-    await screen.click("Sign in");
-    expect(open).toHaveBeenCalledWith("", "_blank");
-    expect(setup.startAuth).toHaveBeenCalledWith({
-      environmentId,
-      input: { instanceId: nativeInstanceId },
-    });
-
-    setup.auth = authState({
-      instanceId: nativeInstanceId,
-      phase: "waiting",
-      flowId: "native-flow",
-      interaction: {
-        type: "deviceCode",
-        id: "native-flow",
-        url: "https://auth.openai.com/device",
-        userCode: "TEST-CODE",
-      },
-    });
-    await publish();
-    expect(tab.location.href).toBe("https://auth.openai.com/device");
-    expect(screen.button("Open browser")?.disabled).toBe(false);
-
-    await using otherClient = await render(nativeAuth({}));
-    await otherClient.unmount();
-    expect(open.mock.calls).toEqual([["", "_blank"]]);
-    expect(setup.openExternal).not.toHaveBeenCalled();
-  });
-
-  it("opens the desktop browser after the user starts sign-in", async () => {
-    prepareNativeSignIn();
-    using _desktop = stubGlobal("desktopBridge", {});
-    using open = spyWindowOpen(null);
-    await using screen = await renderNativeAuth();
-    await screen.click("Sign in");
-    setup.auth = authState({
-      instanceId: nativeInstanceId,
-      phase: "waiting",
-      flowId: "native-flow",
-      interaction: {
-        type: "browser",
-        id: "native-flow",
-        url: "https://auth.openai.com/test",
-        requiresConsent: false,
-      },
-    });
-    await publish();
-    expect(setup.openExternal).toHaveBeenCalledWith("https://auth.openai.com/test");
-    await screen.rerenderNativeAuth();
-    expect(setup.openExternal).toHaveBeenCalledOnce();
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("closes a reserved tab when sign-in fails before a URL arrives", async () => {
-    prepareNativeSignIn();
-    using reserved = reserveTab();
-    const { tab } = reserved;
-    await using screen = await renderNativeAuth();
-    await screen.click("Sign in");
-    setup.auth = authState({
-      instanceId: nativeInstanceId,
-      phase: "failed",
-      flowId: "native-flow",
-      authorizationUrl: null,
-      message: "Could not start Codex.",
-    });
-    await publish();
-    expect(tab.close).toHaveBeenCalledOnce();
-    expect(tab.location.href).toBe("");
-    expect(screen.button("Retry sign-in")?.disabled).toBe(false);
-  });
-});
-
 describe("Codex runtime path", () => {
   const binaryPathInput = (screen: Screen) =>
     screen.container.querySelector<HTMLInputElement>('[aria-label="Codex binary path"]');
@@ -546,34 +321,12 @@ describe("Codex runtime path", () => {
     };
   }
 
-  it("shows the executable resolved for the native CLI account", async () => {
-    prepareRuntimePath();
-    const selectedPath = "/instance-tools/codex/bin/codex";
-    await using screen = await render(
-      <CodexManagedRuntimeFields
-        environmentId={environmentId}
-        instanceId={nativeInstanceId}
-        setupMode="cli"
-        provider={{
-          ...codexProvider,
-          runtimePaths: {
-            homePath: "/home/user/.codex",
-            shadowHomePath: "/home/user/.t3/providers/codex/personal/cli",
-            binaryPath: selectedPath,
-          },
-        }}
-      />,
-    );
-    expect(binaryPathInput(screen)?.value).toBe(selectedPath);
-  });
-
   it("uses the installation path for managed Codex accounts", async () => {
     prepareRuntimePath();
     await using screen = await render(
       <CodexManagedRuntimeFields
         environmentId={environmentId}
         instanceId={nativeInstanceId}
-        setupMode="managed"
         provider={codexProvider}
       />,
     );

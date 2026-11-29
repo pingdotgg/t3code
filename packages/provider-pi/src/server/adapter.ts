@@ -82,8 +82,6 @@ import {
 } from "./mcpInjection.ts";
 import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
-import { preparePiInferenceEnvironment } from "./inference.ts";
-import { T3_PI_INFERENCE_EXTENSION_ENV } from "./inferenceExtensionSource.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -479,19 +477,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
 
-  const prepareEnvironment = Effect.fn("PiAdapter.prepareInferenceEnvironment")((cwd: string) =>
-    preparePiInferenceEnvironment({
-      config: options.settings,
-      environment: options.environment,
-      cacheDir: host.paths.providerStatusCacheDir,
-      cwd,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    ),
-  );
-
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: PI_PROVIDER,
@@ -534,16 +519,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
-      const preparedEnvironment = yield* prepareEnvironment(cwd).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver: PI_PROVIDER,
-              providerSessionId: input.providerSessionId,
-              cause,
-            }),
-        ),
-      );
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -571,10 +546,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            environment: { ...preparedEnvironment, T3CODE_THREAD_ID: input.threadId },
+            environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
-            trustedProviderExtensionPath: preparedEnvironment[T3_PI_INFERENCE_EXTENSION_ENV],
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });
@@ -3005,13 +2979,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         boundary: PiForkBoundary,
         providerThreadCreatedAt: DateTime.Utc,
       ) {
-        const forkEnvironment = yield* prepareEnvironment(cwd);
         const forkLaunch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
-          environment: forkEnvironment,
+          environment: options.environment,
           mcpSession: undefined,
           extensionPath: undefined,
-          trustedProviderExtensionPath: forkEnvironment[T3_PI_INFERENCE_EXTENSION_ENV],
           shortLived: true,
           disableExtensions: true,
           disableTools: true,

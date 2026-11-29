@@ -63,7 +63,6 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
-import { ProviderUsageLimitHook } from "./ProviderUsageLimitHook.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
@@ -749,7 +748,6 @@ export const layer: Layer.Layer<
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
-    const usageLimitHook = yield* ProviderUsageLimitHook;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
 
@@ -1385,13 +1383,6 @@ export const layer: Layer.Layer<
         ) {
           if (yield* Ref.get(rootRunFinalized)) {
             return;
-          }
-          if (terminal.status === "failed" && terminal.failure.class === "usage_limit") {
-            yield* usageLimitHook.onUsageLimit(
-              input.run.providerInstanceId,
-              terminal.failure,
-              input.modelSelection.model,
-            );
           }
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
@@ -2517,12 +2508,6 @@ export const layer: Layer.Layer<
     } satisfies RunExecutionServiceV2Shape);
   }),
 );
-
-/**
- * Clients send Stop without a reason; server callers acting for an agent
- * always set one, so a missing reason means a person stopped the run.
- */
-export const USER_STOP_REASON = "Stopped by user";
 
 export const SESSION_DETACHED_REASON = "Ended to apply a thread change";
 

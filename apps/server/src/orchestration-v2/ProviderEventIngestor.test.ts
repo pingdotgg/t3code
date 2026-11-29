@@ -279,7 +279,6 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
         refresh: Effect.die("unused"),
         resolveMaintenance: () => Effect.die("unused"),
         applyUsageLimits: () => Effect.die("unused"),
-        markLimited: () => Effect.die("unused"),
         streamChanges: Stream.empty,
       },
     };

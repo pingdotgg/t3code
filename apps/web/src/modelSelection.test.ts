@@ -21,14 +21,12 @@ import {
   deriveProviderInstanceEntries,
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
-  resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
 import {
   defaultModelSelectionsAreMixed,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelection,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -221,169 +219,6 @@ describe("scoped default model selections", () => {
 });
 
 describe("instance-scoped model selection", () => {
-  it("keeps an endpoint's missing selection disabled and excludes unverified custom models", () => {
-    const instanceId = ProviderInstanceId.make("private_bridge");
-    const driver = ProviderDriverKind.make("codex");
-    const settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: { [instanceId]: { driver, config: { customModels: ["unverified"] } } },
-    };
-    const [entry] = deriveProviderInstanceEntries([
-      {
-        ...provider({ instanceId, provider: driver, models: ["actual"] }),
-        requiresListedModel: true,
-      },
-    ]);
-    expect(
-      getAppModelOptionsForInstance(settings, entry!, "saved").map((model) => [
-        model.slug,
-        model.isUnavailable === true,
-      ]),
-    ).toEqual([
-      ["actual", false],
-      ["saved", true],
-    ]);
-  });
-
-  it.each([
-    { driver: "codex", replacesAccounts: true },
-    { driver: "claudeAgent", replacesAccounts: true },
-    { driver: "opencode", replacesAccounts: false },
-    { driver: "pi", replacesAccounts: false },
-  ])(
-    "only keeps native custom models on additive $driver routes",
-    ({ driver, replacesAccounts }) => {
-      const instanceId = ProviderInstanceId.make(driver);
-      const driverKind = ProviderDriverKind.make(driver);
-      const settings: UnifiedSettings = {
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [instanceId]: {
-            driver: driverKind,
-            config: { inferenceEnabled: true, customModels: ["native-model"] },
-          },
-        },
-      };
-      const [entry] = deriveProviderInstanceEntries([
-        provider({ instanceId, provider: driverKind, models: ["hosted-model"] }),
-      ]);
-
-      expect(getAppModelOptionsForInstance(settings, entry!).map((option) => option.slug)).toEqual(
-        replacesAccounts ? ["hosted-model"] : ["hosted-model", "native-model"],
-      );
-    },
-  );
-
-  it("keeps hosted models from an older server with their preferences and defaults", () => {
-    const instanceId = ProviderInstanceId.make("codex");
-    const driver = ProviderDriverKind.make("codex");
-    const settings: UnifiedSettings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [instanceId]: {
-          driver,
-          config: {
-            inferenceEnabled: true,
-            inferenceModels: ["gpt-hosted", "gpt-hosted-default", "gpt-hosted-hidden"],
-            customModels: ["native-custom"],
-          },
-        },
-      },
-      providerModelPreferences: {
-        [instanceId]: {
-          modelOrder: ["gpt-hosted-default", "gpt-hosted"],
-          hiddenModels: ["gpt-hosted-hidden"],
-        },
-      },
-    };
-    const snapshot = provider({ instanceId, provider: driver, models: ["gpt-hosted"] });
-    const providers: ReadonlyArray<ServerProvider> = [
-      {
-        ...snapshot,
-        models: [
-          ...snapshot.models,
-          {
-            slug: "gpt-hosted-default",
-            name: "Hosted Default",
-            isCustom: true,
-            isDefault: true,
-            aliases: ["hosted alias"],
-            badge: "new",
-            capabilities: {},
-          },
-          { slug: "gpt-hosted-hidden", name: "Hidden", isCustom: true, capabilities: {} },
-          { slug: "native-custom", name: "Native Custom", isCustom: true, capabilities: {} },
-        ],
-      },
-    ];
-    const [entry] = deriveProviderInstanceEntries(providers);
-
-    expect(getAppModelOptionsForInstance(settings, entry!)).toMatchObject([
-      {
-        slug: "gpt-hosted-default",
-        name: "Hosted Default",
-        isCustom: false,
-        isDefault: true,
-        aliases: ["hosted alias"],
-        badge: "new",
-      },
-      { slug: "gpt-hosted", isCustom: false },
-    ]);
-    expect(resolveAppModelSelectionForInstance(instanceId, settings, providers, null)).toBe(
-      "gpt-hosted-default",
-    );
-    expect(resolveAppModelSelection(driver, settings, providers, "hosted alias")).toBe(
-      "gpt-hosted-default",
-    );
-    expect(resolveAppModelSelection(driver, settings, providers, null)).toBe("gpt-hosted-default");
-    expect(resolveProjectDefaultProviderModelSelection(providers, settings, null)).toEqual({
-      instanceId,
-      model: "gpt-hosted-default",
-    });
-    const cooling = {
-      ...entry!,
-      models: entry!.models.map((model) => ({ ...model, isUnavailable: model.isDefault })),
-    };
-    expect(getAppModelOptionsForInstance(settings, cooling)).toMatchObject([
-      { slug: "gpt-hosted-default", isUnavailable: true },
-      { slug: "gpt-hosted" },
-    ]);
-    expect(
-      resolveAppModelSelectionForInstance(
-        instanceId,
-        settings,
-        [{ ...entry!.snapshot, models: cooling.models }],
-        null,
-      ),
-    ).toBe("gpt-hosted");
-    const selected = createModelSelection(instanceId, "gpt-6.2-astra", [
-      { id: "reasoningEffort", value: "medium" },
-    ]);
-    const state = deriveEffectiveComposerModelState({
-      threadStarted: true,
-      draft: null,
-      providers,
-      selectedProvider: driver,
-      selectedInstanceId: instanceId,
-      threadModelSelection: selected,
-      projectModelSelection: null,
-      settings,
-    });
-    expect(state.selectedModel).toBe(selected.model);
-    expect(getAppModelOptionsForInstance(settings, entry!, state.selectedModel)).toContainEqual(
-      expect.objectContaining({ slug: selected.model, name: "GPT-6.2-Astra", isUnavailable: true }),
-    );
-    const dispatch = getComposerProviderState({
-      provider: driver,
-      model: state.selectedModel,
-      models: entry!.models,
-      hostedModelCatalog: true,
-      modelOptions: state.modelOptions?.[instanceId],
-      planModeEnabled: false,
-    });
-    expect(dispatch.modelOptionsForDispatch).toEqual(selected.options);
-  });
-
   it("keeps custom models on the provider instance that declared them", () => {
     const providers = [
       provider({
@@ -1472,7 +1307,6 @@ describe("composer fallback to another instance of the same driver", () => {
     };
     const selection = resolveComposerProviderSelection({
       entries: providerInstanceEntriesFor(input.providers, settings, null),
-      providers: input.providers,
       candidateInstanceIds: [input.threadModelSelection.instanceId],
       lockedProvider: null,
       lockedInstanceId: undefined,

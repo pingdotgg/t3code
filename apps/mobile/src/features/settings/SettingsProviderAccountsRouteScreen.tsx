@@ -1,9 +1,6 @@
-import { compareSemverVersions } from "@t3tools/shared/semver";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtomValue } from "@effect/atom-react";
-import { nativeAccountProviders } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -15,7 +12,8 @@ import {
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,10 +35,9 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { InferenceAccounts } from "./InferenceAccounts";
-import { ProviderAccountSync } from "./ProviderAccountSync";
-import { ClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { CliProxySwitchRow } from "./CliProxySwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -98,19 +95,19 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const directProviders = nativeAccountProviders(
-    providers,
-    environment.serverConfig.settings.providerInstances,
+  const accounts = providers.filter(
+    (provider) => canManageProvider(provider) || provider.driver === "codex",
   );
-  const accounts = directProviders.filter(canManageProvider);
-  const claudeAccounts = directProviders.filter(
+  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
+  );
+  const canAddClaude = isManagedDriverAllowed(
+    environment.serverConfig.managedPolicy,
+    CLAUDE_DRIVER,
   );
   return (
     <>
-      {environment.serverConfig.environment.capabilities.inferenceProxy && (
-        <InferenceAccounts environment={environment} providers={providers} />
-      )}
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -127,6 +124,7 @@ function EnvironmentProviders({
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
+      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
   );
 }
@@ -143,9 +141,7 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate ||
-    (provider.driver === "codex" && provider.setup?.canInstall === true) ||
-    (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 
@@ -162,27 +158,16 @@ function ProviderAccount({
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
-  const canInstallCodex = provider.driver === "codex" && provider.setup?.canInstall === true;
-  const installationQuery = useEnvironmentQuery(
-    canInstallCodex ? serverEnvironment.providerInstallState(target) : null,
+  const supportsAuth = canManageProvider(provider);
+  const auth = useEnvironmentQuery(
+    supportsAuth ? serverEnvironment.providerAuthState(target) : null,
   );
-  const installation = installationQuery.data;
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, options);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
-  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
-  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
-  );
-  const canCancelInstall = useAtomValue(
-    serverEnvironment.cancelProviderInstall.permissionAtom(environmentId),
-  );
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
@@ -191,29 +176,14 @@ function ProviderAccount({
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const refreshedInstallation = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
-  const acceptsCode = interaction?.type === "browser" && interaction.callbackInputKind === "code";
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
-  const updateAvailable =
-    installation?.source !== "local" &&
-    installation?.version != null &&
-    installation.installedVersion != null &&
-    compareSemverVersions(installation.version, installation.installedVersion) > 0;
-  const installationKey =
-    installation?.phase === "succeeded" && installation.source === "managed"
-      ? `${installation.operationId ?? ""}:${installation.installedVersion ?? ""}:${installation.executablePath ?? ""}`
-      : null;
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
@@ -226,33 +196,15 @@ function ProviderAccount({
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
+    (!supportsAuth ||
+      provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
-  const installDisabled =
-    pending || !canStartInstall || installationQuery.error !== null || installation === null;
-  const cancelInstallDisabled =
-    pending || !canCancelInstall || installationQuery.error !== null || installation === null;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the server provider registry when the managed CLI installation changes.
-  useEffect(() => {
-    if (!canInstallCodex || installationKey === null) {
-      refreshedInstallation.current = null;
-      return;
-    }
-    if (refreshedInstallation.current === installationKey) return;
-    refreshedInstallation.current = installationKey;
-    void refreshProviders({ environmentId, input: { instanceId } });
-  }, [canInstallCodex, environmentId, instanceId, installationKey, refreshProviders]);
-
-  async function run(
-    command: () => Promise<AtomCommandResult<unknown, unknown>>,
-    failureMessage = gt("Could not update provider sign-in."),
-  ) {
+  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -266,7 +218,7 @@ function ProviderAccount({
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : failureMessage,
+          : gt("Could not update provider sign-in."),
       );
     }
     return false;
@@ -289,17 +241,9 @@ function ProviderAccount({
         placeholder={label}
         secureTextEntry={secret}
         autoCapitalize="none"
-        autoComplete="off"
-        keyboardType={name === "callback" && !acceptsCode ? "url" : "default"}
         autoCorrect={false}
         editable={!disabled}
-        maxLength={
-          name === "callback" && acceptsCode
-            ? 4096
-            : secret && interaction?.type === "terminal"
-              ? 4_095
-              : 16_384
-        }
+        maxLength={secret && interaction?.type === "terminal" ? 4_095 : 16_384}
         value={values[name] ?? ""}
         onChangeText={(value) => setDraft({ id: draftId, values: { ...values, [name]: value } })}
       />
@@ -326,19 +270,21 @@ function ProviderAccount({
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
-      : !provider.enabled
-        ? gt("Turned off")
-        : signedIn
-          ? gt("Signed in")
-          : isDiscovering
-            ? gt("Discovering sign-in methods…")
-            : needsExternalSetup
-              ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
-              : !provider.installed
-                ? gt("Not installed")
-                : usesCredentials
-                  ? gt("Connect to load models")
-                  : gt("Not signed in");
+      : provider.availability === "unavailable"
+        ? (provider.unavailableReason ?? provider.message ?? gt("Unavailable"))
+        : !provider.enabled
+          ? gt("Turned off")
+          : signedIn
+            ? gt("Signed in")
+            : isDiscovering
+              ? gt("Discovering sign-in methods…")
+              : needsExternalSetup
+                ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+                : !provider.installed
+                  ? gt("Not installed")
+                  : usesCredentials
+                    ? gt("Connect to load models")
+                    : gt("Not signed in");
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -362,20 +308,6 @@ function ProviderAccount({
   function startSignIn(methodId?: string) {
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
-  const installDescription =
-    installation?.phase === "downloading"
-      ? `Downloading Codex CLI (${(installation.downloadedBytes / 1_000_000).toFixed(1)} MB${installation.totalBytes === null ? "" : ` of ${(installation.totalBytes / 1_000_000).toFixed(1)} MB`}).`
-      : installation?.phase === "extracting"
-        ? "Extracting Codex CLI."
-        : installation?.phase === "verifying"
-          ? "Checking Codex CLI."
-          : installation?.phase === "succeeded" && installation.source === "local"
-            ? "This provider cannot use the environment's Codex executable. Install Codex CLI for this provider."
-            : installation?.phase === "succeeded"
-              ? "Codex CLI is installed. Checking whether this provider can run it."
-              : installation?.phase === "failed" || installation?.phase === "cancelled"
-                ? (installation.message ?? "Codex CLI installation failed.")
-                : `Install Codex CLI on ${environment.label} before signing in.`;
   function signOut() {
     Dialog.alert(
       gt("Sign out?"),
@@ -516,63 +448,13 @@ function ProviderAccount({
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
       </View>
-      {canInstallCodex && (!provider.installed || updateAvailable || installActive) ? (
-        <SettingsActionRow
-          icon="arrow.down.circle"
-          label={
-            installActive
-              ? gt("Cancel installation")
-              : updateAvailable
-                ? gt("Update Codex CLI")
-                : installation?.phase === "succeeded"
-                  ? installation.source === "local"
-                    ? gt("Install Codex CLI")
-                    : gt("Refresh provider status")
-                  : installation?.phase === "failed" || installation?.phase === "cancelled"
-                    ? gt("Retry installation")
-                    : gt("Install Codex CLI")
-          }
-          description={
-            installationQuery.error ??
-            (updateAvailable &&
-            !installActive &&
-            installation.phase !== "failed" &&
-            installation.phase !== "cancelled"
-              ? gt("Codex {version} is available.", { version: installation.version })
-              : installDescription)
-          }
-          disabled={(installActive ? cancelInstallDisabled : installDisabled) || active}
-          loading={pending}
-          onPress={() => {
-            if (installActive && installation?.operationId) {
-              void run(
-                () =>
-                  cancelInstall({
-                    environmentId,
-                    input: { instanceId, operationId: installation.operationId! },
-                  }),
-                "Could not cancel Codex installation. Try again.",
-              );
-            } else if (
-              !updateAvailable &&
-              installation?.phase === "succeeded" &&
-              installation.source !== "local"
-            ) {
-              void refreshProviders({ environmentId, input: { instanceId } });
-            } else {
-              void run(() => startInstall(target), "Could not install Codex CLI. Try again.");
-            }
-          }}
-        />
-      ) : null}
-
+      <CliProxySwitchRow environment={environment} provider={provider} />
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       showCallback ||
       error ||
-      auth.error ||
-      installationQuery.error ? (
+      auth.error ? (
         <View className="gap-2 px-4 pb-3">
           {interaction?.type === "deviceCode" ? (
             <Text selectable className="text-foreground">
@@ -620,11 +502,7 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field(
-                "callback",
-                acceptsCode ? gt("Paste the code from Claude") : gt("Final localhost URL"),
-                false,
-              )}
+              {field("callback", gt("Final localhost URL"), false)}
               <SettingsActionRow
                 icon="arrow.right"
                 label={gt("Continue")}
@@ -643,9 +521,9 @@ function ProviderAccount({
               />
             </>
           ) : null}
-          {error || auth.error || installationQuery.error ? (
+          {error || auth.error ? (
             <Text accessibilityRole="alert" className="text-danger-foreground">
-              {error ?? auth.error ?? installationQuery.error}
+              {error ?? auth.error}
             </Text>
           ) : null}
         </View>
@@ -669,11 +547,6 @@ function ProviderAccount({
           }}
         />
       ) : null}
-      <ProviderAccountSync
-        environment={environment}
-        provider={provider}
-        accountLabel={provider.displayName ?? provider.driver}
-      />
     </View>
   );
 }

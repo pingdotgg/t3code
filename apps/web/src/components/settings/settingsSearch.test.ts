@@ -124,7 +124,6 @@ describe("searchSettings", () => {
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
-      hasInferenceProxy: false,
     };
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
@@ -201,7 +200,6 @@ describe("searchSettings", () => {
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
-      hasInferenceProxy: false,
     });
 
     const gatedIds = new Set<string>([
@@ -236,7 +234,6 @@ describe("searchSettings", () => {
       localEnvironmentDisabled: true,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
-      hasInferenceProxy: false,
     };
     const results = (hasPeerLinkHost: boolean) =>
       searchSettings(
@@ -261,7 +258,6 @@ describe("searchSettings", () => {
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
-      hasInferenceProxy: false,
     };
     const ids = (hasPrimaryEnvironment: boolean) =>
       searchSettings(
@@ -388,7 +384,6 @@ describe("auto-settlement search availability", () => {
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: availability.eligibleEnvironmentIds.length > 0,
-      hasInferenceProxy: false,
     });
     expect(searchSettings("auto-settle", items).map((item) => item.id)).toEqual([
       "auto-settle-inactive-threads",
@@ -496,5 +491,6 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
     expect(movedSettingsPath("/settings/threads", "default-model")).toBeNull();
     expect(movedSettingsPath("/settings/providers", "")).toBeNull();
+    expect(movedSettingsPath("/settings/providers", "pstack")).toBeNull();
   });
 });

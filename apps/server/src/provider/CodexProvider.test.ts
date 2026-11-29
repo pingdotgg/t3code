@@ -3,6 +3,8 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -19,7 +21,7 @@ import {
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(config?: object) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -70,6 +72,9 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+              if (frame.method === "config/read") return respond(frame.id, { config });
+              if (frame.method === "configRequirements/read")
+                return respond(frame.id, { requirements: null });
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
@@ -142,7 +147,69 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
 
     yield* Scope.close(providerScope, Exit.void);
     assert.strictEqual(helpers[3]!.closed, true);
-  }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provide(Path.layer),
+  ),
+);
+
+it.effect("publishes only a verified, unlisted native skill for Agent Tools", () =>
+  Effect.gen(function* () {
+    const resources = "/Applications/Acme.app/Contents/Resources";
+    const skillPath = `${resources}/plugins/openai-bundled/plugins/computer-use/skills/computer-use/SKILL.md`;
+    const modules = `${resources}/cua_node/lib/node_modules`;
+    const config = {
+      model_provider: "custom",
+      plugins: { "computer-use@openai-bundled": { enabled: true } },
+      mcp_servers: {
+        node_repl: {
+          command: `${resources}/cua_node/bin/node_repl`,
+          env: {
+            NODE_REPL_NODE_MODULE_DIRS: modules,
+            NODE_REPL_TRUSTED_SERVICES: '{"sky":"@oai/sky/service"}',
+            SKY_CUA_SERVICE_PATH: "/home/user/Sky.app",
+          },
+        },
+      },
+    };
+    const { helpers, spawner } = makeFakeCodexAppServers(config);
+    const probe = yield* makeCodexSkillsProbe().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const read = () => probe({ binaryPath: "codex", cwd: "/repo", environment: {} });
+    assert.deepEqual(
+      (yield* read()).find((skill) => skill.name === "computer-use"),
+      {
+        name: "computer-use",
+        path: skillPath,
+        enabled: true,
+        userInvocable: false,
+      },
+    );
+    assert.deepEqual(helpers[0]?.requests, [{ cwds: ["/repo"], forceReload: true }]);
+    config.plugins["computer-use@openai-bundled"].enabled = false;
+    assert.deepEqual(
+      (yield* read()).map((skill) => skill.name),
+      ["skill-in-/repo"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        access: () => Effect.void,
+        readFileString: (path) =>
+          Effect.succeed(
+            path.endsWith("package.json")
+              ? '{"name":"@oai/sky","exports":{"./service":"./service.js"}}'
+              : "---\nname: computer-use\n---\nInstalled instructions.",
+          ),
+      }),
+    ),
+    Effect.provide(Path.layer),
+  ),
 );
 
 it("maps current Codex model capability fields", () => {

@@ -99,7 +99,6 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* () {
       refresh: unused(),
       streamChanges: Stream.empty,
       applyUsageLimits: unused,
-      markLimited: unused,
     },
     orchestrationAdapter: {
       instanceId: ProviderInstanceId.make("codex"),

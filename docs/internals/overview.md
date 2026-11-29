@@ -10,13 +10,13 @@ but its renderer follows the same boundary.
 Provider processes, terminals, Git, and project files belong to the server. Shared connection and
 domain state belongs in `packages/client-runtime`; clients supply platform services and UI.
 Keeping that logic shared prevents reconnect and multi-environment behavior from diverging between
-web and mobile. See [connection runtime](./connection-runtime.md) and
+web and mobile. See [connection runtime](./09_connection-runtime.md) and
 [remote environments](./remote.md).
 
 The [RPC contract](../../packages/contracts/src/rpc.ts) is the boundary between independently
 versioned clients and servers. Subscriptions send the state a client needs, so a client viewing one
 thread does not pay for every thread's history. Authentication of a socket does not authorize every
-method on it. See [environment auth](./environment-auth.md).
+method on it. See [environment auth](./04_environment-auth.md).
 
 ### Pull request linking compatibility
 
@@ -31,7 +31,7 @@ fields, projection column, and replay support.
 
 Provider-specific behavior belongs behind an adapter. Orchestration works with normalized commands
 and events, so adding a provider should not require branches throughout the domain or clients.
-See [provider constraints](./providers.md).
+See [providers](./03_providers.md).
 
 ## Settings ownership
 
@@ -165,4 +165,4 @@ to `osascript` instead of a native addon. A crash or stall in any of these must 
 down, so new native capability goes in a child with a deadline, not an `import` in main.
 
 See the [glossary](./glossary.md) for shared terms and the
-[development runbook](../operations/development.md) for setup and checks.
+[development runbook](../operations/00_development.md) for setup and checks.

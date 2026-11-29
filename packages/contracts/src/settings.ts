@@ -1,4 +1,3 @@
-import { InferenceProviderFields, TRAEX_BRIDGE_INSTANCE_ID } from "./inferenceProxy.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -65,6 +64,14 @@ import {
   SpeechModelUnloadTimeout,
   SpeechPostProcessingPromptSettings,
 } from "./speech.ts";
+import {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerName,
+  McpServerProjectOverrides,
+  McpServers,
+} from "./agentTools.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
@@ -576,6 +583,16 @@ export const ClientSettingsSchema = Schema.Struct({
   threadDetailsItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  // Thread details card section ids, top first. Sections missing here take their default place,
+  // so new sections appear and unknown ids survive a downgrade. Empty means the default order.
+  threadDetailsOrder: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  // Sidebar thread row item ids per line ("top", "title", "bottom", "hidden"). Ids missing from
+  // every line use the client's default line, so new items appear and unknown ids survive a downgrade.
+  sidebarRowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),
@@ -660,8 +677,6 @@ export const makeBinaryPathSetting = (fallback: string) =>
       }),
     ),
     Schema.withDecodingDefault(Effect.succeed(fallback)),
-    // Last on purpose: a key annotation placed before `decodeTo` is dropped by the transformation.
-    machineLocalSetting,
   );
 
 export type ProviderSettingsFormControl = "text" | "password" | "textarea" | "switch" | "select";
@@ -701,11 +716,6 @@ declare module "effect/Schema" {
     interface Annotations {
       /** Store this credential separately and expose only whether it is configured to clients. */
       readonly settingsSecret?: boolean | undefined;
-      /**
-       * Describes the machine, not the account (binary paths, home directories). Account sync
-       * never copies it, and the destination keeps its own value when it updates a copy.
-       */
-      readonly settingsMachineLocal?: boolean | undefined;
       /** Set by `SettingsSecretValue`: the credential may name a secret provider reference. */
       readonly settingsSecretReference?: boolean | undefined;
       readonly providerSettingsForm?: ProviderSettingsFormAnnotation | undefined;
@@ -724,23 +734,6 @@ export function isSecretSetting(schema: Schema.Top): boolean {
   return (
     annotations?.settingsSecret === true ||
     annotations?.providerSettingsForm?.control === "password"
-  );
-}
-
-export function machineLocalSetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
-  return schema.annotateKey({ settingsMachineLocal: true });
-}
-
-function isMachineLocalSetting(schema: Schema.Top): boolean {
-  const annotations = Schema.resolveAnnotationsKey(schema) ?? Schema.resolveAnnotations(schema);
-  return annotations?.settingsMachineLocal === true;
-}
-
-export function machineLocalSettingsFields(schema: {
-  readonly fields: Readonly<Record<string, Schema.Top>>;
-}): ReadonlyArray<string> {
-  return Object.entries(schema.fields).flatMap(([field, fieldSchema]) =>
-    isMachineLocalSetting(fieldSchema) ? [field] : [],
   );
 }
 
@@ -763,18 +756,21 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
-const inferenceSkillsHomePath = Schema.optionalKey(TrimmedString).pipe(
-  machineLocalSetting,
-  Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+const UseCliProxy = Schema.Boolean.pipe(
+  Schema.withDecodingDefault(Effect.succeed(false)),
+  Schema.annotateKey({
+    title: "Use CLI proxy",
+    description:
+      "Send this instance's model requests through the CLI proxy configured on this machine.",
+  }),
 );
 
 export const CodexSettings = makeProviderSettingsSchema(
   {
-    ...InferenceProviderFields,
-    inferenceSkillsHomePath,
-    setupMode: Schema.optionalKey(
-      Schema.Literals(["managed", "existing", "cli", "inference"]),
-    ).pipe(Schema.annotateKey({ providerSettingsForm: { hidden: true } })),
+    useCliProxy: UseCliProxy,
+    setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -787,7 +783,6 @@ export const CodexSettings = makeProviderSettingsSchema(
       }),
     ),
     homePath: TrimmedString.pipe(
-      machineLocalSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "CODEX_HOME path",
@@ -799,7 +794,6 @@ export const CodexSettings = makeProviderSettingsSchema(
       }),
     ),
     shadowHomePath: TrimmedString.pipe(
-      machineLocalSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Shadow home path",
@@ -824,7 +818,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "useCliProxy"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
@@ -853,11 +847,7 @@ const InstanceIdleCompaction = Schema.Literals(
 
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
-    ...InferenceProviderFields,
-    inferenceSkillsHomePath,
-    setupMode: Schema.optionalKey(Schema.Literals(["existing", "cli", "inference"])).pipe(
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-    ),
+    useCliProxy: UseCliProxy,
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -870,23 +860,12 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       }),
     ),
     homePath: TrimmedString.pipe(
-      machineLocalSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "CLAUDE_CONFIG_DIR path",
         description:
           "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
         providerSettingsForm: { placeholder: "~/.claude", clearWhenEmpty: "omit" },
-      }),
-    ),
-    shareProfile: Schema.Boolean.pipe(
-      machineLocalSetting,
-      Schema.withDecodingDefault(Effect.succeed(true)),
-      Schema.annotateKey({
-        title: "Use your Claude profile",
-        description:
-          "Shares settings, plugins, skills, agents, commands and CLAUDE.md from ~/.claude. Changes made from this account apply to all accounts. Login, trust decisions, MCP servers and conversation history stay with this account.",
-        providerSettingsForm: { control: "switch" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
@@ -936,10 +915,10 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     order: [
       "binaryPath",
       "homePath",
-      "shareProfile",
       "autoCompactWindow",
       "idleCompaction",
       "launchArgs",
+      "useCliProxy",
     ],
   },
 );
@@ -1019,7 +998,6 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       }),
     ),
     binaryPath: TrimmedString.pipe(
-      machineLocalSetting,
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Binary path",
@@ -1047,6 +1025,45 @@ export const UsageLimitSourceConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
+
+const CliProxyAddress = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
+    if (!/^https?:\/\/[^/?#@\\\s]+(?:\/v1|\/)?$/i.test(value)) return false;
+    const url = URL.parse(value);
+    return url !== null && !url.username && !url.password;
+  }),
+).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (value) => new URL(value).origin,
+      encode: (value) => value,
+    }),
+  ),
+);
+
+export const CliProxyConnection = Schema.Struct({
+  addresses: Schema.Array(CliProxyAddress)
+    .check(Schema.isMaxLength(4))
+    .pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({
+        title: "Proxy addresses",
+        description:
+          "HTTP or HTTPS addresses in order of preference, reached from this machine. Localhost means the machine running T3 Code.",
+      }),
+    ),
+  apiKey: SettingsSecretValue.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    secretSetting,
+    Schema.annotateKey({
+      title: "Client API key",
+      description: "The CLI proxy's client key, not its management key.",
+    }),
+  ),
+});
+export type CliProxyConnection = typeof CliProxyConnection.Type;
 
 export const TextGeneratorKind = Schema.Literals(["openaiCompatible", "anthropic"]);
 export type TextGeneratorKind = typeof TextGeneratorKind.Type;
@@ -1311,6 +1328,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "mcpServers",
+  "disabledSkills",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1356,6 +1375,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
+  // Sparse: merged per name over the environment's value, not a replacement.
+  mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
+  disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1487,6 +1509,7 @@ export const CloudSpeechCredentials = Schema.Struct({
 });
 
 export const ServerSettings = Schema.Struct({
+  cliProxy: Schema.optionalKey(CliProxyConnection),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -1771,6 +1794,10 @@ export const ServerSettings = Schema.Struct({
 
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
+  /** MCP servers T3 adds to every provider session, keyed by server name. */
+  mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Skill names hidden from every agent on this environment. */
+  disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -1791,11 +1818,9 @@ const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new S
   ),
 );
 
-const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set([
-  ProviderInstanceId.make("codex"),
-  ProviderInstanceId.make("claudeAgent"),
-  TRAEX_BRIDGE_INSTANCE_ID,
-]);
+const DEFAULT_ENABLED_DEFAULT_INSTANCES: ReadonlySet<ProviderInstanceId> = new Set(
+  ["codex", "claudeAgent"].map((instanceId) => ProviderInstanceId.make(instanceId)),
+);
 
 export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanceId): boolean =>
   DEFAULT_ENABLED_DEFAULT_INSTANCES.has(instanceId);
@@ -1972,6 +1997,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  cliProxy: Schema.optionalKey(CliProxyConnection),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
@@ -2177,6 +2203,12 @@ export const ServerSettingsPatch = Schema.Struct({
   usageModelAliases: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
   ),
+  /**
+   * Each entry replaces one server; `null` removes it. A sensitive variable
+   * sent back with `valueRedacted` and no value keeps its stored secret.
+   */
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
+  disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2210,8 +2242,11 @@ export function requiredScopesForServerSettingsPatch(
       key === "providers" ||
       key === "providerInstances" ||
       key === "usageLimitSources" ||
+      key === "cliProxy" ||
       key === "textGenerators" ||
-      key === "secretProviders"
+      key === "secretProviders" ||
+      // A server is a command T3 runs for every agent, like a provider binary.
+      key === "mcpServers"
     ) {
       changesProviders = true;
     } else {
@@ -2223,6 +2258,14 @@ export function requiredScopesForServerSettingsPatch(
   // Removing a secret provider also clears the settings fields that read from it.
   if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
     changesSettings = true;
+  }
+  // A project's own server is a command too. Switching an inherited one on or off is a setting.
+  if (
+    Object.values(patch.projectSettingsOverrides ?? {}).some((entry) =>
+      Object.values(entry?.mcpServers ?? {}).some((server) => server.transport !== undefined),
+    )
+  ) {
+    changesProviders = true;
   }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
@@ -2313,6 +2356,8 @@ export const ClientSettingsPatch = Schema.Struct({
   screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),
   threadDetailsUsageEnabled: Schema.optionalKey(Schema.Boolean),
   threadDetailsItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  threadDetailsOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+  sidebarRowLayout: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   sidebarWorkingShelfEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarProjectGroupingMode: Schema.optionalKey(SidebarProjectGroupingMode),
   sidebarProjectGroupingOverrides: Schema.optionalKey(

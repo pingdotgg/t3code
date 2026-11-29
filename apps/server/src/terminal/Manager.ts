@@ -42,7 +42,6 @@ import {
   type TerminalWriteInput,
   ClaudeSettings,
   CodexSettings,
-  isInferenceProviderConfig,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
@@ -53,7 +52,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
-import { materializePiInferenceExtension } from "@t3tools/provider-pi/server";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -79,14 +77,10 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import {
-  CODEX_CLI_ACCOUNT_ENVIRONMENT,
-  resolveCodexRuntime,
-} from "../provider/Drivers/CodexRuntime.ts";
-import { claudeAccountSettings, resolveClaudeRuntime } from "../provider/Drivers/ClaudeHome.ts";
-import * as TraexProviderRoutes from "../inference/TraexProviderRoutes.ts";
+import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
+import { cliProxyDriver } from "../provider/CliProxyRuntime.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
-import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
@@ -1763,13 +1757,6 @@ function createTerminalSpawnEnv(
         platform === "win32"
           ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === key.toLowerCase())
           : undefined;
-      if (platform === "win32") {
-        for (const candidate of Object.keys(spawnEnv)) {
-          if (candidate !== existingKey && candidate.toLowerCase() === key.toLowerCase()) {
-            delete spawnEnv[candidate];
-          }
-        }
-      }
       spawnEnv[existingKey ?? key] = expandHomeVariable(
         platform === "win32" ? key.toUpperCase() : key,
         value,
@@ -1847,72 +1834,41 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
   readonly path: Path.Path;
   readonly rawProviderInstanceId: string;
-  readonly stateDir: string;
   readonly env: Record<string, string> | undefined;
 }) {
   const providerInstanceId = ProviderInstanceId.make(input.rawProviderInstanceId);
   const settings = yield* input.serverSettings.getSettings.pipe(
     Effect.mapError((cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause })),
   );
-  const hostEnvironment = ManagedProviders.providerHostEnvironment(
-    input.serverSettings.managedPolicy,
-    { ...(yield* HostProcess.Environment), ...input.env },
-  );
-  const instance = input.deriveProviderInstanceConfigMap(settings, hostEnvironment)[
-    providerInstanceId
-  ];
+  const instance = input.deriveProviderInstanceConfigMap(settings)[providerInstanceId];
   if (instance === undefined) {
     return yield* new TerminalProviderInstanceNotFoundError({ providerInstanceId });
   }
 
+  // A client-controlled shell can print its environment back over the terminal stream.
+  if (cliProxyDriver(instance) !== undefined) {
+    return yield* new TerminalProviderEnvironmentError({
+      providerInstanceId,
+      cause: "Turn off the CLI proxy to open an interactive terminal for this provider instance.",
+    });
+  }
   let resolved = yield* mergeProviderInstanceEnvironment(instance.environment, input.env ?? {});
   if (instance.driver === "codex") {
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
-      const runtime = yield* resolveCodexRuntime({
-        instanceId: providerInstanceId,
-        config: config.value,
-        environment: {
-          CODEX_HOME: (yield* HostProcess.Environment).CODEX_HOME,
-          ...resolved,
-        },
-        stateDir: input.stateDir,
-      }).pipe(Effect.provideService(Path.Path, input.path));
-      resolved = {
-        ...runtime.environment,
-        ...(config.value.setupMode === "cli" ? CODEX_CLI_ACCOUNT_ENVIRONMENT : {}),
-      };
+      const layout = yield* resolveCodexHomeLayout(config.value).pipe(
+        Effect.provideService(Path.Path, input.path),
+      );
+      if (layout.effectiveHomePath)
+        resolved = { ...resolved, CODEX_HOME: layout.effectiveHomePath };
     }
   } else if (instance.driver === "claudeAgent") {
     const config = decodeClaudeSettings(instance.config ?? {});
     if (Option.isSome(config)) {
-      const runtime = yield* resolveClaudeRuntime({
-        instanceId: providerInstanceId,
-        config: config.value,
-        environment: resolved,
-        stateDir: input.stateDir,
-      }).pipe(Effect.provideService(Path.Path, input.path));
-      resolved = {
-        ...runtime.environment,
-        ...claudeAccountSettings(runtime.mode === "cli" ? runtime.configDir : undefined)?.env,
-      };
+      resolved = yield* makeClaudeEnvironment(config.value, resolved).pipe(
+        Effect.provideService(Path.Path, input.path),
+      );
     }
-  } else if (instance.driver === "pi") {
-    const routed = isInferenceProviderConfig(instance.config) && instance.config.inferenceEnabled;
-    const extensionPath = routed
-      ? yield* materializePiInferenceExtension(
-          input.path.join(input.stateDir, "providers", "pi"),
-        ).pipe(
-          Effect.mapError(
-            (cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause }),
-          ),
-        )
-      : "";
-    resolved = {
-      ...resolved,
-      T3_PI_INFERENCE_EXTENSION: extensionPath,
-      ...(routed ? {} : { T3_PI_INFERENCE_CONFIG: "", T3_INFERENCE_KEY: "" }),
-    };
   }
 
   return Object.fromEntries(
@@ -1924,27 +1880,22 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const { terminalLogsDir, providerStatusCacheDir, baseDir } = serverConfig;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir } = yield* ServerConfig.ServerConfig;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const traex = yield* TraexProviderRoutes.TraexProviderRoutes;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
     resolveProviderInstanceTerminalEnvironment({
-      deriveProviderInstanceConfigMap: (settings, env) =>
-        traex.apply(deriveConfigMap(settings, env), serverSettings.managedPolicy),
+      deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
       path,
       rawProviderInstanceId,
       env,
-      stateDir: serverConfig.stateDir,
-    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+    }),
   );
   return yield* makeWithOptions({
     logsDir: terminalLogsDir,
@@ -4358,7 +4309,4 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 });
 
 export const layer = (deriveConfigMap: typeof deriveProviderInstanceConfigMap) =>
-  Layer.effect(TerminalManager, make(deriveConfigMap)).pipe(
-    Layer.provide(ProcessRunner.layer),
-    Layer.provide(TraexProviderRoutes.layer),
-  );
+  Layer.effect(TerminalManager, make(deriveConfigMap)).pipe(Layer.provide(ProcessRunner.layer));

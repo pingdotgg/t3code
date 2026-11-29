@@ -1,4 +1,4 @@
-import { ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts";
 import type { ExternalHistoryError } from "@t3tools/contracts";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -7,14 +7,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { resolveClaudeRuntime } from "../../provider/Drivers/ClaudeHome.ts";
+import { resolveClaudeHomePath } from "../../provider/Drivers/ClaudeHome.ts";
 import type { LocalHistoryStore, ThreadCache } from "./LocalHistoryStore.ts";
 
 interface Profile {
-  readonly instanceId: ProviderInstanceId;
   readonly config: unknown;
   readonly environment: NodeJS.ProcessEnv;
-  readonly stateDir: string;
 }
 
 type StoreFactory = (
@@ -57,11 +55,7 @@ export function makeHistorySupport(stores: {
       roots: Effect.fn("ExternalHistory.claudeRoots")(function* (profile) {
         const config = decodeClaudeSettings(profile.config ?? {});
         if (Option.isNone(config)) return [];
-        const runtime = yield* resolveClaudeRuntime({
-          ...profile,
-          config: config.value,
-        });
-        return [runtime.configDir];
+        return [yield* resolveClaudeHomePath(config.value, profile.environment)];
       }),
     },
     pi: {

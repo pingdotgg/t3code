@@ -498,6 +498,46 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 
+  it.effect("retries a failed first check after 30 seconds when the provider asks for it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkCalls = yield* Ref.make(0);
+        const failedSnapshot: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "error",
+          auth: { status: "unknown" },
+          message: "Cursor SDK catalog request failed.",
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
+            Effect.map((count) => (count <= 2 ? failedSnapshot : refreshedSnapshot)),
+          ),
+          refreshInterval: "5 minutes",
+          retryCheckSoon: (snapshot) => snapshot.status === "error",
+        });
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        assert.strictEqual((yield* provider.getSnapshot).status, "error");
+        yield* Effect.yieldNow;
+
+        yield* TestClock.adjust("30 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        assert.strictEqual((yield* provider.getSnapshot).status, "error");
+
+        yield* TestClock.adjust("30 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
+        assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* Ref.get(checkCalls), 3);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
   it.effect("reruns the provider check when streamed settings change", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -874,44 +914,6 @@ describe("makeManagedServerProvider", () => {
           ],
         });
         assert.deepStrictEqual(yield* provider.getSnapshot, update);
-      }),
-    ).pipe(Effect.provide(layerAlwaysRunTest)),
-  );
-
-  it.effect("keeps the later cooldown across probes and clears it when the account changes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const account = yield* Ref.make("first@example.com");
-        const provider = yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.get(account).pipe(
-            Effect.map((email) => ({
-              ...refreshedSnapshot,
-              auth: { ...refreshedSnapshot.auth, email },
-            })),
-          ),
-        });
-
-        yield* provider.markLimited({ until: "2026-04-10T01:00:00.000Z" });
-        yield* provider.markLimited({ until: "2026-04-10T00:30:00.000Z" });
-        assert.strictEqual((yield* provider.getSnapshot).limitedUntil, "2026-04-10T01:00:00.000Z");
-
-        const refreshed = yield* provider.refresh;
-        assert.strictEqual(refreshed.limitedUntil, "2026-04-10T01:00:00.000Z");
-
-        yield* provider.applyUsageLimits({
-          checkedAt: "2026-04-10T00:05:00.000Z",
-          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 90 }],
-        });
-        assert.strictEqual((yield* provider.getSnapshot).limitedUntil, "2026-04-10T01:00:00.000Z");
-
-        yield* Ref.set(account, "second@example.com");
-        const switched = yield* provider.refresh;
-        assert.isUndefined(switched.limitedUntil);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

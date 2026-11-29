@@ -74,7 +74,6 @@ export const layer: Layer.Layer<
                       Effect.map((capabilities) => ({
                         driver: adapter.driver,
                         continuationKey: `${adapter.driver}:instance:${instanceId}`,
-                        requiresBoundContinuationIdentity: false,
                         enabled: true,
                         capabilities,
                       })),
@@ -103,9 +102,8 @@ export const layer: Layer.Layer<
           const continuationChanged =
             currentProviderThread !== undefined &&
             Option.isSome(targetInstance) &&
-            (storedContinuationKey === undefined
-              ? targetInstance.value.requiresBoundContinuationIdentity === true
-              : storedContinuationKey !== targetInstance.value.continuationKey);
+            storedContinuationKey !== undefined &&
+            storedContinuationKey !== targetInstance.value.continuationKey;
           const selectionTransition =
             current.instanceId === targetModelSelection.instanceId &&
             !modelSelectionsEqual(current, targetModelSelection) &&

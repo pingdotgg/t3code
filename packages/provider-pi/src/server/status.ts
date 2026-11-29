@@ -16,8 +16,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -29,13 +27,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
-import {
-  PI_VERSION_PROBE_TIMEOUT_MS,
-  preparePiInferenceEnvironment,
-  recordPiVersion,
-  runPiVersionCommand,
-} from "./inference.ts";
-import { T3_PI_INFERENCE_EXTENSION_ENV } from "./inferenceExtensionSource.ts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -72,6 +63,7 @@ const PI_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
+const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS = 30_000;
 const PI_TEXT_GENERATION_DISCOVERY_TIMEOUT_MS = 5_000;
 
@@ -160,8 +152,6 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
     environment,
     mcpSession: undefined,
     extensionPath: undefined,
-    trustedProviderExtensionPath:
-      piSettings.inferenceEnabled === true ? environment[T3_PI_INFERENCE_EXTENSION_ENV] : undefined,
     ephemeral: true,
     disableExtensions: textGenerationLaunch,
     disableTools: textGenerationLaunch,
@@ -311,20 +301,14 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
 }, Effect.scoped);
 
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string, cacheDir = "") {
+  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
     const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
-    const preparedEnvironment = yield* preparePiInferenceEnvironment({
-      config: piSettings,
-      environment: providerProbeEnvironment(environment),
-      cacheDir,
-      cwd,
-    });
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
-      preparedEnvironment,
+      providerProbeEnvironment(environment),
       launchArgs.args,
       cwd,
     );
@@ -347,6 +331,25 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
     );
   },
 );
+
+export const runPiVersionCommand = Effect.fn("PiProviderStatus.runPiVersionCommand")(function* (
+  piSettings: PiSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd?: string,
+) {
+  const command = piSettings.binaryPath || "pi";
+  const spawnCommand = yield* resolveSpawnCommand(command, ["--version"], {
+    env: environment,
+  });
+  return yield* spawnAndCollect(
+    command,
+    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      env: environment,
+      shell: spawnCommand.shell,
+      ...(cwd === undefined ? {} : { cwd }),
+    }),
+  );
+});
 
 /**
  * Explains why Pi's active model cannot start a turn. Asks `pi auth check` whether credentials
@@ -434,12 +437,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
-  cacheDir = "",
-): Effect.fn.Return<
-  ServerProviderDraft,
-  never,
-  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
-> {
+): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
 
@@ -462,7 +460,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   const probeEnvironment = providerProbeEnvironment(environment);
   const versionResult = yield* runPiVersionCommand(piSettings, probeEnvironment).pipe(
     Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("pi", PI_VERSION_PROBE_TIMEOUT_MS, environment),
+      resolveProviderProbeTimeoutMs("pi", VERSION_PROBE_TIMEOUT_MS, environment),
     ),
     Effect.result,
   );
@@ -505,7 +503,6 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
 
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput);
-  recordPiVersion(piSettings, probeEnvironment, versionOutput.code === 0 ? version : null);
   if (versionOutput.code !== 0) {
     return buildServerProvider({
       presentation: PI_PRESENTATION,
@@ -578,32 +575,9 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
-  const preparation = yield* preparePiInferenceEnvironment({
-    config: piSettings,
-    environment: probeEnvironment,
-    cacheDir,
-    cwd,
-    version,
-  }).pipe(Effect.result);
-  if (Result.isFailure(preparation)) {
-    return buildServerProvider({
-      presentation: PI_PRESENTATION,
-      enabled: piSettings.enabled,
-      checkedAt,
-      models: fallbackModels,
-      probe: {
-        installed: true,
-        version,
-        status: "error",
-        auth: { status: "unknown" },
-        message: preparation.failure.detail ?? "Could not prepare Pi inference routing.",
-      },
-    });
-  }
-
   const discoveryExit = yield* discoverPiViaRpc(
     piSettings,
-    preparation.success,
+    probeEnvironment,
     resolvedLaunchArgs.args,
     cwd,
   ).pipe(

@@ -153,7 +153,7 @@ function SettingsContentLayout() {
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
-    pathname === "/settings/inference"
+    pathname === "/settings/cli-proxy"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -195,7 +195,7 @@ function SettingsRouteLayout() {
       search={rawSearch}
       singleEnvironment={
         pathname === "/settings/providers" ||
-        pathname === "/settings/inference" ||
+        pathname === "/settings/cli-proxy" ||
         pathname === "/settings/secrets"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}

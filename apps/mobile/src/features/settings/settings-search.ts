@@ -47,6 +47,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg("zen", { $context: "settings search keyword" }),
     msg("final answers only", { $context: "settings search keyword" }),
   ],
+  SettingsThreadRows: [
+    msg("thread list", { $context: "settings search keyword" }),
+    msg("layout", { $context: "settings search keyword" }),
+    msg("branch", { $context: "settings search keyword" }),
+    msg("project name", { $context: "settings search keyword" }),
+    msg("environment", { $context: "settings search keyword" }),
+    msg("row height", { $context: "settings search keyword" }),
+  ],
   SettingsNavigation: [
     msg("tabs", { $context: "settings search keyword" }),
     msg("tab order", { $context: "settings search keyword" }),
@@ -130,11 +138,6 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsProviderAccounts: [
     msg("provider accounts", { $context: "settings search keyword" }),
-    msg("inference accounts", { $context: "settings search keyword" }),
-    msg("inference routing", { $context: "settings search keyword" }),
-    msg("CLIProxyAPI", { $context: "settings search keyword" }),
-    msg("host accounts", { $context: "settings search keyword" }),
-    msg("route requests", { $context: "settings search keyword" }),
     "codex",
     "claude",
     "cursor",
@@ -142,6 +145,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg("sign in", { $context: "settings search keyword" }),
     msg("login", { $context: "settings search keyword" }),
     msg("auth", { $context: "settings search keyword" }),
+  ],
+  SettingsCliProxy: [
+    msg("cli proxy", { $context: "settings search keyword" }),
+    "cliproxyapi",
+    "codex",
+    "claude",
   ],
   SettingsEnvironmentSourceControl: [
     "git",

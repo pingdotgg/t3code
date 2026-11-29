@@ -11,7 +11,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
@@ -185,11 +185,11 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
 });
 
 it("lists a model reported twice by one provider once, with contiguous jump shortcuts", async () => {
-  const instanceId = ProviderInstanceId.make("claude");
+  const instanceId = ProviderInstanceId.make("codex");
   const entries = deriveProviderInstanceEntries([
     {
       instanceId,
-      driver: ProviderDriverKind.make("claudeAgent"),
+      driver: ProviderDriverKind.make("codex"),
       enabled: true,
       installed: true,
       version: null,
@@ -236,7 +236,7 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
   await expect.element(trigger.getByText("Unavailable", { exact: true })).toBeVisible();
   await trigger.click();
   await expect.element(page.getByRole("option", { name: /Model A/ })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: /Model E/ })).toBeDisabled();
+  await expect.element(page.getByRole("option", { name: /Model E/ })).toBeVisible();
   await vi.waitFor(() =>
     expect(
       page
@@ -251,7 +251,8 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
       ["Model B", "2"],
       ["Model C", "3"],
       ["Model D", "4"],
-      ["Model E", undefined],
+      ["Model E", "5"],
+      ["Model F", "6"],
     ]),
   );
 });
@@ -290,35 +291,21 @@ it("opens on the active provider when every favorite belongs to a disabled provi
     [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
   };
 
-  const picker = (providers: typeof entries) => (
+  await using screen = await render(
     <ProviderModelPicker
       environmentId={null}
       activeInstanceId={codex!.instanceId}
       model="codex"
       lockedProvider={null}
-      instanceEntries={providers}
-      modelOptionsByInstance={new Map(providers.map((entry) => [entry.instanceId, entry.models]))}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
       triggerAriaLabel="Choose model"
       onInstanceModelChange={() => {}}
-    />
+    />,
   );
-  await using screen = await render(picker(entries));
   await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("option", { name: /Codex model/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /OpenCode/ })).not.toBeInTheDocument();
-  await screen.rerender(
-    picker(
-      entries.map((entry) => ({
-        ...entry,
-        isAvailable: entry !== codex,
-        models: entry.models.map((model) => ({ ...model, isUnavailable: false })),
-      })),
-    ),
-  );
-  await expect.element(page.getByRole("option", { name: /OpenCode model/ })).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Codex", exact: true }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /OpenCode/ })).toBeVisible();
 });
 
 it("keeps the touch keyboard down while choosing a provider", async () => {
@@ -376,4 +363,48 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await page.getByRole("button", { name: /^Claude/ }).click();
   await expect.element(page.getByRole("option", { name: /Claude model/ })).toBeVisible();
   await expect.element(search).not.toHaveFocus();
+});
+
+it("opens the next provider's tooltip at once while moving down the picker sidebar", async () => {
+  const entries = deriveProviderInstanceEntries(
+    ["Codex", "Claude"].map((name) => ({
+      instanceId: ProviderInstanceId.make(name.toLowerCase()),
+      driver: ProviderDriverKind.make(name.toLowerCase()),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: name.toLowerCase(), name: `${name} model`, isCustom: false, capabilities: {} },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const [codex] = entries;
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={codex!.instanceId}
+      model="codex"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const first = page.getByRole("button", { name: "Codex", exact: true });
+  const second = page.getByRole("button", { name: "Claude", exact: true });
+  await expect.element(second).toBeVisible();
+  using _timers = fakeTimers();
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(600));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
 });

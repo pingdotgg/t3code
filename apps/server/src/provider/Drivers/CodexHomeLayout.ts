@@ -71,7 +71,6 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
   mustBeReal: ["auth.json"],
   // auth.lock guards the shadow home's private auth.json.
   healIfLinked: ["auth.lock", "models_cache.json"],
-  retired: [],
 };
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
@@ -262,7 +261,6 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     sharedRoot: layout.sharedHomePath,
     accountDir: effectiveHomePath,
     policy: CODEX_OVERLAY_POLICY,
-    active: true,
   }).pipe(Effect.mapError(toCodexShadowHomeError));
 });
 

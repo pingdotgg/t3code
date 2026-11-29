@@ -29,7 +29,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { resolveClaudeRuntime } from "../../provider/Drivers/ClaudeHome.ts";
 import * as ServerConfig from "../../config.ts";
 import {
   isWindowsClaudeLauncherShimPath,
@@ -1046,16 +1045,14 @@ function layerClaudeProviderAdapterRegistryReplay(
         ProviderAdapterRegistry.layerFromAdaptersEffect(
           Effect.gen(function* () {
             const instanceId = ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID;
-            const { stateDir } = yield* ServerConfig.ServerConfig;
-            const runtime = yield* resolveClaudeRuntime({
-              instanceId,
-              config: DEFAULT_CLAUDE_SETTINGS,
-              environment: { ...(yield* HostProcess.Environment), CLAUDE_CODE_TMPDIR: tmpRoot },
-              stateDir,
-            });
             const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
-              { instanceId },
-              runtime,
+              {
+                instanceId,
+                displayName: undefined,
+                enabled: true,
+                config: DEFAULT_CLAUDE_SETTINGS,
+                environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              },
               {},
             );
             return [adapter];

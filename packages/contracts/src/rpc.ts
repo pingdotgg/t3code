@@ -1,13 +1,4 @@
 import {
-  InferenceGrantInput,
-  InferenceProxyStatus,
-  InferenceProxyAction,
-  InferenceProxyActionResult,
-  InferenceRouteGrant,
-  InferenceRouteInput,
-  InferenceProxyError,
-} from "./inferenceProxy.ts";
-import {
   ConversationSummaryDescribeInput,
   ConversationSummaryError,
   ConversationSummaryExpandInput,
@@ -64,6 +55,7 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
+import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -255,13 +247,6 @@ import {
   ProviderUploadFeedbackResult,
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
-import {
-  ProviderAccountExport,
-  ProviderAccountExportInput,
-  ProviderAccountImportInput,
-  ProviderAccountImportResult,
-  ProviderAccountTransferError,
-} from "./providerAccountTransfer.ts";
 import {
   IssueCandidates,
   IssueCandidatesInput,
@@ -623,8 +608,6 @@ export const WS_METHODS = {
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
   chatGptHandoffSubscribe: "provider.chatgpt.handoff.subscribe",
-  providerAccountExport: "provider.account.export",
-  providerAccountImport: "provider.account.import",
   providerAuthRespond: "provider.auth.respond",
   providerAuthCancel: "provider.auth.cancel",
   providerAuthRemoveMethod: "provider.auth.removeMethod",
@@ -685,6 +668,7 @@ export const WS_METHODS = {
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
+  toolsList: "tools.list",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -695,11 +679,6 @@ export const WS_METHODS = {
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
-  inferenceStatus: "inference.status",
-  inferenceManage: "inference.manage",
-  inferenceGrant: "inference.grant",
-  inferenceConnect: "inference.connect",
-  inferenceRegisterFallback: "inference.registerFallback",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
@@ -977,22 +956,6 @@ const WsChatGptHandoffSubscribeRpc = Rpc.make(WS_METHODS.chatGptHandoffSubscribe
   error: ProviderSetupRpcError,
   stream: true,
 });
-const ProviderAccountTransferRpcError = Schema.Union([
-  ProviderAccountTransferError,
-  ProviderSetupError,
-  ServerSettingsError,
-  EnvironmentAuthorizationError,
-]);
-const WsProviderAccountExportRpc = Rpc.make(WS_METHODS.providerAccountExport, {
-  payload: ProviderAccountExportInput,
-  success: ProviderAccountExport,
-  error: ProviderAccountTransferRpcError,
-});
-const WsProviderAccountImportRpc = Rpc.make(WS_METHODS.providerAccountImport, {
-  payload: ProviderAccountImportInput,
-  success: ProviderAccountImportResult,
-  error: ProviderAccountTransferRpcError,
-});
 
 const WsProviderAuthCancelRpc = Rpc.make(WS_METHODS.providerAuthCancel, {
   payload: ProviderAuthCancelInput,
@@ -1069,6 +1032,12 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
   error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
 });
 
+const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
+  payload: AgentToolsListInput,
+  success: AgentToolsList,
+  error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
   payload: Schema.Struct({}),
   success: StorageCleanupReport,
@@ -1088,31 +1057,6 @@ const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStora
   error: EnvironmentAuthorizationError,
 });
 
-const WsInferenceStatusRpc = Rpc.make(WS_METHODS.inferenceStatus, {
-  payload: Schema.Struct({}),
-  success: InferenceProxyStatus,
-  error: Schema.Union([InferenceProxyError, EnvironmentAuthorizationError]),
-});
-const WsInferenceManageRpc = Rpc.make(WS_METHODS.inferenceManage, {
-  payload: InferenceProxyAction,
-  success: InferenceProxyActionResult,
-  error: Schema.Union([InferenceProxyError, EnvironmentAuthorizationError]),
-});
-const WsInferenceGrantRpc = Rpc.make(WS_METHODS.inferenceGrant, {
-  payload: InferenceGrantInput,
-  success: InferenceRouteGrant,
-  error: Schema.Union([InferenceProxyError, EnvironmentAuthorizationError]),
-});
-const WsInferenceConnectRpc = Rpc.make(WS_METHODS.inferenceConnect, {
-  payload: InferenceRouteInput,
-  success: Schema.Void,
-  error: Schema.Union([InferenceProxyError, EnvironmentAuthorizationError]),
-});
-const WsInferenceRegisterFallbackRpc = Rpc.make(WS_METHODS.inferenceRegisterFallback, {
-  payload: InferenceRouteInput,
-  success: Schema.Void,
-  error: Schema.Union([InferenceProxyError, EnvironmentAuthorizationError]),
-});
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
@@ -2834,6 +2778,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
+  WsToolsListRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,
@@ -2841,8 +2786,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsChatGptReconnectProfileRpc,
   WsChatGptImportProfileRpc,
   WsChatGptHandoffSubscribeRpc,
-  WsProviderAccountExportRpc,
-  WsProviderAccountImportRpc,
   WsProviderAuthRespondRpc,
   WsProviderAuthCancelRpc,
   WsProviderAuthRemoveMethodRpc,
@@ -2864,11 +2807,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
-  WsInferenceStatusRpc,
-  WsInferenceManageRpc,
-  WsInferenceGrantRpc,
-  WsInferenceConnectRpc,
-  WsInferenceRegisterFallbackRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsPeerLinksLinkRpc,

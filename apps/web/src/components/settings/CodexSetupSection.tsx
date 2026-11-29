@@ -323,9 +323,6 @@ function ManagedCodexSetup({
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
-  );
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
@@ -1117,7 +1114,7 @@ function ManagedCodexSetup({
             <Button
               size="sm"
               variant="outline"
-              disabled={unavailable || busy || !canStartInstall}
+              disabled={unavailable || busy}
               onClick={() => void run(() => startInstall(target))}
             >
               <T>Update Codex</T>
@@ -1152,33 +1149,25 @@ export function CodexManagedRuntimeFields({
   environmentId,
   instanceId,
   provider,
-  setupMode,
 }: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider | undefined;
-  readonly setupMode: "managed" | "cli";
 }) {
   const gt = useGT();
   const installation = useEnvironmentQuery(
-    setupMode === "managed"
-      ? serverEnvironment.providerInstallState({ environmentId, input: { instanceId } })
-      : null,
+    serverEnvironment.providerInstallState({
+      environmentId,
+      input: { instanceId },
+    }),
     useMessages(),
   );
-  const executablePath =
-    setupMode === "cli"
-      ? (provider?.runtimePaths?.binaryPath ?? "")
-      : (installation.data?.executablePath ?? "");
+  const executablePath = installation.data?.executablePath ?? "";
   return (
     <>
       <SettingsRow
         title={gt("Binary path")}
-        description={
-          setupMode === "cli"
-            ? gt("Selected by this provider instance.")
-            : gt("Selected by T3 Code.")
-        }
+        description={gt("Selected by T3 Code.")}
         control={
           <div className="w-full sm:w-80">
             <Input
@@ -1186,9 +1175,7 @@ export function CodexManagedRuntimeFields({
               value={executablePath}
               title={executablePath}
               placeholder={
-                setupMode === "managed" && installation.error
-                  ? gt("Could not read runtime path")
-                  : gt("Not installed")
+                installation.error ? gt("Could not read runtime path") : gt("Not installed")
               }
               disabled
             />

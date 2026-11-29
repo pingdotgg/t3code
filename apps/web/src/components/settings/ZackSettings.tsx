@@ -4,12 +4,9 @@ import {
   MAX_CONTEXT_RESTART_ABOVE_TOKENS,
   MIN_CONTEXT_RESTART_ABOVE_TOKENS,
 } from "@t3tools/contracts/settings";
-import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
-import { useEnvironments } from "~/state/environments";
 import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog";
-import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
@@ -20,7 +17,7 @@ import {
 } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
-import { hasInferenceProxyEnvironment, useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import { SkillsLibraryRows } from "./SkillsLibrarySettings";
 import {
   useScopedSettings,
@@ -50,9 +47,8 @@ export function ZackSettings() {
         <SettingsSection title={gt("Thread conversations")}>
           <GroupConversationsRow />
         </SettingsSection>
-        <SettingsSection title={gt("Agent tools and accounts")}>
+        <SettingsSection title={gt("Agent tools")}>
           <AgentGitHubReadGateRow />
-          <InferenceAccountsRow />
         </SettingsSection>
         <ModelEvaluationSettings />
       </div>
@@ -410,25 +406,6 @@ function AgentGitHubReadGateRow() {
           checked={settings.enableAgentGitHubReadGate}
           onCheckedChange={(enabled) => updateSettings({ enableAgentGitHubReadGate: enabled })}
         />
-      }
-    />
-  );
-}
-
-function InferenceAccountsRow() {
-  const gt = useGT();
-  const { environments } = useEnvironments();
-  if (!hasInferenceProxyEnvironment(environments)) return null;
-  return (
-    <SettingsRow
-      title={gt("Inference accounts")}
-      description={gt(
-        "Host provider accounts and route inference through an environment over Tailscale or your trusted LAN.",
-      )}
-      control={
-        <Button size="sm" variant="outline" render={<Link to="/settings/inference" />}>
-          <T context="verb, opens inference settings">Open</T>
-        </Button>
       }
     />
   );

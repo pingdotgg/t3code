@@ -3164,7 +3164,6 @@ it.layer(
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
-        stateDir: "/state",
         serverSettings,
         path,
         rawProviderInstanceId: "configured_home",
@@ -3187,116 +3186,6 @@ it.layer(
     ),
   );
 
-  it.effect("preserves inherited OpenCode config when routing provider terminals", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const path = yield* Path.Path;
-      for (const theme of [undefined, "terminal"]) {
-        const environment = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
-          deriveProviderInstanceConfigMap,
-          stateDir: "/state",
-          serverSettings,
-          path,
-          rawProviderInstanceId: "opencode",
-          env:
-            theme === undefined
-              ? undefined
-              : { OPENCODE_CONFIG_CONTENT: JSON.stringify({ theme }) },
-        });
-        expect(JSON.parse(environment.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
-          theme: theme ?? "host",
-          provider: {
-            t3proxy: { models: { "gpt-fixture": { name: "gpt-fixture" } } },
-          },
-        });
-      }
-    }).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        OPENCODE_CONFIG_CONTENT: '{"theme":"host"}',
-      }),
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("opencode")]: {
-              driver: ProviderDriverKind.make("opencode"),
-              config: {
-                inferenceEnabled: true,
-                inferenceHostId: "host",
-                inferenceHostLabel: "",
-                inferenceBaseUrl: "http://127.0.0.1:9876",
-                inferenceKey: "proxy-key",
-                inferenceModels: ["gpt-fixture"],
-                inferenceHomePath: "/proxy/home",
-              },
-            },
-          },
-        }),
-      ),
-    ),
-  );
-
-  it.effect("prepares the Pi proxy extension for its shell and clears it when routing stops", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const id = ProviderInstanceId.make("pi");
-      const native = {
-        driver: ProviderDriverKind.make("pi"),
-        config: {
-          binaryPath: "/missing/pi",
-          inferenceEnabled: true,
-          inferenceHostId: "host",
-          inferenceHostLabel: "Office",
-          inferenceBaseUrl: "http://127.0.0.1:9876",
-          inferenceKey: "proxy-key",
-          inferenceModels: ["gpt-fixture"],
-          inferenceHomePath: "/proxy/home",
-        },
-        environment: [
-          { name: "PI_CODING_AGENT_DIR", value: "/native/pi", sensitive: false },
-          { name: "OPENAI_API_KEY", value: "native-key", sensitive: true },
-        ],
-      };
-      yield* serverSettings.updateProviderInstance({
-        operation: "upsert",
-        instanceId: id,
-        instance: native,
-      });
-      const input = {
-        deriveProviderInstanceConfigMap,
-        stateDir,
-        serverSettings,
-        path,
-        rawProviderInstanceId: id,
-        env: undefined,
-      };
-      const active = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment(input);
-      expect(active.PI_CODING_AGENT_DIR).toBe("/native/pi");
-      expect(active.OPENAI_API_KEY).toBe("native-key");
-      expect(active.T3_INFERENCE_KEY).toBe("proxy-key");
-      expect(active.T3_PI_INFERENCE_EXTENSION).toBeDefined();
-      const source = yield* fs.readFileString(active.T3_PI_INFERENCE_EXTENSION!);
-      expect(source).not.toContain("proxy-key");
-      expect(source).not.toContain("native-key");
-      yield* serverSettings.updateProviderInstance({
-        operation: "upsert",
-        instanceId: id,
-        instance: { ...native, config: { ...native.config, inferenceEnabled: false } },
-      });
-      const stopped = yield* TerminalManager.resolveProviderInstanceTerminalEnvironment({
-        ...input,
-        env: active,
-      });
-      expect(stopped.PI_CODING_AGENT_DIR).toBe("/native/pi");
-      expect(stopped.OPENAI_API_KEY).toBe("native-key");
-      expect(stopped.T3_INFERENCE_KEY).toBe("");
-      expect(stopped.T3_PI_INFERENCE_CONFIG).toBe("");
-      expect(stopped.T3_PI_INFERENCE_EXTENSION).toBe("");
-    }).pipe(Effect.provide(ServerSettings.layerTest())),
-  );
-
   it.effect("restarts a running terminal when the resolved provider environment changes", () =>
     Effect.gen(function* () {
       const providerInstanceId = ProviderInstanceId.make("codex_work");
@@ -3316,115 +3205,6 @@ it.layer(
     }),
   );
 
-  it.effect.each(["linux", "win32"] as const)(
-    "keeps a private Codex account through the final terminal environment merge on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        const serverSettings = yield* ServerSettings.ServerSettingsService;
-        const path = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const providerInstanceId = ProviderInstanceId.make("codex_private");
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          shellResolver: () => "/bin/sh",
-          env: {
-            CODEX_HOME: "/ambient-account",
-            OPENAI_API_KEY: "ambient-key",
-            ...(platform === "win32" ? { OpenAI_Api_Key: "mixed-case-key" } : {}),
-            CODEX_API_KEY: "ambient-codex-key",
-            OPENAI_BASE_URL: "https://other-provider.example",
-            ACCESS_TOKEN: "ambient-token",
-            AWS_PROFILE: "project-tools",
-          },
-          resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
-            TerminalManager.resolveProviderInstanceTerminalEnvironment({
-              deriveProviderInstanceConfigMap,
-              serverSettings,
-              path,
-              rawProviderInstanceId,
-              env,
-              stateDir: "/state",
-            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
-        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        yield* manager.open(openInput({ providerInstanceId }));
-        yield* manager.close({ threadId: "thread-1" });
-        yield* manager.open(openInput({ providerInstanceId }));
-        expect(ptyAdapter.spawnInputs).toHaveLength(2);
-        for (const { env } of ptyAdapter.spawnInputs) {
-          expect(env).toMatchObject({
-            CODEX_HOME: "/state/providers/codex/codex_private/cli",
-            OPENAI_API_KEY: "",
-            CODEX_API_KEY: "",
-            OPENAI_BASE_URL: "",
-            ACCESS_TOKEN: "",
-            AWS_PROFILE: "project-tools",
-          });
-          expect(
-            Object.entries(env).filter(([key]) => key.toUpperCase() === "OPENAI_API_KEY"),
-          ).toEqual([["OPENAI_API_KEY", ""]]);
-        }
-      }).pipe(
-        Effect.provide(
-          ServerSettings.layerTest({
-            providerInstances: {
-              [ProviderInstanceId.make("codex_private")]: {
-                driver: ProviderDriverKind.make("codex"),
-                environment: [{ name: "CODEX_API_KEY", value: "instance-key", sensitive: true }],
-                config: { setupMode: "cli", shadowHomePath: "/ignored" },
-              },
-            },
-          }),
-        ),
-      ),
-  );
-
-  it.effect("keeps a private Claude account through the final terminal environment merge", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const path = yield* Path.Path;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const providerInstanceId = ProviderInstanceId.make("claude_private");
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: {
-          ...process.env,
-          ANTHROPIC_API_KEY: "ambient-key",
-          CLAUDE_CODE_OAUTH_TOKEN: "ambient-token",
-          CLAUDE_CODE_USE_GATEWAY: "1",
-          CLAUDE_SECURESTORAGE_CONFIG_DIR: "/ambient-keychain",
-          AWS_PROFILE: "project-tools",
-        },
-        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
-          TerminalManager.resolveProviderInstanceTerminalEnvironment({
-            deriveProviderInstanceConfigMap,
-            serverSettings,
-            path,
-            rawProviderInstanceId,
-            env,
-            stateDir: "/state",
-          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
-      });
-      yield* manager.open(openInput({ providerInstanceId }));
-      expect(ptyAdapter.spawnInputs[0]!.env).toMatchObject({
-        CLAUDE_CONFIG_DIR: "/state/providers/claude/claude_private/cli",
-        CLAUDE_SECURESTORAGE_CONFIG_DIR: "/state/providers/claude/claude_private/cli",
-        ANTHROPIC_API_KEY: "",
-        CLAUDE_CODE_OAUTH_TOKEN: "",
-        CLAUDE_CODE_USE_GATEWAY: "0",
-        AWS_PROFILE: "project-tools",
-      });
-    }).pipe(
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("claude_private")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: { setupMode: "cli", homePath: "/ignored" },
-            },
-          },
-        }),
-      ),
-    ),
-  );
-
   it.effect("reopens with current provider secrets and preserves bounded history", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3436,7 +3216,6 @@ it.layer(
         resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
           TerminalManager.resolveProviderInstanceTerminalEnvironment({
             deriveProviderInstanceConfigMap,
-            stateDir: "/state",
             serverSettings,
             path,
             rawProviderInstanceId,

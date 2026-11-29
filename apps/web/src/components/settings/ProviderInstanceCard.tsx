@@ -41,11 +41,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  normalizeHostedModelCatalog,
-  normalizeProviderAccentColor,
-  usesHostedModelCatalog,
-} from "../../providerInstances";
+import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -68,7 +64,6 @@ import {
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderLimitedUntil } from "./ProviderLimitedUntil";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
@@ -76,6 +71,7 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { usesCliProxy } from "./cliProxySettings.logic";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
   type CustomModelSave,
@@ -187,10 +183,7 @@ function nextConfigBlobWithValue(
 export function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
-  readonly hostedModelConfig?: unknown;
 }): ReadonlyArray<ServerProviderModel> {
-  if (input.hostedModelConfig !== undefined)
-    return normalizeHostedModelCatalog(input.liveModels ?? [], input.hostedModelConfig);
   const liveCustomModelsBySlug = new Map(
     Arr.filterMap(input.liveModels ?? [], (model) =>
       model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
@@ -771,7 +764,6 @@ interface ProviderInstanceCardProps {
   readonly onUpdate: (nextInstance: ProviderInstanceConfig) => Promise<boolean>;
   readonly onDelete?: (() => void) | undefined;
   readonly headerAction?: ReactNode | undefined;
-  readonly syncAction?: ReactNode;
   readonly setup?: ReactNode;
   readonly runtime?: ReactNode;
   readonly hiddenModels: ReadonlyArray<string>;
@@ -846,7 +838,6 @@ export function ProviderInstanceCard({
   onUpdate,
   onDelete,
   headerAction,
-  syncAction,
   setup,
   runtime,
   hiddenModels,
@@ -872,11 +863,24 @@ export function ProviderInstanceCard({
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
-  const summary = enabled
+  const useCliProxy = usesCliProxy(instance.driver, instance.config);
+  const providerSummary = enabled
     ? getProviderSummary(effectiveProvider, m)
     : { headline: gt("Disabled", { $context: "provider status" }), detail: null };
+  const summary =
+    !useCliProxy || !enabled
+      ? providerSummary
+      : {
+          headline:
+            statusKey === "ready"
+              ? gt("Using CLI proxy")
+              : statusKey === "error"
+                ? gt("CLI proxy unavailable")
+                : providerSummary.headline,
+          detail: providerSummary.detail,
+        };
   const authEmail = liveProvider?.auth.email?.trim();
-  const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
+  const isAuthenticated = !useCliProxy && enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
     enabled && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
@@ -928,7 +932,7 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
-  const urlAuthAction = liveProvider?.auth.action;
+  const urlAuthAction = useCliProxy ? undefined : liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
@@ -980,12 +984,9 @@ export function ProviderInstanceCard({
       return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
     },
   );
-  const hostedModelCatalog =
-    driverKind !== null && usesHostedModelCatalog(instanceId, driverKind, instance.config);
   const modelsForDisplay = deriveProviderModelsForDisplay({
     liveModels: liveProvider?.models,
     customModels,
-    ...(hostedModelCatalog ? { hostedModelConfig: instance.config } : {}),
   });
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
@@ -1284,10 +1285,6 @@ export function ProviderInstanceCard({
                 </span>
               </ProviderStatusDiagnostic>
             </span>
-            <ProviderLimitedUntil
-              provider={liveProvider}
-              className="mt-0.5 block text-xs text-warning-foreground"
-            />
           </span>
         </div>
         <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
@@ -1321,7 +1318,6 @@ export function ProviderInstanceCard({
 
   const editorHeaderAction = (
     <div className="flex shrink-0 items-center gap-1.5">
-      <ProviderLimitedUntil provider={liveProvider} className="text-xs text-warning-foreground" />
       {driverOption?.badgeLabel ? (
         <Badge variant="warning" size="sm" className="shrink-0">
           {driverOption.badgeLabel}
@@ -1336,7 +1332,6 @@ export function ProviderInstanceCard({
         className={cn("inline-flex items-center gap-1 empty:hidden", readOnly && "opacity-50")}
       >
         {titleTailNode}
-        {syncAction}
         {onDelete ? (
           <Button
             type="button"
@@ -1410,6 +1405,7 @@ export function ProviderInstanceCard({
 
   const runtimeFields = driverOption ? (
     <ProviderSettingsForm
+      existingInstance
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
@@ -1517,7 +1513,7 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      {instance.driver === "codex" && readCodexSetupMode(instance.config) !== "existing" ? (
+      {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
         <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
@@ -1587,12 +1583,12 @@ export function ProviderInstanceCard({
               </T>
             </p>
             <ProviderModelsSection
-              canManageCustomModels={!readOnly && !hostedModelCatalog}
+              canManageCustomModels={!readOnly}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}
               models={modelsForDisplay}
-              customModels={hostedModelCatalog ? NO_CUSTOM_MODELS : customModels}
+              customModels={customModels}
               hiddenModels={hiddenModels}
               favoriteModels={favoriteModels}
               modelOrder={modelOrder}

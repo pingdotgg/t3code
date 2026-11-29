@@ -1,6 +1,5 @@
 import {
   isProviderAvailable,
-  providerLimitedUntilMs,
   type ServerProvider,
   type ServerProviderModel,
   type ProviderOptionDescriptor,
@@ -40,18 +39,6 @@ export function providerConstraints(
   }
   if (provider.auth.status === "unauthenticated") {
     constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
-
-export function delegationProviderConstraints(
-  provider: ServerProvider,
-  supportsOrchestrationV2: boolean,
-  nowMs: number,
-): ReadonlyArray<string> {
-  const constraints = [...providerConstraints(provider, supportsOrchestrationV2)];
-  if (providerLimitedUntilMs(provider, nowMs) !== null) {
-    constraints.push("Provider is rate limited. Retry after its cooldown expires.");
   }
   return constraints;
 }

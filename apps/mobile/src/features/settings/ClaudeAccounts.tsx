@@ -18,6 +18,7 @@ import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Menu } from "../../components/ui/Menu";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -28,6 +29,7 @@ import {
   type ClaudeAccountDraft,
 } from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { CliProxySwitchRow } from "./CliProxySwitchRow";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const gt = useGT();
@@ -76,15 +78,18 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt("Turned off")
-    : provider.auth.status === "authenticated"
-      ? gt("Signed in")
-      : provider.auth.status === "unauthenticated"
-        ? gt("Not signed in")
-        : !provider.installed
-          ? gt("Not installed")
-          : null;
+  const status =
+    provider.availability === "unavailable"
+      ? (provider.unavailableReason ?? provider.message ?? gt("Unavailable"))
+      : !provider.enabled
+        ? gt("Turned off")
+        : provider.auth.status === "authenticated"
+          ? gt("Signed in")
+          : provider.auth.status === "unauthenticated"
+            ? gt("Not signed in")
+            : !provider.installed
+              ? gt("Not installed")
+              : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -155,6 +160,7 @@ export function ClaudeAccount({
           </Menu>
         )}
       </View>
+      <CliProxySwitchRow environment={environment} provider={provider} />
       {editing ? (
         <ClaudeAccountForm
           environment={environment}
@@ -171,6 +177,33 @@ export function ClaudeAccount({
   );
 }
 
+export function AddClaudeAccount({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const [adding, setAdding] = useState(false);
+  return (
+    <View className="border-t border-border-subtle">
+      {adding ? (
+        <ClaudeAccountForm
+          environment={environment}
+          instanceId={null}
+          initial={{ name: "", configDir: "" }}
+          onDone={() => setAdding(false)}
+        />
+      ) : (
+        <ListActionRow
+          icon="plus"
+          label={gt("Add {provider} account", { provider: "Claude" })}
+          description={gt(
+            "Use a {provider} config folder that is already signed in on this server.",
+            { provider: "Claude" },
+          )}
+          onPress={() => setAdding(true)}
+        />
+      )}
+    </View>
+  );
+}
+
 function ClaudeAccountForm({
   environment,
   instanceId,
@@ -178,7 +211,7 @@ function ClaudeAccountForm({
   onDone,
 }: {
   readonly environment: SettingsTarget;
-  readonly instanceId: ProviderInstanceId;
+  readonly instanceId: ProviderInstanceId | null;
   readonly initial: ClaudeAccountDraft;
   readonly onDone: () => void;
 }) {
@@ -241,7 +274,12 @@ function ClaudeAccountForm({
       ) : null}
       <View className="flex-row justify-end gap-2">
         <ControlPill variant="pill" label={gt("Cancel")} disabled={pending} onPress={onDone} />
-        <ControlPill variant="primary" label={gt("Save")} disabled={pending} onPress={save} />
+        <ControlPill
+          variant="primary"
+          label={instanceId === null ? gt("Add") : gt("Save")}
+          disabled={pending}
+          onPress={save}
+        />
       </View>
     </View>
   );

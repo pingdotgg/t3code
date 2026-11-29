@@ -400,7 +400,7 @@ export function ProviderModelsSection({
               : ""}
           </span>
         </div>
-        {canManageCustomModels && driverKind !== "antigravity" && !isAdding ? (
+        {driverKind !== "antigravity" && !isAdding ? (
           <Button
             type="button"
             size="xs"
@@ -602,11 +602,6 @@ const ProviderModelRow = memo(function ProviderModelRow({
         {model.isCustom ? (
           <span className="shrink-0 text-2xs text-muted-foreground/70">
             {gt("custom", { $context: "badge, user-added model" })}
-          </span>
-        ) : null}
-        {model.isUnavailable ? (
-          <span className="shrink-0 text-2xs text-muted-foreground/70">
-            <T context="badge on a model that cannot be selected">Unavailable</T>
           </span>
         ) : null}
       </span>

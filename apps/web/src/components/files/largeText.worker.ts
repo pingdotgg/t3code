@@ -1,4 +1,4 @@
-import { csvPreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { createCsvPreviewDetector, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
@@ -106,23 +106,22 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
+      const detector = createCsvPreviewDetector({ stripBom: false });
+      const decoder = new TextDecoder();
       let length = 0;
-      let quoted = false;
-      let breaks = 0;
-      let previous = 0;
-      while (length <= 1024 * 1024 && breaks < 2) {
+      let detected: "," | ";" | undefined;
+      while (length <= 1024 * 1024 && detected === undefined) {
         const next = await reader.read();
-        if (next.done) break;
+        if (next.done) {
+          detected = detector.push(decoder.decode()) ?? detector.finish(!input.truncated);
+          break;
+        }
         parts.push(next.value);
         length += next.value.length;
-        for (const byte of next.value) {
-          if (byte === 34) quoted = !quoted;
-          else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) breaks++;
-          previous = byte;
-        }
+        detected = detector.push(decoder.decode(next.value, { stream: true }));
       }
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
-      delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix), false);
+      delimiter = detected ?? detector.finish(false);
     }
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();

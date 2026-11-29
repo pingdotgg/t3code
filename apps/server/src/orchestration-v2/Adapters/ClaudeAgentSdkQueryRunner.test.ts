@@ -25,8 +25,6 @@ import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { parseClaudeAccountDir } from "../../provider/Drivers/ClaudeHome.ts";
-import { spawnClaudeProcess } from "../../provider/Drivers/ClaudeProcess.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -633,7 +631,7 @@ function fakeClaudeCli(script: string): string {
   return cli;
 }
 
-const openFakeCli = (cli: string, mode: "existing" | "cli" = "existing") =>
+const openFakeCli = (cli: string) =>
   Effect.gen(function* () {
     const runner = yield* ClaudeAgentSdkQueryRunner;
     return yield* runner.open({
@@ -645,16 +643,6 @@ const openFakeCli = (cli: string, mode: "existing" | "cli" = "existing") =>
         tools: [],
         permissionMode: "default",
         pathToClaudeCodeExecutable: cli,
-        ...(mode === "cli"
-          ? {
-              spawnClaudeCodeProcess: (options: ClaudeSdk.SpawnOptions) =>
-                spawnClaudeProcess(
-                  options,
-                  HostProcess.Platform.defaultValue(),
-                  parseClaudeAccountDir(NodePath.dirname(cli)),
-                ),
-            }
-          : {}),
       },
     });
   });
@@ -1048,13 +1036,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string, mode: "existing" | "cli" = "existing") =>
+  const startupFailureMessage = (stderr: string) =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
-      const session = yield* openFakeCli(cli, mode);
+      const session = yield* openFakeCli(cli);
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
       return Exit.isFailure(exit)
@@ -1064,12 +1052,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   // Claude Code refuses bypassPermissions as root and explains why only on
   // stderr, so the turn failure has to carry that line.
-  it.effect.each(["existing", "cli"] as const)(
-    "reports the %s CLI's root refusal when it exits before answering",
-    (mode) =>
-      Effect.gen(function* () {
-        assert.include(yield* startupFailureMessage(rootRefusal, mode), rootRefusal);
-      }).pipe(Effect.provide(realQueryRunner)),
+  it.effect("reports the CLI's root refusal when it exits before answering", () =>
+    Effect.gen(function* () {
+      assert.include(yield* startupFailureMessage(rootRefusal), rootRefusal);
+    }).pipe(Effect.provide(realQueryRunner)),
   );
 
   // Startup stderr can carry paths, tokens, or settings, so only the known
@@ -1135,42 +1121,37 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   // The CLI keeps running its turn after its pipes close, so a server that
   // crashed would leave it working next to the session it resumes.
-  it.effect.each(["existing", "cli"] as const)(
-    "stops the %s CLI when the server that started it goes away",
-    (mode) =>
-      Effect.gen(function* () {
-        const cli = fakeClaudeCli(['dir=$(dirname "$0")', 'sleep 600 > "$dir/alive"'].join("\n"));
-        const dir = NodePath.dirname(cli);
-        NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
-        const child = spawnClaudeProcess(
-          {
-            command: cli,
-            args: [],
-            cwd: dir,
-            env: process.env,
-            signal: AbortSignal.any([]),
-          },
-          HostProcess.Platform.defaultValue(),
-          mode === "cli" ? parseClaudeAccountDir(dir) : undefined,
-        ) as NodeChildProcess.ChildProcess;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            try {
-              signalProcessGroup(child.pid ?? 0, "SIGKILL");
-            } catch {}
-            NodeFS.rmSync(dir, { recursive: true, force: true });
-          }),
-        );
-        const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
-        const turnStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
-        const turnStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
-        alive.resume();
-        yield* Effect.promise(() => turnStarted);
+  it.effect("stops the CLI when the server that started it goes away", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli(['dir=$(dirname "$0")', 'sleep 600 > "$dir/alive"'].join("\n"));
+      const dir = NodePath.dirname(cli);
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
+      const child = spawnClaudeProcessGroup({
+        command: cli,
+        args: [],
+        cwd: dir,
+        env: process.env,
+        // @effect-diagnostics-next-line abortControllerInEffect:off - This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
+        signal: new AbortController().signal,
+      }) as NodeChildProcess.ChildProcess;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            signalProcessGroup(child.pid ?? 0, "SIGKILL");
+          } catch {}
+          NodeFS.rmSync(dir, { recursive: true, force: true });
+        }),
+      );
+      const alive = NodeFS.createReadStream(NodePath.join(dir, "alive"));
+      const turnStarted = new Promise<void>((resolve) => alive.once("open", () => resolve()));
+      const turnStopped = new Promise<void>((resolve) => alive.once("close", () => resolve()));
+      alive.resume();
+      yield* Effect.promise(() => turnStarted);
 
-        // A dying server's descriptors close; the kernel would do this for it.
-        for (const pipe of child.stdio) pipe?.destroy();
-        yield* Effect.promise(() => turnStopped);
-      }),
+      // A dying server's descriptors close; the kernel would do this for it.
+      for (const pipe of child.stdio) pipe?.destroy();
+      yield* Effect.promise(() => turnStopped);
+    }),
   );
 
   // A native cwd makes libuv wait for chdir, which a hung mount stalls with the whole server.

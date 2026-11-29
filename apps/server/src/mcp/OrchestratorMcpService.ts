@@ -1,7 +1,6 @@
 import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";
 import {
   providerConstraints,
-  delegationProviderConstraints,
   invalidOptionSelections,
   isCapabilityModelVisible,
   readOrchestrationProviders,
@@ -301,7 +300,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
   }
 }
 
-// Without a reason, a Stop reads as the user's (see RunExecutionService.USER_STOP_REASON).
+// Without a reason, a Stop reads as the user's (see RUN_STOPPED_BY_USER_REASON).
 function agentStopReason(reason: string | undefined): string {
   return reason === undefined ? "Stopped by an agent" : `Stopped by an agent: ${reason}`;
 }
@@ -355,7 +354,7 @@ function listCapabilityModels(input: {
 }) {
   const rank = new Map(input.preferences?.modelOrder.map((slug, index) => [slug, index]));
   const visible = input.provider.models
-    .filter((model) => !model.isUnavailable && isCapabilityModelVisible(model, input.preferences))
+    .filter((model) => isCapabilityModelVisible(model, input.preferences))
     .toSorted((a, b) => (rank.get(a.slug) ?? rank.size) - (rank.get(b.slug) ?? rank.size));
   const { instanceId, driver, displayName } = input.provider;
   const providerText = `${instanceId} ${driver} ${displayName ?? ""}`.toLowerCase();
@@ -393,21 +392,20 @@ function listCapabilityModels(input: {
 
 /** Names advertised slugs to retry with: same last `/` segment first, else a short list. */
 function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, requested: string) {
-  const available = models.filter((model) => !model.isUnavailable);
-  if (available.length === 0) return "No models are currently available.";
+  if (models.length === 0) return "No models are currently available.";
   const lastSegment = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
   const wanted = lastSegment(requested);
-  const close = available.filter((model) => lastSegment(model.slug) === wanted);
+  const close = models.filter((model) => lastSegment(model.slug) === wanted);
   if (close.length > 0) {
     return `Did you mean ${close
       .slice(0, LISTED_MODEL_LIMIT)
       .map((model) => model.slug)
       .join(", ")}?`;
   }
-  const listed = available
+  const listed = models
     .toSorted((a, b) => Number(a.isLegacy ?? false) - Number(b.isLegacy ?? false))
     .slice(0, LISTED_MODEL_LIMIT);
-  const omitted = available.length - listed.length;
+  const omitted = models.length - listed.length;
   return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
     omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
   }.`;
@@ -425,11 +423,9 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
 }
 
 const advertisedModel = (provider: ServerProvider, model: string) =>
-  provider.models.find((candidate) => !candidate.isUnavailable && candidate.slug === model) ??
-  provider.models.find(
-    (candidate) =>
-      !candidate.isUnavailable &&
-      candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+  provider.models.find((candidate) => candidate.slug === model) ??
+  provider.models.find((candidate) =>
+    candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
   );
 
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
@@ -440,7 +436,7 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   const family = model.slice(0, separator);
   const value = model.slice(separator + 1);
   const thinking = provider.models
-    .find((candidate) => !candidate.isUnavailable && candidate.slug === family)
+    .find((candidate) => candidate.slug === family)
     ?.capabilities?.optionDescriptors?.find(
       (descriptor) => descriptor.type === "select" && descriptor.role === "reasoning",
     );
@@ -1765,17 +1761,10 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (provider.instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : provider.models.find((model) => !model.isUnavailable)?.slug);
+        : provider.models[0]?.slug);
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-    const nowMs = yield* Clock.currentTimeMillis;
     const constraintsFor = (provider: ServerProvider) =>
-      input.skipProjectEnablementFilter === true
-        ? providerConstraints(provider, orchestrationCapableInstanceIds.has(provider.instanceId))
-        : delegationProviderConstraints(
-            provider,
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-            nowMs,
-          );
+      providerConstraints(provider, orchestrationCapableInstanceIds.has(provider.instanceId));
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -2930,7 +2919,6 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      const nowMs = yield* Clock.currentTimeMillis;
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const result: OrchestratorMcpCapabilitiesResult = {
@@ -2956,10 +2944,9 @@ const make = Effect.gen(function* () {
             )
           )
             return [];
-          const constraints = delegationProviderConstraints(
+          const constraints = providerConstraints(
             provider,
             orchestrationCapableInstanceIds.has(provider.instanceId),
-            nowMs,
           );
           if (constraints.length > 0) return [];
           const isFavorite = (model: ServerProviderModel) =>
@@ -3582,6 +3569,9 @@ const make = Effect.gen(function* () {
                   interactionMode,
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
+                  ...(parent.thread.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: parent.thread.toolOverrides }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),

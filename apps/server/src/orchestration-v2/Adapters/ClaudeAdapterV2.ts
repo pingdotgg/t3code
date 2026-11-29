@@ -1,3 +1,9 @@
+import { CLI_PROXY_IDENTITY_ENV } from "../../provider/CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  claudeCliProxySettingsOverride,
+  CLI_PROXY_CLAUDE_CONFLICT,
+} from "../../provider/Drivers/ClaudeSkills.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -78,8 +84,6 @@ import type {
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The SDK subprocess exposes stderr as a Node readable stream.
-import type * as NodeStream from "node:stream";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -110,6 +114,7 @@ import {
   isCompactionCommandMessage,
   parseGoalCommand,
   type MessageId,
+  mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -143,6 +148,7 @@ import {
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type RunId,
+  type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
@@ -209,17 +215,15 @@ import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import { spawnClaudeProcess } from "../../provider/Drivers/ClaudeProcess.ts";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { providerProcessEnvironment } from "@t3tools/provider-core/server/providerTelemetry";
 import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
-  claudeAccountSettings,
   claudePrivateSettings,
-  parseClaudeAccountDir,
+  makeClaudeEnvironment,
+  mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
-  type ClaudeRuntime,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -1850,51 +1854,36 @@ export const layerQueryRunner: Layer.Layer<
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
-      const trackProcessTree = (child: ClaudeSpawnedProcess, pid: number | undefined) => {
-        if (platform === "win32" || unit !== undefined || pid === undefined) return;
-        const tracker = trackDescendants(pid);
-        child.once("exit", () => runFork(tracker.stop));
-        descendants = tracker;
-      };
-      const spawnProcess = (spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {
-        if (options.spawnClaudeCodeProcess !== undefined) {
-          const child = options.spawnClaudeCodeProcess(spawnOptions);
-          // Native account spawners retain stderr even though the SDK interface omits it.
-          const stderr = (
-            child as ClaudeSpawnedProcess & { readonly stderr?: NodeStream.Readable | null }
-          ).stderr;
-          if (stderr != null) {
-            stderr.setEncoding("utf8").on("data", appendStderr);
-            stderrClosed = new Promise((resolve) => stderr.once("close", resolve));
+      const spawnProcess =
+        options.spawnClaudeCodeProcess ??
+        ((spawnOptions: ClaudeSpawnOptions) => {
+          if (platform !== "win32") {
+            // Node can report "exit" before it has read the stderr the CLI wrote.
+            let stderrDone = () => {};
+            stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+            const child = spawnClaudeProcessGroup(
+              { ...spawnOptions, env: providerProcessEnvironment(spawnOptions.env, platform) },
+              stopScope,
+              appendStderr,
+              stderrDone,
+              providerProcesses.register,
+            );
+            if (unit === undefined && child.pid !== undefined) {
+              const tracker = trackDescendants(child.pid);
+              child.once("exit", () => runFork(tracker.stop));
+              descendants = tracker;
+            }
+            return child;
           }
-          child.once("exit", () => stopScope?.());
-          trackProcessTree(child, (child as ClaudeSpawnedProcess & { readonly pid?: number }).pid);
+          const child = SpawnWorker.spawnPiped(spawnOptions.command, spawnOptions.args, {
+            cwd: spawnOptions.cwd,
+            env: providerProcessEnvironment(spawnOptions.env, platform),
+            signal: spawnOptions.signal,
+            windowsHide: true,
+          });
+          child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
-        }
-        const env = providerProcessEnvironment(spawnOptions.env, platform);
-        if (platform !== "win32") {
-          // Node can report "exit" before it has read the stderr the CLI wrote.
-          let stderrDone = () => {};
-          stderrClosed = new Promise((resolve) => (stderrDone = resolve));
-          const child = spawnClaudeProcessGroup(
-            { ...spawnOptions, env },
-            stopScope,
-            appendStderr,
-            stderrDone,
-            providerProcesses.register,
-          );
-          trackProcessTree(child, child.pid);
-          return child;
-        }
-        const child = SpawnWorker.spawnPiped(spawnOptions.command, spawnOptions.args, {
-          cwd: spawnOptions.cwd,
-          env,
-          signal: spawnOptions.signal,
-          windowsHide: true,
         });
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
-        return child;
-      };
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
       let processExited = false;
       let processExit: Promise<void> | undefined;
@@ -2699,7 +2688,6 @@ export function makeClaudeQueryOptions(input: {
     input.appendSystemPromptFileText?.replace(/\r?\n$/, ""),
     launchArgAppendSystemPrompt,
   ].filter((text): text is string => typeof text === "string" && text.length > 0);
-  if (input.settings?.setupMode === "cli") delete extraArgs.settings;
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
@@ -2735,10 +2723,6 @@ export function makeClaudeQueryOptions(input: {
           ...(typeof querySettings === "object" && querySettings !== null ? querySettings : {}),
           autoCompactWindow: Number(autoCompactWindow),
         } as ClaudeSdkSettings);
-  const accountSettings =
-    input.settings?.setupMode === "cli"
-      ? claudeAccountSettings(parseClaudeAccountDir(input.settings.homePath))
-      : undefined;
   // Claude Code expands a bare alias to its own model, so a custom model with an alias's name
   // pins the alias to itself.
   const aliasOverrideEnv =
@@ -2810,25 +2794,6 @@ export function makeClaudeQueryOptions(input: {
       : effectiveQuerySettings === undefined
         ? {}
         : { settings: effectiveQuerySettings }),
-    ...(accountSettings === undefined
-      ? {}
-      : {
-          settings: {
-            ...(typeof effectiveQuerySettings === "object" ? effectiveQuerySettings : {}),
-            ...(requestThinkingSummaries ? { showThinkingSummaries: true } : {}),
-            ...accountSettings,
-            env: {
-              ...(typeof effectiveQuerySettings === "object" ? effectiveQuerySettings.env : {}),
-              ...accountSettings.env,
-            },
-          },
-          spawnClaudeCodeProcess: (options) =>
-            spawnClaudeProcess(
-              options,
-              input.platform,
-              parseClaudeAccountDir(input.settings!.homePath),
-            ),
-        }),
     ...(input.onUserDialog === undefined ? {} : { onUserDialog: input.onUserDialog }),
     ...(input.onElicitation === undefined ? {} : { onElicitation: input.onElicitation }),
     ...(input.supportedDialogKinds === undefined
@@ -2848,7 +2813,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
-          (input.mcpServers === undefined
+          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
@@ -2998,6 +2963,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_preview_list",
   "mcp__t3-code__t3_environment_read",
   "mcp__t3-code__t3_environment_links",
+  "mcp__t3-code__t3_mcp_servers_read",
   "mcp__t3-code__t3_theme_read",
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
@@ -3029,17 +2995,22 @@ export function claudeMcpQueryOverrides(input: {
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  readonly sdkSettings?: ClaudeSdkSettings;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
+  const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+  // The user's servers are not pre-approved: full access already skips the
+  // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
+      ...claudeUserMcpServers(tools.servers),
       [CLAUDE_T3_MCP_SERVER]: {
         type: "http",
         url: session.endpoint,
@@ -3049,7 +3020,41 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
     },
+    ...(tools.disabledSkills.length === 0
+      ? {}
+      : {
+          // The flag-settings layer outranks the user's and project's
+          // settings files, so an "off" here hides the skill from both the
+          // model and the slash menu whatever those files say.
+          sdkSettings: {
+            skillOverrides: Object.fromEntries(
+              tools.disabledSkills.map((name) => [name, "off" as const]),
+            ),
+          },
+        }),
   };
+}
+
+function claudeUserMcpServers(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): NonNullable<ClaudeQueryOptions["mcpServers"]> {
+  return Object.fromEntries(
+    servers.map((server) => [
+      server.name,
+      server.transport.type === "stdio"
+        ? {
+            type: "stdio" as const,
+            command: server.transport.command,
+            args: [...server.transport.args],
+            env: mcpServerVariableRecord(server.transport.env),
+          }
+        : {
+            type: "http" as const,
+            url: server.transport.url,
+            headers: mcpServerVariableRecord(server.transport.headers),
+          },
+    ]),
+  );
 }
 
 function providerSession(input: {
@@ -4079,6 +4084,19 @@ function claudeSdkLaunchArgSettings(settings: ClaudeSdkSettings): ClaudeSdkSetti
     : (claudeSdkBypassSettings(decoded.value) as ClaudeSdkSettings);
 }
 
+/** --settings with the thread's skill switches on top: a skill either one turns off stays off. */
+function withThreadSkillSettings(
+  launch: ClaudeSdkSettings | undefined,
+  thread: ClaudeSdkSettings | undefined,
+): ClaudeSdkSettings | undefined {
+  if (launch === undefined || thread === undefined) return launch ?? thread;
+  return {
+    ...launch,
+    ...thread,
+    skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+  };
+}
+
 const ClaudePromptCacheTtl = Schema.Literals(["5m", "1h"]);
 const decodeClaudePromptCacheTtl = Schema.decodeUnknownOption(ClaudePromptCacheTtl);
 const decodeClaudeSubagentCacheSettings = Schema.decodeUnknownEffect(
@@ -4246,6 +4264,7 @@ export function claudeEffectiveQueryPolicyKey(
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+    readonly sdkSettings?: ClaudeSdkSettings;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
@@ -4259,6 +4278,8 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    // Skill switches load at process start, so a change reopens the query.
+    sdkSettings: mcpOverrides.sdkSettings,
   });
 }
 
@@ -14468,11 +14489,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   launchArgSettings?.enabledPlugins,
                 )
               : undefined;
+          if (adapterOptions.environment[CLI_PROXY_IDENTITY_ENV]) {
+            const conflict =
+              (yield* claudeCliProxySettingsConflict(
+                adapterOptions.settings,
+                turnInput.runtimePolicy.cwd ?? undefined,
+                adapterOptions.environment,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )) ??
+              (claudeCliProxySettingsOverride(launchArgSettings)
+                ? CLI_PROXY_CLAUDE_CONFLICT
+                : undefined);
+            if (conflict !== undefined) return yield* queryRunnerError(conflict, "open");
+          }
           const launchSdkSettings =
             launchArgSettings === undefined
               ? undefined
               : claudeSdkLaunchArgSettings(launchArgSettings);
-          const sdkSettings =
+          const providerSdkSettings =
             pstackPluginOverrides === undefined
               ? launchSdkSettings
               : ({
@@ -14482,6 +14518,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ...pstackPluginOverrides,
                   },
                 } as ClaudeSdkSettings);
+          const sdkSettings = withThreadSkillSettings(
+            providerSdkSettings,
+            mcpOverrides.sdkSettings,
+          );
           const queryOptions = makeClaudeQueryOptions({
             platform,
             agentFeedback: turnInput.agentFeedback ?? "off",
@@ -16425,21 +16465,26 @@ export type ClaudeAdapterV2DriverEnv =
 
 export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
   function* (
-    input: Pick<ProviderAdapterDriverCreateInput<ClaudeSettings>, "instanceId">,
-    runtime: ClaudeRuntime,
+    input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
       "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
     > = {},
   ) {
-    const { instanceId } = input;
-    const { config, environment: claudeEnvironment } = runtime;
+    const { instanceId, environment, enabled, config } = input;
     const fileSystem = yield* FileSystem.FileSystem;
+    const hostEnvironment = yield* HostProcess.Environment;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const queryRunner = yield* ClaudeAgentSdkQueryRunner;
     const serverConfig = yield* ServerConfig.ServerConfig;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const baseEnvironment = yield* mergeClaudeProcessEnvironment(
+      { ...config, enabled },
+      environment,
+      hostEnvironment,
+    );
+    const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
@@ -16448,7 +16493,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     );
     return yield* makeClaudeAdapterV2({
       instanceId,
-      settings: { ...config, binaryPath },
+      settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
@@ -16461,7 +16506,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       ...hooks,
     });
   },
-  (effect, input, _runtime, _hooks) =>
+  (effect, input, _hooks) =>
     effect.pipe(
       Effect.mapError(
         (cause) =>

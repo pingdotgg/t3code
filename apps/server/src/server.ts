@@ -1,5 +1,3 @@
-import * as InferenceProxy from "./inference/InferenceProxy.ts";
-import * as InferenceHttp from "./inference/http.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as PstackPack from "./pstack/PstackPack.ts";
 import * as HolographicMemory from "./project/knowledge/HolographicMemory.ts";
@@ -112,6 +110,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
+import * as RetiredInference from "./retiredInference.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -685,6 +684,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
     ),
   ),
   Layer.provide(UsageLimitSources.layerResetFallback),
+  Layer.provide(Layer.effectDiscard(RetiredInference.retire)),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderUsageAnalytics.layer),
@@ -893,7 +893,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(ProviderRegistry.layer),
   )
   .pipe(
-    Layer.provideMerge(InferenceProxy.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
+    Layer.provideMerge(PeerLinks.layer),
     Layer.provideMerge(PeerLinks.layerSsh),
     Layer.provideMerge(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provideMerge(
@@ -1006,21 +1006,6 @@ const layerCommandReadiness = HttpRouter.middleware(
 );
 
 const layerMakeRoutes = Layer.mergeAll(
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const server = yield* HttpServer.HttpServer;
-      const inference = yield* InferenceProxy.InferenceProxy;
-      const address = server.address;
-      if (typeof address !== "string" && "port" in address)
-        yield* inference
-          .bindRoutes(address.port)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not refresh inference routes", { cause }),
-            ),
-          );
-    }),
-  ),
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
@@ -1042,7 +1027,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
-    InferenceHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

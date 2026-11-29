@@ -26,11 +26,7 @@ import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
-import {
-  isProviderInstancePickerVisible,
-  shouldShowInstanceBadge,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -181,15 +177,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
       ? gt("Choose model")
       : props.model || gt("Choose model");
-  const withUnavailable = (model: string, isUnavailable: boolean) =>
+  const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
     isUnavailable ? gt("{model} (Unavailable)", { model }) : model;
-  const selectedUnavailable = Boolean(
-    selectedModel?.isUnavailable || (activeEntry && !isProviderInstancePickerVisible(activeEntry)),
-  );
-  const triggerLabel = withUnavailable(
-    selectedModel ? getDisplayModelName(selectedModel) : triggerTitle,
-    selectedUnavailable,
-  );
+  const triggerLabel = selectedModel
+    ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
+    : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
@@ -253,17 +245,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       model: selection.model,
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
-    const unavailable = Boolean(
-      model?.isUnavailable || (entry && !isProviderInstancePickerVisible(entry)),
-    );
     return {
       ...selection,
       entry,
-      label: withUnavailable(
-        model ? getTriggerDisplayModelName(model, entry?.driverKind) : selection.model,
-        unavailable,
-      ),
-      fullLabel: withUnavailable(model ? getDisplayModelName(model) : selection.model, unavailable),
+      label: model
+        ? withUnavailable(getTriggerDisplayModelName(model, entry?.driverKind), model.isUnavailable)
+        : selection.model,
+      fullLabel: model
+        ? withUnavailable(getDisplayModelName(model), model.isUnavailable)
+        : selection.model,
     };
   });
   const multipleLabel = selectedEntries
@@ -453,7 +443,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.triggerSuffix}
-          {selectedUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+          {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>

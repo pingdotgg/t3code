@@ -720,77 +720,46 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "keeps personal skills in an inference home without sharing auth",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-inference-" });
-        const native = NodePath.join(root, "native");
-        const routed = NodePath.join(root, "routed");
-        const skill = (home: string, name: string) =>
-          NodePath.join(home, "skills", name, "SKILL.md");
-        for (const name of ["review", ".system"]) {
-          yield* fs.makeDirectory(NodePath.dirname(skill(native, name)), { recursive: true });
-          yield* fs.writeFileString(skill(native, name), name);
-        }
-        yield* fs.writeFileString(NodePath.join(native, "auth.json"), "{}");
-        const instance = yield* CodexDriver.create({
-          instanceId: ProviderInstanceId.make("codex-inference"),
-          displayName: "Codex Inference",
-          enabled: false,
-          environment: [{ name: "CODEX_HOME", value: native, sensitive: false }],
-          config: { ...CodexDriver.defaultConfig(), homePath: routed, setupMode: "inference" },
-        });
-        expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${routed}`);
-        expect(yield* fs.readFileString(skill(routed, "review"))).toBe("review");
-        expect(yield* fs.exists(skill(routed, ".system"))).toBe(false);
-        expect(yield* fs.exists(NodePath.join(routed, "auth.json"))).toBe(false);
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
-  );
-
-  it.effect.each(["inference", "existing"] as const)(
-    "publishes models with the right provenance in %s mode",
-    (setupMode) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-models-" });
-        const model = {
-          slug: "gpt-6.2-sol",
-          name: "GPT-6.2 Sol",
-          capabilities: {
-            optionDescriptors: [
-              {
-                id: "reasoningEffort",
-                label: "Reasoning",
-                type: "select",
-                options: [{ id: "low", label: "Low", isDefault: true }],
-              },
-            ],
-          },
-        } as const;
-        const instance = yield* CodexDriver.create({
-          instanceId: ProviderInstanceId.make("codex-catalog"),
-          displayName: "Codex",
-          enabled: false,
-          environment: [],
-          config: {
-            ...CodexDriver.defaultConfig(),
-            homePath,
-            setupMode,
-            customModels: [model, model.slug, "gpt-6.2-astra"],
-          },
-        });
-        expect((yield* instance.snapshot.getSnapshot).models).toEqual([
-          { ...model, isCustom: setupMode === "existing" },
-          {
-            slug: "gpt-6.2-astra",
-            name: setupMode === "inference" ? "GPT-6.2-Astra" : "gpt-6.2-astra",
-            capabilities: null,
-            isCustom: setupMode === "existing",
-          },
-        ]);
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  it.effect("publishes native custom models with the right provenance", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-models-" });
+      const model = {
+        slug: "gpt-6.2-sol",
+        name: "GPT-6.2 Sol",
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [{ id: "low", label: "Low", isDefault: true }],
+            },
+          ],
+        },
+      } as const;
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-catalog"),
+        displayName: "Codex",
+        enabled: false,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          homePath,
+          setupMode: "existing",
+          customModels: [model, model.slug, "gpt-6.2-astra"],
+        },
+      });
+      expect((yield* instance.snapshot.getSnapshot).models).toEqual([
+        { ...model, isCustom: true },
+        {
+          slug: "gpt-6.2-astra",
+          name: "gpt-6.2-astra",
+          capabilities: null,
+          isCustom: true,
+        },
+      ]);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   it.effect.skipIf(windowsHost)(

@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
+  type ThreadToolOverrides,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -27,7 +28,7 @@ import {
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
-import { delegationProviderConstraints } from "../provider/orchestrationTargets.ts";
+import { providerConstraints } from "../provider/orchestrationTargets.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -117,6 +118,7 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly toolOverrides?: ThreadToolOverrides;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -425,7 +427,7 @@ const make = Effect.gen(function* () {
     const constraints =
       provider === undefined
         ? ["Provider instance is not registered."]
-        : delegationProviderConstraints(provider, true, yield* Clock.currentTimeMillis);
+        : providerConstraints(provider, true);
     if (constraints.length > 0) {
       return yield* mapError(input, operation, threadId)(constraints.join(" "));
     }
@@ -1572,6 +1574,9 @@ const make = Effect.gen(function* () {
                 interactionMode: input.interactionMode,
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
+                ...(input.toolOverrides === undefined
+                  ? {}
+                  : { toolOverrides: input.toolOverrides }),
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),

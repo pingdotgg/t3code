@@ -460,13 +460,13 @@ function launchInput(input: {
 }
 
 it.effect(
-  "rejects a remote delegation to a cooling provider but preserves ordinary launches and receipt replay",
+  "rejects a remote delegation to an errored provider but preserves ordinary launches and receipt replay",
   () => {
     const providers: ServerProvider[] = [readyCodexProvider];
     const harness = makeHarness({ providers });
     return Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const input = launchInput({ command: "command:cooling", thread: "thread:cooling" });
+      const input = launchInput({ command: "command:errored", thread: "thread:errored" });
       const delegatedFrom = {
         environmentId: EnvironmentId.make("environment:remote"),
         threadId: ThreadId.make("thread:remote"),
@@ -479,7 +479,7 @@ it.effect(
         message: "Accepted work",
       });
       const started = yield* launches.launch({ ...startedInput, delegatedFrom });
-      providers[0] = { ...providers[0]!, limitedUntil: "2099-01-01T00:00:00.000Z" };
+      providers[0] = { ...providers[0]!, status: "error", message: "Provider crashed." };
       const next = launchInput({ command: "command:next", thread: "thread:next" });
       const refused = yield* launches.launch({ ...next, delegatedFrom }).pipe(Effect.result);
       assert.isTrue(Result.isFailure(refused));
@@ -3135,6 +3135,54 @@ it.effect("imports a native ACP session again after its T3 thread is deleted", (
       }),
     );
     assert.strictEqual(second, true);
+  }).pipe(Effect.provide(importLayer));
+});
+
+it.effect("does not report a native ACP session as imported when its history read fails", () => {
+  const instanceId = ProviderInstanceId.make("acpRegistry");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const harness = makeHarness({
+    adapters: [{ ...adapter, instanceId, driver }],
+    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
+  });
+  const instance = {
+    driverKind: driver,
+    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
+    acpSessionManagement: {},
+  } as unknown as ProviderInstance;
+  const importLayer = AcpRegistrySessions.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        harness.layer,
+        NodeCrypto.layer,
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: () => Effect.succeed(instance),
+        }),
+        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
+          withSessionMutation: (effect) => effect,
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
+          importNativeHistory: () =>
+            Effect.fail(new Cause.TimeoutError("History temporarily unavailable")),
+        }),
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+    const reported = yield* sessions
+      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
+      .pipe(
+        Effect.match({
+          onFailure: () => "failed",
+          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
+        }),
+      );
+    assert.notStrictEqual(reported, "imported");
   }).pipe(Effect.provide(importLayer));
 });
 

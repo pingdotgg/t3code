@@ -83,7 +83,6 @@ export function withCodexReplayChildMetadata(
         method === "config/read" && !recordsConfigReads
           ? Effect.succeed({
               config: {
-                model_provider: null,
                 shell_environment_policy: { set: { PATH: "/replay/bin" } },
               },
               origins: {},

@@ -67,10 +67,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     (representative?.serverConfig
       ? providersByEnvironment.get(representative.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  // A saved model on a replaced inference account stays listed so it can still be shown and changed.
-  const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null, [
-    settings.defaultModelSelection?.instanceId,
-  ]);
+  const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
   const presentation = resolveDefaultModelSettingsPresentation(
     {
       entries,

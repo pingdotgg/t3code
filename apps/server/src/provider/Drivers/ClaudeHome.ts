@@ -1,227 +1,23 @@
 import { claudeTelemetryOptOut } from "@t3tools/provider-core/server/providerTelemetry";
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  ClaudeSettings,
-  ProviderInstanceId,
-  ProviderInstanceEnvironment,
-} from "@t3tools/contracts";
+import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  materializeHomeOverlay,
-  type HomeOverlay,
-  type OverlayPolicy,
-  type OverlayFold,
-} from "@t3tools/provider-core/server/homeOverlay";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
-import { linkInferenceSkills } from "./inferenceSkills.ts";
-
-const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
-
-const CLAUDE_BACKEND_ENVIRONMENT = [
-  "CLAUDE_CODE_USE_BEDROCK",
-  "CLAUDE_CODE_USE_VERTEX",
-  "CLAUDE_CODE_USE_FOUNDRY",
-  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-  "CLAUDE_CODE_USE_MANTLE",
-  "CLAUDE_CODE_USE_GATEWAY",
-] as const;
-
-const CLAUDE_ACCOUNT_ENVIRONMENT = [
-  ...CLAUDE_BACKEND_ENVIRONMENT,
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_CUSTOM_HEADERS",
-  "ANTHROPIC_PROFILE",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
-  "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
-  "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
-  "CLAUDE_CODE_SKIP_VERTEX_AUTH",
-  "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
-  "AWS_BEARER_TOKEN_BEDROCK",
-  "ANTHROPIC_FOUNDRY_API_KEY",
-  "ANTHROPIC_FOUNDRY_BASE_URL",
-  "ANTHROPIC_FOUNDRY_RESOURCE",
-] as const;
-
-export const ClaudeAccountDir = Schema.NonEmptyString.check(
-  Schema.isPattern(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/),
-).pipe(Schema.brand("ClaudeAccountDir"));
-export type ClaudeAccountDir = typeof ClaudeAccountDir.Type;
-export const parseClaudeAccountDir = Schema.decodeSync(ClaudeAccountDir);
-
-const SYNC_BUCKET = /^(?:\.bucket-)?[0-9a-f-]{36}_(?:[0-9a-f-]{36}|unbound)$/i;
-const SYNCED_BUCKETS: OverlayFold = {
-  _tag: "FoldDirectory",
-  children: (name) =>
-    SYNC_BUCKET.test(name)
-      ? { _tag: "Move", kind: name.startsWith(".bucket-") ? "file" : "directory" }
-      : { _tag: "Conflict" },
-};
-const CLAUDE_PROFILE_FILES = ["settings.json", "CLAUDE.md", "keybindings.json"];
-// The CLI writes into plugins and skills, so those exist before linking; the rest link once present.
-const CLAUDE_PROFILE_WRITABLE_DIRECTORIES = ["plugins", "skills"];
-const CLAUDE_PROFILE_DIRECTORIES = ["agents", "commands", "output-styles", "rules", "hooks"];
-const CLAUDE_PROFILE_ENTRIES: ReturnType<OverlayPolicy["shared"]> = [
-  ...CLAUDE_PROFILE_FILES.map((name) => ({ name, adopt: { _tag: "Conflict" as const } })),
-  ...[...CLAUDE_PROFILE_WRITABLE_DIRECTORIES, ...CLAUDE_PROFILE_DIRECTORIES].map((name) => ({
-    name,
-    ensureDirectory: CLAUDE_PROFILE_WRITABLE_DIRECTORIES.includes(name),
-    adopt:
-      name === "plugins" || name === "skills"
-        ? {
-            _tag: "FoldDirectory" as const,
-            children: (child: string): OverlayFold =>
-              child === "synced"
-                ? SYNCED_BUCKETS
-                : {
-                    _tag:
-                      name === "plugins" && child === "plugin-directory-cache-v2.json"
-                        ? "Drop"
-                        : "Conflict",
-                  },
-          }
-        : { _tag: "Conflict" as const },
-  })),
-];
-
-const CLAUDE_OVERLAY_POLICY: OverlayPolicy = {
-  shared: (sharedNames) =>
-    CLAUDE_PROFILE_ENTRIES.filter(
-      (entry) =>
-        entry.ensureDirectory ||
-        !CLAUDE_PROFILE_DIRECTORIES.includes(entry.name) ||
-        sharedNames.includes(entry.name),
-    ),
-  mustBeReal: [".claude.json", ".credentials.json", "sessions", "session-env", "backups"],
-  healIfLinked: [],
-  retired: CLAUDE_PROFILE_ENTRIES.map((entry) => entry.name),
-};
-
-export function claudeCliEnvironment(environment: NodeJS.ProcessEnv, configDir: string) {
-  const next = { ...environment };
-  for (const key of Object.keys(next)) {
-    const name = key.toUpperCase();
-    if (
-      name.startsWith("ANTHROPIC_") ||
-      CLAUDE_ACCOUNT_ENVIRONMENT.some((entry) => entry === name) ||
-      name === "CLAUDE_CONFIG_DIR" ||
-      name === "CLAUDE_SECURESTORAGE_CONFIG_DIR"
-    ) {
-      delete next[key];
-    }
-  }
-  return { ...next, CLAUDE_CONFIG_DIR: configDir, CLAUDE_SECURESTORAGE_CONFIG_DIR: configDir };
-}
 
 export function claudePrivateSettings(settings: ClaudeSdkSettings | undefined) {
   return { ...settings, env: { ...settings?.env, ...claudeTelemetryOptOut } };
 }
 
-export function claudeAccountSettings(
-  configDir: ClaudeAccountDir | undefined,
-): ClaudeSdkSettings | undefined {
-  if (configDir === undefined) return undefined;
-  return {
-    forceLoginMethod: "claudeai",
-    apiKeyHelper: "",
-    awsAuthRefresh: "",
-    awsCredentialExport: "",
-    env: {
-      ...Object.fromEntries(CLAUDE_ACCOUNT_ENVIRONMENT.map((key) => [key, ""])),
-      ...Object.fromEntries(CLAUDE_BACKEND_ENVIRONMENT.map((key) => [key, "0"])),
-      CLAUDE_CONFIG_DIR: configDir,
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: configDir,
-    },
-  };
-}
-
-export type ClaudeRuntime = {
-  readonly environment: NodeJS.ProcessEnv;
-} & (
-  | {
-      readonly mode: "existing";
-      readonly config: ClaudeSettings;
-      readonly configDir: string;
-      readonly overlay: undefined;
-      readonly nativeSkillsHome?: string;
-    }
-  | {
-      readonly mode: "cli";
-      readonly config: ClaudeSettings & { readonly homePath: ClaudeAccountDir };
-      readonly configDir: ClaudeAccountDir;
-      readonly overlay: HomeOverlay;
-      readonly nativeSkillsHome?: never;
-    }
-);
-
-export const resolveClaudeRuntime = Effect.fn("resolveClaudeRuntime")(function* (input: {
-  readonly instanceId: ProviderInstanceId;
-  readonly config: ClaudeSettings;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly stateDir: string;
-  readonly nativeEnvironment?: NodeJS.ProcessEnv;
-}): Effect.fn.Return<ClaudeRuntime, never, Path.Path> {
-  if (input.config.setupMode !== "cli") {
-    return {
-      mode: "existing",
-      config: input.config,
-      configDir: yield* resolveClaudeHomePath(input.config, input.environment),
-      environment: yield* makeClaudeEnvironment(input.config, input.environment),
-      overlay: undefined,
-      ...(input.config.setupMode === "inference" && input.config.shareProfile
-        ? {
-            nativeSkillsHome: yield* resolveClaudeHomePath(
-              { homePath: input.config.inferenceSkillsHomePath ?? "" },
-              input.nativeEnvironment ?? (yield* HostProcess.Environment),
-            ),
-          }
-        : {}),
-    };
-  }
-  const path = yield* Path.Path;
-  const configDir = parseClaudeAccountDir(
-    path.join(input.stateDir, "providers", "claude", input.instanceId, "cli"),
-  );
-  return {
-    mode: "cli",
-    config: { ...input.config, homePath: configDir },
-    configDir,
-    environment: claudeCliEnvironment(input.environment, configDir),
-    overlay: {
-      sharedRoot: yield* resolveClaudeHomePath({ homePath: "" }, input.environment),
-      accountDir: configDir,
-      policy: CLAUDE_OVERLAY_POLICY,
-      active: input.config.shareProfile,
-    },
-  };
-});
-
-export const materializeClaudeHome = Effect.fn("materializeClaudeHome")(function* (
-  runtime: ClaudeRuntime,
-) {
-  if (runtime.mode === "existing" && runtime.config.setupMode === "inference") {
-    yield* linkInferenceSkills(runtime.nativeSkillsHome, runtime.configDir, "synced").pipe(
-      Effect.ignoreCause({ log: true }),
-    );
-  }
-  if (!runtime.overlay) return;
-  const fileSystem = yield* FileSystem.FileSystem;
-  yield* fileSystem.makeDirectory(runtime.configDir, { recursive: true, mode: 0o700 });
-  yield* materializeHomeOverlay(runtime.overlay);
-});
+const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function* (
   config: Pick<ClaudeSettings, "homePath">,
@@ -278,14 +74,12 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
-  config: Pick<ClaudeSettings, "homePath" | "setupMode" | "enabled">,
+  config: Pick<ClaudeSettings, "homePath" | "enabled">,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
-    ...(config.setupMode === "inference"
-      ? claudeCliEnvironment(hostEnvironment, config.homePath)
-      : hostEnvironment),
+    ...hostEnvironment,
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
@@ -364,13 +158,22 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    // The spawn keeps the literal login path. For continuation, resolve the existing prefix
+    // so creating a new home inside a symlinked directory doesn't change its key.
+    let prefix = resolvedHomePath;
+    for (;;) {
+      const resolved = yield* Effect.result(fileSystem.realPath(prefix));
+      if (resolved._tag === "Success") {
+        return `claude:home:${path.resolve(resolved.success, path.relative(prefix, resolvedHomePath))}`;
+      }
+      const parent = path.dirname(prefix);
+      if (resolved.failure.reason._tag !== "NotFound" || parent === prefix) {
+        return `claude:home:${resolvedHomePath}`;
+      }
+      prefix = parent;
+    }
   },
 );
 

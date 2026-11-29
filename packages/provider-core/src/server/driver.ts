@@ -46,16 +46,12 @@ export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly continuationIdentity: ProviderContinuationIdentity;
-  readonly requiresBoundContinuationIdentity?: boolean;
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
-  /** Model IDs in this instance's managed inference catalog. */
-  readonly inferenceCatalog?: readonly string[];
-  /** Retires a replaced catalog's runtime and waits for its borrowers to finish. */
-  readonly retireInferenceCatalog?: Effect.Effect<void>;
   /** Resolved profile skill root eligible for the environment skills library. */
   readonly sharedSkillsDirectory?: string;
+  readonly nativeSessionHome?: string;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,

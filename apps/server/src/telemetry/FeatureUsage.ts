@@ -72,7 +72,6 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.sourceControlPublishRepository]: () => ({ feature: "repository.publish" }),
   [WS_METHODS.sourceControlSignInStart]: () => ({ feature: "source_control.sign_in" }),
   [WS_METHODS.serverUpsertKeybinding]: () => ({ feature: "keybinding.customize" }),
-  [WS_METHODS.providerAccountImport]: () => ({ feature: "provider.account.import" }),
   [WS_METHODS.guestShareCreate]: () => ({ feature: "guest_share.create" }),
 };
 

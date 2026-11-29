@@ -4,7 +4,6 @@ import {
   type ExternalHistoryResponse,
   type ExternalHistorySource,
   ProviderDriverKind,
-  ProviderInstanceId,
 } from "@t3tools/contracts";
 import type {
   ProviderNativeHistory,
@@ -204,17 +203,10 @@ const make = Effect.gen(function* () {
         if (support.kind !== "local") continue;
         const profiles = [
           {
-            instanceId: ProviderInstanceId.make(driver),
             config: undefined,
             environment: undefined,
           },
-          ...Object.entries(value.providerInstances)
-            .filter(([, profile]) => profile.driver === driver)
-            .map(([id, profile]) => ({
-              instanceId: ProviderInstanceId.make(id),
-              config: profile.config,
-              environment: profile.environment,
-            })),
+          ...Object.values(value.providerInstances).filter((profile) => profile.driver === driver),
         ];
         for (const profile of profiles) {
           const env = yield* mergeProviderInstanceEnvironment(
@@ -223,10 +215,8 @@ const make = Effect.gen(function* () {
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
           const roots = yield* support
             .roots({
-              instanceId: profile.instanceId,
               config: profile.config,
               environment: env,
-              stateDir: config.stateDir,
             })
             .pipe(
               Effect.provideService(FileSystem.FileSystem, fs),

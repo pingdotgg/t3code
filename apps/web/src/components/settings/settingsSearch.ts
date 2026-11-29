@@ -27,8 +27,8 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
+  | "/settings/cli-proxy"
   | "/settings/providers"
-  | "/settings/inference"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -77,7 +77,6 @@ export interface SettingsSearchItem {
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
-  readonly requiresInferenceProxy?: boolean;
 }
 
 export interface SettingsSearchAvailability {
@@ -88,7 +87,6 @@ export interface SettingsSearchAvailability {
   readonly canManageLocalBackend: boolean;
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
-  readonly hasInferenceProxy: boolean;
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
@@ -109,7 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
-  "/settings/inference": msg("Inference accounts"),
+  "/settings/cli-proxy": msg("CLI proxy"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -160,6 +158,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/cli-proxy",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -402,6 +401,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg(
         "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+      ),
+    ],
+  },
+  {
+    id: "sidebar-row-layout",
+    title: msg("Sidebar thread rows"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -1205,24 +1214,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("ChatGPT account"),
       msg(
-        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume inference routing CLI proxy",
+        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
   },
   {
-    id: "inference",
-    title: msg("Inference accounts"),
-    to: "/settings/inference",
-    searchTerms: [
-      "cliproxyapi tailscale inference route provider host account pools zack labs load balance load balancing failover multiple accounts pool usage limit quota rotate switch claude codex",
-    ],
-    requiresInferenceProxy: true,
+    id: "cli-proxy",
+    title: msg("CLI proxy"),
+    to: "/settings/cli-proxy",
+    searchTerms: [msg("CLIProxyAPI connection addresses client API key add edit remove")],
+    providerSettingsOnly: true,
   },
   {
-    id: "provider-account-sync",
-    title: msg("Sync provider accounts"),
+    id: "use-cli-proxy",
+    title: msg("Use CLI proxy"),
     to: "/settings/providers",
-    searchTerms: ["copy transfer accounts api keys another device machine environment remote"],
+    searchTerms: [msg("Claude Codex instance runtime external proxy sign-in")],
     providerSettingsOnly: true,
   },
   {
@@ -1701,7 +1708,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
-  "/settings/inference": null,
+  "/settings/cli-proxy": null,
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1729,7 +1736,6 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/connections",
   "/settings/threads",
   "/settings/chat",
-  "/settings/providers",
   ...Object.keys(RENAMED_SETTINGS_PATHS),
 ]);
 // Section anchors that moved but are not search results themselves.
@@ -1741,6 +1747,8 @@ const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
+  if (pathname === "/settings/providers" && hash === "cli-proxy") return "/settings/cli-proxy";
+  if (pathname === "/settings/providers" && hash === "skills-library") return "/settings/labs";
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
   const anchored = hash
@@ -1792,20 +1800,6 @@ export function getThreadAutoSettlementSearchAvailability(
       selected.length > 0 &&
       selected.every((environment) => eligibleEnvironmentIds.includes(environment.environmentId)),
   };
-}
-
-interface InferenceProxySearchEnvironment {
-  readonly serverConfig: {
-    readonly environment: { readonly capabilities: { readonly inferenceProxy?: boolean } };
-  } | null;
-}
-
-export function hasInferenceProxyEnvironment(
-  environments: readonly InferenceProxySearchEnvironment[],
-): boolean {
-  return environments.some(
-    (environment) => environment.serverConfig?.environment.capabilities.inferenceProxy === true,
-  );
 }
 
 export function isSettingsSearchScopeAvailable(
@@ -1864,7 +1858,6 @@ export function filterAvailableSettingsSearchItems(
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
-      (!item.requiresInferenceProxy || availability.hasInferenceProxy) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||

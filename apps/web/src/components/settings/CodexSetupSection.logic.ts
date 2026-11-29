@@ -4,11 +4,13 @@ import type {
   ProviderInstallState,
 } from "@t3tools/contracts";
 
-export function readCodexSetupMode(config: unknown): "managed" | "existing" | "cli" {
-  if (config !== null && typeof config === "object" && "setupMode" in config) {
-    if (config.setupMode === "managed" || config.setupMode === "cli") return config.setupMode;
-  }
-  return "existing";
+export function readCodexSetupMode(config: unknown): "managed" | "existing" {
+  return config !== null &&
+    typeof config === "object" &&
+    "setupMode" in config &&
+    config.setupMode === "managed"
+    ? "managed"
+    : "existing";
 }
 
 const RUNNING_INSTALL_PHASES = new Set(["downloading", "extracting", "verifying"]);

@@ -12,7 +12,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { MINIMUM_PI_INFERENCE_VERSION } from "./inference.ts";
 import { checkPiProviderStatus } from "./status.ts";
 
 const encoder = new TextEncoder();
@@ -183,25 +182,6 @@ const BROKEN_ADVISORY = {
 } as const;
 
 describe("PiProvider", () => {
-  it.effect("requires the current Pi Provider API before inference RPC discovery", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(
-        { ...settings, inferenceEnabled: true },
-        {
-          T3_PI_INFERENCE_CONFIG: JSON.stringify({
-            baseUrl: "http://127.0.0.1:4567/v1",
-            models: ["host/model"],
-          }),
-          T3_INFERENCE_KEY: "test-route-key",
-        },
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("1.3.0")),
-      );
-      assert.equal(snapshot.status, "error");
-      assert.include(snapshot.message ?? "", MINIMUM_PI_INFERENCE_VERSION);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("reports a version the policy rates broken as an error", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings, undefined, undefined, () =>

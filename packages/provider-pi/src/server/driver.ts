@@ -1,9 +1,5 @@
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
-import {
-  isInferenceProviderConfig,
-  ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -149,7 +145,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       effectiveConfig,
       processEnv,
       host.compatibility,
-      host.paths.providerStatusCacheDir,
     );
 
     const checkProvider = fileSystem
@@ -157,18 +152,10 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       .pipe(
         Effect.ignore,
         Effect.andThen(
-          checkPiProviderStatus(
-            effectiveConfig,
-            processEnv,
-            probeCwd,
-            host.compatibility,
-            host.paths.providerStatusCacheDir,
-          ),
+          checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility),
         ),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, pathService),
       );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
@@ -212,26 +199,14 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       displayName,
       accentColor,
       enabled,
-      ...(isInferenceProviderConfig(config) &&
-      config.inferenceEnabled &&
-      environment.some(({ name }) => name === "T3_INFERENCE_KEY")
-        ? { inferenceCatalog: config.inferenceModels }
-        : {}),
       snapshot,
       snapshotForCwd: (workspaceCwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              discoverPiCommandsForCwd(
-                effectiveConfig,
-                processEnv,
-                workspaceCwd,
-                host.paths.providerStatusCacheDir,
-              ).pipe(
+              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, pathService),
                 Effect.mapError(
                   (cause) =>
                     new ProviderDriverError({

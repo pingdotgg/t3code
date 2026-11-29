@@ -13,9 +13,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import { useAtomValue } from "@effect/atom-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -39,14 +37,12 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
-  autoOpenBrowser = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
-  readonly autoOpenBrowser?: boolean;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -57,50 +53,17 @@ export function ProviderAuthenticationSection({
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, commands);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, commands);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
-  const canInstallCodex = provider.driver === "codex" && provider.setup?.canInstall === true;
-  const installQuery = useEnvironmentQuery(
-    canInstallCodex ? serverEnvironment.providerInstallState(target) : null,
-    m,
-  );
-  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, commands);
-  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, commands);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, commands);
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
-  );
-  const canCancelInstall = useAtomValue(
-    serverEnvironment.cancelProviderInstall.permissionAtom(environmentId),
-  );
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const reservedBrowser = useRef<Window | null>(null);
-  const [browserFlowId, setBrowserFlowId] = useState<string | null>(null);
-  const handledBrowserFlow = useRef<string | null>(null);
-  const refreshedInstallation = useRef<string | null>(null);
-  const installation = installQuery.data;
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
-  const acceptsCode = interaction?.type === "browser" && interaction.callbackInputKind === "code";
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
-  const updateAvailable =
-    provider.installed &&
-    provider.version != null &&
-    installation?.version != null &&
-    compareSemverVersions(installation.version, provider.version) > 0;
-  const installationKey =
-    installation?.phase === "succeeded" && installation.source === "managed"
-      ? `${installation.operationId ?? ""}:${installation.installedVersion ?? ""}:${installation.executablePath ?? ""}`
-      : null;
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
@@ -132,25 +95,15 @@ export function ProviderAuthenticationSection({
             : gt("Finish signing in in your browser.")
     : signedIn
       ? gt("Signed in.")
-      : canInstallCodex && !provider.installed
-        ? gt("Install Codex CLI on this environment before signing in.")
-        : isDiscovering
-          ? gt("Discovering sign-in methods…")
-          : needsExternalSetup
-            ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
-            : usesCredentials
-              ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
-              : gt("Sign in on {environment}.", { environment: environmentLabel });
+      : isDiscovering
+        ? gt("Discovering sign-in methods…")
+        : needsExternalSetup
+          ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+          : usesCredentials
+            ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
+            : gt("Sign in on {environment}.", { environment: environmentLabel });
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
-  const installDisabled =
-    readOnly || pending || !canStartInstall || installQuery.error !== null || installation === null;
-  const cancelInstallDisabled =
-    readOnly ||
-    pending ||
-    !canCancelInstall ||
-    installQuery.error !== null ||
-    installation === null;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -158,52 +111,7 @@ export function ProviderAuthenticationSection({
       ? interaction.url
       : auth?.authorizationUrl;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the provider catalog when the external CLI installation completes.
-  useEffect(() => {
-    if (!canInstallCodex || installationKey === null) {
-      refreshedInstallation.current = null;
-      return;
-    }
-    if (refreshedInstallation.current === installationKey) return;
-    refreshedInstallation.current = installationKey;
-    void refreshProviders({ environmentId, input: { instanceId } });
-  }, [canInstallCodex, environmentId, instanceId, installationKey, refreshProviders]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Close the reserved OAuth browser window when this surface unmounts.
-  useEffect(() => () => reservedBrowser.current?.close(), []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Navigate or close the reserved browser as the external OAuth flow changes.
-  useEffect(() => {
-    if (!browserFlowId || handledBrowserFlow.current === browserFlowId) return;
-    if (query.error || (auth?.flowId === browserFlowId && !active)) {
-      reservedBrowser.current?.close();
-      reservedBrowser.current = null;
-      handledBrowserFlow.current = browserFlowId;
-      return;
-    }
-    if (auth?.flowId !== browserFlowId || !url || !interaction) return;
-    if (
-      interaction.type !== "deviceCode" &&
-      (interaction.type !== "browser" || interaction.requiresConsent)
-    )
-      return;
-    const tab = reservedBrowser.current;
-    reservedBrowser.current = null;
-    handledBrowserFlow.current = browserFlowId;
-    if (tab && !tab.closed) {
-      tab.location.href = url;
-    } else {
-      void ensureLocalApi()
-        .shell.openExternal(url)
-        .catch(() => {
-          setError(m(msg("Could not open the sign-in page. Use Open browser or copy the link.")));
-        });
-    }
-  }, [active, auth?.flowId, browserFlowId, interaction, query.error, url]);
-
-  async function run<A, E>(
-    command: () => Promise<AtomCommandResult<A, E>>,
-    failureMessage = gt("Provider sign-in failed. Try again."),
-  ) {
+  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -217,40 +125,15 @@ export function ProviderAuthenticationSection({
         setError(
           failure instanceof Error
             ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : failureMessage,
+            : gt("Provider sign-in failed. Try again."),
         );
       }
     } catch {
-      setError(failureMessage);
+      setError(gt("Provider sign-in failed. Try again."));
     }
     pendingRef.current = false;
     setPending(false);
     return succeeded;
-  }
-
-  async function beginSignIn() {
-    if (pendingRef.current) return;
-    if (autoOpenBrowser && !window.desktopBridge) {
-      reservedBrowser.current = window.open("", "_blank");
-      if (reservedBrowser.current) reservedBrowser.current.opener = null;
-    }
-    const succeeded = await run(async () => {
-      const result = await start({
-        environmentId,
-        input: {
-          instanceId,
-          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-            ? { methodId }
-            : {}),
-        },
-      });
-      if (autoOpenBrowser && result._tag === "Success") setBrowserFlowId(result.value.flowId);
-      return result;
-    });
-    if (!succeeded) {
-      reservedBrowser.current?.close();
-      reservedBrowser.current = null;
-    }
   }
 
   async function send(response: ProviderAuthResponse) {
@@ -291,34 +174,6 @@ export function ProviderAuthenticationSection({
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
 
-  const installStatus =
-    installation?.phase === "downloading"
-      ? installation.totalBytes === null
-        ? gt("Downloading Codex CLI ({downloaded} MB).", {
-            downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1),
-          })
-        : gt("Downloading Codex CLI ({downloaded} MB of {total} MB).", {
-            downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1),
-            total: (installation.totalBytes / 1_000_000).toFixed(1),
-          })
-      : installation?.phase === "extracting"
-        ? gt("Extracting Codex CLI.")
-        : installation?.phase === "verifying"
-          ? gt("Checking Codex CLI.")
-          : installation?.phase === "succeeded" &&
-              installation.source === "local" &&
-              !provider.installed
-            ? gt(
-                "This provider cannot use the environment's Codex executable. Install Codex CLI for this provider.",
-              )
-            : installation?.phase === "succeeded" && !provider.installed
-              ? gt("Codex CLI is installed. Checking whether this provider can run it.")
-              : installation?.phase === "failed" || installation?.phase === "cancelled"
-                ? (installation.message ?? gt("Codex CLI installation failed."))
-                : updateAvailable
-                  ? gt("Codex {version} is available.", { version: installation.version })
-                  : null;
-
   return (
     <SettingsRow
       title={gt("Account")}
@@ -346,94 +201,10 @@ export function ProviderAuthenticationSection({
           <p role="status" className="[overflow-wrap:anywhere]">
             {statusMessage}
           </p>
-        ) : installQuery.error || (canInstallCodex && installStatus) ? (
-          <div>
-            <p
-              role={installQuery.error ? "alert" : "status"}
-              className={
-                installQuery.error
-                  ? "text-destructive [overflow-wrap:anywhere]"
-                  : "text-muted-foreground [overflow-wrap:anywhere]"
-              }
-            >
-              {installQuery.error ?? installStatus}
-            </p>
-            {installation?.phase === "downloading" &&
-            installation.totalBytes !== null &&
-            installation.totalBytes > 0 ? (
-              <progress
-                aria-label={gt("Codex CLI download")}
-                className="mt-2 block h-1 w-full accent-foreground"
-                value={installation.downloadedBytes}
-                max={installation.totalBytes}
-              />
-            ) : null}
-          </div>
         ) : undefined
       }
       control={
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {canInstallCodex && (!provider.installed || updateAvailable || installActive) ? (
-            installActive ? (
-              installation.operationId ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={cancelInstallDisabled}
-                  onClick={() => {
-                    const operationId = installation.operationId;
-                    if (!operationId) return;
-                    void run(
-                      () => cancelInstall({ environmentId, input: { instanceId, operationId } }),
-                      gt("Could not cancel Codex installation. Try again."),
-                    );
-                  }}
-                >
-                  <T>Cancel installation</T>
-                </Button>
-              ) : (
-                <Button size="sm" variant="outline" disabled>
-                  <T>Installing Codex CLI</T>
-                </Button>
-              )
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={installDisabled || active}
-                onClick={() => {
-                  if (!updateAvailable && installation?.phase === "succeeded") {
-                    if (installation.source === "local") {
-                      void run(
-                        () => startInstall({ environmentId, input: { instanceId } }),
-                        gt("Could not install Codex CLI. Try again."),
-                      );
-                    } else {
-                      void run(
-                        () => refreshProviders({ environmentId, input: { instanceId } }),
-                        gt("Could not refresh Codex status. Try again."),
-                      );
-                    }
-                  } else {
-                    void run(
-                      () => startInstall({ environmentId, input: { instanceId } }),
-                      gt("Could not install Codex CLI. Try again."),
-                    );
-                  }
-                }}
-              >
-                {updateAvailable
-                  ? gt("Update Codex CLI")
-                  : installation?.phase === "failed" || installation?.phase === "cancelled"
-                    ? gt("Retry installation")
-                    : installation?.phase === "succeeded"
-                      ? installation.source === "local"
-                        ? gt("Install Codex CLI")
-                        : gt("Refresh status")
-                      : gt("Install Codex CLI")}
-              </Button>
-            )
-          ) : null}
           {!active && (auth?.methods?.length ?? 0) > 1 ? (
             <Select
               value={auth?.methods?.some((method) => method.id === methodId) ? methodId : ""}
@@ -535,7 +306,19 @@ export function ProviderAuthenticationSection({
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() => void beginSignIn()}
+                onClick={() =>
+                  void run(() =>
+                    start({
+                      environmentId,
+                      input: {
+                        instanceId,
+                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+                          ? { methodId }
+                          : {}),
+                      },
+                    }),
+                  )
+                }
               >
                 {signedIn
                   ? gt("Change account")
@@ -702,21 +485,15 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {acceptsCode ? (
-                  <T>Paste the code from Claude</T>
-                ) : (
-                  <T>If the final localhost page does not load, paste its full URL here.</T>
-                )}
+                <T>If the final localhost page does not load, paste its full URL here.</T>
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type={acceptsCode ? "text" : "url"}
-                  autoCapitalize="none"
-                  spellCheck={false}
+                  type="url"
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
-                  maxLength={acceptsCode ? 4096 : 16_384}
+                  maxLength={16_384}
                   onChange={(event) => updateDraft("callback", event.target.value)}
                 />
               </label>

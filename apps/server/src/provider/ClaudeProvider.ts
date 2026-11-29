@@ -1,3 +1,4 @@
+import { claudeCliProxySettingsConflict } from "./Drivers/ClaudeSkills.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK's spawn hook returns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 
@@ -5,7 +6,6 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import {
   type ClaudeSettings,
   type ModelCapabilities,
-  type ProviderSetupError,
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
@@ -50,14 +50,11 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import {
-  claudeAccountSettings,
-  claudePrivateSettings,
   claudeSignedOutMessage,
-  parseClaudeAccountDir,
   hasClaudeManagedMcpConfig,
   makeClaudeEnvironment,
+  claudePrivateSettings,
 } from "./Drivers/ClaudeHome.ts";
-import { spawnClaudeProcess } from "./Drivers/ClaudeProcess.ts";
 import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
@@ -274,13 +271,11 @@ function spawnClaudeProbeOffThread({ command, args, cwd, env, signal }: ClaudeSp
 }
 
 export function buildClaudeCapabilitiesProbeQueryOptions(input: {
-  readonly platform: NodeJS.Platform;
   readonly executablePath: string;
   readonly abortController: AbortController;
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | undefined;
   readonly managedMcpConfig: boolean;
-  readonly config?: ClaudeSettings;
   readonly spawnVia: "env" | "launcher-thread" | undefined;
 }): ClaudeQueryOptions {
   return {
@@ -292,25 +287,8 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
     settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
-    // The probe keeps filesystem setting sources for slash-command discovery,
-    // but must not run the user's hooks: it fires every few minutes, so
-    // SessionStart hooks would run on every health check.
-    settings: claudePrivateSettings({
-      disableAllHooks: true,
-      ...(input.config?.setupMode === "cli"
-        ? claudeAccountSettings(parseClaudeAccountDir(input.config.homePath))
-        : {}),
-    }),
-    ...(input.config?.setupMode === "cli"
-      ? {
-          spawnClaudeCodeProcess: (options: Parameters<typeof spawnClaudeProcess>[0]) =>
-            spawnClaudeProcess(
-              options,
-              input.platform,
-              parseClaudeAccountDir(input.config!.homePath),
-            ),
-        }
-      : {}),
+    // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
+    settings: claudePrivateSettings({ disableAllHooks: true }),
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
     mcpServers: {},
@@ -523,8 +501,17 @@ const probeClaudeCapabilities = (
     if (!abort.signal.aborted) abort.abort();
   });
   return Effect.gen(function* () {
-    const platform = yield* HostProcess.Platform;
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+    const proxyConflict = yield* claudeCliProxySettingsConflict(
+      claudeSettings,
+      cwd,
+      claudeEnvironment,
+    );
+    if (proxyConflict !== undefined)
+      return yield* new ClaudeCapabilitiesProbeSdkError({
+        operation: "settings",
+        cause: proxyConflict,
+      });
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -537,6 +524,7 @@ const probeClaudeCapabilities = (
           ...(yield* readClaudeSettingsEnv(claudeSettings, cwd, claudeEnvironment)),
         })
       : 0;
+    const platform = yield* HostProcess.Platform;
     const spawnVia =
       platform === "win32"
         ? "launcher-thread"
@@ -551,13 +539,11 @@ const probeClaudeCapabilities = (
             await waitForAbortSignal(abort.signal);
           })(),
           options: buildClaudeCapabilitiesProbeQueryOptions({
-            platform,
             executablePath,
             abortController: abort,
             environment: claudeEnvironment,
             cwd,
             managedMcpConfig,
-            config: claudeSettings,
             spawnVia,
           }),
         });
@@ -645,10 +631,7 @@ const probeClaudeCapabilities = (
   );
 };
 
-// CLI accounts gate the probe behind account access, which fails with ProviderSetupError.
-type ClaudeCapabilitiesProbeError =
-  | Effect.Error<ReturnType<typeof probeClaudeCapabilities>>
-  | ProviderSetupError;
+type ClaudeCapabilitiesProbeError = Effect.Error<ReturnType<typeof probeClaudeCapabilities>>;
 
 const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
   claudeSettings: ClaudeSettings,
@@ -662,7 +645,6 @@ const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
   });
   const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
     env: claudeEnvironment,
-    extendEnv: false,
     shell: spawnCommand.shell,
     ...(cwd ? { cwd } : {}),
   });

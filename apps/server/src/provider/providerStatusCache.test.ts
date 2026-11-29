@@ -11,7 +11,6 @@ import { assert, it } from "@effect/vitest";
 import { hydrateCachedProvider, isCachedProviderCorrelated } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
-const NOW_MS = Date.parse("2026-04-11T12:00:00.000Z");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
 const makeProvider = (
@@ -70,7 +69,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       hydrateCachedProvider({
         cachedProvider: cachedCodex,
         fallbackProvider: fallbackCodex,
-        nowMs: NOW_MS,
       }),
       {
         ...fallbackCodex,
@@ -119,26 +117,12 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       hydrateCachedProvider({
         cachedProvider: cachedCodex,
         fallbackProvider: fallbackCodex,
-        nowMs: NOW_MS,
       }).models,
       [builtIn],
     );
   });
 
-  it("restores a cooldown only while it is still in force", () => {
-    const fallbackCodex = makeProvider(CODEX_DRIVER);
-    const hydrate = (limitedUntil: string) =>
-      hydrateCachedProvider({
-        cachedProvider: makeProvider(CODEX_DRIVER, { limitedUntil }),
-        fallbackProvider: fallbackCodex,
-        nowMs: NOW_MS,
-      }).limitedUntil;
-
-    assert.strictEqual(hydrate("2026-04-11T12:30:00.000Z"), "2026-04-11T12:30:00.000Z");
-    assert.isUndefined(hydrate("2026-04-11T12:00:00.000Z"));
-  });
-
-  it("ignores stale cached status when the provider is disabled or unavailable", () => {
+  it("ignores stale cached enabled state when the provider is now disabled", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",
       message: "Cached ready status",
@@ -152,19 +136,13 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       message: "Codex is disabled in T3 Code settings.",
     });
 
-    for (const fallbackProvider of [
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider: cachedCodex,
+        fallbackProvider: disabledFallback,
+      }),
       disabledFallback,
-      makeProvider(CODEX_DRIVER, { status: "warning", availability: "unavailable" }),
-    ]) {
-      assert.strictEqual(
-        hydrateCachedProvider({
-          cachedProvider: cachedCodex,
-          fallbackProvider,
-          nowMs: NOW_MS,
-        }),
-        fallbackProvider,
-      );
-    }
+    );
   });
 
   it("rejects cached snapshots that are not correlated to the fallback instance", () => {
@@ -212,7 +190,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       hydrateCachedProvider({
         cachedProvider: legacyCachedCodex,
         fallbackProvider: fallbackCodex,
-        nowMs: NOW_MS,
       }),
       fallbackCodex,
     );
@@ -227,7 +204,6 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       hydrateCachedProvider({
         cachedProvider: mismatchedCachedCodex,
         fallbackProvider: fallbackCodex,
-        nowMs: NOW_MS,
       }),
       fallbackCodex,
     );

@@ -25,7 +25,6 @@ const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
 
 it("drops strict MCP mode, and only that, next to an administrator's managed-mcp.json", () => {
   const options = buildClaudeCapabilitiesProbeQueryOptions({
-    platform: "linux",
     executablePath: "/usr/bin/claude",
     abortController: new AbortController(),
     environment: { HOME: "/home/user" },

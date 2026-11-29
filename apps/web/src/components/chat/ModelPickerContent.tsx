@@ -2,7 +2,6 @@ import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
-  providerLimitedUntilMs,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -65,6 +64,7 @@ import {
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
+import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
 import {
@@ -74,6 +74,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { hasRuntimeModelCatalog } from "../../providerModels";
 
 type ModelPickerItem = {
   slug: string;
@@ -109,11 +110,22 @@ export function resolveModelPickerSelectedModel(input: {
   return input.options.find((option) => option.slug === input.model);
 }
 
-function shouldIncludeModelPickerOption(entry: ProviderInstanceEntry, option: ModelEsque): boolean {
+function shouldIncludeModelPickerOption(input: {
+  readonly entry: ProviderInstanceEntry;
+  readonly option: ModelEsque;
+  readonly activeInstanceId: ProviderInstanceId;
+  readonly activeModel: string;
+}): boolean {
+  if (input.entry.driverKind === "antigravity" && input.option.slug === ANTIGRAVITY_DEFAULT_MODEL) {
+    return false;
+  }
+  if (isProviderInstancePickerReady(input.entry)) return true;
   return (
-    isProviderInstancePickerReady(entry) &&
-    !option.isUnavailable &&
-    !(entry.driverKind === "antigravity" && option.slug === ANTIGRAVITY_DEFAULT_MODEL)
+    input.entry.enabled &&
+    hasRuntimeModelCatalog(input.entry.driverKind) &&
+    input.entry.instanceId === input.activeInstanceId &&
+    input.option.slug === input.activeModel &&
+    input.option.isUnavailable === true
   );
 }
 
@@ -125,13 +137,10 @@ function shouldOfferModelPickerSetup(
     entry.enabled &&
     entry.status !== "disabled" &&
     hasProviderSetup(entry.snapshot) &&
-    (!entry.installed ||
+    (!isProviderInstancePickerReady(entry) ||
+      !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
-      (entry.isAvailable &&
-        providerLimitedUntilMs(entry.snapshot, Date.now()) === null &&
-        (options.length === 0 ||
-          (!isProviderInstancePickerReady(entry) &&
-            options.some((option) => !option.isUnavailable)))))
+      !options.some((option) => !option.isUnavailable))
   );
 }
 
@@ -396,7 +405,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activeModelKey = activeModelSlug
     ? modelPickerModelKey(props.activeInstanceId, activeModelSlug)
     : null;
-  const activeModelUnavailable = activeModel?.isUnavailable === true;
   const selectedModelKeys = props.selectedModels?.map((selection) => {
     const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
     const model = resolveModelPickerSelectedModel({
@@ -409,30 +417,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeySet = new Set(
     selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
   );
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
-  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
-
-  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
-
-  const visibleEntries = instanceEntries.filter((entry) => {
-    const options = modelOptionsByInstance.get(entry.instanceId);
-    return (
-      isProviderInstancePickerVisible(entry) &&
-      (!options?.length ||
-        options.some((option) => !option.isUnavailable) ||
-        (entry.instanceId === props.activeInstanceId && activeModelUnavailable) ||
-        (onOpenProviderSetup !== undefined && shouldOfferModelPickerSetup(entry, options)))
-    );
-  });
+  const activeInstanceHasSelectableUnavailableModel =
+    activeEntry !== undefined &&
+    (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
+      shouldIncludeModelPickerOption({
+        entry: activeEntry,
+        option,
+        activeInstanceId: props.activeInstanceId,
+        activeModel: activeModelSlug,
+      }),
+    ) &&
+    !isProviderInstancePickerReady(activeEntry);
   const activeInstanceNeedsSetup =
     onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
@@ -440,9 +435,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [requestedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
+  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
     () => {
-      if (props.lockedProvider !== null || activeInstanceNeedsSetup) {
+      if (
+        props.lockedProvider !== null ||
+        activeInstanceHasSelectableUnavailableModel ||
+        activeInstanceNeedsSetup
+      ) {
         return props.activeInstanceId;
       }
       const hasPickableFavorite = favorites.some((favorite) => {
@@ -451,19 +450,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           entry !== undefined &&
           (modelOptionsByInstance.get(favorite.provider) ?? []).some(
             (option) =>
-              option.slug === favorite.model && shouldIncludeModelPickerOption(entry, option),
+              option.slug === favorite.model &&
+              shouldIncludeModelPickerOption({
+                entry,
+                option,
+                activeInstanceId: props.activeInstanceId,
+                activeModel: activeModelSlug,
+              }),
           )
         );
       });
       return hasPickableFavorite ? "favorites" : props.activeInstanceId;
     },
   );
-  const selectedInstanceId =
-    requestedInstanceId === "favorites" ||
-    (requestedInstanceId === props.activeInstanceId && activeInstanceNeedsSetup) ||
-    visibleEntries.some((entry) => entry.instanceId === requestedInstanceId)
-      ? requestedInstanceId
-      : (visibleEntries.find(matchesLockedProvider)?.instanceId ?? "favorites");
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
@@ -539,12 +538,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return null;
     }
     const entry = instanceEntries.find((candidate) => candidate.instanceId === instanceId);
-    if (!entry || !isProviderInstancePickerReady(entry)) {
+    if (!entry) {
       return null;
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
-    if (!resolvedModel || options.find((option) => option.slug === resolvedModel)?.isUnavailable)
-      return null;
+    if (!resolvedModel) return null;
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
@@ -558,12 +556,32 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
+  const lockedProvider = props.lockedProvider;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
+
+  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean => {
+    if (lockedProvider === null) return true;
+    if (entry.driverKind !== lockedProvider) return false;
+    if (!lockedContinuationGroupKey) return true;
+    return entry.continuationGroupKey === lockedContinuationGroupKey;
+  };
+
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
-    for (const entry of instanceEntries) {
-      const models = modelOptionsByInstance.get(entry.instanceId) ?? [];
-      if (canOpenProviderSetup && shouldOfferModelPickerSetup(entry, models)) {
-        instanceIds.add(entry.instanceId);
+    if (activeInstanceHasSelectableUnavailableModel) {
+      instanceIds.add(props.activeInstanceId);
+    }
+    if (canOpenProviderSetup) {
+      for (const entry of instanceEntries) {
+        if (
+          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
+        ) {
+          instanceIds.add(entry.instanceId);
+        }
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
@@ -579,11 +597,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
       for (const model of models) {
         const key = modelPickerModelKey(instanceId, model.slug);
-        const isActiveUnavailable =
-          key === activeModelKey && model.isUnavailable && isProviderInstancePickerVisible(entry);
         if (
           seenKeys.has(key) ||
-          (!isActiveUnavailable && !shouldIncludeModelPickerOption(entry, model))
+          !shouldIncludeModelPickerOption({
+            entry,
+            option: model,
+            activeInstanceId: props.activeInstanceId,
+            activeModel: activeModelSlug,
+          })
         ) {
           continue;
         }
@@ -660,12 +681,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
+    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
     if (!isLocked) {
-      return visibleEntries;
+      return enabledEntries;
     }
     const available: ProviderInstanceEntry[] = [];
     const disabled: ProviderInstanceEntry[] = [];
-    for (const entry of visibleEntries) {
+    for (const entry of enabledEntries) {
       if (matchesLockedProvider(entry)) {
         available.push(entry);
       } else {
@@ -821,9 +843,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   });
 
   const modelJumpModelKeys = visibleModels
-    .filter(
-      (model) => !model.isUnavailable && !getModelDisabledReason?.(model.instanceId, model.slug),
-    )
+    .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
     .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
     .map((model) => modelPickerModelKey(model.instanceId, model.slug));
   const allItemKeys = ((): string[] => [
@@ -936,7 +956,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   return (
-    <>
+    // One provider, so moving between provider icons does not repeat the hover delay.
+    <TooltipProvider>
       <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
       <div
         ref={pickerContentRef}
@@ -1237,6 +1258,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           </div>
         </Combobox>
       </div>
-    </>
+    </TooltipProvider>
   );
 });

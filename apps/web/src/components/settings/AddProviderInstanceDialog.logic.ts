@@ -1,11 +1,4 @@
-import {
-  EnvironmentId,
-  inferenceHarness,
-  ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
 
 export type WizardNavigation =
   | { readonly kind: "navigate"; readonly step: number }
@@ -57,28 +50,6 @@ export function updateProviderIdentityDraft(
     ...drafts,
     [driver]: { ...getProviderIdentityDraft(drafts, driver), ...update },
   };
-}
-
-const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
-
-/**
- * Validate an instance id against the same slug rules the server applies in
- * `ProviderInstanceId` (see `packages/contracts/src/providerInstance.ts`).
- */
-export function validateInstanceId(
-  id: string,
-  existing: ReadonlySet<string>,
-  resolve: MessageResolver = m,
-): string | null {
-  if (id.length === 0) return resolve(msg("Instance ID is required."));
-  if (id.length > 64) return resolve(msg("Instance ID must be 64 characters or fewer."));
-  if (!INSTANCE_ID_PATTERN.test(id)) {
-    return resolve(
-      msg("Instance ID must start with a letter and use only letters, digits, '-', or '_'."),
-    );
-  }
-  if (existing.has(id)) return resolve(msg("An instance named ''{id}'' already exists.", { id }));
-  return null;
 }
 
 export function isConfiguredAcpRegistryAgent(
@@ -150,22 +121,4 @@ export function resolveAcpRegistryWizardNavigation(
     identityStep: ACP_REGISTRY_IDENTITY_STEP,
     prerequisite: { step: 0, error: validation.selectionError },
   });
-}
-
-export function inferenceAccountHostId(
-  instances: ServerSettings["providerInstances"],
-  selection: string,
-  environmentId: EnvironmentId,
-): EnvironmentId | null {
-  if (!inferenceHarness(selection)) return null;
-  const config = instances[ProviderInstanceId.make(selection)]?.config;
-  if (
-    config === null ||
-    typeof config !== "object" ||
-    !("inferenceEnabled" in config) ||
-    config.inferenceEnabled !== true
-  )
-    return null;
-  const hostId = "inferenceHostId" in config ? config.inferenceHostId : undefined;
-  return typeof hostId === "string" && hostId.trim() ? EnvironmentId.make(hostId) : environmentId;
 }

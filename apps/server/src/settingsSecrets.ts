@@ -1,9 +1,9 @@
 import {
   AntigravitySettings,
   ClaudeSettings,
+  CliProxyConnection,
   CloudSpeechCredentials,
   CodexSettings,
-  type ProviderDriverKind,
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -12,7 +12,6 @@ import {
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
-  machineLocalSettingsFields,
   type UsageLimitSourceId,
   isSecretReference,
   secretSettingsFields,
@@ -20,7 +19,6 @@ import {
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
 import { grokClient } from "@t3tools/provider-grok/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
@@ -35,40 +33,25 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
-export interface ProviderSettingsFieldPolicy {
-  readonly secret: ReadonlySet<string>;
-  readonly machineLocal: ReadonlySet<string>;
-}
-
-const providerSettingsSchemas = [
-  ["codex", CodexSettings],
-  ["claudeAgent", ClaudeSettings],
-  ["antigravity", AntigravitySettings],
+const providerSecretFields = new Map([
+  ["codex", secretSettingsFields(CodexSettings)],
+  ["claudeAgent", secretSettingsFields(ClaudeSettings)],
+  ["antigravity", secretSettingsFields(AntigravitySettings)],
   ...[
     cursorClient,
-    fxClient,
     grokClient,
     kiroClient,
     museClient,
     openCodeClient,
     piClient,
     acpRegistryClient,
-  ].map((definition) => [definition.driverKind, definition.settingsSchema] as const),
-] as const;
-
-const providerFieldPolicies = new Map<string, ProviderSettingsFieldPolicy>(
-  providerSettingsSchemas.map(([driver, schema]) => [
-    driver,
-    {
-      secret: new Set(secretSettingsFields(schema)),
-      machineLocal: new Set(machineLocalSettingsFields(schema)),
-    },
-  ]),
-);
-
-export const providerSettingsFieldPolicy = (
-  driver: ProviderDriverKind,
-): ProviderSettingsFieldPolicy | undefined => providerFieldPolicies.get(driver);
+  ].map(
+    (definition) =>
+      [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
+  ),
+]);
+export const CLI_PROXY_SECRET_NAME = "cli-proxy-client-api-key";
+const cliProxySecretFields = secretSettingsFields(CliProxyConnection);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -195,7 +178,7 @@ function mapSecretFieldGroups(
             ? {
                 config: mapFields(
                   config as Record<string, unknown>,
-                  [...(providerFieldPolicies.get(instance.driver)?.secret ?? [])],
+                  providerSecretFields.get(instance.driver) ?? [],
                   (field, serverHost) =>
                     `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),
@@ -272,6 +255,15 @@ function mapSecretFieldGroups(
 
   return {
     ...settings,
+    ...(settings.cliProxy === undefined
+      ? {}
+      : {
+          cliProxy: mapFields(
+            settings.cliProxy,
+            cliProxySecretFields,
+            () => CLI_PROXY_SECRET_NAME,
+          ) as CliProxyConnection,
+        }),
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -357,9 +349,16 @@ export function withoutRedirectedSecrets(
       ? { ...entry, [secret]: "" }
       : entry;
   };
+  const previousProxyAddresses = current.cliProxy?.addresses ?? [];
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
   return {
     ...next,
+    ...(next.cliProxy !== undefined &&
+    current.cliProxy !== undefined &&
+    next.cliProxy.addresses.some((address) => !previousProxyAddresses.includes(address)) &&
+    kept(next.cliProxy.apiKey, current.cliProxy.apiKey)
+      ? { cliProxy: { ...next.cliProxy, apiKey: "" } }
+      : {}),
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

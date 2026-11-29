@@ -2,7 +2,6 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  isInferenceAccountReplaced,
   isProviderTextGenerationCapable,
   type ModelSelection,
   type ProjectId,
@@ -14,7 +13,6 @@ import {
 import {
   type CustomModelDefinition,
   createModelSelection,
-  formatModelSlugName,
   normalizeCustomModelSlug,
   readCustomModelEntries,
   resolveSelectableModel,
@@ -22,7 +20,9 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
+import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
   getProviderModels,
@@ -34,12 +34,9 @@ import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
   deriveProviderInstanceEntries,
-  isProviderInstancePickerVisible,
-  normalizeHostedModelCatalog,
   NO_PROVIDER_MODEL_SELECTION,
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
-  usesHostedModelCatalog,
 } from "./providerInstances";
 import { sortModelsForProviderInstance } from "./modelOrdering";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -56,7 +53,6 @@ export function readInstanceCustomModels(
   if (driverKind === "antigravity") return [];
   const instance = settings.providerInstances?.[instanceId];
   const config = instance?.config;
-  if (usesHostedModelCatalog(instanceId, driverKind, config)) return [];
   if (config !== null && typeof config === "object") {
     const value = (config as Record<string, unknown>).customModels;
     if (Array.isArray(value)) {
@@ -85,9 +81,8 @@ function appendUnavailableDynamicModelSelection(
   provider: ProviderDriverKind,
   selectedModel: string | null | undefined,
   hiddenModels: ReadonlyArray<string>,
-  hostedModelCatalog: boolean,
 ): AppModelOption[] {
-  if (!hostedModelCatalog && !hasRuntimeModelCatalog(provider)) return options;
+  if (!hasRuntimeModelCatalog(provider)) return options;
   const slug = normalizeCustomModelSlug(selectedModel);
   if (!slug) return options;
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
@@ -96,8 +91,7 @@ function appendUnavailableDynamicModelSelection(
   if (hiddenModels.includes(slug)) return options;
   if (options.some((option) => option.slug === slug)) return options;
 
-  const name = hostedModelCatalog ? formatModelSlugName(slug) : slug;
-  return [...options, { slug, name, isCustom: false, isUnavailable: true }];
+  return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
 }
 
 function toAppModelOption(
@@ -116,7 +110,6 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
-  if (model.isUnavailable) option.isUnavailable = true;
   return option;
 }
 
@@ -169,29 +162,73 @@ function normalizeCustomModelEntries(
   return normalizedModels;
 }
 
-export function getAppModelOptionsForInstance(
+function getAppModelOptions(
   settings: UnifiedSettings,
-  entry: Pick<ProviderInstanceEntry, "instanceId" | "driverKind" | "models"> & {
-    readonly snapshot?: Pick<ServerProvider, "requiresListedModel"> | undefined;
-  },
+  providers: ReadonlyArray<ServerProvider>,
+  provider: ProviderDriverKind,
   selectedModel?: string | null,
 ): AppModelOption[] {
-  const config = settings.providerInstances[entry.instanceId]?.config;
-  const hostedModelCatalog = usesHostedModelCatalog(entry.instanceId, entry.driverKind, config);
-  const requiresListedModel = entry.snapshot?.requiresListedModel === true;
-  // Server custom-model snapshots can lag removals; rebuild native custom rows from settings.
-  const serverModels = requiresListedModel
-    ? entry.models
-    : hostedModelCatalog
-      ? normalizeHostedModelCatalog(entry.models, config)
-      : entry.models.filter((model) => !model.isCustom);
-  const options = serverModels.map((model) => toAppModelOption(model, entry.driverKind));
-  const builtInModelSlugs = new Set(options.map((option) => option.slug));
+  const rawModels = getProviderModels(providers, provider);
+  // Server custom-model snapshots can lag removals; rebuild custom rows from settings.
+  const options: AppModelOption[] = rawModels
+    .filter((model) => !model.isCustom)
+    .map((model) => toAppModelOption(model, provider));
+  const seen = new Set(options.map((option) => option.slug));
+  const builtInModelSlugs = new Set(
+    Arr.filterMap(getProviderModels(providers, provider), (model) =>
+      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
+    ),
+  );
 
-  const customModels = requiresListedModel
-    ? []
-    : readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
+  const defaultInstanceId = defaultInstanceIdForDriver(provider);
+  const customModels = readInstanceCustomModels(settings, defaultInstanceId, provider);
+  for (const entry of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
+    if (seen.has(entry.slug)) {
+      continue;
+    }
+
+    seen.add(entry.slug);
+    const shortName = resolveModelShortName(entry, provider);
+    options.push({
+      slug: entry.slug,
+      name: entry.name,
+      isCustom: true,
+      ...(shortName ? { shortName } : {}),
+    });
+  }
+
+  const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
+  return appendUnavailableDynamicModelSelection(
+    applyInstanceModelPreferences(options, preferences),
+    rawModels,
+    provider,
+    selectedModel,
+    preferences.hiddenModels,
+  );
+}
+
+export function getAppModelOptionsForInstance(
+  settings: UnifiedSettings,
+  entry: ProviderInstanceEntry,
+  selectedModel?: string | null,
+): AppModelOption[] {
+  const options: AppModelOption[] = entry.models
+    .filter((model) => !model.isCustom)
+    .map((model) => toAppModelOption(model, entry.driverKind));
+  const seen = new Set(options.map((option) => option.slug));
+  const builtInModelSlugs = new Set(
+    Arr.filterMap(entry.models, (model) =>
+      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
+    ),
+  );
+
+  const customModels = readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
   for (const custom of normalizeCustomModelEntries(customModels, builtInModelSlugs)) {
+    if (seen.has(custom.slug)) {
+      continue;
+    }
+
+    seen.add(custom.slug);
     const shortName = resolveModelShortName(custom, entry.driverKind);
     options.push({
       slug: custom.slug,
@@ -204,11 +241,10 @@ export function getAppModelOptionsForInstance(
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(options, preferences),
-    hostedModelCatalog ? serverModels : entry.models,
+    entry.models,
     entry.driverKind,
     selectedModel,
     preferences.hiddenModels,
-    hostedModelCatalog || requiresListedModel,
   );
 }
 
@@ -219,24 +255,9 @@ export function resolveAppModelSelection(
   selectedModel: string | null | undefined,
 ): string {
   const resolvedProvider = resolveSelectableProvider(providers, provider);
-  const instanceId = defaultInstanceIdForDriver(resolvedProvider);
-  const options = getAppModelOptionsForInstance(
-    settings,
-    {
-      instanceId,
-      driverKind: resolvedProvider,
-      snapshot: providers.find((provider) => provider.instanceId === instanceId),
-      models: getProviderModels(providers, resolvedProvider),
-    },
-    selectedModel,
-  );
-  const config = settings.providerInstances[instanceId]?.config;
-  const available = options.filter((option) => !option.isUnavailable);
+  const options = getAppModelOptions(settings, providers, resolvedProvider, selectedModel);
   return (
     resolveSelectableModel(resolvedProvider, selectedModel, options) ??
-    (usesHostedModelCatalog(instanceId, resolvedProvider, config)
-      ? (available.find((option) => option.isDefault)?.slug ?? available[0]?.slug)
-      : undefined) ??
     getDefaultServerModel(providers, resolvedProvider)
   );
 }
@@ -261,12 +282,19 @@ export function resolveAppModelSelectionForInstance(
   if (resolvedSelection) {
     return resolvedSelection;
   }
-  return (
-    options.find((option) => option.isDefault && !option.isUnavailable)?.slug ??
-    options.find((option) => !option.isUnavailable)?.slug ??
-    options[0]?.slug ??
-    null
-  );
+  if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
+    const unavailableSelection = normalizeCustomModelSlug(selectedModel);
+    const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
+    if (
+      unavailableSelection &&
+      !hiddenModels.includes(unavailableSelection) &&
+      resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
+      !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
+    ) {
+      return unavailableSelection;
+    }
+  }
+  return options.find((option) => option.isDefault)?.slug ?? options[0]?.slug ?? null;
 }
 
 // New drafts carry the stored selection; capabilities resolve its raw options later.
@@ -298,7 +326,7 @@ export function defaultModelSelectionsAreMixed(
     const selection =
       stored === null
         ? resolveProjectDefaultProviderModelSelection(providers, settings, projectId)
-        : resolveDefaultProviderModelSelection(providers, stored, settings);
+        : resolveDefaultProviderModelSelection(providers, stored);
     return {
       stored,
       effective: selection
@@ -388,23 +416,16 @@ export function resolveAppModelSelectionState(
   const supportedProviders = providers.filter((provider) =>
     isProviderTextGenerationCapable(provider),
   );
-  const entries = deriveProviderInstanceEntries(
-    supportedProviders.filter(
-      (provider) =>
-        provider.instanceId === selection.instanceId ||
-        !isInferenceAccountReplaced(provider.instanceId, settings.providerInstances),
-    ),
-  );
+  const entries = deriveProviderInstanceEntries(supportedProviders);
   const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && isProviderInstancePickerVisible(entry),
+    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
   );
-  const entry = selectedEntry ?? entries.find(isProviderInstancePickerVisible);
+  const entry =
+    selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
-    const options = getTextGenerationModelOptionsForInstance(settings, entry).filter(
-      (option) => !option.isUnavailable || option.slug === selectedModel,
-    );
+    const options = getTextGenerationModelOptionsForInstance(settings, entry);
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(
