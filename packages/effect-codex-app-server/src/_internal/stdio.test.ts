@@ -149,6 +149,27 @@ describe("Codex App Server stderr decoding", () => {
         "win32",
       );
       assert.equal(tail, "指定されたパスが見つかりません。\r\n");
+      const withBom = Uint8Array.from([0xef, 0xbb, 0xbf, 0x82, 0xa0, 0x0a]);
+      assert.equal(yield* readTail([withBom], "win32"), "あ\n");
+      for (const prefix of [[0xef], [0xef, 0xbb], [0xef, 0x00, 0x82, 0xa0]]) {
+        const bytes = Uint8Array.from(prefix);
+        const expected = new TextDecoder("shift_jis").decode(bytes);
+        assert.equal(yield* readTail([bytes], "win32"), expected);
+        assert.equal(
+          yield* readTail(
+            Array.from(bytes, (byte) => Uint8Array.of(byte)),
+            "win32",
+          ),
+          expected,
+        );
+      }
+      assert.equal(
+        yield* readTail(
+          Array.from(withBom, (byte) => Uint8Array.of(byte)),
+          "win32",
+        ),
+        "あ\n",
+      );
     }),
   );
 
@@ -234,11 +255,29 @@ describe("Codex App Server stderr decoding", () => {
     }),
   );
 
-  it.effect("retains interior U+FEFF characters across lines", () =>
-    Effect.gen(function* () {
-      const tail = yield* readTail([utf8("x\n\uFEFFy")], "linux");
-      assert.equal(tail, "x\n\uFEFFy");
-    }),
+  it.effect.each(["win32", "linux"] as const)(
+    "strips only the stream BOM and retains interior U+FEFF on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        for (const [input, expected] of [
+          ["\uFEFF", ""],
+          ["\uFEFFerror\n", "error\n"],
+          ["\uFEFF\uFEFFx\n\uFEFFy", "\uFEFFx\n\uFEFFy"],
+          ["x\uFEFFy\n\uFEFFz", "x\uFEFFy\n\uFEFFz"],
+          ["\n\uFEFFy", "\n\uFEFFy"],
+          [`\uFEFF${"a".repeat(8_192)}\uFEFFy`, `${"a".repeat(8_190)}\uFEFFy`],
+          [`${"a".repeat(8_192)}\n\uFEFFy`, `${"a".repeat(8_189)}\n\uFEFFy`],
+        ] as const) {
+          const bytes = utf8(input);
+          const singleChunk = yield* readTail([bytes], platform);
+          const splitBytes = yield* readTail(
+            [new Uint8Array(0), ...Array.from(bytes, (byte) => Uint8Array.of(byte))],
+            platform,
+          );
+          assert.equal(singleChunk, expected);
+          assert.equal(splitBytes, expected);
+        }
+      }),
   );
 });
 
