@@ -197,6 +197,7 @@ function setup() {
     onRemoveEditingQueuedAttachment: noop,
     onCompactContext: noop,
     onSend: noop,
+    onSteerNextQueuedMessage: () => false,
     onResume: noop,
     onInterrupt: noop,
     onImplementPlanInNewThread: noop,
