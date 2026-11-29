@@ -77,6 +77,17 @@ describe("fork release preflight", () => {
     expect(core.outputs).toMatchObject({ should_build: true, deploy_web: false });
   });
 
+  it("publishes an unsigned Nightly with its update feed only when explicitly opted in", async () => {
+    const core = captureCore();
+    await plan({ ...nightly, T3CODEJP_RELEASE_SIGNING_MODE: "unsigned" }, core);
+    expect(core.outputs).toMatchObject({
+      publish: true,
+      draft: false,
+      has_update_feed: true,
+      require_signing: false,
+    });
+  });
+
   it("requires hosted Web only for a release that deploys it", async () => {
     const core = captureCore();
     expect(
@@ -109,6 +120,10 @@ describe("fork release preflight", () => {
     [
       { T3CODE_MOBILE_UPDATES_ENABLED: "invalid" },
       "T3CODE_MOBILE_UPDATES_ENABLED must be unset, 0, or 1.",
+    ],
+    [
+      { T3CODEJP_RELEASE_SIGNING_MODE: "off" },
+      "T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.",
     ],
   ])("rejects %j before planning outputs", async (overrides, message) => {
     const core = captureCore();

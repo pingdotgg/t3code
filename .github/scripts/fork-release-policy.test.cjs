@@ -197,6 +197,49 @@ test("signing validation rejects Preview and branch Nightly before reading relea
   }
 });
 
+test("only an explicit unsigned signing mode publishes Stable and Nightly without signing", async () => {
+  const pages = [[release("v1.2.11-nightly.20261125.15", { hoursAgo: 2 })]];
+  for (const dispatchChannel of ["nightly", "stable"]) {
+    for (const [signingMode, requireSigning] of [
+      [undefined, true],
+      ["", true],
+      [" required ", true],
+      ["unsigned", false],
+    ]) {
+      const plan = await fixture({
+        dispatchChannel,
+        publishEnabled: true,
+        signingMode,
+        pages,
+      }).run();
+      assert.equal(plan.publish, true);
+      assert.equal(plan.draft, false);
+      assert.equal(plan.hasUpdateFeed, true);
+      assert.equal(plan.requireSigning, requireSigning, `${dispatchChannel} ${signingMode}`);
+    }
+  }
+  for (const options of [
+    { publishEnabled: true },
+    { dispatchChannel: "nightly" },
+    { distribution: "cli", dispatchChannel: "stable", publishEnabled: true },
+  ]) {
+    const plan = await fixture({ ...options, signingMode: "unsigned" }).run();
+    assert.equal(plan.requireSigning, false);
+  }
+  for (const [options, message] of [
+    [{ signingMode: "Unsigned" }, /must be required or unsigned/],
+    [{ signingMode: "none", dispatchChannel: "nightly" }, /must be required or unsigned/],
+    [
+      { signingMode: "unsigned", dispatchChannel: "nightly", validateSigning: true },
+      /Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required/,
+    ],
+  ]) {
+    const { run, reads } = fixture({ publishEnabled: true, ...options });
+    await assert.rejects(run, message);
+    assert.deepEqual(reads, []);
+  }
+});
+
 test("the production signing gate rejects incomplete Apple and Azure configuration", () => {
   const config = Object.fromEntries(
     [

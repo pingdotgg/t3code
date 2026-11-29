@@ -24,6 +24,7 @@ export async function run({
     publishEnabled:
       (distribution === "cli" ? env.CLI_PUBLISH_ENABLED : env.PUBLISH_ENABLED) === "true",
     validateSigning: env.VALIDATE_SIGNING === "true",
+    signingMode: env.T3CODEJP_RELEASE_SIGNING_MODE,
     distribution,
   });
 

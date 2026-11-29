@@ -26,6 +26,7 @@ export function planForkRelease(options: {
   readonly pauseNightly?: boolean;
   readonly publishEnabled?: boolean;
   readonly validateSigning?: boolean;
+  readonly signingMode?: string | undefined;
   readonly distribution?: string;
   readonly now?: number;
 }): Promise<ForkReleasePlan>;

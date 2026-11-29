@@ -12,8 +12,9 @@ publish the upstream npm package, AUR packages, marketing site, or Discord annou
 
 Publication is disabled unless the repository variable `T3CODEJP_RELEASE_PUBLISH` is
 `true`. With it unset, scheduled runs skip and manual runs retain validated Actions
-artifacts without creating a GitHub Release. Stable and Nightly desktop releases require
-macOS Developer ID signing and notarization and Windows Azure Trusted Signing. Set the
+artifacts without creating a GitHub Release. By default, Stable and Nightly desktop releases
+require macOS Developer ID signing and notarization and Windows Azure Trusted Signing (see
+[Unsigned desktop releases](#unsigned-desktop-releases) for the explicit exception). Set the
 Apple and Azure Actions secrets in the signing sections below, using fork-owned
 credentials. Set the Actions variable `APPLE_TEAM_ID` to the fork's Apple team ID.
 A signed build that uses Clerk or in-app browser passkeys needs a macOS provisioning
@@ -32,6 +33,23 @@ disabled and `validate_signing` off, manual runs build unsigned artifacts. Enabl
 publication after checking the fork's branding, installation and update paths, and
 signatures. Release assets are written using the workflow token. Disabling publication
 again stops subsequent publication and scheduled builds.
+
+### Unsigned desktop releases
+
+To publish Stable and Nightly desktop releases without signing credentials, set the
+repository variable `T3CODEJP_RELEASE_SIGNING_MODE` to `unsigned`. Unset, empty, or
+`required` keeps the signing requirement; any other value fails preflight. The run still
+publishes the release, its updater manifests, and the Nightly pointer, but skips the
+signing configuration gate and the signature checks. `validate_signing` is rejected while
+the variable is `unsigned`.
+
+- Windows: installs show a SmartScreen warning. Auto-update works and is checked against
+  the SHA-512 in the updater manifest. An installation from a signed release only accepts
+  updates signed by the same publisher, so do not switch a signed fork back to unsigned.
+- Linux: AppImage auto-update works and is checked against the SHA-512 in the manifest.
+- macOS: Gatekeeper blocks the first launch until the user allows it in System Settings.
+  Auto-update does not work, because Squirrel.Mac requires a Developer ID signature; users
+  must download new versions by hand.
 
 ### Versions and channels
 
@@ -73,7 +91,7 @@ published. CLI-only releases never replace GitHub's desktop Latest selection or
 the desktop Nightly pointer and contain no desktop update manifests. Download
 installers from the exact version's assets, rather than `releases/latest/download`.
 CLI installers and `t3 update` discover versions through the paginated release
-list. Desktop publication keeps its existing Apple/Azure signing requirements.
+list. Desktop publication keeps its own signing requirements.
 
 `fork-cli-validation.yml` builds test-only 1.0.0/1.0.1 archives on each target and
 verifies fresh installation, unqualified updates, and retained synthetic data.

@@ -157,6 +157,7 @@ async function planForkRelease({
   pauseNightly = false,
   publishEnabled = false,
   validateSigning = false,
+  signingMode,
   distribution = "all",
   now = Date.now(),
 }) {
@@ -165,6 +166,15 @@ async function planForkRelease({
     throw new Error(`Fork release preflight only runs in ${FORK_REPOSITORY}.`);
   }
 
+  const normalizedSigningMode = (signingMode ?? "").trim() || "required";
+  if (!["required", "unsigned"].includes(normalizedSigningMode)) {
+    throw new Error("T3CODEJP_RELEASE_SIGNING_MODE must be required or unsigned.");
+  }
+  if (validateSigning && normalizedSigningMode === "unsigned") {
+    throw new Error(
+      "Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required (or unset).",
+    );
+  }
   if (!["all", "cli"].includes(distribution)) throw new Error("Invalid release distribution.");
   const cliOnly = distribution === "cli";
   if (cliOnly && (context.eventName !== "workflow_dispatch" || validateSigning)) {
@@ -258,7 +268,8 @@ async function planForkRelease({
         : `T3CodeJP ${cliOnly ? "CLI " : ""}${track} ${version} (${ref.slice(0, 12)})`,
     draft,
     publish,
-    requireSigning: validateSigning || (publish && !draft && !cliOnly),
+    requireSigning:
+      validateSigning || (normalizedSigningMode !== "unsigned" && publish && !draft && !cliOnly),
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
     hasUpdateFeed: channel !== "preview" && !cliOnly,

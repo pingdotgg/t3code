@@ -94,6 +94,7 @@ jobs:
           WEB_PUBLISH_ENABLED: ${{ vars.T3CODEJP_WEB_PUBLISH }}
           DISTRIBUTION: ${{ inputs.distribution || 'all' }}
           VALIDATE_SIGNING: ${{ inputs.validate_signing }}
+          T3CODEJP_RELEASE_SIGNING_MODE: ${{ vars.T3CODEJP_RELEASE_SIGNING_MODE }}
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
           T3CODE_CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
           T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
