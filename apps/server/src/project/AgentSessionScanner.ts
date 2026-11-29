@@ -13,11 +13,9 @@ import {
   trimAsciiWhitespace,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
-  type AgentSessionScanResult,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Effect from "effect/Effect";
@@ -213,46 +211,14 @@ interface AgentSessionTranscriptMetadata {
   readonly lastActiveAtMs: number;
 }
 
-export interface AgentSessionThreadMessage {
-  readonly role: "user" | "assistant";
-  readonly text: string;
-  readonly createdAt: string;
-}
-
-export interface AgentSessionThread {
-  readonly source: AgentSessionSource;
-  readonly providerInstanceId: ProviderInstanceId;
-  readonly providerSessionId: string;
-  readonly title: string;
-  readonly model: string | null;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
-  readonly omittedMessageCount: number;
-}
-
-export type AgentSessionRecentThread =
-  | {
-      readonly _tag: "Importable";
-      readonly thread: AgentSessionThread;
-      readonly source: AgentSessionImportSource;
-      /** The root's linked worktree the session ran in, or null when it ran in the root. */
-      readonly worktree: { readonly path: string; readonly branch: string | null } | null;
-    }
-  | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
-  | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
-  | { readonly _tag: "Skipped" };
-
-export class AgentSessionScanner extends Context.Service<
-  AgentSessionScanner,
-  {
-    readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
-    readonly recentThreads: (
-      workspaceRoot: string,
-      completedSources?: ReadonlyArray<AgentSessionImportSource>,
-    ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
-  }
->()("t3/project/AgentSessionScanner") {}
+import { AgentSessionScanner } from "./AgentSessionScannerDefinition.ts";
+import type {
+  AgentSessionThreadMessage,
+  AgentSessionThread,
+  AgentSessionRecentThread,
+} from "./AgentSessionScannerDefinition.ts";
+export { AgentSessionScanner } from "./AgentSessionScannerDefinition.ts";
+export type { AgentSessionThreadMessage, AgentSessionThread, AgentSessionRecentThread };
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 

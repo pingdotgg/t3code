@@ -21,7 +21,6 @@ import {
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -93,12 +92,8 @@ const NATIVE_HISTORY_READ_TIMEOUT = "2 minutes";
  * Once a turn has run, the native session also holds that turn's messages, so
  * its history can no longer be imported as run-less items.
  */
-export function isNativeHistoryPending(input: {
-  readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
-  readonly hasRun: boolean;
-}): boolean {
-  return input.historyOrigin !== "v1_import" && !input.hasRun;
-}
+import { isNativeHistoryPending } from "./AgentSessionImporterDefinition.ts";
+export { isNativeHistoryPending };
 
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);
@@ -589,11 +584,9 @@ const make = Effect.gen(function* () {
   return { importRecentAgentThreads, importNativeHistory };
 });
 
-type AgentSessionImporterShape = Effect.Success<typeof make>;
+export type AgentSessionImporterService = Effect.Success<typeof make>;
 
-export class AgentSessionImporter extends Context.Service<
-  AgentSessionImporter,
-  AgentSessionImporterShape
->()("t3/project/AgentSessionImporter") {}
+import * as ImporterDefinition from "./AgentSessionImporterDefinition.ts";
+export const AgentSessionImporter = ImporterDefinition.AgentSessionImporter;
 
 export const layer = Layer.effect(AgentSessionImporter, make);

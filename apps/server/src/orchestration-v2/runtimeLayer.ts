@@ -1,3 +1,4 @@
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -13,13 +14,13 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as TextGenerationLazy from "../textGeneration/lazy.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
-import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
+import * as AgentSessionImporter from "../project/AgentSessionImporterDefinition.ts";
+import * as AgentSessionScanner from "../project/AgentSessionScannerDefinition.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
-import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -45,7 +46,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowRuntime from "../workflows/lazy.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -75,6 +76,9 @@ export const layerProviderSessionManagerProvided = LazyResource.layer(
       shutdown: Effect.flatMap(current, (service) =>
         Option.isSome(service) ? service.value.shutdown : Effect.void,
       ),
+      checkCompatible: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) => service.checkCompatible(...args));
+      }),
       open: Effect.fnUntraced(function* (...args) {
         return yield* Effect.flatMap(get, (service) => service.open(...args));
       }),
@@ -122,6 +126,9 @@ export const layerThreadLaunchProvided = LazyResource.layer(
       ),
     );
     return ThreadLaunchService.ThreadLaunchService.of({
+      childWorktreeRepositories: Effect.fnUntraced(function* (...args) {
+        return yield* Effect.flatMap(get, (service) => service.childWorktreeRepositories(...args));
+      }),
       launch: Effect.fnUntraced(function* (...args) {
         return yield* Effect.flatMap(get, (service) => service.launch(...args));
       }),
@@ -230,10 +237,43 @@ export const layerOrchestratorProvided = OrchestratorShell.layer.pipe(
 );
 
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
-const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
-  Layer.provide(ProviderSessionRuntime.layer),
-);
-const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
+const layerAgentSessionScannerProvided = LazyResource.layer(
+  AgentSessionScanner.AgentSessionScanner,
+  Effect.gen(function* () {
+    const { get } = yield* LazyResource.makeLayer(
+      AgentSessionScanner.AgentSessionScanner,
+      Effect.map(
+        Effect.promise(() => import("../project/AgentSessionScanner.ts")),
+        (runtime) => runtime.layer,
+      ),
+    );
+    return AgentSessionScanner.AgentSessionScanner.of({
+      scan: Effect.flatMap(get, (service) => service.scan),
+      recentThreads: (...args) =>
+        Stream.unwrap(Effect.map(get, (service) => service.recentThreads(...args))),
+    });
+  }),
+).pipe(Layer.provide(ProviderSessionRuntime.layer));
+const layerAgentSessionImporterProvided = LazyResource.layer(
+  AgentSessionImporter.AgentSessionImporter,
+  Effect.gen(function* () {
+    const { get } = yield* LazyResource.makeLayer(
+      AgentSessionImporter.AgentSessionImporter,
+      Effect.map(
+        Effect.promise(() => import("../project/AgentSessionImporter.ts")),
+        (runtime) => runtime.layer,
+      ),
+    );
+    return AgentSessionImporter.AgentSessionImporter.of({
+      importRecentAgentThreads: Effect.fn(
+        "AgentSessionImporter.AgentSessionImporter.importRecentAgentThreads",
+      )((input) => Effect.flatMap(get, (service) => service.importRecentAgentThreads(input))),
+      importNativeHistory: Effect.fn(
+        "AgentSessionImporter.AgentSessionImporter.importNativeHistory",
+      )((input) => Effect.flatMap(get, (service) => service.importNativeHistory(input))),
+    });
+  }),
+).pipe(
   Layer.provide(
     Layer.mergeAll(
       layerAgentSessionScannerProvided,

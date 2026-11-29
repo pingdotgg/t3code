@@ -326,6 +326,15 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
   const architecture = yield* HostProcess.Architecture;
 
   let nodePty: typeof import("node-pty") | undefined;
+  let nodePtyInFlight: Promise<typeof import("node-pty")> | undefined;
+  const loadNodePtyOnce = () => {
+    if (nodePtyInFlight !== undefined) return nodePtyInFlight;
+    nodePtyInFlight = loadNodePtyModule().catch((cause) => {
+      nodePtyInFlight = undefined;
+      throw cause;
+    });
+    return nodePtyInFlight;
+  };
 
   const ensureSpawnHelperExecutable = ensureNodePtySpawnHelperExecutable().pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
@@ -343,7 +352,7 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
       const pty =
         nodePty ??
         (nodePty = yield* Effect.tryPromise({
-          try: loadNodePtyModule,
+          try: loadNodePtyOnce,
           catch: (cause) =>
             new NodePtyModuleLoadError({
               platform,

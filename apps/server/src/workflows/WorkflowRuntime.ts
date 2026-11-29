@@ -8,11 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 
-import type {
-  WorkflowDefinitionChangeResult,
-  WorkflowDefinitionFiles,
-  WorkflowDefinitionProblem,
-} from "@t3tools/contracts";
+import type { WorkflowDefinitionProblem } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -24,7 +20,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -56,30 +51,9 @@ const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
 const NAMING =
   "Name the file with letters, digits, dashes, underscores and dots, ending in .ts: for example release.ts.";
 
-export class WorkflowDefinitionsLoadError extends Schema.TaggedError<WorkflowDefinitionsLoadError>()(
-  "WorkflowDefinitionsLoadError",
-  { module: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not load workflow definitions from ${this.module}.`;
-  }
-}
-
-/** The definition files of this server, for a person to read and change. */
-export class WorkflowDefinitions extends Context.Service<
-  WorkflowDefinitions,
-  {
-    /** The files as they are on disk now, with what is wrong with them. */
-    readonly read: Effect.Effect<WorkflowDefinitionFiles>;
-    /**
-     * Verify `source` as the file `name`, and when nothing is wrong write it and run it from now
-     * on. A file that was written can still fail to run, and then says why.
-     */
-    readonly save: (name: string, source: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
-    /** Take a file away, unless runs still need what it defines. */
-    readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
-  }
->()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
+import { WorkflowDefinitions, WorkflowDefinitionsLoadError } from "./WorkflowDefinitions.ts";
+import * as WorkflowDefinitionsModule from "./WorkflowDefinitions.ts";
+export { WorkflowDefinitions, WorkflowDefinitionsLoadError };
 
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
@@ -906,23 +880,10 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const services = yield* Effect.context<R>();
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
-  const off = { message: Workflows.OFF };
-  const offDefinitions = WorkflowDefinitions.of({
-    read: Effect.succeed({
-      directory: single ? path.dirname(target) : target,
-      single,
-      files: [],
-      problems: [off],
-      revision: 0,
-      problem: null,
-    }),
-    save: Effect.fn("WorkflowDefinitions.save")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-    remove: Effect.fn("WorkflowDefinitions.remove")(function* () {
-      return yield* Effect.succeed({ changed: false, problems: [off] });
-    }),
-  });
+  const offDefinitions = WorkflowDefinitionsModule.off(
+    single ? path.dirname(target) : target,
+    single,
+  );
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
   );

@@ -1,3 +1,7 @@
+import type {
+  OrchestrationV2SearchThreadInput,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -154,7 +158,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
-import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowDefinitions.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -330,8 +334,8 @@ import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
-import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
-import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
+import * as AgentSessionScanner from "./project/AgentSessionScannerDefinition.ts";
+import * as AgentSessionImporter from "./project/AgentSessionImporterDefinition.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 import { failEnvironmentInternal } from "./auth/http.ts";
@@ -4705,7 +4709,12 @@ export const makeHandler = Effect.gen(function* () {
     const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
       const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
       yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-        Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+        Effect.provideService(
+          RpcServer.Protocol,
+          withOutputWindow(protocol, {
+            ackWindow: parseSocketAckWindow(url.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM)),
+          }),
+        ),
         Effect.provide(
           Layer.merge(
             RpcAuthorization.layer(session.scopes, (method, payload) => {
