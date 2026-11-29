@@ -73,8 +73,9 @@ scripts, `t3code-release.json`, and `SHA256SUMS`.
 Windows clients update from it as usual. A Windows-only Stable becomes GitHub's Latest
 release and a Windows-only Nightly moves the Nightly pointer, but neither carries macOS
 or Linux update metadata, so those clients find no update until the next `all` release.
-It also lacks the macOS CLI archive that hosted Web deployment checks for, so keep
-`T3CODEJP_WEB_PUBLISH` off while publishing Windows-only releases.
+It also lacks the macOS CLI archive that hosted Web deployment checks for, so preflight
+rejects a published Windows-only release while `T3CODEJP_WEB_PUBLISH=true`; keep it off
+while publishing Windows-only releases.
 
 ### Versions and channels
 

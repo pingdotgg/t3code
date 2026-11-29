@@ -1,4 +1,5 @@
 const { assertCommitOnDefaultBranch, assertReleaseSource } = require("./check-nightly-release.cjs");
+const { forkReleaseTargets } = require("./fork-release-targets.cjs");
 
 const FORK_REPOSITORY = "YmSaki/t3codeJP";
 const INITIAL_STABLE_VERSION = "1.0.0";
@@ -19,99 +20,6 @@ const REQUIRED_SIGNING_CONFIGURATION = [
   "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
   "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
   "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME",
-];
-const DISTRIBUTIONS = ["all", "windows", "cli"];
-const DESKTOP_TARGETS = [
-  {
-    label: "macOS arm64",
-    runner: "macos-26",
-    platform: "mac",
-    target: "dmg",
-    arch: "arm64",
-    rust_target: "aarch64-apple-darwin",
-    resource_key: "darwin-arm64",
-    cli_archive: true,
-    launch_check: true,
-  },
-  {
-    label: "macOS x64",
-    runner: "macos-26-intel",
-    platform: "mac",
-    target: "dmg",
-    arch: "x64",
-    rust_target: "x86_64-apple-darwin",
-    resource_key: "darwin-x64",
-    cli_archive: false,
-    launch_check: true,
-  },
-  {
-    label: "Linux x64",
-    runner: "ubuntu-24.04",
-    platform: "linux",
-    target: "AppImage",
-    arch: "x64",
-    rust_target: "x86_64-unknown-linux-gnu",
-    resource_key: "linux-x64",
-    cli_archive: true,
-    launch_check: true,
-  },
-  {
-    label: "Linux arm64",
-    runner: "ubuntu-24.04-arm",
-    platform: "linux",
-    target: "AppImage",
-    arch: "arm64",
-    rust_target: "aarch64-unknown-linux-gnu",
-    resource_key: "linux-arm64",
-    cli_archive: true,
-    launch_check: true,
-  },
-  {
-    label: "Windows x64",
-    runner: "ubuntu-24.04",
-    verify_runner: "windows-2025",
-    platform: "win",
-    target: "nsis",
-    arch: "x64",
-    rust_target: "x86_64-pc-windows-msvc",
-    resource_key: "win32-x64",
-    cli_archive: true,
-    launch_check: false,
-  },
-  {
-    label: "Windows arm64",
-    runner: "ubuntu-24.04",
-    verify_runner: "windows-11-arm",
-    platform: "win",
-    target: "nsis",
-    arch: "arm64",
-    rust_target: "aarch64-pc-windows-msvc",
-    resource_key: "win32-arm64",
-    cli_archive: true,
-    launch_check: false,
-  },
-];
-const CLI_TARGETS = [
-  { runner: "macos-26", platform: "mac", arch: "arm64", rust_target: "aarch64-apple-darwin" },
-  {
-    runner: "ubuntu-24.04",
-    platform: "linux",
-    arch: "x64",
-    rust_target: "x86_64-unknown-linux-gnu",
-  },
-  {
-    runner: "ubuntu-24.04-arm",
-    platform: "linux",
-    arch: "arm64",
-    rust_target: "aarch64-unknown-linux-gnu",
-  },
-  { runner: "windows-2025", platform: "win", arch: "x64", rust_target: "x86_64-pc-windows-msvc" },
-  {
-    runner: "windows-11-arm",
-    platform: "win",
-    arch: "arm64",
-    rust_target: "aarch64-pc-windows-msvc",
-  },
 ];
 const RELEASES_QUERY = `
   query ($owner: String!, $repo: String!, $cursor: String) {
@@ -268,7 +176,7 @@ async function planForkRelease({
       "Signing validation requires T3CODEJP_RELEASE_SIGNING_MODE to be required (or unset).",
     );
   }
-  if (!DISTRIBUTIONS.includes(distribution)) throw new Error("Invalid release distribution.");
+  const targets = forkReleaseTargets(distribution);
   const cliOnly = distribution === "cli";
   if (cliOnly && (context.eventName !== "workflow_dispatch" || validateSigning)) {
     throw new Error(
@@ -366,14 +274,27 @@ async function planForkRelease({
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
     hasUpdateFeed: channel !== "preview" && !cliOnly,
-    // Windows-only desktop builds embed Linux CLI archives for WSL, so they come from CLI jobs.
-    desktopTargets: DESKTOP_TARGETS.filter(
-      ({ platform }) =>
-        distribution === "all" || (distribution === "windows" && platform === "win"),
-    ),
-    cliTargets: CLI_TARGETS.filter(
-      ({ platform }) => cliOnly || (distribution === "windows" && platform === "linux"),
-    ),
+    // A desktop job also builds its CLI archive; CLI jobs build the archives no desktop job covers.
+    desktopTargets: targets.desktop.map((target) => ({
+      label: target.desktop.label,
+      runner: target.desktop.runner,
+      ...(target.desktop.verify_runner ? { verify_runner: target.desktop.verify_runner } : {}),
+      platform: target.platform,
+      target: target.desktop.target,
+      arch: target.arch,
+      rust_target: target.rust_target,
+      resource_key: target.resource_key,
+      cli_archive: targets.cli.includes(target),
+      launch_check: target.desktop.launch_check,
+    })),
+    cliTargets: targets.cli
+      .filter((target) => !targets.desktop.includes(target))
+      .map(({ cli, platform, arch, rust_target }) => ({
+        runner: cli.runner,
+        platform,
+        arch,
+        rust_target,
+      })),
   };
 }
 

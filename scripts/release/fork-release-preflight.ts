@@ -37,6 +37,11 @@ export async function run({
 
   const { hostedWeb } = resolveProductConfig(env);
   const deployWeb = plan.publish && !plan.draft && env.WEB_PUBLISH_ENABLED === "true";
+  if (deployWeb && plan.distribution === "windows") {
+    throw new Error(
+      "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
+    );
+  }
   if (deployWeb && hostedWeb.kind !== "enabled") {
     throw new Error(
       "Set the three fork hosted Web repository variables before publishing hosted Web.",

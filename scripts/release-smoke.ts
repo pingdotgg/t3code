@@ -351,16 +351,27 @@ function assertPreInstallPreflights(root: string): void {
     {
       workflow: "fork-release.yml",
       entry: "fork-release-preflight.ts",
+      env: { DISPATCH_CHANNEL: "nightly", PUBLISH_ENABLED: "true", WEB_PUBLISH_ENABLED: "true" },
+      valid: { ...forkWeb, ...forkConnect },
+      output: ["tag", "v1.0.0-nightly.20261124.23"],
+      invalid: forkConnect,
+      error: "Set the three fork hosted Web repository variables before publishing hosted Web.",
+    },
+    {
+      workflow: "fork-release.yml",
+      entry: "fork-release-preflight.ts",
       env: {
         DISPATCH_CHANNEL: "nightly",
         PUBLISH_ENABLED: "true",
-        WEB_PUBLISH_ENABLED: "true",
         DEFAULT_DISTRIBUTION: "windows",
+        ...forkWeb,
+        ...forkConnect,
       },
-      valid: { ...forkWeb, ...forkConnect },
+      valid: {},
       output: ["distribution", "windows"],
-      invalid: forkConnect,
-      error: "Set the three fork hosted Web repository variables before publishing hosted Web.",
+      invalid: { WEB_PUBLISH_ENABLED: "true" },
+      error:
+        "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
     },
     {
       workflow: "fork-hosted-web.yml",

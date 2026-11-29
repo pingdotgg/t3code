@@ -91,6 +91,22 @@ describe("fork release preflight", () => {
     expect(targets("cli_matrix")).toEqual(["linux-x64", "linux-arm64"]);
   });
 
+  it("rejects hosted Web deployment from a Windows-only release", async () => {
+    const windows = { ...nightly, DISTRIBUTION: "windows", ...web, ...connect };
+    const core = captureCore();
+    expect(
+      await specificationRejection(plan({ ...windows, WEB_PUBLISH_ENABLED: "true" }, core)),
+    ).toBe(
+      "Hosted Web deployment requires distribution=all because it validates all platform CLI archives.",
+    );
+    expect(core.outputs).not.toHaveProperty("tag");
+    for (const WEB_PUBLISH_ENABLED of ["", "false"]) {
+      const allowed = captureCore();
+      await plan({ ...windows, WEB_PUBLISH_ENABLED }, allowed);
+      expect(allowed.outputs).toMatchObject({ distribution: "windows", deploy_web: false });
+    }
+  });
+
   it("rejects an unknown repository default distribution", async () => {
     const core = captureCore();
     expect(

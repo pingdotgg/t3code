@@ -10,52 +10,19 @@ const {
 } = require("node:fs");
 const { createRequire } = require("node:module");
 const { join } = require("node:path");
+const { cliArchiveKey, forkReleaseTargets } = require("./fork-release-targets.cjs");
 
-const TARGETS = [
-  {
-    platform: "mac-arm64",
-    cliKey: "darwin-arm64.tar.gz",
-    installers: [".dmg", ".zip"],
-    manifest: "mac",
-  },
-  { platform: "mac-x64", installers: [".dmg", ".zip"], manifest: "mac-x64" },
-  {
-    platform: "linux-x64",
-    cliKey: "linux-x64.tar.gz",
-    installers: [".AppImage", ".deb"],
-    manifest: "linux",
-  },
-  {
-    platform: "linux-arm64",
-    cliKey: "linux-arm64.tar.gz",
-    installers: [".AppImage", ".deb"],
-    manifest: "linux-arm64",
-  },
-  { platform: "win-x64", cliKey: "win32-x64.zip", installers: [".exe"], manifest: "win-x64" },
-  { platform: "win-arm64", cliKey: "win32-arm64.zip", installers: [".exe"], manifest: "win-arm64" },
-];
 const METADATA_FILE = "t3code-release.json";
 const INSTALL_SCRIPT_FILES = ["install.sh", "install.ps1"];
 const LINUX_X64_ARTIFACT_ARCH = { ".AppImage": "x86_64", ".deb": "amd64" };
-const CLI_TARGETS = TARGETS.filter((target) => target.cliKey);
-const WINDOWS_TARGETS = TARGETS.filter((target) => target.platform.startsWith("win-"));
-// Windows desktop embeds the Linux archives for WSL, so a Windows-only release ships them too.
-const DISTRIBUTIONS = {
-  all: { desktop: TARGETS, cli: CLI_TARGETS },
-  windows: {
-    desktop: WINDOWS_TARGETS,
-    cli: CLI_TARGETS.filter((target) => !target.platform.startsWith("mac-")),
-  },
-  cli: { desktop: [], cli: CLI_TARGETS },
-};
 
 function cliArchiveName(version, target) {
-  return "t3-" + version + "-" + target.cliKey;
+  return "t3-" + version + "-" + cliArchiveKey(target);
 }
 
 function forkReleaseCliAssets(version) {
   return [
-    ...CLI_TARGETS.map((target) => cliArchiveName(version, target)),
+    ...forkReleaseTargets("all").cli.map((target) => cliArchiveName(version, target)),
     "SHA256SUMS",
     METADATA_FILE,
     ...INSTALL_SCRIPT_FILES,
@@ -123,10 +90,10 @@ async function checkLinuxAppImage(text, label, artifactDir, installers, appImage
 }
 
 async function desktopFiles(inputDir, target, version, channel) {
-  const artifact = "desktop-" + target.platform;
+  const artifact = "desktop-" + target.id;
   const names = artifactFiles(inputDir, artifact).filter((name) => name !== "builder-debug.yml");
-  const arch = target.platform.split("-")[1];
-  const installers = target.installers.map((extension) => {
+  const { arch } = target;
+  const installers = target.desktop.installers.map((extension) => {
     const matches = names.filter((name) => name.endsWith(extension));
     const artifactArch = arch === "x64" ? (LINUX_X64_ARTIFACT_ARCH[extension] ?? arch) : arch;
     const basename =
@@ -149,7 +116,8 @@ async function desktopFiles(inputDir, target, version, channel) {
     return installers;
   }
 
-  const manifest = (channel === "stable" ? "latest" : "nightly") + "-" + target.manifest + ".yml";
+  const manifest =
+    (channel === "stable" ? "latest" : "nightly") + "-" + target.desktop.manifest + ".yml";
   if (!updaterFiles.includes(manifest))
     throw new Error("Missing manifest " + manifest + " in " + artifact + ".");
   const artifactDir = join(inputDir, artifact);
@@ -189,8 +157,7 @@ async function stageForkReleaseAssets({
   databaseMigration,
   distribution = "all",
 }) {
-  const selected = Object.hasOwn(DISTRIBUTIONS, distribution) && DISTRIBUTIONS[distribution];
-  if (!selected) throw new Error("Invalid release distribution.");
+  const selected = forkReleaseTargets(distribution);
   if (!["stable", "nightly", "preview"].includes(channel))
     throw new Error("Invalid release channel.");
   const base = "[1-9]\\d*\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)";
@@ -202,8 +169,8 @@ async function stageForkReleaseAssets({
   }
   if (distribution !== "all") {
     const artifacts = new Set([
-      ...selected.desktop.map((target) => "desktop-" + target.platform),
-      ...selected.cli.map((target) => "cli-" + target.platform),
+      ...selected.desktop.map((target) => "desktop-" + target.id),
+      ...selected.cli.map((target) => "cli-" + target.id),
     ]);
     for (const name of readdirSync(inputDir)) {
       if (!artifacts.has(name))
@@ -219,11 +186,11 @@ async function stageForkReleaseAssets({
   };
   for (const target of selected.desktop) {
     for (const name of await desktopFiles(inputDir, target, version, channel)) {
-      add("desktop-" + target.platform, name);
+      add("desktop-" + target.id, name);
     }
   }
   for (const target of selected.cli) {
-    const artifact = "cli-" + target.platform;
+    const artifact = "cli-" + target.id;
     const name = cliArchiveName(version, target);
     const names = artifactFiles(inputDir, artifact);
     if (names.length !== 1 || names[0] !== name) {
