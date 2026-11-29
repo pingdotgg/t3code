@@ -3335,6 +3335,55 @@ describe("CursorAdapterV2", () => {
       ...additional,
       "t3-code": cursorMcpServers(mcpSession)!["t3-code"]!,
     });
+    const sharedSession = {
+      ...mcpSession,
+      tools: {
+        servers: [
+          {
+            name: "ditto",
+            transport: {
+              type: "http" as const,
+              url: "https://example.test/shared-ditto",
+              headers: [{ name: "Authorization", value: "secret-shared-token", sensitive: true }],
+            },
+          },
+          {
+            name: "shared-command",
+            transport: {
+              type: "stdio" as const,
+              command: "node",
+              args: ["shared.mjs"],
+              env: [{ name: "SHARED", value: "yes", sensitive: false }],
+            },
+          },
+        ],
+        disabledSkills: [],
+        fingerprint: "shared-config",
+      },
+    };
+    assert.deepEqual(cursorMcpServers(sharedSession, additional), {
+      ...additional,
+      ditto: {
+        type: "http",
+        url: "https://example.test/shared-ditto",
+        headers: { Authorization: "secret-shared-token" },
+      },
+      "shared-command": {
+        type: "stdio",
+        command: "node",
+        args: ["shared.mjs"],
+        env: { SHARED: "yes" },
+      },
+      "t3-code": cursorMcpServers(mcpSession)!["t3-code"]!,
+    });
+    assert.notInclude(
+      JSON.stringify(
+        CursorAgentSdk.loggedCursorSendOptions({
+          mcpServers: cursorMcpServers(sharedSession, additional)!,
+        }),
+      ),
+      "secret-shared-token",
+    );
     assert.notInclude(
       JSON.stringify(CursorAgentSdk.loggedCursorAgentOptions(options)),
       "secret-cursor-api-key",
@@ -3476,9 +3525,20 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: false,
+          tools: {
+            servers: [
+              {
+                name: "shared-http",
+                transport: { type: "http", url: "https://example.test/shared", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "shared-workspace-config",
+          },
         });
         const commandServers = {
           ditto: { type: "http" as const, url: "https://example.test/ditto" },
+          "ditto-backroom": { type: "http" as const, url: "https://example.test/backroom" },
         };
         const commandConfig = path.join(scratch, "command-mcp.json");
         yield* fileSystem.writeFileString(

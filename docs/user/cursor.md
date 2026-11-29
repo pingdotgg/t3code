@@ -32,6 +32,8 @@ After adding or changing skills, plugins, or MCP logins, run **Restart agent ses
 
 ### MCP servers from a command
 
+For servers with fixed configuration, use [MCP servers and skills](./tools.md).
+
 To supply HTTP MCP servers that depend on the project or need short-lived credentials, set
 `T3CODE_CURSOR_MCP_CONFIG_COMMAND` in the T3 Code server's environment to a JSON array holding an
 executable and its arguments:
@@ -48,6 +50,6 @@ It must print only JSON of this shape to stdout (`headers` is optional):
 ```
 
 T3 Code runs it before each message, including the first, so refreshed credentials take effect. If it fails, exits non-zero, takes longer than 30 seconds, or prints more than 1 MiB, the
-message fails instead of running without those tools. T3 Code's own `t3-code` server always wins a
-name clash, and servers from your Cursor config stay available. Only configure a command you trust:
+message fails instead of running without those tools. T3-configured servers, including `t3-code`, win
+name clashes with command output, and servers from your Cursor config stay available. Only configure a command you trust:
 its output can contain credentials. Restart T3 Code after changing its environment.
