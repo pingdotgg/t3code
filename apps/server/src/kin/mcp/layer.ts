@@ -3,6 +3,7 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { McpProtocol } from "effect/ai";
 import * as Layer from "effect/Layer";
 import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
@@ -26,7 +27,7 @@ import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { KinServer } from "../KinServer.ts";
-import { cacheSessionsOf, isCacheListRequest } from "../host/cacheSessions.ts";
+import { cacheSessionsOf } from "../host/cacheSessions.ts";
 import * as Deferred from "effect/Deferred";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinChatToolkit, handlers } from "./KinChatToolkit.ts";
@@ -128,18 +129,41 @@ const auth = HttpRouter.middleware<{ provides: KinBearerScope | KinServer | KinI
           return HttpServerResponse.empty({ status: 403 });
         method = "close";
       } else {
+        if (request.method !== "POST") return HttpServerResponse.empty({ status: 403 });
         const body = yield* Effect.orElseSucceed(request.json, () => undefined);
-        if (!isCacheListRequest(request.method, body))
+        if (!Predicate.isReadonlyObject(body) || Array.isArray(body))
           return HttpServerResponse.empty({ status: 403 });
+        const stateless =
+          request.headers["mcp-protocol-version"] === McpProtocol.v2026_07_28.protocolVersion;
+        method =
+          body.method === "server/discover" ||
+          body.method === "tools/list" ||
+          body.method === "initialize" ||
+          body.method === "notifications/initialized"
+            ? body.method
+            : undefined;
+        if (method === undefined) return HttpServerResponse.empty({ status: 403 });
+        if (stateless || method === "server/discover") {
+          // Stateless MCP has no session to bind; the transport checks the request metadata.
+          if (
+            !stateless ||
+            sessionId !== undefined ||
+            request.headers["mcp-method"] !== method ||
+            (method !== "server/discover" && method !== "tools/list")
+          )
+            return HttpServerResponse.empty({ status: 403 });
+        } else if (
+          method !== "initialize" &&
+          (sessionId === undefined || lease.sessionId !== sessionId)
+        ) {
+          return HttpServerResponse.empty({ status: 403 });
+        }
         const admitted = yield* identity.admitUpkeep(scope).pipe(Effect.option);
         if (Option.isNone(admitted)) return HttpServerResponse.empty({ status: 403 });
-        method = body.method;
         if (method === "initialize") {
           if (sessionId !== undefined || lease.sessionId !== undefined || lease.initializing)
             return HttpServerResponse.empty({ status: 403 });
           lease.initializing = true;
-        } else if (sessionId === undefined || lease.sessionId !== sessionId) {
-          return HttpServerResponse.empty({ status: 403 });
         }
       }
       const response = yield* effect.pipe(
