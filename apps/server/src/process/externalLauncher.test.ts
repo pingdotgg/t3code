@@ -116,6 +116,73 @@ const layerTest = (input: {
   );
 };
 
+it.effect.each([
+  { lookup: "SYSTEMROOT", env: { SYSTEMROOT: "D:\\Windows", windir: "E:\\Windows" }, drive: "D" },
+  { lookup: "PATH", env: {}, drive: "C" },
+])("opens the WSL browser via $lookup with the requested URL", ({ lookup, env, drive }) =>
+  Effect.gen(function* () {
+    const defaultPowerShell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+    const mountedPowerShell =
+      "/custom-mount/d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+    const executable = lookup === "PATH" ? "powershell.exe" : mountedPowerShell;
+    const missing = PlatformError.systemError({
+      _tag: "NotFound",
+      module: "ChildProcess",
+      method: "spawn",
+    });
+    const target = "http://localhost:3773";
+    const spawned: ChildProcess.StandardCommand[] = [];
+    yield* ExternalLauncher.ExternalLauncher.use((launcher) => launcher.launchBrowser(target)).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { ...env, WSL_DISTRO_NAME: "Ubuntu" },
+          onSpawn: (command) => spawned.push(command),
+          spawnResult: (command) => {
+            if (command.command === defaultPowerShell) return { spawnError: missing };
+            if (command.command !== "wslpath") return undefined;
+            return lookup === "PATH"
+              ? { spawnError: missing }
+              : { stdout: `${mountedPowerShell}\n` };
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.deepEqual(
+      spawned.map((command) => command.command),
+      [defaultPowerShell, "wslpath", executable],
+    );
+    assert.deepEqual(spawned[1]?.args, [
+      "-u",
+      `${drive}:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    ]);
+    const encoded = String(spawned[2]?.args.at(-1));
+    assert.include(Buffer.from(encoded, "base64").toString("utf16le"), `Start '${target}'`);
+  }),
+);
+
+// Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
+it.effect("reports a browser that cannot spawn because PATH ends in a file as a launch error", () =>
+  Effect.gen(function* () {
+    const error = yield* ExternalLauncher.ExternalLauncher.use((launcher) =>
+      launcher.launchBrowser("http://localhost:3773"),
+    ).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          onSpawn: () => {
+            throw Object.assign(new Error("spawn ENOTDIR"), { code: "ENOTDIR", syscall: "spawn" });
+          },
+        }),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.flip,
+    );
+    assert.equal(error._tag, "ExternalLauncherBrowserSpawnError");
+  }),
+);
+
 // macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.skipIf(windowsHost)("opens home-relative targets using the server home directory", () =>
   Effect.gen(function* () {
@@ -158,6 +225,42 @@ it.effect.skipIf(windowsHost)("opens home-relative targets using the server home
         ["/Users/server/notes", "--line", "3", "/Users/server/notes/todo.md"],
       ],
     );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("reports a Finder reveal that open -R rejects", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    const open = path.join(binDir, "open");
+    yield* fileSystem.writeFileString(open, "#!/bin/sh\n");
+    yield* fileSystem.chmod(open, 0o755);
+    const target = path.join(binDir, "linked-file.txt");
+    yield* fileSystem.writeFileString(target, "");
+
+    const exit = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher
+        .launchEditor({ editor: "file-manager", cwd: target, reveal: true })
+        .pipe(Effect.exit);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "darwin",
+          env: { PATH: binDir },
+          spawnResult: (command) => {
+            assert.deepEqual(command.args, ["-R", target]);
+            return { exitCode: 1 };
+          },
+        }),
+      ),
+    );
+
+    assert.ok(Exit.isFailure(exit));
+    const error = Cause.squash(exit.cause);
+    assert.instanceOf(error, ExternalLauncher.ExternalLauncherEditorSpawnError);
+    assert.include(String(error), target);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -864,6 +967,67 @@ for (const cwd of ["/workspace with spaces/", "/workspace with spaces/file.ts:12
   );
 }
 
+// Stand-ins for a `--version` check. The Cursor Agent CLI installs a cursor script that fails
+// when no IDE is behind it, and a slow first start stays silent for longer than the check waits.
+const scripts = { works: "", fails: "exit 1", stalls: "exec sleep 30" };
+// Each row: title, editor, script first on PATH, extra install, result on darwin, result on linux.
+for (const [title, id, first, extra, onDarwin, onLinux = onDarwin] of [
+  ["keeps a working cursor on PATH ahead of the bundle", "cursor", "works", "bundle", "cursor"],
+  ["keeps a cursor that never answers --version", "cursor", "stalls", "none", "cursor"],
+  ["skips a failing cursor for a later cursor on PATH", "cursor", "fails", "later", "later"],
+  ["skips a failing cursor for the Cursor bundle", "cursor", "fails", "bundle", "bundle", "none"],
+  ["rejects a zed that never answers --version", "zed", "stalls", "none", "none"],
+] as const) {
+  for (const platform of ["darwin", "linux"] as const) {
+    it.effect.skipIf(windowsHost)(`${title} on ${platform}`, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-check-" });
+        const commands = {
+          cursor: "cursor",
+          none: undefined,
+          first: path.join(home, "bin", id),
+          later: path.join(home, "later-bin", id),
+          bundle: path.join(home, "Applications/Cursor.app/Contents/Resources/app/bin/cursor"),
+        };
+        for (const key of ["first", extra] as const) {
+          if (key === "none") continue;
+          yield* fs.makeDirectory(path.dirname(commands[key]), { recursive: true });
+          const script = key === "first" ? scripts[first] : scripts.works;
+          yield* fs.writeFileString(commands[key], `#!/bin/sh\n${script}\n`);
+          yield* fs.chmod(commands[key], 0o755);
+        }
+        const editor = EDITORS.find((editor) => editor.id === id)!;
+        const env = { HOME: home, PATH: `${home}/bin:${home}/later-bin` };
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const started = yield* Deferred.make<void>();
+        // Signal that the `--version` check has a running process.
+        const signal = Deferred.succeed(started, undefined);
+        const [resolved] = yield* Effect.all(
+          [
+            resolveEditorCommand(editor, env).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+              Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+              Effect.provideService(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make((cmd) => spawner.spawn(cmd).pipe(Effect.tap(signal))),
+              ),
+            ),
+            // The check runs on the test clock, so its timeout passes only when the clock moves.
+            first === "stalls"
+              ? Deferred.await(started).pipe(Effect.andThen(TestClock.adjust("2 seconds")))
+              : Effect.void,
+          ],
+          { concurrency: "unbounded" },
+        );
+        const expected = commands[platform === "darwin" ? onDarwin : onLinux];
+        assert.equal(Option.getOrUndefined(resolved)?.command, expected);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  }
+}
+
 for (const { layout, pathNames, fallbackNames, expected } of [
   { layout: "PATH", pathNames: ["zed", "zeditor"], fallbackNames: [], expected: "zeditor" },
   {
@@ -923,14 +1087,16 @@ for (const { layout, pathNames, fallbackNames, expected } of [
   );
 }
 
-// Linux editor discovery also probes fixed system directories; tests point them at a temp
-// directory so an editor installed on the host cannot satisfy the lookup.
+// Editor discovery also probes fixed system directories (Linux bin folders, macOS /Applications);
+// tests point them at a temp directory so an editor installed on the host cannot satisfy the lookup.
 const withSystemBin = (path: Path.Path, systemBin: string): Path.Path => ({
   ...path,
   join: (...parts) =>
     path.join(
       ...parts.map((part) =>
-        ["/usr/local/bin", "/usr/bin", "/snap/bin"].includes(part) ? systemBin : part,
+        ["/Applications", "/usr/local/bin", "/usr/bin", "/snap/bin"].includes(part)
+          ? systemBin
+          : part,
       ),
     ),
 });

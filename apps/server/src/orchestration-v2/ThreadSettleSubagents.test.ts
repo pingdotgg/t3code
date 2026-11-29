@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -42,7 +43,10 @@ const layerTest = ThreadManagementService.layer.pipe(
       ServerSettings.layerTest(),
       CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
       layerDatabase,
-      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(layerDatabase),
+      ),
       ProviderReplayHarness.layerWithRegistry(
         { name: "thread-settle-subagents" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),

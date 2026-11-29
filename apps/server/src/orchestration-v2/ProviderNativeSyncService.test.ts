@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -50,7 +51,10 @@ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
         ServerSettings.layerTest(),
         CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
         layerDatabase,
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(layerDatabase),
+          Layer.provide(NodeCrypto.layerDigest),
+        ),
         ProviderReplayHarness.layerWithRegistry(
           { name: "provider-native-sync-effects" },
           ProviderAdapterRegistry.layerFromAdapters([adapter]),

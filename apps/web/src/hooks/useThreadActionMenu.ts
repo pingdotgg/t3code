@@ -14,6 +14,9 @@ import {
   AuthSourceControlWriteScope,
   type ScopedThreadRef,
   type ThreadId,
+  type ContextMenuSource,
+  type EnvironmentId,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
@@ -21,6 +24,8 @@ import { msg } from "gt-react";
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
+  isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
@@ -31,7 +36,7 @@ import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { projectEnvironment } from "../state/projects";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
@@ -68,7 +73,8 @@ function failureToast(title: string, error: unknown) {
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
-  readonly onStartRename: () => void;
+  /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
+  readonly onStartRename?: (() => void) | undefined;
   /** Runs before "Project settings" leaves the page, e.g. to close a mobile sidebar. */
   readonly onOpenProjectSettings?: () => void;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -124,87 +130,82 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast(m(msg("Failed to copy thread ID")), error),
   });
 
-  const openMenu = (position: { x: number; y: number }) => {
-    if (threadRef === null) return;
-    void (async () => {
+  const findThreadProject = (thread: { environmentId: EnvironmentId; projectId: ProjectId }) =>
+    projects.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+    );
+  const canCreateWorktreeFor = (ref: ScopedThreadRef, hasProject: boolean) =>
+    hasProject && readEnvironmentScope(ref.environmentId, AuthSourceControlWriteScope);
+
+  /**
+   * The thread's menu as of now, and a runner for its actions. Null until the thread loads.
+   * `projectBranch` is the project's git branch for a thread without its own; callers that
+   * can't wait for git leave it out and lose only "fork in worktree" for such threads.
+   */
+  const readMenu = (projectBranch: string | null = null) => {
+    if (threadRef === null) return null;
+    const thread = readThreadShell(threadRef);
+    if (!thread) return null;
+    const project = findThreadProject(thread);
+    // Latest stable fork works while a run is in flight (it forks the last
+    // completed turn); it needs at least one run, and the server still has
+    // the last word (it wants a completed, checkpointed run).
+    const canFork = thread.latestRun !== null;
+    const worktreeBaseBranch = canCreateWorktreeFor(threadRef, project !== undefined)
+      ? (thread.branch ?? projectBranch)
+      : null;
+    const now = new Date();
+    const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const supports = {
+      settlement: configLoaded,
+      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      snooze: configLoaded,
+      pinning: configLoaded,
+      titleRegeneration: configLoaded,
+    };
+    const isRegeneratingTitle = thread.titleRegeneration != null;
+    const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const items = [
+      ...buildThreadActionMenuItems({
+        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canTriage: threadTriagePermitted(threadRef.environmentId),
+        canFind: onFind !== undefined,
+        canRename: onStartRename !== undefined,
+        branch: thread.branch ?? null,
+        projectFilter: null,
+        isPinned: thread.pinnedAt != null,
+        isSettled: supports.settlement && thread.settledOverride === "settled",
+        autoSettleEnabled: thread.autoSettleDisabledAt == null,
+        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isRegeneratingTitle,
+        isRunning: !threadRuntimeCanArchive(thread.runtime),
+        hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+        supports,
+        snoozePresets,
+        fork: { canFork, worktreeBaseBranch },
+        canShareWithGuest,
+        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      }),
+    ];
+    if (project?.threadFolders?.length && thread.lineage.relationshipToParent !== "subagent") {
+      items.push({
+        id: "move-to-folder",
+        label: m(msg("Move to folder")),
+        disabled: !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        children: [
+          { id: "move-to-project-root", label: m(msg("Project root")) },
+          ...project.threadFolders.map((folder) => ({
+            id: `folder:${folder.id}` as const,
+            label: folder.name,
+          })),
+        ],
+      });
+    }
+    const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
-      const thread = readThreadShell(threadRef);
-      if (!thread) {
-        failureToast(
-          m(msg("Thread actions unavailable")),
-          new Error(m(msg("This thread has not loaded yet."))),
-        );
-        return;
-      }
-      const project = projects.find(
-        (candidate) =>
-          candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
-      );
-      // Latest stable fork works while a run is in flight (it forks the last
-      // completed turn); it needs at least one run, and the server still has
-      // the last word (it wants a completed, checkpointed run).
-      const canFork = thread.latestRun !== null;
-      // A thread with a branch is in a git project already; only ask git for
-      // the project's branch (which can time out before status loads) without one.
-      const canCreateWorktree =
-        project !== undefined &&
-        readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
-      const projectGit =
-        canCreateWorktree && thread.branch === null
-          ? await readProjectGitBranch(threadRef.environmentId, project.workspaceRoot)
-          : null;
-      const worktreeBaseBranch = canCreateWorktree
-        ? (thread.branch ?? (projectGit?.isRepo ? projectGit.refName : null))
-        : null;
-      const now = new Date();
-      const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
-      const supports = {
-        settlement: configLoaded,
-        autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
-        snooze: configLoaded,
-        pinning: configLoaded,
-        titleRegeneration: configLoaded,
-      };
-      const isRegeneratingTitle = thread.titleRegeneration != null;
-      const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-      const items = [
-        ...buildThreadActionMenuItems({
-          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-          canFind: onFind !== undefined,
-          branch: thread.branch ?? null,
-          projectFilter: null,
-          isPinned: thread.pinnedAt != null,
-          isSettled: supports.settlement && thread.settledOverride === "settled",
-          autoSettleEnabled: thread.autoSettleDisabledAt == null,
-          isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-          canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-          isRegeneratingTitle,
-          isRunning: !threadRuntimeCanArchive(thread.runtime),
-          supports,
-          snoozePresets,
-          fork: { canFork, worktreeBaseBranch },
-          canShareWithGuest,
-          canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-        }),
-      ];
-      if (project?.threadFolders?.length && thread.lineage.relationshipToParent !== "subagent") {
-        items.push({
-          id: "move-to-folder",
-          label: m(msg("Move to folder")),
-          disabled: !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-          children: [
-            { id: "move-to-project-root", label: m(msg("Project root")) },
-            ...project.threadFolders.map((folder) => ({
-              id: `folder:${folder.id}` as const,
-              label: folder.name,
-            })),
-          ],
-        });
-      }
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
-      if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
       if (project && (action === "move-to-project-root" || action.startsWith("folder:"))) {
         const result = await updateProject({
           environmentId: threadRef.environmentId,
@@ -223,7 +224,9 @@ export function useThreadActionMenu(input: {
       }
       if (
         threadActionRequiresOperate(action) &&
-        !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+        !(isThreadTriageAction(action)
+          ? threadTriagePermitted(threadRef.environmentId)
+          : readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope))
       ) {
         failureToast(
           m(msg("Thread action unavailable")),
@@ -314,7 +317,7 @@ export function useThreadActionMenu(input: {
           );
           return;
         case "rename":
-          onStartRename();
+          onStartRename?.();
           return;
         case "fork-here":
         case "fork-in-worktree":
@@ -444,6 +447,32 @@ export function useThreadActionMenu(input: {
         default:
           return;
       }
+    };
+    return { items, run };
+  };
+
+  const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {
+    void (async () => {
+      const api = readLocalApi();
+      if (!api || threadRef === null) return;
+      const thread = readThreadShell(threadRef);
+      const project = thread ? findThreadProject(thread) : undefined;
+      // Only ask git (which can time out before status loads) for threads without a branch.
+      const projectGit =
+        thread?.branch === null && project && canCreateWorktreeFor(threadRef, true)
+          ? await readProjectGitBranch(threadRef.environmentId, project.workspaceRoot)
+          : null;
+      const menu = readMenu(projectGit?.isRepo ? projectGit.refName : null);
+      if (!menu) {
+        failureToast(
+          m(msg("Thread actions unavailable")),
+          new Error(m(msg("This thread has not loaded yet."))),
+        );
+        return;
+      }
+      const clicked = await settlePromise(() => api.contextMenu.show(menu.items, position, source));
+      if (clicked._tag === "Failure" || clicked.value === null) return;
+      await menu.run(clicked.value);
     })();
   };
 
@@ -451,5 +480,5 @@ export function useThreadActionMenu(input: {
     void readLocalApi()?.contextMenu.close();
   };
 
-  return { openMenu, closeMenu };
+  return { openMenu, closeMenu, readMenu };
 }

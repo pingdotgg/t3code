@@ -9,6 +9,7 @@ import {
 } from "./themePalette";
 import {
   isVsCodeThemeFile,
+  numberedThemeName,
   pairVsCodeThemes,
   parseThemeImport,
   parseVsCodeThemeFile,
@@ -631,5 +632,41 @@ describe("VS Code theme import", () => {
         "i-zmir-i-zmit-i-znik-i-d-r-i-dil-i-spir-i-ncir-2",
       ],
     ]);
+  });
+
+  it.each([
+    { label: "surrogate pair", input: `${"a".repeat(47)}🌙`, expected: "a".repeat(47) },
+    { label: "flag emoji", input: `${"a".repeat(46)}🇺🇸`, expected: "a".repeat(46) },
+    {
+      label: "ZWJ sequence",
+      input: `${"a".repeat(45)}👨\u200D👩\u200D👧`,
+      expected: "a".repeat(45),
+    },
+    {
+      label: "oversized cluster",
+      input: `e${"\u0301".repeat(50)}`,
+      expected: "VS Code theme",
+      renamed: "Dracula 2",
+    },
+  ])(
+    "does not split a $label when truncating a 48-character theme name",
+    ({ input, expected, renamed }) => {
+      const imported = darkVsCodeTheme(input, "#101010");
+      const collided = resolveThemeLabelCollisions([
+        { theme: darkVsCodeTheme("Dracula", "#282a36"), sourceName: "dracula.json" },
+        { theme: darkVsCodeTheme("Dracula", "#22232e"), sourceName: `${input}.json` },
+      ]);
+      expect([imported.label, collided[1]?.label]).toEqual([expected, renamed ?? expected]);
+    },
+  );
+
+  it("does not split a grapheme cluster when trimming for a numbered suffix", () => {
+    const flagLabel = `${"a".repeat(44)}🇺🇸`;
+    const collided = resolveThemeLabelCollisions([
+      { theme: darkVsCodeTheme(flagLabel, "#282a36") },
+      { theme: darkVsCodeTheme(flagLabel, "#22232e") },
+    ]);
+    expect(collided[1]?.label).toBe(`${"a".repeat(44)} 2`);
+    expect(numberedThemeName(`${"a".repeat(42)}🇺🇸`, " (1)")).toBe(`${"a".repeat(42)} (1)`);
   });
 });
