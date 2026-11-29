@@ -27,7 +27,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  useEffect,
+  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
@@ -121,6 +121,7 @@ export function SidebarRowLayoutRow() {
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
+  const dragRef = useRef<Drag | null>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -134,7 +135,19 @@ export function SidebarRowLayoutRow() {
         )
       }
       control={
-        <Dialog>
+        <Dialog
+          onOpenChange={(open, details) => {
+            if (open) return;
+            if (details.reason === "escape-key" && dragRef.current !== null) {
+              // The pointer sensor needs Escape to reach its document listener.
+              details.cancel();
+              details.allowPropagation();
+              details.event.preventDefault();
+              return;
+            }
+            dragRef.current = null;
+          }}
+        >
           <DialogTrigger
             render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
           >
@@ -150,7 +163,7 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor />
+              <SidebarRowLayoutEditor dragRef={dragRef} />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
@@ -178,7 +191,7 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor() {
+function SidebarRowLayoutEditor({ dragRef }: { dragRef: RefObject<Drag | null> }) {
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
@@ -187,8 +200,6 @@ function SidebarRowLayoutEditor() {
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
-  // The drop reads the latest target, which a release in the same frame as a move has not rendered.
-  const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
@@ -197,6 +208,7 @@ function SidebarRowLayoutEditor() {
   // move a focused item directly instead.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const updateDrag = (next: Drag | null) => {
+    // The drop and dialog dismissal need the latest drag state before React renders it.
     dragRef.current = next;
     setDrag(next);
   };
@@ -234,18 +246,6 @@ function SidebarRowLayoutEditor() {
       );
     endDrag();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape must cancel the drag before the dialog's own Escape handler closes the dialog.
-  useEffect(() => {
-    if (drag === null) return;
-    const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      endDrag();
-    };
-    window.addEventListener("keydown", cancelOnEscape, true);
-    return () => window.removeEventListener("keydown", cancelOnEscape, true);
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
