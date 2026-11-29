@@ -69,7 +69,8 @@ import {
 } from "./margin.ts";
 import { needsTopUp, refusals, RunManifest, tallies, tally } from "./gate.ts";
 import { casePattern } from "./pattern.ts";
-import { KinSeat, kinSeatOf, triageToolVisible } from "./kin-seat.ts";
+import { KinSeat, kinSeatOf, reviewToolVisible, triageToolVisible } from "./kin-seat.ts";
+import { REVIEW_REFUSAL } from "../../apps/server/src/kin/lead/outsideReview.ts";
 import { TRIAGE_REFUSAL } from "../../apps/server/src/kin/lead/outsideTriage.ts";
 import { kinCaseProblems } from "./kin-checks.ts";
 import { Rubric, rubricChecks, rubricRequest } from "./rubric.ts";
@@ -735,15 +736,18 @@ const visibleT3Tools = (
 ) =>
   options.kinSeat === "outside-triage"
     ? t3Tools.filter((tool) => triageToolVisible(tool.name.slice(T3_PREFIX.length)))
-    : t3Tools.filter(
-        (tool) =>
-          kinToolVisible(tool.name.slice(T3_PREFIX.length), options, claude) &&
-          !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-          (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
-          ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
-          (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
-          !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
-      );
+    : options.kinSeat === "outside-review"
+      ? t3Tools.filter((tool) => reviewToolVisible(tool.name.slice(T3_PREFIX.length)))
+      : t3Tools.filter(
+          (tool) =>
+            kinToolVisible(tool.name.slice(T3_PREFIX.length), options, claude) &&
+            !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
+            (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
+            ((options.agentFeedback ?? "off") !== "off" ||
+              !hiddenWhileFeedbackOff.has(tool.name)) &&
+            (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
+            !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
+        );
 
 /**
  * T3's Claude Code options for an eval thread: its system prompt append and its hooks. `device` and
@@ -935,7 +939,7 @@ export const buildBase = (
     platform: /Platform: (\w+)/.exec(joined)?.[1] ?? "linux",
     date: /Today's date is ([\d-]+)/.exec(reminders.join("\n"))?.[1],
   };
-  if (options.kinSeat === "outside-triage" || options.kinLead === true)
+  if (options.kinSeat !== undefined || options.kinLead === true)
     return kinLeadBase({
       model,
       options,
@@ -1501,7 +1505,10 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
         .join("\n\n");
       pushContext(environment);
     } else {
-      const perTurn = [context, restoration].filter(Boolean).join("\n\n");
+      // A seat with its own system prompt still hears which tools wait behind ToolSearch.
+      const deferredHere =
+        firstWake && kinSeatOf(testCase) !== undefined ? base.deferredAnnouncement : undefined;
+      const perTurn = [deferredHere, context, restoration].filter(Boolean).join("\n\n");
       if (perTurn) pushContext(perTurn);
     }
     firstWake = false;
@@ -2626,6 +2633,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   const failed = (error: string): Block => ({ ...toolResult(call.id, error), is_error: true });
   if (kinSeatOf(testCase) === "outside-triage" && !triageToolVisible(name))
     return failed(TRIAGE_REFUSAL);
+  if (kinSeatOf(testCase) === "outside-review" && name !== "ToolSearch" && !reviewToolVisible(name))
+    return failed(REVIEW_REFUSAL);
   if (!base.codex && !hasTool(tools, call.name)) {
     const error = base.kinClaude
       ? hasTool(base.deferred, call.name)
