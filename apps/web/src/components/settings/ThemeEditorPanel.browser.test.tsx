@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import type { ReactNode } from "react";
 
 import { act, render } from "../../../test/render";
+import { removeCustomTheme, type ThemeDefinition } from "../../themePalette";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeEditorPanel } from "./ThemeEditorPanel";
 
@@ -374,5 +375,50 @@ describe("ThemeEditorPanel", () => {
     expect(filter.value).toBe("accent");
     expect(view.onEditorOpenChange).not.toHaveBeenCalled();
     expect(view.onSettingsOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("saves on Enter in the Theme name field when Save is enabled", async () => {
+    const onOpenChange = vi.fn();
+    const onSaved = vi.fn((_theme: ThemeDefinition) => true);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        for (const [saved] of onSaved.mock.calls) removeCustomTheme(saved.id);
+      },
+    };
+    await using screen = await render(
+      <ThemeEditorPanel
+        open
+        onOpenChange={onOpenChange}
+        onSaved={onSaved}
+        editingTheme={null}
+        initialAppearance="dark"
+        restoreTheme={() => {}}
+      />,
+    );
+    const nameInput = screen.getByRole("textbox", { name: "Theme name" });
+    await expect.element(nameInput).toHaveFocus();
+
+    await userEvent.keyboard("   {Enter}");
+    expect(onSaved).not.toHaveBeenCalled();
+
+    await userEvent.fill(nameInput, "Aurora");
+    for (const init of [
+      { key: "Enter", isComposing: true, keyCode: 13 },
+      { key: "Enter", isComposing: false, keyCode: 229 },
+      { key: "Enter", shiftKey: true },
+    ]) {
+      const event = new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true });
+      await act(() => nameInput.element().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ label: "Aurora" }), {
+      created: true,
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
