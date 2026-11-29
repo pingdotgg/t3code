@@ -229,3 +229,50 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  { later: [], listed: [{ path: "other.txt", directory: false }] },
+  {
+    later: [{ path: "entry.txt", type: "5", body: "" }],
+    listed: [
+      { path: "other.txt", directory: false },
+      { path: "entry.txt", directory: true },
+    ],
+  },
+])("omits a TAR file that a later unsupported member replaced (%#)", async ({ later, listed }) => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const entries: { path: string; type: string; body: string; link?: string }[] = [
+    { path: "entry.txt", type: "0", body: "old" },
+    { path: "other.txt", type: "0", body: "other" },
+    { path: "entry.txt", type: "2", body: "", link: "other.txt" },
+    ...later,
+  ];
+  const bytes = new Uint8Array(entries.length * 1024 + 1024);
+  let offset = 0;
+  for (const entry of entries) {
+    bytes.set(encode(entry.path), offset);
+    bytes.set(encode(entry.body.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode(entry.type), offset + 156);
+    if (entry.link) bytes.set(encode(entry.link), offset + 157);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(encode(entry.body), offset + 512);
+    offset += entry.body ? 1024 : 512;
+  }
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "revision.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual(listed);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
