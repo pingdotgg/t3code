@@ -558,21 +558,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
           });
-        // As a launch does: below full access, the model's options may not pick an agent mode.
-        const provider = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
-          (candidate) => candidate.instanceId === input.modelSelection.instanceId,
-        );
-        yield* refuseAgentModePick({
-          callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
-          descriptors: providerOptionDescriptors(provider),
-          held: undefined,
-        });
-        // A mode this provider does not offer steps down, so the thread shows what it runs in.
-        const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
-          supportedRuntimeModes: provider?.supportedRuntimeModes,
-        });
         const projects = yield* access;
         const project = yield* projects
           .getById(input.projectId)
@@ -584,6 +569,23 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         if (input.worktreePath !== undefined)
           yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+        // As a launch does: below full access, the model's options may not pick an agent mode.
+        // The project's own provider config can add models and their options.
+        const provider = OrchestrationMcp.withWorkspaceModels(
+          yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+          project.workspaceRoot,
+        ).find((candidate) => candidate.instanceId === input.modelSelection.instanceId);
+        yield* refuseAgentModePick({
+          callerRuntimeMode: runtimeMode,
+          picked: input.modelSelection.options,
+          descriptors: providerOptionDescriptors(provider),
+          held: undefined,
+        });
+        // A mode this provider does not offer steps down, so the thread shows what it runs in.
+        const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
+          modelSelection: input.modelSelection,
+          supportedRuntimeModes: provider?.supportedRuntimeModes,
+        });
         const imports = yield* ThreadImportService.ThreadImportService;
         return yield* imports
           .importThread({ ...input, runtimeMode: offeredMode, interactionMode, linkOrigin })
