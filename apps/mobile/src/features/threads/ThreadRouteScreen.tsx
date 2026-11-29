@@ -689,7 +689,7 @@ function ThreadRouteContent(
   const handleOpenConnectionEditor = () => {
     void navigation.navigate("Connections");
   };
-  const confirmedStopTargetRef = useRef<string | null>(null);
+  const confirmedStopTargetsRef = useRef(new Set<string>());
   const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
     if (
       !selectedThread ||
@@ -700,11 +700,13 @@ function ThreadRouteContent(
     ) {
       return;
     }
-    confirmedStopTargetRef.current = JSON.stringify([
-      selectedThread.environmentId,
-      selectedThread.id,
-      composer.interruptibleRunId,
-    ]);
+    confirmedStopTargetsRef.current.add(
+      JSON.stringify([
+        selectedThread.environmentId,
+        selectedThread.id,
+        composer.interruptibleRunId,
+      ]),
+    );
     return interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
@@ -925,7 +927,7 @@ function ThreadRouteContent(
       : null;
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
-    confirmedStopTargetRef.current = target;
+    confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
@@ -937,7 +939,7 @@ function ThreadRouteContent(
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
-    if (confirmedStopTargetRef.current === stopTarget) {
+    if (confirmedStopTargetsRef.current.has(stopTarget)) {
       void stopConfirmedRun(stopTarget);
       return;
     }
