@@ -1750,7 +1750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const thread = threadByKeyRef.current.get(threadKey);
       return thread && thread.settledOverride !== "settled" ? [thread] : [];
     });
-    if (!checkThreadOperations(settlingThreads)) return;
+    if (!checkThreadOperations(settlingThreads, true)) return;
     settleThreads(threadKeys);
     clearSelection();
   };
