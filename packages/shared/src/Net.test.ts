@@ -141,6 +141,15 @@ it.layer(NetService.layer)("NetService", (it) => {
       }),
     );
 
+    it.effect("findAvailablePort accepts a bracketed IPv6 loopback host", (ctx) =>
+      Effect.gen(function* () {
+        const net = yield* NetService.NetService;
+        if (!(yield* net.canListenOnHost(0, "::1"))) return ctx.skip();
+        const selected = yield* net.findAvailablePort(0, "[::1]");
+        assert.equal(yield* net.canListenOnHost(selected, "::1"), true);
+      }),
+    );
+
     for (const host of ["0.0.0.0", ""]) {
       it.effect.skipIf(ownIpv4 === undefined)(
         `findAvailablePort skips a port a LAN listener holds for wildcard host "${host}"`,

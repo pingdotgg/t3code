@@ -220,11 +220,11 @@ export const make = () => {
     isPortAvailableOnLoopback,
     hasListenerOnHost,
     reserveLoopbackPort,
-    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, host) {
+    findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
+      // Node resolves a bracketed IPv6 literal like "[::1]" through DNS and fails.
+      const host = rawHost === undefined ? undefined : normalizeHostname(rawHost);
       const wildcardHost =
-        host !== undefined && (host === "" || isWildcardHost(host))
-          ? normalizeHostname(host)
-          : undefined;
+        host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
       if (
         preferred > 0 &&
         (yield* isPortAvailableForHost(preferred, host)) &&
