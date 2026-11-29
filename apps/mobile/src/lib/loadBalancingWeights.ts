@@ -1,4 +1,6 @@
-export const DEFAULT_LOAD_BALANCING_WEIGHT = 50;
+import { NEUTRAL_LOAD_WEIGHT } from "@t3tools/shared/loadBalancing";
+
+export const DEFAULT_LOAD_BALANCING_WEIGHT = NEUTRAL_LOAD_WEIGHT;
 
 export function loadBalancingWeight(
   weights: Readonly<Record<string, number>>,
