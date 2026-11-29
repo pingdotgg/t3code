@@ -609,10 +609,65 @@ describe("VoiceOutbox", () => {
     await h.outbox.recover();
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+    expect(h.outbox.getProgress("voice-1")).toEqual({ stage: "unreachable" });
 
     clock = 6 * 60_000;
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.phase).toBe("failed");
+  });
+
+  it("keeps a slow upload going while its bytes still arrive", async () => {
+    let clock = 0;
+    const h = harness({ saved: [item({ createdAt: 0 })], now: () => clock });
+    let received = 0.1;
+    h.client.fetchJob.mockImplementation(async () => ({
+      status: "receiving",
+      progress: { stage: "uploading", fraction: received },
+    }));
+    await h.outbox.recover();
+    await h.outbox.poll();
+    expect(h.outbox.getProgress("voice-1")).toEqual({ stage: "uploading", fraction: 0.1 });
+
+    for (clock = 60_000; clock <= 12 * 60_000; clock += 60_000) {
+      received += 0.05;
+      await h.outbox.poll();
+    }
+    expect(h.stored.get("voice-1")?.phase).toBe("uploading");
+    const progress = h.outbox.getProgress("voice-1");
+    expect(progress?.stage === "uploading" ? progress.fraction : null).toBeCloseTo(0.7);
+
+    // Once the bytes stop, the stall rule applies again.
+    h.client.fetchJob.mockResolvedValue(null);
+    clock += 6 * 60_000;
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.phase).toBe("failed");
+    expect(h.outbox.getProgress("voice-1")).toBeNull();
+  });
+
+  it("follows the transcription estimate and forgets it with the recording", async () => {
+    const h = harness();
+    await h.finish("draft");
+    const progress = {
+      stage: "transcribing",
+      fraction: 0.5,
+      remainingSeconds: 3,
+      engine: "cloud",
+      audioSeconds: 20,
+    } as const;
+    h.jobs.set("voice-1", h.queued({ status: "transcribing", mode: "draft", progress }));
+    const changes = vi.fn();
+    h.outbox.subscribeProgress(changes);
+    await h.outbox.poll();
+    expect(h.outbox.getProgress("voice-1")).toEqual(progress);
+    expect(changes).toHaveBeenCalledOnce();
+    // The same report again changes nothing, so no status renders again.
+    await h.outbox.poll();
+    expect(changes).toHaveBeenCalledOnce();
+
+    h.jobs.set("voice-1", h.done("hallo"));
+    await h.outbox.poll();
+    expect(h.stored.size).toBe(0);
+    expect(h.outbox.getProgress("voice-1")).toBeNull();
   });
 
   it("lets a recording be given up while it uploads", async () => {

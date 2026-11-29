@@ -4154,6 +4154,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           onStop={() => void speechInput.stop()}
                           onCancel={() => speechInput.cancel()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                          submissionQueued={speechInput.submissionQueued}
+                          onKeepAsDraft={speechInput.keepAsDraft}
                         />
                         <ComposerSpeechButton
                           state={speechInput.state}

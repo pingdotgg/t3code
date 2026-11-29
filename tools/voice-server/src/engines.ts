@@ -229,11 +229,15 @@ export async function recognizeInOrder(
   engines: ReadonlyArray<Engine>,
   request: RecognizeRequest,
   log: (message: string) => void,
-): Promise<Recognition & { readonly engine: EngineName }> {
+  onEngine: (engine: EngineName) => void = () => {},
+): Promise<Recognition & { readonly engine: EngineName; readonly engineMillis: number }> {
   const failures: string[] = [];
   for (const engine of engines) {
     try {
-      return { ...(await engine.recognize(request)), engine: engine.name };
+      onEngine(engine.name);
+      const startedAt = Date.now();
+      const recognition = await engine.recognize(request);
+      return { ...recognition, engine: engine.name, engineMillis: Date.now() - startedAt };
     } catch (error) {
       failures.push(`${engine.name}: ${String(error)}`);
       log(`engine ${engine.name} failed, trying the next: ${String(error)}`);

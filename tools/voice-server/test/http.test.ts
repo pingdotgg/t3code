@@ -8,6 +8,7 @@ import * as NodeTest from "node:test";
 
 import { createHttpServer } from "../src/httpServer.ts";
 import { JobStore } from "../src/jobStore.ts";
+import { ProgressTracker } from "../src/progress.ts";
 
 const token = "link-token";
 const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "voice-http-"));
@@ -18,8 +19,11 @@ let warmed = 0;
 const liveChunks = new Map<string, string>();
 const endedLive: string[] = [];
 const livePath = (id: string) => NodePath.join(root, `live-${id}.aac`);
+let progressTime = 0;
+const progress = new ProgressTracker({ now: () => progressTime });
 const server = createHttpServer({
   store,
+  progress,
   token,
   environmentId: "env-1",
   onJobCreated: () => (created += 1),
@@ -229,4 +233,66 @@ NodeTest.test("resumes the upload after the audio the live preview already holds
     400,
   );
   NodeAssert.equal(store.get("job-00013"), undefined);
+});
+
+NodeTest.test("reports how much of an upload arrived while it is still running", async () => {
+  const id = "progress-upload";
+  const audio = "a".repeat(1_000);
+  let push!: (chunk: string | null) => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      push = (chunk) =>
+        chunk === null ? controller.close() : controller.enqueue(new TextEncoder().encode(chunk));
+    },
+  });
+  const sha256 = NodeCrypto.createHash("sha256").update(audio).digest("hex");
+  const received = Promise.withResolvers<void>();
+  const track = progress.uploadProgress.bind(progress);
+  progress.uploadProgress = (job, bytes, total) => {
+    track(job, bytes, total);
+    if (job === id && bytes >= 400) received.resolve();
+  };
+  const upload = fetch(`${base}/v1/jobs/${id}?from=0&size=${audio.length}&sha256=${sha256}`, {
+    method: "PUT",
+    headers: auth,
+    body: stream,
+    duplex: "half",
+  } as RequestInit);
+  push(
+    `${JSON.stringify({ mode: "send", threadId: "t", language: "de" })}\n${audio.slice(0, 400)}`,
+  );
+  await received.promise;
+  progress.uploadProgress = track;
+  const response = await fetch(`${base}/v1/jobs/${id}`, { headers: auth });
+  NodeAssert.equal(response.status, 404);
+  const answer = (await response.json()) as { progress?: unknown };
+  NodeAssert.deepEqual(answer.progress, { stage: "uploading", fraction: 0.4 });
+  push(audio.slice(400));
+  push(null);
+  NodeAssert.equal((await upload).status, 201);
+  NodeAssert.equal(progress.upload(id), null);
+  await store.remove(id);
+});
+
+NodeTest.test("reports the estimate of a running transcription", async () => {
+  const id = "progress-transcribe";
+  await fetch(`${base}/v1/jobs/${id}`, { method: "PUT", headers: auth, body: body("audio") });
+  await store.update(id, { status: "transcribing" }, 1);
+  progressTime = 0;
+  progress.transcriptionStarted(id, 10);
+  progress.engineStarted(id, "cloud");
+  progressTime = 1_000;
+  const response = await fetch(`${base}/v1/jobs/${id}`, { headers: auth });
+  const job = (await response.json()) as {
+    progress?: { stage: string; engine: string; remainingSeconds: number; fraction: number };
+  };
+  NodeAssert.equal(job.progress?.stage, "transcribing");
+  NodeAssert.equal(job.progress?.engine, "cloud");
+  NodeAssert.equal(job.progress?.remainingSeconds, 3);
+  NodeAssert.ok((job.progress?.fraction ?? 0) > 0.2);
+  await store.update(id, { status: "done" }, 2);
+  const done = (await (await fetch(`${base}/v1/jobs/${id}`, { headers: auth })).json()) as object;
+  NodeAssert.equal("progress" in done, false);
+  progress.transcriptionEnded(id);
+  await store.remove(id);
 });

@@ -7,6 +7,8 @@ import {
   newChatVoiceItem,
   threadVoiceStatus,
   voiceDeliveryNotice,
+  voiceItemLabel,
+  voiceProgressDisplay,
   voiceQueueItems,
   voiceThreadStartOf,
   withVoiceMessages,
@@ -133,5 +135,62 @@ describe("a recording sent from a new chat", () => {
       placeholder: "gehoert […]",
     });
     expect(voiceThreadStartOf({ id: "voice-1" }).placeholder).toBe("Voice message");
+  });
+});
+
+describe("the progress of a recording", () => {
+  const transcribing = (remainingSeconds: number) =>
+    ({
+      stage: "transcribing",
+      fraction: 0.634,
+      remainingSeconds,
+      engine: "cloud",
+      audioSeconds: 40,
+    }) as const;
+
+  it("shows the share of the upload that arrived", () => {
+    expect(
+      voiceProgressDisplay(item({ phase: "uploading", remoteStatus: null }), {
+        stage: "uploading",
+        fraction: 0.42,
+      }),
+    ).toEqual({ fraction: 0.42, detail: "42%" });
+  });
+
+  it("shows the transcription estimate with the time left", () => {
+    expect(voiceProgressDisplay(item({}), transcribing(5))).toEqual({
+      fraction: 0.634,
+      detail: "63% · 5 s left",
+    });
+    expect(voiceProgressDisplay(item({}), transcribing(130)).detail).toBe("63% · 3 min left");
+    expect(voiceProgressDisplay(item({}), transcribing(0)).detail).toBe("63%");
+  });
+
+  it("shows no bar for a report of another phase or a settled recording", () => {
+    const none = { fraction: null, detail: null };
+    expect(voiceProgressDisplay(item({}), null)).toEqual(none);
+    expect(voiceProgressDisplay(item({}), { stage: "uploading", fraction: 1 })).toEqual(none);
+    expect(voiceProgressDisplay(item({ remoteStatus: "queued" }), transcribing(5))).toEqual(none);
+    expect(voiceProgressDisplay(item({ phase: "failed" }), transcribing(5))).toEqual(none);
+  });
+
+  it("says why nothing moves while the computer is out of reach", () => {
+    expect(voiceProgressDisplay(item({}), { stage: "unreachable" })).toEqual({
+      fraction: null,
+      detail: "No connection, trying again",
+    });
+  });
+});
+
+describe("the label of a failed recording", () => {
+  it("puts the service's common failures in the user's words", () => {
+    const failed = (error: string) => voiceItemLabel(item({ phase: "failed", error }));
+    expect(failed("Too quiet or noisy to understand. Retry to transcribe it anyway.")).toBe(
+      "Too quiet or noisy to understand. Retry to transcribe it anyway.",
+    );
+    expect(failed("every engine failed (cloud: cap; local: no model)")).toBe(
+      "Your computer could not transcribe it. The audio is kept, retry later.",
+    );
+    expect(failed("The recording could not be saved.")).toBe("The recording could not be saved.");
   });
 });

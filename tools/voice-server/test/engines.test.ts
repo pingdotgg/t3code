@@ -41,6 +41,7 @@ NodeTest.test("cloud is the default engine and local the fallback", () => {
 
 NodeTest.test("a failing engine hands the recording to the next", async () => {
   const logs: string[] = [];
+  const started: string[] = [];
   const result = await recognizeInOrder(
     [
       engine("cloud", async () => {
@@ -50,10 +51,13 @@ NodeTest.test("a failing engine hands the recording to the next", async () => {
     ],
     request(),
     (line) => logs.push(line),
+    (name) => started.push(name),
   );
   NodeAssert.equal(result.engine, "local");
   NodeAssert.equal(result.text, " hallo");
   NodeAssert.match(logs[0] ?? "", /cloud failed/);
+  // The progress bar hears of every engine that takes over.
+  NodeAssert.deepEqual(started, ["cloud", "local"]);
 });
 
 NodeTest.test("the job fails only when every engine failed", async () => {

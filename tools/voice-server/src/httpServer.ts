@@ -10,6 +10,7 @@ import {
   type JobStore,
   type SendTarget,
 } from "./jobStore.ts";
+import type { ProgressTracker } from "./progress.ts";
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_META_BYTES = 256 * 1024;
@@ -40,6 +41,7 @@ export type HttpOptions = {
   readonly live: LiveStream;
   readonly now?: () => number;
   readonly log?: (message: string) => void;
+  readonly progress?: ProgressTracker;
 };
 
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest();
@@ -92,8 +94,10 @@ function sendJson(response: NodeHttp.ServerResponse, status: number, body: unkno
   response.end(JSON.stringify(body));
 }
 
-function publicJob(store: JobStore, job: Job) {
+function publicJob({ store, progress }: HttpOptions, job: Job) {
+  const transcription = job.status === "transcribing" ? progress?.transcription(job.id) : null;
   return {
+    ...(transcription ? { progress: transcription } : {}),
     id: job.id,
     status: job.status,
     mode: job.mode,
@@ -141,6 +145,7 @@ async function receiveUpload(
   const write = async (audio: Buffer) => {
     hash.update(audio);
     audioBytes += audio.length;
+    if (check.size) options.progress?.uploadProgress(id, audioBytes, check.size);
     if (!output.write(audio)) {
       await new Promise<void>((resolve) => output.once("drain", () => resolve()));
     }
@@ -194,6 +199,7 @@ async function receiveUpload(
     const { speaker, ...jobMeta } = meta;
     return await store.create(id, jobMeta, partial, (options.now ?? Date.now)(), speaker);
   } finally {
+    options.progress?.uploadEnded(id);
     // Destroying it with writes still queued, as a rejected upload can have, throws later.
     if (!output.writableEnded) await new Promise<void>((resolve) => output.end(() => resolve()));
     await NodeFSP.rm(partial, { force: true });
@@ -278,7 +284,7 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
       const existing = store.get(id);
       if (existing) {
         request.resume();
-        sendJson(response, 200, publicJob(store, existing));
+        sendJson(response, 200, publicJob(options, existing));
         return;
       }
       const check = parseUploadCheck(searchParams);
@@ -303,28 +309,30 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
       );
       await options.live.end(id);
       options.onJobCreated();
-      sendJson(response, 201, publicJob(store, job));
+      sendJson(response, 201, publicJob(options, job));
       return;
     }
     const job = store.get(id);
     if (!job) {
       request.resume();
-      sendJson(response, 404, { error: "not-found" });
+      // Still 404, so older phones keep reading it as "not uploaded yet".
+      const upload = request.method === "GET" && !action ? options.progress?.upload(id) : null;
+      sendJson(response, 404, { error: "not-found", ...(upload ? { progress: upload } : {}) });
       return;
     }
     const now = (options.now ?? Date.now)();
     if (request.method === "GET" && !action) {
-      sendJson(response, 200, publicJob(store, job));
+      sendJson(response, 200, publicJob(options, job));
       return;
     }
     if (request.method === "POST" && action === "/ack") {
       const acknowledged = await store.update(id, { acknowledgedAt: now }, now);
-      sendJson(response, 200, publicJob(store, acknowledged));
+      sendJson(response, 200, publicJob(options, acknowledged));
       return;
     }
     if (request.method === "POST" && action === "/claim") {
       const claimed = await store.claim(id, now);
-      sendJson(response, claimed ? 200 : 409, publicJob(store, store.get(id) ?? job));
+      sendJson(response, claimed ? 200 : 409, publicJob(options, store.get(id) ?? job));
       return;
     }
     if (request.method === "POST" && action === "/send") {
@@ -333,7 +341,7 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
       if (!target) return sendJson(response, 400, { error: "invalid-target" });
       const handed = await store.handOver(id, target, now);
       if (handed) options.onJobCreated();
-      sendJson(response, handed ? 200 : 409, publicJob(store, handed ?? store.get(id) ?? job));
+      sendJson(response, handed ? 200 : 409, publicJob(options, handed ?? store.get(id) ?? job));
       return;
     }
     if (request.method === "POST" && action === "/retry" && job.status === "failed") {
@@ -343,7 +351,7 @@ export function createHttpServer(options: HttpOptions): NodeHttp.Server {
         now,
       );
       options.onJobCreated();
-      sendJson(response, 200, publicJob(store, queued));
+      sendJson(response, 200, publicJob(options, queued));
       return;
     }
     sendJson(response, 405, { error: "method-not-allowed" });

@@ -71,6 +71,8 @@ export type VoiceInputSessionSnapshot = {
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
+  /** Send was pressed while dictating: the draft goes out once its words are in. */
+  readonly submissionQueued: boolean;
 };
 
 export type VoiceInputSessionActivity = {
@@ -117,6 +119,7 @@ export class VoiceInputSession {
     state: IDLE_VOICE_STATE,
     target: null,
     recordingStartedAt: null,
+    submissionQueued: false,
   };
   private activity = SILENT_ACTIVITY;
   private readonly listeners = new Set<() => void>();
@@ -253,18 +256,18 @@ export class VoiceInputSession {
         if (this.disposed) return;
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
-        this.publish({ ...this.snapshot, state, recordingStartedAt });
+        const settled = state.phase === "error" || state.phase === "idle";
+        const pending = settled ? this.pendingSubmission : null;
+        if (settled) this.pendingSubmission = null;
+        this.publish({
+          ...this.snapshot,
+          state,
+          recordingStartedAt,
+          submissionQueued: this.pendingSubmission !== null,
+        });
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
-        if (state.phase === "error") {
-          this.pendingSubmission = null;
-          return;
-        }
-        if (state.phase === "idle" && this.pendingSubmission !== null) {
-          const pending = this.pendingSubmission;
-          this.pendingSubmission = null;
-          if (pending.text !== undefined) pending.submit(pending.text);
-        }
+        if (state.phase === "idle" && pending?.text !== undefined) pending.submit(pending.text);
       },
     });
   }
@@ -305,7 +308,7 @@ export class VoiceInputSession {
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.publishActivity(SILENT_ACTIVITY);
-    this.publish({ ...this.snapshot, target });
+    this.publish({ ...this.snapshot, target, submissionQueued: false });
     return this.controller.start();
   }
 
@@ -327,6 +330,7 @@ export class VoiceInputSession {
       return false;
     }
     this.pendingSubmission = { ownerKey, submit };
+    this.publish({ ...this.snapshot, submissionQueued: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
     }
@@ -335,6 +339,13 @@ export class VoiceInputSession {
 
   stop(): Promise<void> {
     return this.controller.stop();
+  }
+
+  /** Changes a queued send back to plain dictation: the words land in the draft, nothing goes out. */
+  keepAsDraft(): void {
+    if (this.pendingSubmission === null) return;
+    this.pendingSubmission = null;
+    this.publish({ ...this.snapshot, submissionQueued: false });
   }
 
   cancel(): void {
@@ -349,7 +360,7 @@ export class VoiceInputSession {
   /** The editor for `ownerKey` now shows another draft; only a persistent target keeps going. */
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey || this.target.persistent) return;
-    this.pendingSubmission = null;
+    this.keepAsDraft();
     this.controller.ownerChanged();
   }
 
@@ -441,6 +452,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   state: IDLE_VOICE_STATE,
   target: null,
   recordingStartedAt: null,
+  submissionQueued: false,
 };
 const noSubscription = () => () => {};
 

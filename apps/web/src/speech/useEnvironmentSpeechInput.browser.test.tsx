@@ -58,7 +58,7 @@ const mocks = vi.hoisted(() => ({
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
   projectWords: {} as Record<string, SpeechCustomWords>,
-  transcripts: [] as Array<string | Error>,
+  transcripts: [] as Array<string | Error | Promise<string>>,
   committed: vi.fn(),
   draft: "",
   appleSpeech: false,
@@ -212,7 +212,7 @@ function mockPlatform(
                 ? `${[input.cloudProvider, (input as { cloudModel?: string }).cloudModel].filter(Boolean).join(":")} via ${environmentId}`
                 : environmentId,
             );
-            const next = mocks.transcripts.shift() ?? "dictated";
+            const next = await (mocks.transcripts.shift() ?? "dictated");
             if (next instanceof Error) throw next;
             return next;
           },
@@ -1000,6 +1000,27 @@ it("delivers a queued submission for a persistent draft after switching owners",
   });
   await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
   expect(mocks.storedDraft).toBe("dictated");
+});
+
+it("shows a queued send until the words are in and lets the user keep them as a draft", async () => {
+  setup({ destination: "env-a" });
+  const submit = vi.fn();
+  const transcript = Promise.withResolvers<string>();
+  mocks.transcripts = [transcript.promise];
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.submissionQueued).toBe(false);
+  await act(() => {
+    mocks.voice.submitAfterDictation(submit);
+  });
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("transcribing"));
+  expect(mocks.voice.submissionQueued).toBe(true);
+  await act(() => mocks.voice.keepAsDraft());
+  expect(mocks.voice.submissionQueued).toBe(false);
+  await act(async () => transcript.resolve("kept"));
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  expect(submit).not.toHaveBeenCalled();
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("kept", expect.anything());
 });
 
 it("drops a queued submission for a non-persistent draft when switching owners", async () => {
