@@ -4,7 +4,7 @@
  * scenario and check its metrics, so one flow can serve several issues.
  */
 import type { ThreadId } from "@t3tools/contracts";
-import type * as Crypto from "effect/Crypto";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -157,7 +157,9 @@ const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       new ScenarioFailure({ message: error instanceof Error ? error.message : String(error) }),
   );
 
-type Scenario = (ctx: ScenarioContext) => Effect.Effect<Metrics, ScenarioFailure, Crypto.Crypto>;
+type Scenario = (
+  ctx: ScenarioContext,
+) => Effect.Effect<Metrics, ScenarioFailure, SecureRandom.SecureRandom>;
 
 export const SCENARIOS = {
   /** Six upward flings in the long settled thread. */
@@ -217,6 +219,25 @@ export const SCENARIOS = {
       draftCleared: after.composer.draft === "",
       editorCleared: nativeText === "",
     } satisfies Metrics;
+  }, failure),
+
+  /** Types a message, scrolls up, taps "Scroll to end", then taps Send once. */
+  scrollToEndThenSend: Effect.fn("scenario.scrollToEndThenSend")(function* (ctx: ScenarioContext) {
+    yield* openThread(ctx, ctx.fixtures.longThread);
+    const text = `Follow-up ${(yield* uuid).slice(0, 8)} [[eval:reply]]`;
+    yield* typeInComposer(ctx, text);
+    const { height, threadX } = yield* geometry(ctx);
+    yield* ctx.device.swipe(threadX, Math.round(height * 0.2), Math.round(height * 0.45));
+    yield* waitForStill(ctx);
+    yield* ctx.device.press('label="Scroll to end"');
+    yield* waitForStill(ctx);
+    const scrolledToEnd = (yield* ctx.device.state).feed?.atEnd === true;
+    // Nothing may touch the screen between these taps. The bug lost the first touch after the arrow.
+    yield* ctx.device.press('label="Send"');
+    if (!(yield* ctx.env.delivered(ctx.fixtures.longThread, text)))
+      return { scrolledToEnd, serverMessages: 0 } satisfies Metrics;
+    const projection = yield* ctx.env.settled(ctx.fixtures.longThread);
+    return { scrolledToEnd, serverMessages: countUserText(projection, text) } satisfies Metrics;
   }, failure),
 
   /** A thread in the background finishes while the long thread sits mid-scroll. */

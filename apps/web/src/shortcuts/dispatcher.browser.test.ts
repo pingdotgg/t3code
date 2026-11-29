@@ -111,6 +111,48 @@ describe("command dispatcher", () => {
     expect(calls).toEqual(["command", "observe:true", "observe:false"]);
   });
 
+  it("consumes a command chord pressed inside a confirmation without running its handler", () => {
+    const command = vi.fn();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    const cancel = document.createElement("button");
+    dialog.append(cancel);
+    document.body.append(dialog);
+    using stack = new DisposableStack();
+    stack.defer(() => dialog.remove());
+    stack.defer(registerCommands({ "chat.new": command }, { keybindings }));
+    cancel.focus();
+
+    const event = new KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true });
+    cancel.dispatchEvent(event);
+
+    expect(command).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("skips capture scopes for keydowns inside a keybinding recorder", () => {
+    const command = vi.fn((event: KeyboardEvent) => {
+      event.preventDefault();
+    });
+    const recorder = document.createElement("div");
+    recorder.setAttribute("data-keybinding-capture", "");
+    const target = document.createElement("button");
+    recorder.append(target);
+    document.body.append(recorder);
+    using stack = new DisposableStack();
+    stack.defer(() => recorder.remove());
+    stack.defer(registerCommands({ "chat.new": command }, { keybindings, capture: true }));
+
+    const event = new KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true });
+    target.dispatchEvent(event);
+
+    expect(command).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+
+    press("k");
+    expect(command).toHaveBeenCalledOnce();
+  });
+
   it("routes a menu action to its newest handler", () => {
     const older = vi.fn();
     const newer = vi.fn();

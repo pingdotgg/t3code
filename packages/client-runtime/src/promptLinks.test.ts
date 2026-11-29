@@ -6,12 +6,14 @@ import {
   ThreadId,
   type PullRequestLinkedThreadsResult,
   type RepositoryIdentity,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
   pickPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
@@ -51,6 +53,36 @@ describe("findPromptLinkProjects", () => {
         (project) => project.id,
       ),
     ).toEqual(["gitcafe", "staging"]);
+  });
+});
+
+describe("findPromptLinkPullRequestThread", () => {
+  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+    const link: ThreadPullRequestLink = {
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+      url: "https://github.com/acme/web/pull/7",
+      source: "manual",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
+    const thread = (id: string, updatedAt: string, sideChat?: boolean) => ({
+      id,
+      updatedAt,
+      pullRequests: [link],
+      ...(sideChat === undefined ? {} : { lineage: { sideChat } }),
+    });
+    const found = findPromptLinkPullRequestThread(
+      [
+        thread("old", "2026-01-01T00:00:00.000Z"),
+        thread("parent", "2026-01-02T00:00:00.000Z", false),
+        thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+      ],
+      { owner: "acme", name: "web", number: 7 },
+    );
+    expect(found?.id).toBe("parent");
   });
 });
 
@@ -98,15 +130,21 @@ describe("resolvePromptLinkModelSelection", () => {
     instanceId: string,
     driver: string,
     status: "ready" | "warning" | "error" | "disabled" = "ready",
+    models: ReadonlyArray<{
+      readonly slug: string;
+      readonly name: string;
+      readonly aliases?: ReadonlyArray<string>;
+      readonly isDefault?: boolean;
+    }> = [
+      { slug: "small", name: "Small" },
+      { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
+    ],
   ) => ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver: ProviderDriverKind.make(driver),
     enabled: true,
     status,
-    models: [
-      { slug: "small", name: "Small" },
-      { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
-    ],
+    models,
   });
 
   it("maps the requested provider and model onto a usable instance", () => {
@@ -136,5 +174,38 @@ describe("resolvePromptLinkModelSelection", () => {
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "cursor", model: null }),
     ).toBeNull();
+  });
+
+  it("checks other usable instances in ready-before-warning order for the requested model", () => {
+    const providers = [
+      provider("warn", "codex", "warning", [
+        { slug: "work-only", name: "Work Only", isDefault: true },
+        { slug: "warn-only", name: "Warn Only" },
+      ]),
+      provider("personal", "codex", "ready", [{ slug: "base", name: "Base", isDefault: true }]),
+      provider("work", "codex", "ready", [
+        { slug: "work-only", name: "Work Only", isDefault: true },
+      ]),
+      provider("broken", "codex", "error", [{ slug: "broken-only", name: "Broken Only" }]),
+    ];
+
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "work-only" }),
+    ).toEqual({
+      selection: { instanceId: "work", model: "work-only" },
+      exact: true,
+    });
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "warn-only" }),
+    ).toEqual({
+      selection: { instanceId: "warn", model: "warn-only" },
+      exact: true,
+    });
+    expect(
+      resolvePromptLinkModelSelection(providers, { provider: "codex", model: "broken-only" }),
+    ).toEqual({
+      selection: { instanceId: "personal", model: "base" },
+      exact: false,
+    });
   });
 });
