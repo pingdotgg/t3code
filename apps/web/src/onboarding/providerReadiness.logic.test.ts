@@ -220,7 +220,12 @@ describe("resolveProviderTerminalCommand", () => {
 
   it.each([
     ["opencode", "darwin", {}, "curl -fsSL https://opencode.ai/v2/install | bash"],
-    ["kiro", "windows", {}, "irm 'https://cli.kiro.dev/install.ps1' | iex"],
+    [
+      "kiro",
+      "windows",
+      {},
+      `powershell -ExecutionPolicy ByPass -c "irm 'https://cli.kiro.dev/install.ps1' | iex"`,
+    ],
     ["fx", "windows", {}, null],
     ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
     ["acpRegistry", "linux", {}, null],
