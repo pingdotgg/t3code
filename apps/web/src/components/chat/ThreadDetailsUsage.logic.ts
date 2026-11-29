@@ -10,6 +10,7 @@ import {
   collectLimitPools,
   collectProviderUsageLimits,
   displayLimitWindows,
+  filterAntigravityHubAccount,
   hubRoutes,
   instanceHubs,
   type LimitPoolWindow,
@@ -82,7 +83,9 @@ function hubPool(
   const routes = hubRoutes(sources, driver, model);
   const routed = sources.map((source) => ({
     ...source,
-    accounts: source.accounts.filter(routes),
+    accounts: source.accounts
+      .filter(routes)
+      .map((account) => filterAntigravityHubAccount(account, model)),
   }));
   const readable = routed
     .flatMap((source) => source.accounts)

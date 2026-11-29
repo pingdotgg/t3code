@@ -25,6 +25,7 @@ import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { withAccountReadAt } from "../fork/usageReadAt/usageReadAt.ts";
 import * as ClaudeHub from "../fork/claudeUsageSource/claudeHub.ts";
+import { hubProvidersWithAntigravity } from "../fork/antigravityUsageSource/antigravityHub.ts";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -40,6 +41,7 @@ const AuthFile = Schema.Struct({
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
   organization_uuid: Schema.optional(Schema.String),
+  project_id: Schema.optional(Schema.Unknown),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -470,14 +472,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : new UsageLimitSourceError({ detail: "The hub could not list accounts." }),
       ),
     );
+    const providers = yield* hubProvidersWithAntigravity(HUB_PROVIDERS, hub.url, listedIdentity);
     const readable = accounts.flatMap((account) => {
-      const provider = HUB_PROVIDERS.get(account.provider);
+      const provider = providers.get(account.provider);
       return provider && !account.disabled ? [{ account, provider }] : [];
     });
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
-          account.disabled || HUB_PROVIDERS.has(account.provider) || !account.provider.trim()
+          account.disabled || providers.has(account.provider) || !account.provider.trim()
             ? []
             : [account.provider.trim()],
         ),

@@ -12,7 +12,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { filterAntigravityHubAccount, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -325,7 +325,10 @@ export function hubPoolResetAt(
 ): string | null {
   let earliest: number | null = null;
   const routes = hubRoutes(sources, driver, model);
-  for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {
+  for (const account of sources
+    .flatMap((source) => source.accounts)
+    .filter(routes)
+    .map((account) => filterAntigravityHubAccount(account, model))) {
     // An unread account may be the one still blocked, so its refill is unknown.
     if (account.usageLimits.unavailable) return null;
     const spent = account.usageLimits.windows.filter(

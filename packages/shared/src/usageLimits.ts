@@ -21,6 +21,12 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import {
+  filterAntigravityHubAccount,
+  sortAntigravityDisplayWindows,
+} from "./fork/antigravityUsageLimits.ts";
+
+export { filterAntigravityHubAccount };
 
 const MINUTE = 60_000;
 
@@ -553,6 +559,9 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
 }
 
 export function displayLimitWindows(pool: LimitPool) {
+  if (pool.driver === "antigravity") {
+    return sortAntigravityDisplayWindows(pool.windows, WINDOW_KIND_ORDER);
+  }
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
   const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");
@@ -1097,7 +1106,7 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: account.usageLimits,
+        limits: filterAntigravityHubAccount(account, model).usageLimits,
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
