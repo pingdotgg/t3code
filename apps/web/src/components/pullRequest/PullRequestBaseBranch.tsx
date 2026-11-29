@@ -4,6 +4,8 @@ import { type PullRequestUpdateMethod } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { type ReactNode } from "react";
+
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -55,6 +57,7 @@ function PullRequestBaseFreshnessWarning({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const summary =
     freshness.behindBy === null
       ? gt("This branch is out-of-date with {baseBranch}.", { baseBranch })
@@ -62,7 +65,7 @@ function PullRequestBaseFreshnessWarning({
           "{count, plural, one {This branch is out-of-date with {baseBranch} by {formatted} commit.} other {This branch is out-of-date with {baseBranch} by {formatted} commits.}}",
           {
             count: freshness.behindBy,
-            formatted: freshness.behindBy.toLocaleString(),
+            formatted: countFormat.format(freshness.behindBy),
             baseBranch,
           },
         );

@@ -75,6 +75,9 @@ function ExpandableSearch({
   );
 }
 
+const FIND_BLOCKER_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
+
 /**
  * The pull request list column. Its header holds the whole scope on one row: the page and the
  * host it reads on the left, then state, sort, filters, a folded search and refresh on the
@@ -134,6 +137,7 @@ export function PullRequestsColumn({
       if (event.defaultPrevented) return;
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
       if (event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
       event.preventDefault();
       setSearchOpen(true);
       const input = topbarSearchRef.current?.querySelector("input");
