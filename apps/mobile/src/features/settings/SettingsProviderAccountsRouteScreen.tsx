@@ -37,6 +37,8 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { CliProxyConnectionSection } from "./CliProxyConnectionSection";
+import { CliProxySwitchRow } from "./CliProxySwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -74,10 +76,13 @@ export function SettingsProviderAccountsRouteScreen() {
                   </Text>
                 </View>
               ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
+                <>
+                  <EnvironmentProviders
+                    environment={environment}
+                    providers={managedProviders(environment, providersByEnvironment)}
+                  />
+                  <CliProxyConnectionSection environment={environment} />
+                </>
               )}
             </SettingsSection>
           ))
@@ -154,6 +159,7 @@ function ProviderAccount({
   const gt = useGT();
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
+  const instance = environment.serverConfig.settings.providerInstances[instanceId];
   const target = { environmentId, input: { instanceId } };
   const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
   const options = { reportFailure: false, reportDefect: false };
@@ -263,19 +269,21 @@ function ProviderAccount({
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
-      : !provider.enabled
-        ? gt("Turned off")
-        : signedIn
-          ? gt("Signed in")
-          : isDiscovering
-            ? gt("Discovering sign-in methods…")
-            : needsExternalSetup
-              ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
-              : !provider.installed
-                ? gt("Not installed")
-                : usesCredentials
-                  ? gt("Connect to load models")
-                  : gt("Not signed in");
+      : provider.availability === "unavailable"
+        ? (provider.unavailableReason ?? provider.message ?? gt("Unavailable"))
+        : !provider.enabled
+          ? gt("Turned off")
+          : signedIn
+            ? gt("Signed in")
+            : isDiscovering
+              ? gt("Discovering sign-in methods…")
+              : needsExternalSetup
+                ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+                : !provider.installed
+                  ? gt("Not installed")
+                  : usesCredentials
+                    ? gt("Connect to load models")
+                    : gt("Not signed in");
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -439,6 +447,7 @@ function ProviderAccount({
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
       </View>
+      <CliProxySwitchRow environment={environment} instanceId={instanceId} instance={instance} />
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
