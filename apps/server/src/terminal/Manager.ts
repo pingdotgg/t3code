@@ -3709,19 +3709,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             return Effect.void;
           }
 
-          // Fanout can finish after a snapshot that already includes the event.
-          // Keep only its sequence, not its history, until the session changes.
-          if (snapshotFloor !== null) {
-            if (
-              event.type === "started" ||
-              event.type === "restarted" ||
-              event.type === "error" ||
-              event.type === "closed"
-            ) {
-              snapshotFloor = null;
-            } else if (typeof event.sequence === "number" && event.sequence <= snapshotFloor) {
-              return Effect.void;
-            }
+          // Fanout from the previous shell can finish after a replacement snapshot.
+          if (event.type === "started" || event.type === "restarted") {
+            snapshotFloor = event.snapshot.sequence ?? null;
+          } else if (event.type === "error" || event.type === "closed") {
+            snapshotFloor = null;
+          } else if (
+            snapshotFloor !== null &&
+            typeof event.sequence === "number" &&
+            event.sequence <= snapshotFloor
+          ) {
+            return Effect.void;
           }
 
           const attachEvent = terminalEventToAttachEvent(event);
