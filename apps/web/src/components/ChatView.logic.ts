@@ -114,7 +114,6 @@ import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   resolveSelectableProviderInstanceEntry,
-  isProviderInstancePickerVisible,
   type ProviderInstanceEntry,
 } from "../providerInstances";
 
@@ -505,13 +504,11 @@ export function buildLocalDraftThread(
 
 export function resolveComposerProviderSelection(input: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
-  providers: ReadonlyArray<ServerProvider>;
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
 }) {
-  const { candidateInstanceIds, lockedInstanceId } = input;
-  const requestedInstanceId = candidateInstanceIds.find(
+  const requestedInstanceId = input.candidateInstanceIds.find(
     (candidate) => candidate != null && candidate !== NO_PROVIDER_MODEL_SELECTION.instanceId,
   );
   const requestedDriverKind =
@@ -520,32 +517,25 @@ export function resolveComposerProviderSelection(input: {
     input.entries[0]?.driverKind ??
     ProviderDriverKind.make("unconfigured");
   const lockedContinuationGroupKey = input.lockedProvider
-    ? (input.entries.find((entry) => entry.instanceId === lockedInstanceId)?.continuationGroupKey ??
-      null)
+    ? (input.entries.find((entry) => entry.instanceId === input.lockedInstanceId)
+        ?.continuationGroupKey ?? null)
     : null;
   // Missing metadata must not move Antigravity history into another Google profile.
   const requiresExactInstance =
     input.lockedProvider === "antigravity" &&
-    lockedInstanceId != null &&
+    input.lockedInstanceId != null &&
     lockedContinuationGroupKey === null;
   const compatibleEntries = input.entries.filter(
     (entry) =>
       (!input.lockedProvider || entry.driverKind === input.lockedProvider) &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
-      (!requiresExactInstance || entry.instanceId === lockedInstanceId),
+      (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
   const selectedProviderEntry =
-    candidateInstanceIds
+    input.candidateInstanceIds
       .map((candidate) =>
         compatibleEntries.find(
-          (entry) =>
-            entry.instanceId === candidate &&
-            (isProviderInstancePickerVisible(entry) ||
-              // Retain the signed-out Google selection so its existing send guard explains sign-in.
-              (entry.driverKind === "antigravity" &&
-                entry.enabled &&
-                entry.isAvailable &&
-                entry.snapshot.auth.status === "unauthenticated")),
+          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
         ),
       )
       .find((entry) => entry !== undefined) ??
@@ -557,7 +547,7 @@ export function resolveComposerProviderSelection(input: {
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
-      ? (lockedInstanceId ?? requestedInstanceId)
+      ? (input.lockedInstanceId ?? requestedInstanceId)
       : requestedInstanceId;
   return {
     selectedProviderEntry,
@@ -583,7 +573,7 @@ export function resolveComposerInteractionMode(input: {
   };
 }
 
-export function getProviderModelSendBlockReason(
+export function getAntigravitySendBlockReason(
   provider:
     | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
     | null

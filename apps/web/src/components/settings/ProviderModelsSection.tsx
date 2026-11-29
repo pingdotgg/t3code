@@ -400,7 +400,7 @@ export function ProviderModelsSection({
               : ""}
           </span>
         </div>
-        {canManageCustomModels && driverKind !== "antigravity" && !isAdding ? (
+        {driverKind !== "antigravity" && !isAdding ? (
           <Button
             type="button"
             size="xs"

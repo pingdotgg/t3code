@@ -73,16 +73,16 @@ describe("isProviderInstancePickerReady", () => {
     expect(entry && isProviderInstancePickerReady(entry)).toBe(false);
   });
   it.each([{ availability: "unavailable" as const }, { status: "error" as const }])(
-    "excludes an unusable provider from picks and defaults: %j",
-    (unavailable) => {
-      const snapshot = {
-        ...provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
-        ...unavailable,
-      };
-      const [entry] = deriveProviderInstanceEntries([snapshot]);
+    "keeps an enabled provider visible even when it is not ready: %j",
+    (state) => {
+      const [entry] = deriveProviderInstanceEntries([
+        {
+          ...provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+          ...state,
+        },
+      ]);
       expect(isProviderInstancePickerReady(entry!)).toBe(false);
-      expect(isProviderInstancePickerVisible(entry!)).toBe(false);
-      expect(resolveSelectableProviderInstance([snapshot], snapshot.instanceId)).toBeUndefined();
+      expect(isProviderInstancePickerVisible(entry!)).toBe(true);
     },
   );
 
@@ -387,7 +387,7 @@ describe("resolveSelectableProviderInstance", () => {
     expect(resolveSelectableProviderInstance(providers, undefined)).toBe(ready);
   });
 
-  it("falls back to a healthy instance when the requested probe errored", () => {
+  it("keeps a requested instance even when its probe errored", () => {
     const requested = ProviderInstanceId.make("codex");
     const providers = [
       provider({
@@ -398,7 +398,7 @@ describe("resolveSelectableProviderInstance", () => {
       provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
     ];
 
-    expect(resolveSelectableProviderInstance(providers, requested)).toBe("claudeAgent");
+    expect(resolveSelectableProviderInstance(providers, requested)).toBe(requested);
   });
 
   // regression: #4117 users without Codex got a broken default provider
