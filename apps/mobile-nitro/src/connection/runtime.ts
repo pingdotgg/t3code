@@ -12,6 +12,7 @@ import { Atom } from "effect/reactivity";
 import * as Crypto from "../platform/crypto.ts";
 import { platformFetch } from "../platform/globals.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
+import * as BackgroundActivity from "./backgroundActivity.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
 import * as ConnectionStorage from "./storage.ts";
@@ -26,7 +27,9 @@ const layerHost = Layer.mergeAll(
 
 const layerHostWithRelay = Relay.layer.pipe(Layer.provideMerge(layerHost));
 
+// Background-work leases ride on the environment connections, like apps/mobile's.
 const layerConnection = Layer.mergeAll(
+  BackgroundActivity.layerReporter,
   ShellSnapshotLoader.layer,
   BoundedThreadSnapshotLoader.layer,
   PullRequestDiffLoader.layer,
@@ -40,7 +43,7 @@ const layerConnection = Layer.mergeAll(
       pingInterval: "10 seconds",
     }),
   ),
-  Layer.provideMerge(layerHostWithRelay),
+  Layer.provideMerge(Layer.mergeAll(layerHostWithRelay, BackgroundActivity.layerObserver)),
 );
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);

@@ -28,7 +28,7 @@ import * as EnvironmentCache from "./cache.ts";
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
     reason: "unsupported",
-    detail: `${feature} is not available in the React Nitro trial.`,
+    detail: `${feature} environments are only available in the desktop app.`,
   });
 
 // Like apps/mobile's connection platform: real connectivity, plus wakeups when the app returns to
