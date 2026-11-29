@@ -695,6 +695,18 @@ it.effect.each([
       assert.isFalse(
         yield* Effect.promise(() => hookAllows(sharedOpened, "Read", { file_path: "notes.md" })),
       );
+      for (const slug of ["room", "other-chat"])
+        for (const tool of ["Read", "Edit", "Write"])
+          assert.isFalse(
+            yield* Effect.promise(() =>
+              hookAllows(sharedOpened, tool, {
+                file_path: `${config.baseDir}/claude/projects/${slug}/d2426fa0-57f0-4119-a2ae-1d75299b322f.jsonl`,
+              }),
+            ),
+          );
+      assert.isFalse(
+        yield* Effect.promise(() => hookAllows(sharedOpened, "Bash", { command: "pwd" })),
+      );
       assert.isTrue(
         yield* Effect.promise(() =>
           hookAllows(sharedOpened, "mcp__kin__kin_chat_post", { text: "hi" }),

@@ -13,7 +13,14 @@ import { commentIdFor } from "../work/recordComments.ts";
 import { turnChat } from "./Audience.ts";
 import { parseChanges, sensitiveNow } from "../work/recordRows.ts";
 import { PRESETS } from "../work/registers.ts";
-import { chatClock, SESSION_CHANGES_CAP } from "./LeadPrompt.ts";
+import {
+  changeNoteLine,
+  chatClock,
+  SESSION_CHANGES_CAP,
+  type ChangeNote,
+  type StandingRuleChange,
+} from "./LeadPrompt.ts";
+import type { SessionDefinitions } from "./sessionDefinitions.ts";
 import { cappedText, encoded } from "./quote.ts";
 
 // A write stamped before the cursor can commit after it.
@@ -73,7 +80,7 @@ export interface OverflowGroup {
   readonly who: string;
   readonly count: number;
   readonly via?: "import";
-  readonly source?: "memory" | "chat" | "pulse";
+  readonly source?: "memory" | "chat" | "pulse" | "definition";
 }
 
 const CHAT_CURSOR_LIMIT = 1_000;
@@ -82,7 +89,7 @@ export const readCursor = Effect.fn("KinSessionChanges.cursor")(function* (
   orgId: KinOrgId,
   chatId: string | null,
   memoryHead: string | null,
-  agentId: KinAgentId,
+  agentId?: KinAgentId,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const at = yield* Clock.currentTimeMillis;
@@ -92,7 +99,7 @@ export const readCursor = Effect.fn("KinSessionChanges.cursor")(function* (
     SELECT c.chat_id AS id, c.last_seq AS seq, c.change_seq AS "changeSeq" FROM kin_chats c
     WHERE c.org_id = ${orgId} AND (c.chat_id = ${chatId} OR EXISTS (
       SELECT 1 FROM kin_chat_members m WHERE m.org_id = c.org_id AND m.chat_id = c.chat_id
-        AND m.agent_id = ${agentId} AND m.left_at IS NULL))
+        AND m.agent_id = ${agentId ?? null} AND m.left_at IS NULL))
     ORDER BY c.chat_id LIMIT ${CHAT_CURSOR_LIMIT + 1}`;
   if (chatVersions.length > CHAT_CURSOR_LIMIT)
     return yield* new SessionChangesSourceFailed({
@@ -154,6 +161,11 @@ interface Input {
   readonly orgId: KinOrgId;
   readonly agentId: KinAgentId;
   readonly chatId: string;
+  readonly definitions?: {
+    readonly before: SessionDefinitions;
+    readonly after: SessionDefinitions;
+    readonly standingCount: number;
+  };
   readonly sessionWakeupIds: ReadonlyArray<KinWakeupId>;
   readonly from: Cursor;
   readonly to: Cursor;
@@ -752,6 +764,71 @@ const pulseChanges = Effect.fn("KinSessionChanges.pulse")(function* (input: Inpu
   ];
 });
 
+export function standingRuleChanges(
+  was: string | undefined,
+  current: string | undefined,
+  stamp: { readonly at: number } | undefined,
+): ReadonlyArray<StandingRuleChange> {
+  if (was === undefined || current === undefined || was === current) return [];
+  // rules.md is the owner's one stored rulebook, not a table of independently keyed rules.
+  const source = { subject: { kind: "standing", key: "rules.md" } as const, ...stamp };
+  return [
+    was === ""
+      ? { ...source, change: "added", is: current }
+      : current === ""
+        ? { ...source, change: "withdrawn", was }
+        : { ...source, change: "changed", was, is: current },
+  ];
+}
+
+const definitionChanges = (before: SessionDefinitions, after: SessionDefinitions) => {
+  const notes: ChangeNote[] = [];
+  if (before.zone !== after.zone)
+    notes.push({ subject: { kind: "zone" }, change: "changed", was: before.zone, is: after.zone });
+
+  for (const kind of ["list", "budget", "recipe"] as const) {
+    if (kind === "budget" && !after.moneyOn) continue;
+    const previous = new Map(before[`${kind}s`].map((row) => [row.key, row]));
+    const current = new Map(after[`${kind}s`].map((row) => [row.key, row]));
+    for (const [key, row] of current) {
+      const prior = previous.get(key);
+      const subject = { kind, name: row.name } as const;
+      // A list that goes off-screen is not a withdrawal. An archived list is still a stored row.
+      if ("archivedAt" in row && typeof row.archivedAt === "number") {
+        if (prior !== undefined && "archivedAt" in prior && prior.archivedAt === null)
+          notes.push({ subject, at: row.archivedAt, change: "withdrawn", was: prior.value });
+        continue;
+      }
+      const stamp =
+        prior === undefined || prior.revision !== row.revision || prior.at !== row.at
+          ? {
+              ...(row.at === undefined ? {} : { at: row.at }),
+              ...(row.who === undefined ? {} : { who: row.who }),
+            }
+          : {};
+      if (prior === undefined || ("archivedAt" in prior && prior.archivedAt !== null))
+        notes.push({ subject, ...stamp, change: "added", is: row.value });
+      else if (
+        prior.value !== row.value ||
+        prior.name !== row.name ||
+        prior.revision !== row.revision
+      ) {
+        const value = (one: typeof row) => {
+          if (prior.name !== row.name) return `${one.name}; ${one.value}`;
+          if (prior.value !== row.value || one.revision === undefined) return one.value;
+          return `${one.value}; revision ${String(one.revision).slice(0, 12)}`;
+        };
+        notes.push({ subject, ...stamp, change: "changed", was: value(prior), is: value(row) });
+      }
+    }
+    if (kind !== "list")
+      for (const [key, row] of previous)
+        if (!current.has(key))
+          notes.push({ subject: { kind, name: row.name }, change: "withdrawn", was: row.value });
+  }
+  return notes;
+};
+
 export const sessionChanges = Effect.fn("KinSessionChanges.since")(function* (input: Input) {
   const sql = yield* SqlClient.SqlClient;
   const [owner] = yield* source(
@@ -761,7 +838,11 @@ export const sessionChanges = Effect.fn("KinSessionChanges.since")(function* (in
     LIMIT 1`,
   );
   if (owner === undefined) return yield* new SessionChangesNotOwnerChat({});
-  const lines = [
+  const notes =
+    input.definitions === undefined
+      ? []
+      : definitionChanges(input.definitions.before, input.definitions.after);
+  const ordinary = [
     ...(yield* source("records", recordChanges(input))),
     ...(yield* source("comments", commentChanges(input))),
     ...(yield* source("numbers", numberChanges(input))),
@@ -770,8 +851,17 @@ export const sessionChanges = Effect.fn("KinSessionChanges.since")(function* (in
     ...(yield* source("memory", memoryChanges(input))),
     ...(yield* source("chats", chatChanges(input))),
     ...(yield* source("pulse", pulseChanges(input))),
-  ].sort((a, b) => a.at - b.at);
-  const shown = lines.filter((line) => line.text !== undefined).slice(-SESSION_CHANGES_CAP);
+  ];
+  const definitionLines = notes.map((note) => ({
+    at: note.at ?? input.now,
+    list: note.subject.kind === "zone" ? "Time zone" : `${note.subject.kind}s`,
+    source: "definition" as const,
+    who: "",
+    text: changeNoteLine(note, input.now, input.zone),
+  }));
+  const lines: ReadonlyArray<Line> = [...ordinary, ...definitionLines].sort((a, b) => a.at - b.at);
+  const slots = SESSION_CHANGES_CAP - (input.definitions?.standingCount ?? 0);
+  const shown = slots === 0 ? [] : lines.filter((line) => line.text !== undefined).slice(-slots);
   const kept = new Set(shown);
   const overflow = new Map<string, OverflowGroup>();
   for (const line of lines) {
