@@ -205,7 +205,24 @@ type ThreadHandoff = NonNullable<OrchestrationV2ThreadShell["handoff"]>;
 
 /** A thread can start a move unless one is waiting, under way or done. */
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
-  handoff == null || handoff.state === "failed";
+  handoff == null || handoff.state === "failed" || handoff.state === "proposed";
+
+/**
+ * The machine a move starts on before the user picks: `preferred` while it can take the thread,
+ * else the only one that can. Several with no preference leave the choice blank.
+ */
+export const defaultHandoffTarget = <
+  Option extends { readonly environmentId: EnvironmentId; readonly reason: string | null },
+>(
+  options: ReadonlyArray<Option>,
+  preferred: EnvironmentId | null | undefined,
+): Option | undefined => {
+  const movable = options.filter((option) => option.reason === null);
+  return (
+    movable.find((option) => option.environmentId === preferred) ??
+    (movable.length === 1 ? movable[0] : undefined)
+  );
+};
 
 /** The copy left behind takes no messages once the move is under way. */
 export const threadHandoffClosesComposer = (

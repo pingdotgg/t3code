@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -58,10 +59,7 @@ function ThreadHandoffDialog({
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
-  const movable = options.filter((option) => option.reason === null);
-  const chosen =
-    movable.find((option) => option.environmentId === picked) ??
-    (movable.length === 1 ? movable[0] : undefined);
+  const chosen = defaultHandoffTarget(options, picked);
 
   // The move outlasts the dialog: the thread's own notice shows how it goes.
   const move = () => {
