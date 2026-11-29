@@ -50,6 +50,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.railCompose = railCompose }
   }
 
+  var materialBackground: Bool = false {
+    didSet { view.materialBackground = materialBackground }
+  }
+
   var statusTitle: String? {
     didSet { view.statusTitle = statusTitle }
   }
@@ -102,6 +106,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var titleMenu: [NavigationFilter] = [] { didSet { apply() } }
   var leadingSubtitle: String? { didSet { apply() } }
   var railCompose = false { didSet { apply() } }
+  var materialBackground = false { didSet { apply() } }
   var onTitleMenuSelected: (any Callback<(String), Void>)?
   var statusTitle: String? { didSet { apply() } }
   var statusProgress = false { didSet { apply() } }
@@ -171,6 +176,31 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return nil
   }
 
+  private func applyBackground(_ item: UINavigationItem) {
+    guard materialBackground else {
+      if item.standardAppearance === materialAppearance { item.standardAppearance = nil }
+      if item.scrollEdgeAppearance === materialAppearance { item.scrollEdgeAppearance = nil }
+      if item.compactScrollEdgeAppearance === materialAppearance {
+        item.compactScrollEdgeAppearance = nil
+      }
+      return
+    }
+    let appearance = materialAppearance ?? {
+      let appearance = UINavigationBarAppearance()
+      appearance.configureWithDefaultBackground()
+      appearance.backgroundEffect = UIBlurEffect(style: .systemChromeMaterial)
+      // Keep the app's bar title font (AppDelegate), which the appearance would otherwise reset.
+      appearance.titleTextAttributes = UINavigationBar.appearance().titleTextAttributes ?? [:]
+      return appearance
+    }()
+    materialAppearance = appearance
+    item.standardAppearance = appearance
+    item.scrollEdgeAppearance = appearance
+    item.compactScrollEdgeAppearance = appearance
+  }
+
+  private var materialAppearance: UINavigationBarAppearance?
+
   private func apply() {
     guard window != nil, let controller = hostViewController() else { return }
     let item = controller.navigationItem
@@ -190,6 +220,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     }
 
     applyTitle(item)
+    applyBackground(item)
 
     // Action buttons sit right of the filter button, in their given order.
     let others = (item.rightBarButtonItems ?? []).filter { button in

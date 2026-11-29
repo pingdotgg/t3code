@@ -63,6 +63,11 @@ export declare class NavigationBarItems extends View {
   titleMenu: NavigationFilter[];
   /** Puts the tab bar's compose button in this bar while the iPhone Duo's rail holds the tabs. */
   railCompose: boolean;
+  /**
+   * Gives the bar UIKit's default material background in every scroll state. For screens whose
+   * list is flipped, where the bar's scroll edge effect can't follow the content.
+   */
+  materialBackground: boolean;
   /** Replaces the leading title with a tappable connection status, like apps/mobile's headers. */
   statusTitle: string | undefined;
   /** Shows a spinner beside `statusTitle` instead of the offline symbol. */

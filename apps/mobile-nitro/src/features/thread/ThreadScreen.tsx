@@ -349,6 +349,9 @@ export function ThreadScreen() {
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
+          // The flipped timeline can't drive the bar's scroll edge effect, so the bar keeps
+          // UIKit's material background instead.
+          materialBackground
           title={{
             text: shell?.title ?? params.title,
             // A running git action shows here, like apps/mobile's progress toast.
@@ -379,18 +382,6 @@ export function ThreadScreen() {
           }}
           style={{ scaleY: -1 }}
           layout={{ flex: 1 }}
-        />
-        {/* Stands in for the nav bar's scroll edge effect, which is off for the flipped list. */}
-        <View
-          isUserInteractionEnabled={false}
-          layout={{ position: "absolute", top: 0, left: 0, right: 0, height: insets.top + 28 }}
-          style={{
-            background: {
-              type: "linear-gradient",
-              colors: [theme.screen, theme.screen, theme.screenClear],
-              locations: [0, insets.top / (insets.top + 28), 1],
-            },
-          }}
         />
         <Composer
           threadRef={threadRef}

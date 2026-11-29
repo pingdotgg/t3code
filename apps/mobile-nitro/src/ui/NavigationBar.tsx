@@ -24,6 +24,7 @@ interface NativeProps extends SharedViewProps {
   leadingSubtitle?: string;
   titleMenu?: NavigationFilter[];
   railCompose?: boolean;
+  materialBackground?: boolean;
 }
 
 declare module "react-nitro-renderer" {
@@ -63,6 +64,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   railCompose: (view, value) => {
     view.railCompose = value ?? false;
+  },
+  materialBackground: (view, value) => {
+    view.materialBackground = value ?? false;
   },
   statusTitle: (view, value) => {
     view.statusTitle = value;
@@ -138,6 +142,8 @@ export function NavigationBar(props: {
   readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
   /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs. */
   readonly railCompose?: boolean;
+  /** UIKit's material bar background in every scroll state, for flipped lists. */
+  readonly materialBackground?: boolean;
 }) {
   const { search, filters, actions, title, menu } = props;
   const onAction = (id: string) => {
@@ -187,6 +193,7 @@ export function NavigationBar(props: {
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
+      materialBackground={props.materialBackground ?? false}
       {...(title?.status === undefined ? {} : { statusTitle: title.status.label })}
       statusProgress={title?.status?.progress ?? false}
       statusColor={theme.muted}
