@@ -1883,16 +1883,13 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const worksheet = read(resolveWorkbookPart(target));
         const columnLimit = 512;
         const columnStyles: Array<string | undefined> = [];
-        for (const group of children(childNamed(worksheet, "worksheet"))) {
-          if (group.name !== "cols") continue;
-          for (const col of children(group)) {
-            if (col.name !== "col" || col.attrs.style === undefined) continue;
-            const min = Number(col.attrs.min);
-            const max = Number(col.attrs.max);
-            if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min) continue;
-            for (let column = min - 1; column < Math.min(max, columnLimit); column++) {
-              columnStyles[column] = col.attrs.style;
-            }
+        for (const col of all(worksheet, "col", ["sheetData"])) {
+          if (col.attrs.style === undefined) continue;
+          const min = Number(col.attrs.min);
+          const max = Number(col.attrs.max);
+          if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min) continue;
+          for (let column = min - 1; column < Math.min(max, columnLimit); column++) {
+            columnStyles[column] = col.attrs.style;
           }
         }
         const populated = (cell: XmlNode) => {
