@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
 import { it, afterEach, describe, expect } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -712,6 +714,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(exact.entries.toSorted((a, b) => (a.path < b.path ? -1 : 1))).toEqual(
           expected.map((path) => ({ path, kind: "file" })),
         );
+
+        // Hold the first Git lookup until all ten searches reach the worktree fallback.
+        // A fresh lookup after the burst must still observe external Git changes.
+        const allEntered = yield* Deferred.make<void>();
+        const vcs = yield* VcsProcess.VcsProcess;
+        const run = vcs.run.bind(vcs);
+        let discoveries = 0;
+        let entered = 0;
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "WorkspaceEntries.findNestedWorktreeFiles") {
+              entered++;
+              if (entered === 10) Deferred.doneUnsafe(allEntered, Effect.void);
+            }
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const spy = vi.spyOn(vcs, "run").mockImplementation((input) => {
+          if (input.operation !== "WorkspaceEntries.listWorktrees") return run(input);
+          if (input.args.includes("-z")) discoveries++;
+          return Deferred.await(allEntered).pipe(Effect.andThen(run(input)));
+        });
+        const concurrent = yield* Effect.forEach(
+          Array.from({ length: 10 }),
+          () => searchWorkspaceEntries({ cwd, query: "src/foo.py", limit: 25, kind: "file" }),
+          { concurrency: "unbounded" },
+        ).pipe(Effect.withTracer(tracer));
+        expect(concurrent).toEqual(Array.from({ length: 10 }, () => exact));
+        expect(discoveries).toBe(1);
+        yield* searchWorkspaceEntries({ cwd, query: "src/foo.py", limit: 25, kind: "file" });
+        expect(discoveries).toBe(2);
+        spy.mockRestore();
 
         const partial = yield* searchWorkspaceEntries({ cwd, query: "src/fo", limit: 25 });
         for (const path of expected) {

@@ -3114,6 +3114,34 @@ it.effect("serializes branch reads with detailed refresh publication", () => {
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 
+it.effect("coalesces ten overlapping branch refreshes into two fresh reads", () => {
+  const state = newState();
+  return Effect.gen(function* () {
+    const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    state.branchRead = () =>
+      ++reads === 1
+        ? Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as("old"),
+          )
+        : Effect.succeed("new");
+    const first = yield* b.refreshBranchStatus({ cwd: "/repo" }).pipe(Effect.forkScoped);
+    yield* Deferred.await(entered);
+    const pending = yield* Effect.forEach(Array.from({ length: 9 }), () =>
+      b.refreshBranchStatus({ cwd: "/repo" }).pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(first)).refName, "old");
+    for (const fiber of pending) assert.equal((yield* Fiber.join(fiber)).refName, "new");
+    assert.equal(reads, 2);
+    yield* b.refreshBranchStatus({ cwd: "/repo" });
+    assert.equal(reads, 3);
+  }).pipe(Effect.provide(layerTestFor(state)));
+});
+
 it.effect("publishes overlapping branch reads in checkout order", () => {
   const state = newState();
   return Effect.gen(function* () {

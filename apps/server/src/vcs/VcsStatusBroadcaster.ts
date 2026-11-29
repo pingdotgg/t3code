@@ -34,6 +34,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as LeadingTrailingRefresh from "../background/LeadingTrailingRefresh.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1030,55 +1031,15 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // A request made during a refresh needs a read that starts after it, so overlapping requests
-  // share one follow-up. Keyed by raw cwd because auto-pull policy depends on it.
-  // Missing means idle; null means running with no follow-up queued.
-  type SharedRefresh = Deferred.Deferred<VcsRefreshStatusResult, GitManagerServiceError>;
-  const queuedRefreshesRef = yield* Ref.make(new Map<string, SharedRefresh | null>());
-
-  const runQueuedRefreshes = Effect.fn("VcsStatusBroadcaster.runQueuedRefreshes")(function* (
-    rawCwd: string,
-    first: SharedRefresh,
-  ) {
-    let next: SharedRefresh | null = first;
-    while (next !== null) {
-      yield* Deferred.into(refreshStatus(rawCwd), next);
-      next = yield* Ref.modify(queuedRefreshesRef, (queued) => {
-        const followUp = queued.get(rawCwd) ?? null;
-        const nextQueued = new Map(queued);
-        if (followUp === null) {
-          nextQueued.delete(rawCwd);
-        } else {
-          nextQueued.set(rawCwd, null);
-        }
-        return [followUp, nextQueued] as const;
-      });
-    }
-  });
-
+  // Keyed by raw cwd because auto-pull policy depends on it.
+  const statusRefreshes = yield* LeadingTrailingRefresh.make(broadcasterScope, (cwd: string) =>
+    refreshStatus(cwd),
+  );
   const shareQueuedRefreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
     "VcsStatusBroadcaster.shareQueuedRefreshStatus",
   )(function* (rawCwd, options) {
     if (options?.localOnly) return yield* refreshStatus(rawCwd, options);
-    const requested = yield* Deferred.make<VcsRefreshStatusResult, GitManagerServiceError>();
-    // Registering and forking together keeps an interrupt from leaving an entry with no worker.
-    const shared = yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        const followUp = yield* Ref.modify(
-          queuedRefreshesRef,
-          (queued): readonly [SharedRefresh | undefined, Map<string, SharedRefresh | null>] => {
-            if (!queued.has(rawCwd)) return [undefined, new Map(queued).set(rawCwd, null)];
-            const followUp = queued.get(rawCwd) ?? requested;
-            return [followUp, new Map(queued).set(rawCwd, followUp)];
-          },
-        );
-        if (followUp !== undefined) return followUp;
-        // The broadcaster scope owns the work, so one caller's interrupt does not cancel it for the rest.
-        yield* runQueuedRefreshes(rawCwd, requested).pipe(Effect.forkIn(broadcasterScope));
-        return requested;
-      }),
-    );
-    return yield* Deferred.await(shared);
+    return yield* statusRefreshes.request(rawCwd);
   });
 
   const readHeadBranch = Effect.fn("VcsStatusBroadcaster.readHeadBranch")(function* (cwd: string) {
@@ -1354,26 +1315,35 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const refreshBranchStatus: VcsStatusBroadcaster["Service"]["refreshBranchStatus"] = Effect.fn(
-    "VcsStatusBroadcaster.refreshBranchStatus",
-  )(function* (input) {
-    const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-    if (!detailedSubscribers.has(cwd)) {
-      const { refName, isRepo } = yield* refreshBranchStatusCore(cwd);
-      return { refName, isRepo };
-    }
-    const { observation, refName, isRepo } = yield* readHeadBranch(cwd);
-    yield* publishBranch(cwd, { refName, isRepo }, observation);
-    yield* refreshBranchStatusCore(cwd).pipe(
+  // Keep the fast HEAD publication separate from the slower detailed refresh.
+  // Both are coalesced independently, preserving immediate branch feedback.
+  const branchDetails = yield* LeadingTrailingRefresh.make(broadcasterScope, (cwd: string) =>
+    refreshBranchStatusCore(cwd).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("VCS branch refresh failed", {
           cwdLength: cwd.length,
           ...remoteRefreshFailureDiagnostics(cause),
         }),
       ),
-      Effect.forkIn(broadcasterScope),
-    );
-    return { refName, isRepo };
+    ),
+  );
+  const branchRefreshes = yield* LeadingTrailingRefresh.make(broadcasterScope, (cwd: string) =>
+    Effect.gen(function* () {
+      if (!detailedSubscribers.has(cwd)) {
+        const { refName, isRepo } = yield* refreshBranchStatusCore(cwd);
+        return { refName, isRepo };
+      }
+      const { observation, refName, isRepo } = yield* readHeadBranch(cwd);
+      yield* publishBranch(cwd, { refName, isRepo }, observation);
+      yield* branchDetails.enqueue(cwd);
+      return { refName, isRepo };
+    }),
+  );
+  const refreshBranchStatus: VcsStatusBroadcaster["Service"]["refreshBranchStatus"] = Effect.fn(
+    "VcsStatusBroadcaster.refreshBranchStatus",
+  )(function* (input) {
+    const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+    return yield* branchRefreshes.request(cwd);
   });
 
   const streamBranchStatus: VcsStatusBroadcaster["Service"]["streamBranchStatus"] = (input) =>

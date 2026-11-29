@@ -21,6 +21,7 @@ const DEFAULT_PATH = "/usr/bin:/bin";
 // per directory and two at a time overall; the rest wait without holding a thread.
 const CHECK_LIMIT = 2;
 const directoryTails = new Map<string, Promise<unknown>>();
+const pendingChecks = new Map<string, Promise<NodeJS.ErrnoException | undefined>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
@@ -42,11 +43,18 @@ const access = async (path: string, mode: number) => {
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
 const check = (directory: string, path: string, mode: number) => {
+  // Concurrent commands often use the same cwd and executable. Share only the
+  // outstanding check, never a completed result (the filesystem can change).
+  const key = JSON.stringify([directory, path, mode]);
+  const pending = pendingChecks.get(key);
+  if (pending !== undefined) return Effect.promise(() => pending);
   const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
     access(path, mode),
   );
+  pendingChecks.set(key, result);
   directoryTails.set(directory, result);
   void result.then(() => {
+    if (pendingChecks.get(key) === result) pendingChecks.delete(key);
     if (directoryTails.get(directory) === result) directoryTails.delete(directory);
   });
   return Effect.promise(() => result);
