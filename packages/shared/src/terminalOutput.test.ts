@@ -561,3 +561,9 @@ describe("terminalOutputSpans", () => {
     expect(spans.map((span) => span.style?.color)).toEqual(["#1f2328", "#1f2328"]);
   });
 });
+
+describe("terminalOutputPlainText", () => {
+  it("strips both 7-bit and C1 CSI sequences", () => {
+    expect(terminalOutputPlainText("\u001b[31mA\u001b[0m \u009b31mRED\u009b0m")).toBe("A RED");
+  });
+});

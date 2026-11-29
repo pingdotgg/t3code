@@ -1097,7 +1097,7 @@ export function terminalOutputSpans(
 }
 
 // Colours and the cursor, erase and mode controls a saved transcript cannot replay.
-const CSI_PATTERN = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "gu");
+const CSI_PATTERN = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/gu;
 
 export function terminalOutputPlainText(text: string): string {
   return text.replace(CSI_PATTERN, "");
