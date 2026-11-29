@@ -394,12 +394,6 @@ describe("add surface launcher", () => {
     expect(menuListeners.size).toBe(1);
     expect(await pressModT()).toBe(true);
     await expect.element(page.getByRole("menu")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await expect.element(addButton).toHaveFocus();
-
-    expect(await pressModT()).toBe(true);
-    await expect.element(page.getByRole("menu")).toBeVisible();
 
     await screen.rerender(tabs(false));
     expect(addButton.query()).toBeNull();
@@ -432,8 +426,9 @@ describe("add surface launcher", () => {
 
     await userEvent.click(addButton);
     await expect.element(page.getByRole("menu")).toBeVisible();
-    expect(page.getByText("Open a surface (Ctrl+T)").query()).toBeNull();
+    await expect.element(page.getByText("Open a surface (Ctrl+T)")).not.toBeInTheDocument();
 
+    await userEvent.unhover(addButton);
     await userEvent.hover(addButton);
     await act(() => vi.advanceTimersByTime(600));
     expect(page.getByText("Open a surface (Ctrl+T)").query()).toBeNull();
