@@ -2720,10 +2720,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         const sessions = new Map(state.sessions);
 
-        const evicted = inactiveSessions.slice(
-          0,
-          inactiveSessions.length - maxRetainedInactiveSessions,
-        );
+        const toEvict = inactiveSessions.length - maxRetainedInactiveSessions;
+        const evicted = inactiveSessions.slice(0, toEvict);
         for (const session of evicted) {
           const key = toSessionKey(session.threadId, session.terminalId);
           sessions.delete(key);
