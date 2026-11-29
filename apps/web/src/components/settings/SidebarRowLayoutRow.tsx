@@ -372,7 +372,8 @@ function SidebarRowLayoutEditor() {
               <T context="flexible empty space in a layout">Spacer</T>
             </Button>
           </div>
-          <div className="flex flex-col gap-1.5">
+          {/* One label column for all lanes, as wide as the longest label in this language. */}
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-y-1.5">
             {LINES.map((line) => (
               <Lane
                 key={line}
@@ -446,16 +447,16 @@ function Lane(props: {
       role="group"
       aria-label={props.label}
       className={cn(
-        "flex min-h-11 items-center gap-3 rounded-card px-3 py-1.5",
+        "col-span-full grid min-h-11 grid-cols-subgrid items-center gap-x-3 rounded-card px-3 py-1.5",
         props.insertAt !== null
           ? "surface-selected-soft ring-1 ring-ring/50 ring-inset"
           : hidden
-            ? "border border-dashed border-divider"
+            ? "border border-dashed border-foreground/25"
             : "surface-well",
         props.refusesDrag && "opacity-50",
       )}
     >
-      <span className="w-14 shrink-0 text-meta text-muted-foreground">{props.label}</span>
+      <span className="min-w-14 text-meta text-muted-foreground">{props.label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {nodes}
         {hidden && props.tokens.length === 0 && props.insertAt === null ? (
@@ -489,7 +490,7 @@ function DraggableChip(props: {
       data-layout-item-line={props.line}
       aria-label={gt("Move {item}", { item: name })}
       className={cn(
-        "cursor-grab touch-none rounded-item outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+        "cursor-grab touch-none rounded-item outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring active:cursor-grabbing",
         props.token.id === "spacer" && "min-w-16 flex-1",
         props.dragging && props.token.form === null && "opacity-40",
       )}
@@ -579,7 +580,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
 function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: boolean }) {
   if (props.token.id === "spacer") {
     return (
-      <span className="flex h-7 w-full items-center justify-center rounded-item border border-dashed border-divider text-meta text-dim-foreground">
+      <span className="flex h-7 w-full items-center justify-center rounded-item border border-dashed border-foreground/25 text-meta text-dim-foreground">
         <T context="flexible empty space in a layout">space</T>
       </span>
     );
@@ -648,7 +649,7 @@ function PreviewWidthHandle(props: {
       aria-label={gt("Preview width")}
       aria-valuenow={props.width}
       tabIndex={0}
-      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-divider hover:after:bg-primary focus-visible:after:bg-primary"
+      className="absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-badge outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-muted-foreground/40 hover:after:bg-primary focus-visible:after:bg-primary"
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
         dragRef.current = { x: event.clientX, width: props.width };
@@ -736,15 +737,15 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
       {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
       <div className="flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-card surface-well px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div
-          className="relative h-fit max-w-full shrink-0 rounded-control text-sidebar-foreground"
-          // The sidebar's own color, as the theme previews paint theirs, so rows sit on what they sit on.
+          className="relative h-fit max-w-full shrink-0 rounded-control surface-grain text-sidebar-foreground"
+          // The sidebar's own color and grain, as the theme previews paint theirs, so rows sit on what they sit on.
           style={{ width, backgroundColor: "var(--color-sidebar)" }}
         >
           {/* Rows hover like the sidebar's, but a click only selects one: caught here before
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
           <ul
             role="presentation"
-            className="flex flex-col p-1"
+            className="flex flex-col p-(--sidebar-content-inset)"
             onClickCapture={(event) => {
               event.preventDefault();
               event.stopPropagation();
