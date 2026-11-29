@@ -5742,6 +5742,7 @@
   "0e573160f73e19bc": "Filen är inte tillgänglig.",
   "6ad6c8fbb630657d": "Filen är inte tillgänglig.",
   "9450d1827ef336a1": "En annan kopiering pågår.",
+  "a0f7092265ddd953": "Filen är klar att kopieras. Använd kommandot Kopiera igen.",
   "8f48999eb6d9e2e3": "{count, plural, one {{formatted} rad} other {{formatted} rader}}",
   "13b14784f8707ddd": "0 byte",
   "b75105bef8f564a4": "Visar de första 1 024 kolumnerna. Källa och Spara behåller alla kolumner.",
@@ -13171,5 +13172,9 @@
   "236911500e5aff7c": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "81aafe06d7fede9a": "Där T3 Code sparar sina data och worktrees",
   "9429f8ff8866edac": "Processor",
-  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt."
+  "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
+  "4845d80ee1fe19a3": "Tills det släpper",
+  "8ecce321b138f497": "I 1 timme",
+  "ade891d044b9530c": "Till i morgon",
+  "c49a17fe2c9e1346": "Avfärda meddelandet"
 }

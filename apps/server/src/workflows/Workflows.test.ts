@@ -1084,6 +1084,46 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
+it.effect("a paused run with an infinite retry delay stays readable and resumable", () =>
+  Effect.gen(function* () {
+    const paused = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          runPaused: (runId, ...rest) =>
+            Effect.tap(real.runPaused(runId, ...rest), () => Deferred.succeed(paused, undefined)),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
+    const definition = workflow(
+      "pause-infinity",
+      { version: 1, payload: Schema.Struct({}), resumeAfter: ["Infinity"] },
+      () => step("fail", { returns: Schema.Void, ...once }, Effect.fail("synthetic failure")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("pause-infinity", {}, { idempotencyKey: "one" });
+        yield* Deferred.await(paused);
+
+        const listed = yield* workflows.list({ status: "paused" });
+        assert.lengthOf(listed, 1);
+        assert.include(listed[0], { runId, status: "paused", resumesAt: null });
+        assert.include((yield* workflows.get(runId)).run, { status: "paused", resumesAt: null });
+        assert.isNull((yield* workflows.waitFor(runId, status("paused"))).resumesAt);
+
+        yield* workflows.resume(runId);
+        const pausedAgain = yield* workflows.waitFor(runId, (run) => run.pauses === 2);
+        assert.equal(pausedAgain.status, "paused");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>
@@ -2408,6 +2448,55 @@ it("a workflow refuses two daily schedules that fire at the same times", () => {
   checkTriggers("standup", [daily("09:00", { weekdays: [1] }), daily("09:00")]);
 });
 
+it.effect("a daily workflow summary lists weekdays only when restricted", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definitions = [
+      ["empty", daily("09:00", { weekdays: [] })],
+      ["omitted", daily("09:00")],
+      ["restricted", daily("09:00", { weekdays: [1, 3] })],
+      ["repeated", daily("09:00", { weekdays: [3, 1, 1] })],
+      ["everyDay", daily("09:00", { weekdays: [6, 5, 4, 3, 2, 1, 0] })],
+    ] as const;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const snapshot = Option.getOrThrow(
+          yield* Stream.runHead(Workflows.wholeLists(workflows.watch)),
+        );
+        const summaries = Object.fromEntries(
+          snapshot.workflows.map(({ name, triggers }) => [name, triggers]),
+        );
+        assert.deepStrictEqual(summaries, {
+          empty: ["daily at 09:00"],
+          omitted: ["daily at 09:00"],
+          restricted: ["daily at 09:00 on Mon, Wed"],
+          repeated: ["daily at 09:00 on Mon, Wed"],
+          everyDay: ["daily at 09:00"],
+        });
+      }),
+      definitions.map(([name, trigger]) =>
+        workflow(name, { version: 1, payload: Tick, triggers: [trigger] }, () => Effect.void),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it("a workflow refuses two issue triggers whose labels differ only by repetition", () => {
+  assert.throws(
+    () =>
+      checkTriggers("triage", [
+        issues.opened({ project: "p", labels: ["bug"] }),
+        issues.opened({ project: "p", labels: ["bug", "bug"] }),
+      ]),
+    /^workflow\("triage"\) lists the same trigger twice\. List it once\.$/,
+  );
+  checkTriggers("triage", [
+    issues.opened({ project: "p", labels: ["bug"] }),
+    issues.opened({ project: "p", labels: ["bug", "ui"] }),
+  ]);
+});
+
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();
@@ -2875,6 +2964,44 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
         assert.include(
           (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
           run.runId,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a list by tag shows a run once when it turns skipped between the two reads", () =>
+  Effect.gen(function* () {
+    const skipAfterRead = yield* Ref.make<string | undefined>(undefined);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.gen(function* () {
+        const real = yield* WorkflowStore.make;
+        return WorkflowStore.WorkflowStore.of({
+          ...real,
+          runsWhere: (where) =>
+            Effect.tap(real.runsWhere(where), () =>
+              where.skippedTopLevel === false
+                ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
+                    runId === undefined
+                      ? Effect.void
+                      : real.runEnded(runId, "skipped", "not applicable", null),
+                  )
+                : Effect.void,
+            ),
+        });
+      }),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const run = yield* workflows.start("sorter", { tags: ["triage"] }, { idempotencyKey: "r" });
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* Ref.set(skipAfterRead, run.runId);
+        assert.deepStrictEqual(
+          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          [[run.runId, "skipped"]],
         );
       }),
     );

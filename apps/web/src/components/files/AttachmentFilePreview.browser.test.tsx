@@ -3042,6 +3042,33 @@ it.each([
   },
 );
 
+it("selects only rendered Markdown attachment content on Cmd/Ctrl+A", async () => {
+  const file = new Blob(["# Heading\n\nRendered attachment body.\n"], { type: "text/markdown" });
+  await using screen = await render(
+    <>
+      <p>Surrounding chat thread.</p>
+      <div className="flex h-80 flex-col">
+        <AttachmentFilePreview
+          name="notes.md"
+          mimeType="text/markdown"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>
+    </>,
+  );
+  const body = screen.getByText("Rendered attachment body.");
+  await expect.element(body).toBeVisible();
+
+  await userEvent.click(body);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+
+  const selection = window.getSelection()?.toString() ?? "";
+  expect(selection).toContain("Rendered attachment body.");
+  expect(selection).not.toContain("Surrounding chat thread.");
+  expect(selection).not.toContain("notes.md");
+});
+
 it("shows a spinner while preparing and downloads directly in a plain browser without buffering", async () => {
   refreshedResources.length = 0;
   let resolveDownload!: (url: string) => void;

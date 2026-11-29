@@ -5769,5 +5769,9 @@
   "5d9bc70d1cb3b596": "{count} machines n’ont presque plus d’espace disque",
   "7bb6d3c4fe5cea0f": "{count} machines sont surchargées",
   "b48a4b390016a4f0": "Utilise {usage} alors que la mémoire ralentit les agents. L’arrêter aide les autres.",
-  "0d23483df1d6fc87": "Utilise {usage} alors que cette machine est surchargée. L’arrêter aide les autres."
+  "0d23483df1d6fc87": "Utilise {usage} alors que cette machine est surchargée. L’arrêter aide les autres.",
+  "8d712e3b01096e79": "Détails",
+  "2c53eb892bac43e3": "Jusqu’à résolution",
+  "e8ee3c10be8c2336": "1 heure",
+  "cf52a36d7e3addbc": "Masquer l’avis"
 }

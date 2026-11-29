@@ -5743,6 +5743,7 @@
   "0e573160f73e19bc": "Plik jest niedostępny.",
   "6ad6c8fbb630657d": "Plik jest niedostępny.",
   "9450d1827ef336a1": "Trwa już inne kopiowanie.",
+  "a0f7092265ddd953": "Plik jest gotowy do skopiowania. Ponownie użyj polecenia „Kopiuj”.",
   "8f48999eb6d9e2e3": "{count, plural, one {{formatted} linia} few {{formatted} linie} many {{formatted} linii} other {{formatted} linii}}",
   "13b14784f8707ddd": "0 bajtów",
   "b75105bef8f564a4": "Wyświetlanie pierwszych 1024 kolumn. Opcje Źródło i Zapisz zachowują każdą kolumnę.",
@@ -13172,5 +13173,9 @@
   "236911500e5aff7c": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "81aafe06d7fede9a": "Miejsce, w którym T3 Code trzyma dane i worktree",
   "9429f8ff8866edac": "CPU",
-  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno."
+  "79a21371b8db96da": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
+  "4845d80ee1fe19a3": "Do ustąpienia problemu",
+  "8ecce321b138f497": "Na 1 godzinę",
+  "ade891d044b9530c": "Do jutra",
+  "c49a17fe2c9e1346": "Odrzuć powiadomienie"
 }
