@@ -1,7 +1,7 @@
-# T3 Code Mobile
+# mncode Mobile
 
 > [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+> mncode is an unofficial fork of T3 Code. This guide covers building the mobile app from source.
 
 ## Quickstart
 
@@ -10,9 +10,9 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `T3 Code Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T3 Code Preview`
-- `production`: store/release build as `T3 Code`
+- `development`: Expo dev client, installable side-by-side as `mncode Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `mncode Preview`
+- `production`: store/release build as `mncode`
 
 Run commands from `apps/mobile`.
 

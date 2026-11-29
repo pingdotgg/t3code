@@ -33,9 +33,33 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
 
 exposeClerkBridge({ passkeys: true });
 
+interface PreloadBootConfig {
+  readonly legacyLocalStorage?: Record<string, string> | null;
+  readonly primaryPasteEnabled?: boolean;
+  readonly appBranding?: ReturnType<DesktopBridge["getAppBranding"]>;
+  readonly relayTelemetryEnabled?: boolean | null;
+  readonly systemLocale?: string | null;
+  readonly preferredSystemLanguages?: ReadonlyArray<string>;
+  readonly localEnvironmentBootstraps?: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
+  readonly localEnvironmentEnabled?: boolean;
+  readonly windowFullscreenState?: boolean;
+}
+
+// Single synchronous bootstrap IPC replaces 9 separate startup sendSync round-trips.
+let bootConfig: PreloadBootConfig | null = null;
+try {
+  const rawBootConfig: unknown = ipcRenderer.sendSync(IpcChannels.GET_BOOT_CONFIG_CHANNEL);
+  if (typeof rawBootConfig === "object" && rawBootConfig !== null) {
+    bootConfig = rawBootConfig as PreloadBootConfig;
+  }
+} catch {}
+
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
-  const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
+  const legacyItems: unknown =
+    bootConfig !== null && "legacyLocalStorage" in bootConfig
+      ? bootConfig.legacyLocalStorage
+      : ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
   if (typeof legacyItems === "object" && legacyItems !== null) {
     if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
       void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
@@ -71,10 +95,48 @@ syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
 let primaryPasteEnabled = true;
-try {
-  primaryPasteEnabled =
-    ipcRenderer.sendSync(IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL) !== false;
-} catch {}
+if (bootConfig !== null && typeof bootConfig.primaryPasteEnabled === "boolean") {
+  primaryPasteEnabled = bootConfig.primaryPasteEnabled;
+} else {
+  try {
+    primaryPasteEnabled =
+      ipcRenderer.sendSync(IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL) !== false;
+  } catch {}
+}
+
+let cachedRelayTelemetryEnabled: boolean | null =
+  bootConfig !== null && "relayTelemetryEnabled" in bootConfig
+    ? bootConfig.relayTelemetryEnabled === null
+      ? null
+      : bootConfig.relayTelemetryEnabled === true
+    : null;
+const hasBootRelayTelemetry = bootConfig !== null && "relayTelemetryEnabled" in bootConfig;
+
+let windowFullscreenState =
+  bootConfig !== null && typeof bootConfig.windowFullscreenState === "boolean"
+    ? bootConfig.windowFullscreenState
+    : null;
+if (windowFullscreenState !== null) {
+  ipcRenderer.on(
+    IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL,
+    (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {
+      if (typeof fullscreen === "boolean") {
+        windowFullscreenState = fullscreen;
+      }
+    },
+  );
+}
+
+let initialBootstraps =
+  bootConfig !== null && Array.isArray(bootConfig.localEnvironmentBootstraps)
+    ? bootConfig.localEnvironmentBootstraps
+    : null;
+if (initialBootstraps !== null) {
+  // @effect-diagnostics-next-line globalTimers:off - preload runs outside Effect runtime
+  setTimeout(() => {
+    initialBootstraps = null;
+  }, 0);
+}
 
 if (!primaryPasteEnabled) {
   // Blink pastes the PRIMARY selection on a middle-click mouseup unless it is default-prevented.
@@ -107,6 +169,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
+    if (bootConfig !== null && "appBranding" in bootConfig) {
+      const cached = bootConfig.appBranding;
+      return typeof cached === "object" && cached !== null ? cached : null;
+    }
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
     if (typeof result !== "object" || result === null) {
       return null;
@@ -114,8 +180,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return result as ReturnType<DesktopBridge["getAppBranding"]>;
   },
   getRelayTelemetryEnabled: () => {
+    if (hasBootRelayTelemetry && cachedRelayTelemetryEnabled !== null) {
+      return cachedRelayTelemetryEnabled;
+    }
     const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
-    return enabled === null ? null : enabled === true;
+    const resolved = enabled === null ? null : enabled === true;
+    if (resolved !== null) {
+      cachedRelayTelemetryEnabled = resolved;
+    }
+    return resolved;
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
@@ -140,16 +213,25 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
+    if (bootConfig !== null && "systemLocale" in bootConfig) {
+      return typeof bootConfig.systemLocale === "string" ? bootConfig.systemLocale : null;
+    }
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;
   },
   getPreferredSystemLanguages: () => {
+    if (bootConfig !== null && Array.isArray(bootConfig.preferredSystemLanguages)) {
+      return bootConfig.preferredSystemLanguages.filter((tag) => typeof tag === "string");
+    }
     const result: unknown = ipcRenderer.sendSync(
       IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
     );
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
   getLocalEnvironmentBootstraps: () => {
+    if (initialBootstraps !== null) {
+      return initialBootstraps;
+    }
     const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
     if (!Array.isArray(result)) {
       return [];
@@ -159,7 +241,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
+    bootConfig !== null && typeof bootConfig.localEnvironmentEnabled === "boolean"
+      ? bootConfig.localEnvironmentEnabled
+      : ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL) !== false,
   setLocalEnvironmentEnabled: (enabled) =>
     ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled),
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
@@ -320,7 +404,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   getWindowFullscreenState: () =>
-    ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
+    windowFullscreenState !== null
+      ? windowFullscreenState
+      : ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),
   onWindowFullscreenStateChange: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, fullscreen: unknown) => {

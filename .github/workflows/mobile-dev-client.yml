@@ -57,6 +57,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mobile-dev-client-${{ github.event.pull_request.number || inputs.fingerprint || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   android:
     name: Android ${{ matrix.abi }}

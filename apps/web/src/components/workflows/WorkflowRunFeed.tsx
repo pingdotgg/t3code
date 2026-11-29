@@ -1185,7 +1185,10 @@ function WorkflowTimeline({
     <nav aria-label={gt("Steps so far")} className="w-full shrink-0 @2xl/feed:w-96">
       <ol>
         {items.map((item, index) => (
-          <li key={item.key} className="relative">
+          <li
+            key={item.key}
+            className="relative [content-visibility:auto] [contain-intrinsic-block-size:auto_72px]"
+          >
             <Rail
               first={index === 0}
               last={item.branch === true || (index === items.length - 1 && !live)}

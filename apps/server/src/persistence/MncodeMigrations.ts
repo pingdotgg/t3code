@@ -1,0 +1,83 @@
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import Mncode002Bots from "./Migrations/Mncode002_Bots.ts";
+import Mncode003PerfIndexes from "./Migrations/Mncode003_PerfIndexes.ts";
+
+// One id sequence and one table schema for every fork branch: id 1 is AgentControlPlane
+// (feat/agent-control-plane), which already wrote this ledger into live databases.
+const mncodeMigrationEntries = [
+  [2, "Bots", Mncode002Bots],
+  [3, "PerfIndexes", Mncode003PerfIndexes],
+] as const;
+
+export const mncodeMigrationManifest = mncodeMigrationEntries.map(
+  ([id, name]) => [id, name] as const,
+);
+
+export const hasPendingMncodeMigrations = Effect.fn("hasPendingMncodeMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mncode_migrations'
+  `;
+  if (tables.length === 0) return true;
+  const rows = yield* sql<{ readonly migration_id: number }>`
+    SELECT migration_id FROM mncode_migrations
+  `;
+  const applied = new Set(rows.map((row) => row.migration_id));
+  return mncodeMigrationEntries.some(([id]) => !applied.has(id));
+});
+
+/**
+ * Applies fork-only SQLite migrations recorded in `mncode_migrations`.
+ * Never touches `effect_sql_migrations`, so upstream ids (122+) never collide
+ * or get skipped by Effect Migrator's MAX(id) rule.
+ */
+export const runMncodeMigrations = Effect.fn("runMncodeMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS mncode_migrations (
+      migration_id INTEGER PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    )
+  `;
+
+  const recordedRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM mncode_migrations
+  `;
+
+  const knownNames = new Map<number, string>(
+    mncodeMigrationEntries.map(([id, name]) => [id, name]),
+  );
+  for (const row of recordedRows) {
+    const expected = knownNames.get(row.migration_id);
+    if (expected !== undefined && expected !== row.name) {
+      return yield* Effect.die(
+        new Error(
+          `mncode_migrations id ${row.migration_id} is recorded as "${row.name}" but this build expects "${expected}"; two fork branches claimed the same id.`,
+        ),
+      );
+    }
+  }
+  const appliedIds = new Set(recordedRows.map((row) => row.migration_id));
+  const executed: Array<readonly [id: number, name: string]> = [];
+
+  for (const [id, name, migration] of mncodeMigrationEntries) {
+    if (appliedIds.has(id)) continue;
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* migration;
+        yield* sql`
+          INSERT INTO mncode_migrations (migration_id, name, applied_at)
+          VALUES (${id}, ${name}, ${nowIso})
+        `;
+      }),
+    );
+    executed.push([id, name]);
+  }
+
+  return executed;
+});

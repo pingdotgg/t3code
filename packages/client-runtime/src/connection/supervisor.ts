@@ -21,6 +21,7 @@ import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
+  assertValidSupervisorConnectionState,
   type ConnectionAttemptError,
   type ConnectionTarget,
   ConnectionTransientError,
@@ -452,15 +453,33 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     );
 
-  const clearLease = Effect.all(
-    [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
-    { discard: true },
+  const clearLease = Effect.uninterruptible(
+    Effect.all(
+      [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
+      { discard: true },
+    ),
   );
 
   const setState = Effect.fn("EnvironmentSupervisor.setState")(function* (
     next: SupervisorConnectionState,
   ) {
-    yield* SubscriptionRef.set(state, next);
+    yield* SubscriptionRef.set(state, assertValidSupervisorConnectionState(next));
+  });
+
+  const clearLeaseAndSetState = Effect.fn("EnvironmentSupervisor.clearLeaseAndSetState")(function* (
+    next: SupervisorConnectionState,
+  ) {
+    const validated = assertValidSupervisorConnectionState(next);
+    yield* Effect.uninterruptible(
+      Effect.all(
+        [
+          SubscriptionRef.set(session, Option.none()),
+          SubscriptionRef.set(prepared, Option.none()),
+          SubscriptionRef.set(state, validated),
+        ],
+        { discard: true },
+      ),
+    );
   });
 
   const signal = Effect.fn("EnvironmentSupervisor.signal")(function* (next: SupervisorSignal) {
@@ -1078,22 +1097,32 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
-    yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
-    yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
+    yield* Effect.uninterruptible(
+      Effect.all(
+        [
+          SubscriptionRef.set(prepared, Option.some(connectedLease.prepared)),
+          SubscriptionRef.set(session, Option.some(connectedLease.session)),
+          SubscriptionRef.set(
+            state,
+            assertValidSupervisorConnectionState({
+              desired: true,
+              network: currentIntent.network,
+              phase: "connected",
+              stage: null,
+              attempt,
+              generation: nextGeneration,
+              lastFailure: null,
+              retryAt: null,
+              refusedRouteIds,
+            }),
+          ),
+        ],
+        { discard: true },
+      ),
+    );
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
     }
-    yield* setState({
-      desired: true,
-      network: currentIntent.network,
-      phase: "connected",
-      stage: null,
-      attempt,
-      generation: nextGeneration,
-      lastFailure: null,
-      retryAt: null,
-      refusedRouteIds,
-    });
 
     const connectedExit = yield* Effect.raceFirst(
       connectedLease.session.closed.pipe(
@@ -1199,8 +1228,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!currentIntent.desired) {
         resetRetryLadder();
         latestFailure = null;
-        yield* clearLease;
-        yield* setState(availableState(currentIntent, generation));
+        yield* clearLeaseAndSetState(availableState(currentIntent, generation));
         yield* waitForSignal;
         continue;
       }
@@ -1208,8 +1236,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // so an explicit retry still tries instead of waiting for it to change.
       const ignoreOffline = replacing || retryRequested;
       if (currentIntent.network === "offline" && !ignoreOffline) {
-        yield* clearLease;
-        yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
+        yield* clearLeaseAndSetState(
+          offlineState(currentIntent, generation, failureCount + 1, latestFailure),
+        );
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();

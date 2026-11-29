@@ -3,14 +3,14 @@
   <id>com.t3tools.t3code</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>T3 Code</name>
+  <name>mncode</name>
   <summary>Desktop GUI for coding agents</summary>
   <developer id="com.t3tools">
-    <name>T3 Tools Inc.</name>
+    <name>mncode</name>
   </developer>
   <description>
     <p>
-      T3 Code is an open-source desktop app for coding agents. Work with your
+      mncode is an unofficial open-source fork of T3 Code for coding agents. Work with your
       existing agent subscriptions, review code changes, and run commands in
       your projects.
     </p>

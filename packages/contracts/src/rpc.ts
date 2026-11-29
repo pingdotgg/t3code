@@ -1,3 +1,4 @@
+import { BOT_WS_METHODS, BotWsRpcs } from "./botsRpc.ts";
 import {
   InferenceDiscoveryInput,
   InferenceDiscoveryResult,
@@ -736,6 +737,8 @@ export const WS_METHODS = {
   trainingGetEval: "training.getEval",
   trainingListArtifacts: "training.listArtifacts",
   trainingListEvals: "training.listEvals",
+
+  ...BOT_WS_METHODS,
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -3048,4 +3051,5 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  ...BotWsRpcs,
 ).middleware(RpcScopeAuthorization);

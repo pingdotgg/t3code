@@ -84,6 +84,8 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
 
   return [
     "default-src 'self'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
     `script-src ${scriptSources.join(" ")}`,
     `connect-src ${connectSources.join(" ")}`,
     `img-src 'self' ${input.scheme}: blob: data: http: https:`,
@@ -92,7 +94,7 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     `font-src 'self' ${input.scheme}: data:`,
     "worker-src 'self' blob:",
     "frame-src 'self' blob: http: https:",
-    "object-src 'self' blob: http: https:",
+    "object-src 'self' blob:",
     "form-action 'self'",
   ].join("; ");
 }

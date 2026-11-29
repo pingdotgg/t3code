@@ -88,7 +88,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeProjectClones
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve
-  | typeof WS_METHODS.trainingSubscribe;
+  | typeof WS_METHODS.trainingSubscribe
+  | typeof WS_METHODS.botsSubscribe;
 
 export type EnvironmentStreamCommandRpcTag =
   | typeof WS_METHODS.chatGptHandoffSubscribe

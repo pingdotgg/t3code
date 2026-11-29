@@ -673,7 +673,7 @@ export function pullRequestListAnsweredEmpty(view: {
 }
 
 export const pullRequestEnvironmentSetKey = (environmentIds: ReadonlyArray<string>): string =>
-  [...environmentIds].sort((left, right) => left.localeCompare(right)).join(",");
+  environmentIds.toSorted((left, right) => left.localeCompare(right)).join(",");
 
 export interface PullRequestPartitionsSnapshot {
   readonly authored: ReadonlyArray<EnvironmentPullRequestEntry>;

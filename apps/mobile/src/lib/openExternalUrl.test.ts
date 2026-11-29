@@ -1,7 +1,12 @@
 import { Linking } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { tryOpenExternalUrl, tryOpenWebLink } from "./openExternalUrl";
+import {
+  isSafeExternalUrl,
+  tryOpenAppDeepLink,
+  tryOpenExternalUrl,
+  tryOpenWebLink,
+} from "./openExternalUrl";
 
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
@@ -32,6 +37,49 @@ describe("tryOpenExternalUrl", () => {
     expect(diagnostics).not.toContain("private-state");
     expect(diagnostics).not.toContain("private-challenge");
     expect(diagnostics).not.toContain("43123");
+  });
+
+  it("rejects unsafe and internal app URL schemes before calling Linking.openURL", async () => {
+    openURL.mockResolvedValue(undefined);
+    for (const url of [
+      "mncode://pair?token=secret",
+      "t3code://pair?token=secret",
+      "t3code-dev://settings",
+      "intent://scan/#Intent;end",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "shortcuts://run-shortcut?name=exfil",
+      "sms:+15551234567",
+      "data:text/html,hi",
+      "/relative/path",
+      "",
+    ]) {
+      expect(isSafeExternalUrl(url)).toBe(false);
+      await expect(tryOpenExternalUrl(url, "mcp-app")).resolves.toBe(false);
+    }
+    expect(openURL).not.toHaveBeenCalled();
+
+    for (const url of [
+      "https://example.com/path",
+      "http://localhost:3000/",
+      "mailto:team@example.com",
+      "tel:+15551234567",
+    ]) {
+      expect(isSafeExternalUrl(url)).toBe(true);
+      await expect(tryOpenExternalUrl(url, "external-link")).resolves.toBe(true);
+    }
+    expect(openURL).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("tryOpenAppDeepLink", () => {
+  it("opens only mncode/t3code app schemes for internal widget taps", async () => {
+    openURL.mockResolvedValue(undefined);
+    await expect(tryOpenAppDeepLink("mncode://settings/usage")).resolves.toBe(true);
+    await expect(tryOpenAppDeepLink("t3code-dev://settings/usage")).resolves.toBe(true);
+    await expect(tryOpenAppDeepLink("https://example.com")).resolves.toBe(false);
+    await expect(tryOpenAppDeepLink("intent://x#Intent;end")).resolves.toBe(false);
+    expect(openURL).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -14,6 +14,7 @@ permissions:
 jobs:
   budget:
     name: Agent context budget
+    if: github.repository == 'pingdotgg/t3code'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

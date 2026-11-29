@@ -230,10 +230,7 @@ export async function installDesktopUpdate(
   expectedVersion?: string,
 ): Promise<DesktopUpdateActionResult> {
   let awaitingFailure = false;
-  let reportFailure: (state: DesktopUpdateState) => void = () => {};
-  const failure = new Promise<DesktopUpdateState>((resolve) => {
-    reportFailure = resolve;
-  });
+  const { promise: failure, resolve: reportFailure } = Promise.withResolvers<DesktopUpdateState>();
   const unsubscribe = bridge.onUpdateState((state) => {
     if (awaitingFailure && state.errorContext === "install") reportFailure(state);
   });

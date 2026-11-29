@@ -4071,3 +4071,66 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+// Review regression: one failed snapshot read must not stop live updates for watchers that come later.
+let reviewFailRuns = false;
+it.effect("a watcher that subscribes after a failed list read still hears of changes", () =>
+  Effect.gen(function* () {
+    const failed = yield* Deferred.make<void>();
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (made) => ({
+        ...made,
+        runs: (status: Parameters<typeof made.runs>[0]) =>
+          Effect.suspend(() =>
+            reviewFailRuns
+              ? Deferred.succeed(failed, undefined).pipe(
+                  Effect.andThen(Effect.die("database is locked")),
+                )
+              : made.runs(status),
+          ),
+      })),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const firstSeen = yield* Deferred.make<void>();
+        yield* Workflows.wholeLists(workflows.watch).pipe(
+          Stream.runForEach(() => Deferred.succeed(firstSeen, undefined)),
+          Effect.ignoreCause,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(firstSeen);
+        reviewFailRuns = true;
+        yield* workflows.start(
+          "review",
+          { change: "r1", timeout: "1 hour" },
+          { idempotencyKey: "r1" },
+        );
+        yield* Deferred.await(failed);
+        reviewFailRuns = false;
+
+        const laterFirst = yield* Deferred.make<void>();
+        const later = yield* Workflows.wholeLists(workflows.watch).pipe(
+          Stream.tap(() => Deferred.succeed(laterFirst, undefined)),
+          Stream.filter((snapshot) => snapshot.runs.length >= 2),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(laterFirst);
+        yield* workflows.start(
+          "review",
+          { change: "r2", timeout: "1 hour" },
+          { idempotencyKey: "r2" },
+        );
+        const seen = yield* Fiber.join(later).pipe(Effect.timeoutOption("2 minutes"));
+        assert.isTrue(Option.isSome(seen), "a later watcher never heard of the second run");
+      }).pipe(Effect.scoped),
+    );
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => (reviewFailRuns = false))),
+    Effect.provide(NodeServices.layer),
+    Effect.scoped,
+  ),
+);

@@ -43,6 +43,8 @@ import { IssueEditScreen } from "./features/issues/IssueEditScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
+import { BotDetailRouteScreen } from "./features/bots/BotDetailRouteScreen";
+import { BotEditorRouteScreen } from "./features/bots/BotEditorRouteScreen";
 import {
   RenderErrorBoundary,
   RenderFailureView,
@@ -803,6 +805,15 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    BotDetail: createNativeStackScreen({
+      screen: BotDetailRouteScreen,
+      linking: { path: "bots/:environmentId/:botId" },
+      options: pageRoute(),
+    }),
+    BotEditor: createNativeStackScreen({
+      screen: BotEditorRouteScreen,
+      options: modalRoute({ header: "solid" }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

@@ -33,6 +33,7 @@ import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import * as DesktopLegacyLocalStorage from "../../app/DesktopLegacyLocalStorage.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
@@ -84,6 +85,65 @@ export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
     const state = yield* DesktopState.DesktopState;
     return yield* Ref.get(state.databaseMigrationProgress);
   }),
+});
+
+export const DesktopBootConfigSchema = Schema.Struct({
+  legacyLocalStorage: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  primaryPasteEnabled: Schema.Boolean,
+  appBranding: Schema.NullOr(DesktopAppBrandingSchema),
+  relayTelemetryEnabled: Schema.NullOr(Schema.Boolean),
+  systemLocale: Schema.NullOr(Schema.String),
+  preferredSystemLanguages: Schema.Array(Schema.String),
+  localEnvironmentBootstraps: Schema.Array(DesktopEnvironmentBootstrapSchema),
+  localEnvironmentEnabled: Schema.Boolean,
+  windowFullscreenState: Schema.Boolean,
+});
+export type DesktopBootConfig = typeof DesktopBootConfigSchema.Type;
+
+export const installBootConfig = Effect.fn("desktop.ipc.window.installBootConfig")(function* () {
+  const ipc = yield* DesktopIpc.DesktopIpc;
+  const env = yield* HostProcess.Environment;
+  const policyAllows = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+    Effect.map((found) => found?.document.limits?.telemetry !== false),
+    Effect.orElseSucceed(() => false),
+  );
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
+
+  yield* ipc.handleSync(
+    DesktopIpc.makeSyncIpcMethod({
+      channel: IpcChannels.GET_BOOT_CONFIG_CHANNEL,
+      result: DesktopBootConfigSchema,
+      handler: Effect.fn("desktop.ipc.window.getBootConfig")(function* () {
+        const discoveryFinished = yield* shellEnvironment.discoveryFinished;
+        const relayTelemetryEnabled =
+          !policyAllows || !isRelayTracingEnabled(env) ? false : discoveryFinished ? true : null;
+        const systemLocale = yield* electronApp.systemLocale;
+        const preferredSystemLanguages = yield* electronApp.preferredSystemLanguages;
+        const currentWindow = yield* electronWindow.currentMainOrFirst;
+        const localEnvironmentEnabled = (yield* appSettings.get).localEnvironmentEnabled;
+        const localEnvironmentBootstraps = yield* readLocalEnvironmentBootstraps();
+        const legacyLocalStorage = Option.getOrNull(yield* legacy.take);
+
+        return {
+          legacyLocalStorage,
+          primaryPasteEnabled: primaryPaste.enabled,
+          appBranding: environment.branding,
+          relayTelemetryEnabled,
+          systemLocale,
+          preferredSystemLanguages,
+          localEnvironmentBootstraps,
+          localEnvironmentEnabled,
+          windowFullscreenState: Option.isSome(currentWindow) && currentWindow.value.isFullScreen(),
+        };
+      }),
+    }),
+  );
 });
 
 export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
@@ -161,58 +221,62 @@ export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+const readLocalEnvironmentBootstraps = Effect.fn(
+  "desktop.ipc.window.readLocalEnvironmentBootstraps",
+)(function* () {
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+  const instances = yield* pool.list;
+  const bootstraps: DesktopEnvironmentBootstrap[] = [];
+  for (const instance of instances) {
+    const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
+    const config = yield* instance.currentConfig;
+    const snapshot = yield* instance.snapshot;
+    if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) {
+      const fatalPreflight =
+        Option.isSome(config) &&
+        Option.isSome(config.value.preflightFailure) &&
+        config.value.preflightFailure.value.fatal;
+      const stoppedPreflight =
+        Option.isSome(config) &&
+        Option.isSome(config.value.preflightFailure) &&
+        (!snapshot.desiredRunning || !snapshot.restartScheduled);
+      if (isPrimary || fatalPreflight || stoppedPreflight) continue;
+      bootstraps.push({
+        id: instance.id,
+        label: yield* instance.label,
+        runningDistro: null,
+        httpBaseUrl: null,
+        wsBaseUrl: null,
+      });
+      continue;
+    }
+    const { bootstrap, httpBaseUrl } = config.value;
+    const runningDistro = config.value.runningDistro ?? null;
+    bootstraps.push({
+      id: instance.id,
+      label: runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`,
+      runningDistro,
+      httpBaseUrl: httpBaseUrl.href,
+      wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
+      // The renderer uses this token with httpBaseUrl once the backend has reported ready.
+      // Use the current window's derived token; the launch config's token may be stale.
+      ...(!snapshot.ready
+        ? {}
+        : bootstrap.desktopBootstrapSecret
+          ? { bootstrapToken: yield* configuration.currentBootstrapToken }
+          : bootstrap.desktopBootstrapToken
+            ? { bootstrapToken: bootstrap.desktopBootstrapToken }
+            : {}),
+    });
+  }
+  return bootstraps;
+});
+
 export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
   result: Schema.Array(DesktopEnvironmentBootstrapSchema),
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
-    const pool = yield* DesktopBackendPool.DesktopBackendPool;
-    const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-    const instances = yield* pool.list;
-    const bootstraps: DesktopEnvironmentBootstrap[] = [];
-    for (const instance of instances) {
-      const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
-      const config = yield* instance.currentConfig;
-      const snapshot = yield* instance.snapshot;
-      if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) {
-        const fatalPreflight =
-          Option.isSome(config) &&
-          Option.isSome(config.value.preflightFailure) &&
-          config.value.preflightFailure.value.fatal;
-        const stoppedPreflight =
-          Option.isSome(config) &&
-          Option.isSome(config.value.preflightFailure) &&
-          (!snapshot.desiredRunning || !snapshot.restartScheduled);
-        if (isPrimary || fatalPreflight || stoppedPreflight) continue;
-        bootstraps.push({
-          id: instance.id,
-          label: yield* instance.label,
-          runningDistro: null,
-          httpBaseUrl: null,
-          wsBaseUrl: null,
-        });
-        continue;
-      }
-      const { bootstrap, httpBaseUrl } = config.value;
-      const runningDistro = config.value.runningDistro ?? null;
-      bootstraps.push({
-        id: instance.id,
-        label: runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`,
-        runningDistro,
-        httpBaseUrl: httpBaseUrl.href,
-        wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
-        // The renderer uses this token with httpBaseUrl once the backend has reported ready.
-        // Use the current window's derived token; the launch config's token may be stale.
-        ...(!snapshot.ready
-          ? {}
-          : bootstrap.desktopBootstrapSecret
-            ? { bootstrapToken: yield* configuration.currentBootstrapToken }
-            : bootstrap.desktopBootstrapToken
-              ? { bootstrapToken: bootstrap.desktopBootstrapToken }
-              : {}),
-      });
-    }
-    return bootstraps;
-  }),
+  handler: readLocalEnvironmentBootstraps,
 });
 
 function extractWslDistroFromEnvironmentId(envId: string): string | null {

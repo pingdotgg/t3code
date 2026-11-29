@@ -47,29 +47,27 @@ export function DeviceAndroidFoldControls(props: {
     setPending(true);
     setError(null);
     setAngle(posture === "closed" ? 0 : 180);
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12_000);
+    const signal = AbortSignal.timeout(12_000);
     const send = (access: DeviceHubAccess) =>
-      setAndroidFold(access, props.deviceId, posture, controller.signal);
+      setAndroidFold(access, props.deviceId, posture, signal);
     void send(props.access)
       .catch(async (cause: unknown) => {
         // Hub tickets expire after a few minutes, while the panel stays open much longer.
         if (!(isAndroidFoldError(cause) && cause.status === 401)) throw cause;
         const renewed = await props.renewAccess();
-        if (!renewed || controller.signal.aborted) throw cause;
+        if (!renewed || signal.aborted) throw cause;
         return send(renewed);
       })
       .then((next) => setView({ fold: next, angle: foldAngle(next) }))
       .catch((cause: unknown) => {
         setAngle(foldAngle(fold));
         setError(
-          controller.signal.aborted
+          signal.aborted
             ? gt("Fold command timed out.")
             : (thrownErrorMessage(cause, m) ?? gt("Could not change fold posture.")),
         );
       })
       .finally(() => {
-        window.clearTimeout(timeout);
         busy.current = false;
         setPending(false);
       });

@@ -313,6 +313,13 @@ import * as InferenceStops from "./inference/InferenceStops.ts";
 import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as TrainingService from "./training/TrainingService.ts";
+import * as BotConnectedAppsService from "./bots/BotConnectedAppsService.ts";
+import * as BotEventRouter from "./bots/BotEventRouter.ts";
+import * as BotHandoffService from "./bots/BotHandoffService.ts";
+import * as BotMemoryService from "./bots/BotMemoryService.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import { makeBotsWsHandlers } from "./ws/botsRpcHandlers.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -793,16 +800,19 @@ type SplitWsRpc = Extract<
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
 type TrainingWsRpc = Extract<ServerWsRpc, { readonly _tag: `training.${string}` }>;
-type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | TrainingWsRpc>;
+type BotsWsRpc = Extract<ServerWsRpc, { readonly _tag: `bots.${string}` }>;
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | TrainingWsRpc | BotsWsRpc>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isTrainingWsRpc = (rpc: ServerWsRpc): rpc is TrainingWsRpc =>
   rpc._tag.startsWith("training.");
+const isBotsWsRpc = (rpc: ServerWsRpc): rpc is BotsWsRpc => rpc._tag.startsWith("bots.");
 const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
-  !isSplitWsRpc(rpc) && !isTrainingWsRpc(rpc);
+  !isSplitWsRpc(rpc) && !isTrainingWsRpc(rpc) && !isBotsWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const TrainingWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isTrainingWsRpc));
+const BotsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isBotsWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -1613,6 +1623,12 @@ export const layerWsRpc = (
       const inferenceImageChecks = yield* InferenceImageChecks.InferenceImageChecks;
       const inferenceRequests = yield* InferenceRequests.InferenceRequestLog;
       const trainingService = yield* TrainingService.TrainingService;
+      const botService = yield* BotService.BotService;
+      const botStore = yield* BotStore.BotStore;
+      const botMemory = yield* BotMemoryService.BotMemoryService;
+      const botHandoffs = yield* BotHandoffService.BotHandoffService;
+      const botConnectedApps = yield* BotConnectedAppsService.BotConnectedAppsService;
+      const botEventRouter = yield* BotEventRouter.BotEventRouter;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2031,6 +2047,7 @@ export const layerWsRpc = (
           threadSnapshotPagination: true,
           threadFind: true,
           threadFindProgressive: true,
+          bots: true,
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
@@ -3939,14 +3956,27 @@ export const layerWsRpc = (
         [WS_METHODS.trainingGetEval]: (input) => trainingService.getEval(input),
         [WS_METHODS.trainingListArtifacts]: (_input) => trainingService.listArtifacts,
         [WS_METHODS.trainingListEvals]: (input) => trainingService.listEvals(input),
+        ...makeBotsWsHandlers({
+          botService,
+          botStore,
+          botMemory,
+          botHandoffs,
+          botConnectedApps,
+          botEventRouter,
+          canViewRoutineWebhooks: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+        }),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const trainingHandlers: Pick<typeof handlers, TrainingWsRpc["_tag"]> = handlers;
+      const botsHandlers: Pick<typeof handlers, BotsWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
         Context.merge(
-          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-          yield* TrainingWsRpcGroup.toHandlers(trainingHandlers),
+          Context.merge(
+            yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+            yield* TrainingWsRpcGroup.toHandlers(trainingHandlers),
+          ),
+          yield* BotsWsRpcGroup.toHandlers(botsHandlers),
         ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );

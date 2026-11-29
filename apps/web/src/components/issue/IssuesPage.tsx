@@ -156,9 +156,7 @@ function hostOptionsFor(
   resolve: MessageResolver,
 ) {
   const hosts = new Map<string, IssueTrackerSummary>();
-  const ordered = [...trackers].sort((a, b) =>
-    issueTrackerKey(a).localeCompare(issueTrackerKey(b)),
-  );
+  const ordered = trackers.toSorted((a, b) => issueTrackerKey(a).localeCompare(issueTrackerKey(b)));
   for (const tracker of ordered) {
     const existing = hosts.get(tracker.host);
     if (existing === undefined || (!existing.configured && tracker.configured))

@@ -170,10 +170,8 @@ let displayMediaGrantTail = Promise.resolve();
 let displayMediaGrantQueueDepth = 0;
 
 const makeStartingBrowserRecordingLifecycle = (): StartingBrowserRecordingLifecycle => {
-  let signalCancellation!: () => void;
-  const cancelledBeforeGrantSignal = new Promise<void>((resolve) => {
-    signalCancellation = resolve;
-  });
+  const { promise: cancelledBeforeGrantSignal, resolve: signalCancellation } =
+    Promise.withResolvers<void>();
   const lifecycle: StartingBrowserRecordingLifecycle = {
     phase: "starting",
     queuedForGrant: null,
@@ -310,12 +308,12 @@ const pendingTabMediaCaptures = new Map<string, PendingTabMediaCapture>();
 const prepareTabMediaCapture = (tabId: string, frameRate: number) => {
   let acceptStream = true;
   let capturedStream: MediaStream | null = null;
-  let resolveCapture!: (stream: MediaStream | PromiseLike<MediaStream>) => void;
-  let rejectCapture!: (cause: unknown) => void;
-  const capturePromise = new Promise<MediaStream>((resolve, reject) => {
-    resolveCapture = resolve;
-    rejectCapture = reject;
-  }).then((stream) => {
+  const {
+    promise: rawCapturePromise,
+    resolve: resolveCapture,
+    reject: rejectCapture,
+  } = Promise.withResolvers<MediaStream>();
+  const capturePromise = rawCapturePromise.then((stream) => {
     capturedStream = stream;
     if (!acceptStream) {
       stopMediaStream(stream);
@@ -525,10 +523,7 @@ export async function startBrowserRecording(
   }
   const startedAt = new Date().toISOString();
   const chunks: Blob[] = [];
-  let settleStartup: (() => void) | undefined;
-  const startupSettled = new Promise<void>((resolve) => {
-    settleStartup = resolve;
-  });
+  const { promise: startupSettled, resolve: settleStartup } = Promise.withResolvers<void>();
   const startingLifecycle = makeStartingBrowserRecordingLifecycle();
   const releaseSurfaceActivity = acquireBrowserSurfaceActivity(tabId);
   const recording: ActiveRecording = {

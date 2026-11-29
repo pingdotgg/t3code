@@ -69,20 +69,53 @@ export function isShownUnderParent(
   return !isListedThreadLineage(lineage) || delegatedUnderParent.has(threadKey(ref));
 }
 
+export type ListedAncestorThread = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+>;
+
+const listedAncestorThreadIndexCache = new WeakMap<
+  readonly ListedAncestorThread[],
+  ReadonlyMap<string, ListedAncestorThread>
+>();
+
+function getListedAncestorThreadIndex(
+  threads: readonly ListedAncestorThread[] | ReadonlyMap<string, ListedAncestorThread>,
+): ReadonlyMap<string, ListedAncestorThread> {
+  if (threads instanceof Map) {
+    return threads;
+  }
+  const array = threads as readonly ListedAncestorThread[];
+  let cached = listedAncestorThreadIndexCache.get(array);
+  if (cached === undefined) {
+    const built = new Map<string, ListedAncestorThread>();
+    for (const thread of array) {
+      const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+      if (!built.has(key)) built.set(key, thread);
+    }
+    listedAncestorThreadIndexCache.set(array, built);
+    cached = built;
+  }
+  return cached;
+}
+
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
-  threads: readonly Pick<
-    EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
-  >[],
+  threads: ReadonlyMap<string, ListedAncestorThread>,
+): ScopedThreadRef;
+export function resolveListedAncestorThreadRef(
+  ref: ScopedThreadRef,
+  threads: readonly ListedAncestorThread[],
+): ScopedThreadRef;
+export function resolveListedAncestorThreadRef(
+  ref: ScopedThreadRef,
+  threads: readonly ListedAncestorThread[] | ReadonlyMap<string, ListedAncestorThread>,
 ): ScopedThreadRef {
-  const findThread = (target: ScopedThreadRef) =>
-    threads.find(
-      (thread) => thread.id === target.threadId && thread.environmentId === target.environmentId,
-    );
+  const index = getListedAncestorThreadIndex(threads);
+  const findThread = (target: ScopedThreadRef) => index.get(threadKey(target));
   const visited = new Set<string>();
   let current = ref;
   let thread = findThread(current);
@@ -101,8 +134,9 @@ export function resolveListedAncestorThreadRef(
     } else {
       return current;
     }
-    if (visited.has(threadKey(current))) return ref;
-    visited.add(threadKey(current));
+    const currentKey = threadKey(current);
+    if (visited.has(currentKey)) return ref;
+    visited.add(currentKey);
     current = parent;
     thread = findThread(current);
   }

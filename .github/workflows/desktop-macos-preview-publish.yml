@@ -41,6 +41,7 @@ jobs:
   resolve:
     name: Verify preview eligibility
     if: >-
+      github.repository == 'pingdotgg/t3code' &&
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request'
     # The build workflow completes for every PR push (its label gate is on the
@@ -659,6 +660,7 @@ jobs:
   approve:
     name: Record preview approval
     if: >-
+      github.repository == 'pingdotgg/t3code' &&
       github.event_name == 'pull_request_target' &&
       github.event.action == 'labeled' &&
       github.event.label.name == 'preview:mac'
@@ -682,6 +684,7 @@ jobs:
     # the build consumed it withdraws the request and drops any older
     # download too.
     if: >-
+      github.repository == 'pingdotgg/t3code' &&
       github.event_name == 'pull_request_target' &&
       (github.event.action == 'closed' ||
       (github.event.action == 'unlabeled' && github.event.label.name == 'preview:mac'))

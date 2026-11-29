@@ -895,8 +895,8 @@ function listJson(list: PendingList): InlineJson {
 function textJsonForSpan(text: string, marks: RichTextMark[]): Record<string, unknown> {
   const json: Record<string, unknown> = { type: "text", text };
   if (marks.length > 0) {
-    json.marks = [...marks]
-      .sort((a, b) => MARK_NESTING_ORDER.indexOf(a) - MARK_NESTING_ORDER.indexOf(b))
+    json.marks = marks
+      .toSorted((a, b) => MARK_NESTING_ORDER.indexOf(a) - MARK_NESTING_ORDER.indexOf(b))
       .map((mark) => ({ type: MARK_TO_TIPTAP[mark] }));
   }
   return json;

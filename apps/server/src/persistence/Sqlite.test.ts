@@ -20,6 +20,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { runMncodeMigrations } from "./MncodeMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -95,6 +96,8 @@ it.effect("drops planner statistics a database already has", () => {
 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const cacheSize = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+      assert.equal(cacheSize[0]?.cache_size, -64000);
       const stats = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM sqlite_stat1
       `;
@@ -195,9 +198,12 @@ const ownT3Home = Effect.fn(function* () {
 const migrateTo = (toMigrationInclusive?: number) =>
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig.ServerConfig;
-    yield* runMigrations({ toMigrationInclusive }).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
-    );
+    yield* Effect.gen(function* () {
+      yield* runMigrations({ toMigrationInclusive });
+      if (toMigrationInclusive === undefined) {
+        yield* runMncodeMigrations();
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
   });
 
 const latestRecordedMigrationId = Effect.gen(function* () {

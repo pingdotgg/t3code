@@ -41,10 +41,23 @@ function externalUrlMetadata(url: string): { readonly scheme: string; readonly h
   }
 }
 
+const SAFE_EXTERNAL_URL_SCHEMES = new Set(["https:", "http:", "mailto:", "tel:"]);
+
+export function isSafeExternalUrl(rawUrl: string): boolean {
+  try {
+    return SAFE_EXTERNAL_URL_SCHEMES.has(new URL(rawUrl).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export async function tryOpenExternalUrl(
   url: string,
   target: ExternalUrlTarget = "external-link",
 ): Promise<boolean> {
+  if (!isSafeExternalUrl(url)) {
+    return false;
+  }
   try {
     await Linking.openURL(url);
     return true;
@@ -57,6 +70,19 @@ export async function tryOpenExternalUrl(
       host: error.host,
       stack: error.stack,
     });
+    return false;
+  }
+}
+
+/** Opens only this app's own deep-link schemes (for trusted internal widget tap handlers). */
+export async function tryOpenAppDeepLink(url: string): Promise<boolean> {
+  if (!/^(?:mncode|t3code)(?:-dev|-preview)?:\/\//i.test(url)) {
+    return false;
+  }
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
     return false;
   }
 }
