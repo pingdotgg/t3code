@@ -698,7 +698,7 @@ it.live.each([
       }
       if (scenario === "journal-push-rewritten") {
         const parent = yield* git(source, ["rev-parse", "HEAD^"]);
-        yield* git(root, [
+        beforeDirectPush = git(root, [
           `--git-dir=${remote}`,
           "update-ref",
           "refs/heads/main",
@@ -707,6 +707,7 @@ it.live.each([
         ]);
         const journal = yield* writer.commitWakeup(orgId, "wake1", "completed");
         yield* Queue.take(landingSettled);
+        expect(refusedPushes).toBe(1);
         expect(yield* git(root, [`--git-dir=${remote}`, "rev-parse", "main"])).toBe(parent);
         expect(yield* memory.anchor(orgId, "main")).toBe(journal.commit);
         expect(ownerNotices).toHaveLength(1);

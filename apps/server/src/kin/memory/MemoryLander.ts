@@ -878,11 +878,14 @@ const make = Effect.gen(function* () {
       if (state === undefined || state.remote === undefined || !state.remote.descends) return;
       if (!state.remote.pending) return;
       if (state.remote.head === rejected) break;
+      const ref = `refs/heads/${main}`;
+      // This is a verified fast-forward; the expected tip also rejects a rewind during the push.
       const pushed = yield* git(orgId, state.writer, [
         "push",
+        `--force-with-lease=${ref}:${state.remote.head}`,
         "--",
         repoUrl,
-        `${state.local}:refs/heads/${main}`,
+        `${state.local}:${ref}`,
       ]).pipe(Effect.isSuccess);
       if (pushed) {
         yield* memory.rememberPublished(orgId, state.remote.head, state.local);
