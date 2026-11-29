@@ -112,14 +112,20 @@ describe("resolveAutomaticEnvironment", () => {
   } as const;
 
   it("balances new drafts and keeps opened drafts on their machine until Automatic is picked", () => {
-    expect(resolveAutomaticEnvironment(base)).toEqual({ automatic: true, balancing: true });
+    expect(resolveAutomaticEnvironment(base)).toEqual({
+      automatic: true,
+      balancing: true,
+      rechecksBeforeSend: true,
+    });
     expect(resolveAutomaticEnvironment({ ...base, openedForDraft: true })).toEqual({
       automatic: false,
       balancing: false,
+      rechecksBeforeSend: false,
     });
     expect(resolveAutomaticEnvironment({ ...base, openedForDraft: true, mode: "auto" })).toEqual({
       automatic: true,
       balancing: true,
+      rechecksBeforeSend: true,
     });
   });
 
@@ -128,18 +134,31 @@ describe("resolveAutomaticEnvironment", () => {
     expect(resolveAutomaticEnvironment({ ...base, mode: "manual" }).automatic).toBe(false);
   });
 
-  it("stops moving once resolved or tied to the machine", () => {
-    for (const patch of [
-      { resolvedEnvironmentId: one },
-      { hasAttachments: true },
-      { hasWorkspaceChoice: true },
-      { submitting: true },
-    ]) {
+  it("stops balancing once resolved, but still rechecks the machine when the draft is sent", () => {
+    for (const patch of [{ resolvedEnvironmentId: one }, { submitting: true }]) {
       expect(resolveAutomaticEnvironment({ ...base, ...patch })).toEqual({
         automatic: true,
         balancing: false,
+        rechecksBeforeSend: true,
       });
     }
+  });
+
+  it("keeps a draft tied to its machine by attachments or a chosen workspace", () => {
+    for (const patch of [{ hasAttachments: true }, { hasWorkspaceChoice: true }]) {
+      expect(resolveAutomaticEnvironment({ ...base, ...patch })).toEqual({
+        automatic: true,
+        balancing: false,
+        rechecksBeforeSend: false,
+      });
+    }
+  });
+
+  it("never rechecks a draft whose machine was picked by hand", () => {
+    expect(
+      resolveAutomaticEnvironment({ ...base, mode: "manual", resolvedEnvironmentId: one })
+        .rechecksBeforeSend,
+    ).toBe(false);
   });
 });
 

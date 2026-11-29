@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -100,7 +101,9 @@ export function useAutomaticEnvironment(input: {
     submitting: input.submitting,
   });
   const balancing = state.balancing && input.canMove;
-  const machines: LoadBalancingMachine[] = balancing
+  const rechecksBeforeSend = state.rechecksBeforeSend && input.canMove;
+  // Kept while settled too, so the send can sample the same machines again.
+  const machines: LoadBalancingMachine[] = rechecksBeforeSend
     ? input.environments.flatMap((environment) => {
         const projectId = input.isScratchDraft
           ? null
@@ -137,7 +140,9 @@ export function useAutomaticEnvironment(input: {
     provider: input.provider,
     referencedEnvironmentIds: input.referencedEnvironmentIds,
   });
-  const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(candidates.join("\n")));
+  const { evaluatedAt, resources } = useAtomValue(
+    hostResourcesAtom(balancing ? candidates.join("\n") : ""),
+  );
   const chosenEnvironmentId = chooseLoadBalancedEnvironment(
     resources.map((resource) => ({
       environmentId: resource.environmentId,
@@ -165,10 +170,33 @@ export function useAutomaticEnvironment(input: {
     return () => clearTimeout(timer);
   }, [stepKind, stepEnvironmentId]);
 
+  /** Fresh samples of the draft's machines; null when it should stay where it is. */
+  const chooseBeforeSend = async (): Promise<EnvironmentId | null> => {
+    if (!rechecksBeforeSend || candidates.length === 0) return null;
+    const samples = await Promise.all(
+      candidates.map(async (environmentId) => {
+        const result = await executeAtomQuery(
+          registry,
+          serverEnvironment.hostResources({ environmentId, input: {} }),
+          { refresh: true, reportFailure: false, signal: AbortSignal.timeout(5_000) },
+        );
+        return {
+          environmentId,
+          resources: result._tag === "Success" ? result.value : null,
+          receivedAt: Date.now(),
+          weight: loadBalancingWeight(weights, environmentId),
+        };
+      }),
+    );
+    return chooseLoadBalancedEnvironment(samples, Date.now()) as EnvironmentId | null;
+  };
+
   return {
     enabled,
     automatic: state.automatic,
     balancing: state.balancing,
+    rechecksBeforeSend,
+    chooseBeforeSend,
     pending,
     refresh: (environmentIds: ReadonlyArray<EnvironmentId>) => {
       for (const environmentId of environmentIds) {
