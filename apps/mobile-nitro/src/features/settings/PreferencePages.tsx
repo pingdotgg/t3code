@@ -70,10 +70,7 @@ export function GeneralScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection
-        title="Language"
-        footer="The trial is English only; it does not load the RN app's translations."
-      >
+      <GroupedSection title="Language" footer="This app is English only for now.">
         <GroupedRow icon="globe" title="Language" detail="English" />
       </GroupedSection>
       <GroupedSection title="Project grouping" footer="Used by Settings → Projects.">
@@ -123,9 +120,7 @@ export function ChatScreen() {
           />
         ))}
       </GroupedSection>
-      <Note>
-        The RN app's long-press on send, which uses the other option once, is not in the trial yet.
-      </Note>
+      <Note>Long-press on send, which uses the other option once, is not available yet.</Note>
     </SettingsPage>
   );
 }

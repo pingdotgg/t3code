@@ -16,7 +16,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ConfirmRow, Note, NOT_IN_TRIAL, SettingsPage, TextBlock } from "./controls.tsx";
+import { ConfirmRow, Note, NOT_AVAILABLE_YET, SettingsPage, TextBlock } from "./controls.tsx";
 import { NITRO_LICENSES } from "./licenses.ts";
 
 export function AboutScreen() {
@@ -43,7 +43,7 @@ export function AboutScreen() {
           iconColor={theme.tertiary}
           title="Diagnostics"
           tint={theme.tertiary}
-          detail={NOT_IN_TRIAL}
+          detail={NOT_AVAILABLE_YET}
         />
         <GroupedRow
           icon="doc.on.doc"
@@ -172,7 +172,7 @@ export function LicensesScreen() {
   return (
     <SettingsPage>
       <Note>
-        The trial's direct dependencies and bundled native code. Each project's license text is at
+        This app's direct dependencies and bundled native code. Each project's license text is at
         its source.
       </Note>
       <GroupedSection>

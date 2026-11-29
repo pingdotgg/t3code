@@ -30,7 +30,7 @@ import {
   ChoiceRow,
   ConfirmRow,
   Note,
-  NOT_IN_TRIAL,
+  NOT_AVAILABLE_YET,
   SettingsPage,
   TextBlock,
 } from "./controls.tsx";
@@ -70,7 +70,7 @@ export function VoiceScreen() {
         title="Microphones"
         footer="Choosing a preferred microphone needs native audio routes the trial does not have yet."
       >
-        <GroupedRow icon="mic" title="Preferred microphone" detail={NOT_IN_TRIAL} />
+        <GroupedRow icon="mic" title="Preferred microphone" detail={NOT_AVAILABLE_YET} />
       </GroupedSection>
     </SettingsPage>
   );

@@ -280,7 +280,7 @@ function ScheduledTaskEditor(props: {
           title="Schedule"
           footer={
             webhook
-              ? "Webhook settings are not in the trial yet. Edit them in web or desktop Settings."
+              ? "Webhook settings are not available here yet. Edit them in web or desktop Settings."
               : "One-time schedules keep their time here."
           }
         >

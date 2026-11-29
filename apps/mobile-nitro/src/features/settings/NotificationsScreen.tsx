@@ -13,7 +13,7 @@ import {
   readNotificationPermission,
   requestNotificationPermission,
 } from "../notifications/pushRegistration.ts";
-import { Note, NOT_IN_TRIAL, SettingsPage, ToggleRow } from "./controls.tsx";
+import { Note, NOT_AVAILABLE_YET, SettingsPage, ToggleRow } from "./controls.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 const OPEN_SETTINGS = [{ title: "Cancel", style: "cancel" as const }, { title: "Open Settings" }];
@@ -109,7 +109,7 @@ export function NotificationsScreen() {
         />
         <ToggleRow
           title="Live Activity Updates"
-          description={NOT_IN_TRIAL}
+          description={NOT_AVAILABLE_YET}
           value={false}
           disabled
           onChange={() => undefined}

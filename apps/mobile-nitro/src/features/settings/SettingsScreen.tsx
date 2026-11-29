@@ -11,7 +11,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { NOT_IN_TRIAL } from "./controls.tsx";
+import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -280,7 +280,7 @@ export function SettingsScreen() {
                         iconColor={theme.tertiary}
                         title={row.title}
                         tint={theme.tertiary}
-                        detail={NOT_IN_TRIAL}
+                        detail={NOT_AVAILABLE_YET}
                       />
                     );
                   }
