@@ -469,9 +469,7 @@ it("leaves the copy-number shortcut alone in background threads and keybinding c
   };
   const view = (background: boolean) => (
     <>
-      <BackgroundThreadContext value={background}>
-        {panel(false, true)}
-      </BackgroundThreadContext>
+      <BackgroundThreadContext value={background}>{panel(false, true)}</BackgroundThreadContext>
       <input aria-label="Keybinding" data-keybinding-capture="" readOnly onKeyDown={onKeyDown} />
       <button type="button" onKeyDown={onKeyDown}>
         Outside
