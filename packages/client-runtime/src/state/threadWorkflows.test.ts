@@ -259,6 +259,7 @@ describe("thread workflows", () => {
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
+        turnItems: [],
       } as never);
 
     expect(stateWith("completed").queuedRuns.map(({ canStartNow }) => canStartNow)).toEqual([
