@@ -39,6 +39,7 @@ import { ComposerSurface } from "./ComposerSurface";
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const EMPTY_ENTRIES = [] as const;
 const noop = () => {};
+const nothingQueued = () => false;
 // This page opens no terminal, preview or side pane, so only focus decides how Enter resolves.
 const getNoProjectsShortcutContext = (eventTarget: EventTarget | null): ShortcutMatchContext => ({
   terminalFocus: false,
@@ -239,6 +240,7 @@ export function NoProjectsComposer({
           onRemoveEditingQueuedAttachment={noop}
           onCompactContext={noop}
           onSend={onStartWithoutProject ? handleStartWithoutProject : noop}
+          onSteerNextQueuedMessage={nothingQueued}
           onResume={noop}
           onInterrupt={noop}
           onSelectActivePendingUserInputOption={noop}
