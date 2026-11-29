@@ -213,6 +213,29 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect(
+    "opens the socket once at a base that already names it, and under a gateway prefix",
+    () =>
+      Effect.gen(function* () {
+        const open = (wsBaseUrl: string) =>
+          resolveRemoteDpopWebSocketConnectionUrl({
+            wsBaseUrl,
+            httpBaseUrl: "https://remote.example.com/",
+            accessToken: "dpop-access-token",
+            createProof: () => Effect.succeed("proof"),
+          }).pipe(
+            provideRemoteHttp(
+              recordedFetch(
+                Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+              ).fetchFn,
+            ),
+          );
+        // T3 Connect hands out the socket route itself as the base.
+        expect(new URL(yield* open("wss://remote.example.com/ws")).pathname).toBe("/ws");
+        expect(new URL(yield* open("wss://gateway.example.com/t3/")).pathname).toBe("/t3/ws");
+      }),
+  );
+
   it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(

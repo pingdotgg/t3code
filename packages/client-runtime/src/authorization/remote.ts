@@ -268,11 +268,12 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   );
 });
 
-// A gateway base URL carries a path prefix the socket route sits under.
+// A gateway base URL carries a path prefix the socket route sits under. T3 Connect's base already
+// ends at the socket route, so appending again would open `/ws/ws`, which serves the web app.
 function rpcSocketUrl(wsBaseUrl: string): URL {
   const url = new URL(wsBaseUrl);
-  const wsPrefix = url.pathname.endsWith("/") ? url.pathname.slice(0, -1) : url.pathname;
-  url.pathname = `${wsPrefix}/ws`;
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path.endsWith("/ws") ? path : `${path}/ws`;
   return url;
 }
 
