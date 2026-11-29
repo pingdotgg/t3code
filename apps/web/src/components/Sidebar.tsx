@@ -2,8 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { sidebarProjectHeaderSlots } from "./SidebarProjectHeader";
-import { useSidebarActiveProjects } from "./sidebarProjectBlocks";
+import { sidebarProjectHeaderSlots, useSidebarActiveProjects } from "./SidebarProjectHeader";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -3689,14 +3688,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ];
                     const projectHeaders = sidebarProjectHeaderSlots(activeProjectLayout);
                     for (const item of sidebarListItems) {
+                      items.push(...projectHeaders.before(item));
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        items.push(...projectHeaders.beforeThread(item.key));
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
-                      items.push(...projectHeaders.beforeMarker(item.marker));
                       if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);

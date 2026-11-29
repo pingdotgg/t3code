@@ -126,11 +126,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import {
-  SidebarJcodeProviderIcon,
-  SidebarJcodeTooltipProvider,
-  sidebarJcodeHarness,
-} from "../../tandem/SidebarJcodeHarness";
+import { jcodeProviderIcon, jcodeTooltipRow } from "../../tandem/SidebarJcodeHarness";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
@@ -249,8 +245,8 @@ function SidebarProviderIcon(props: {
     currentEntry,
     props.providerEntryByInstanceId.values(),
   );
-  const harness = sidebarJcodeHarness(currentEntry.driverKind, props.thread.modelSelection);
-  if (harness) return <SidebarJcodeProviderIcon entry={currentEntry} harness={harness} />;
+  const jcodeIcon = jcodeProviderIcon(currentEntry, props.thread);
+  if (jcodeIcon) return jcodeIcon;
   return (
     <span className="inline-flex shrink-0 items-center">
       <ProviderInstanceIcon
@@ -300,7 +296,7 @@ function SidebarThreadTooltip({
   terminalProcessCount: number;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
-  const harness = sidebarJcodeHarness(driverKind, thread.modelSelection);
+  const jcodeRow = jcodeTooltipRow(thread, providerEntry, showInstanceBadge, modelLabel);
   const worktreePath = thread.worktreePath?.trim();
   const previousProviderNames = thread.providerInstanceHistory
     .filter((instanceId) => instanceId !== modelInstanceId)
@@ -356,15 +352,8 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {harness ? (
-          <SidebarJcodeTooltipProvider
-            harness={harness}
-            providerEntry={providerEntry}
-            showInstanceBadge={showInstanceBadge}
-            modelLabel={modelLabel}
-          />
-        ) : null}
-        {driverKind && !harness ? (
+        {jcodeRow}
+        {driverKind && !jcodeRow ? (
           <div className="flex min-w-0 items-center gap-2">
             <ProviderInstanceIcon
               driverKind={driverKind}

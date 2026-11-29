@@ -28,7 +28,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
-import { TandemRightPanelSurface } from "../../tandem/TandemRightPanelSurfaces";
+import { isTandemSurface, TandemSurfacePanel } from "../../tandem/TandemRightPanelSurfaces";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -69,7 +69,6 @@ export function RightPanelSurfaceContent(props: {
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
   readonly environmentId: EnvironmentId;
-  readonly projectId?: ProjectId | null | undefined;
   readonly visible: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly keybindings: ResolvedKeybindingsConfig;
@@ -92,6 +91,7 @@ export function RightPanelSurfaceContent(props: {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
+  if (isTandemSurface(surface)) return <TandemSurfacePanel surface={surface} host={props} />;
   switch (surface.kind) {
     case "preview":
       return (
@@ -252,17 +252,6 @@ export function RightPanelSurfaceContent(props: {
           panelRef={threadRef}
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
-        />
-      );
-    case "board":
-    case "workers":
-      return (
-        <TandemRightPanelSurface
-          kind={surface.kind}
-          environmentId={props.environmentId}
-          projectId={props.projectId ?? props.files.projectId ?? props.pullRequest.projectId}
-          composerTarget={props.composerDraftTarget}
-          bossThreadId={threadRef.threadId}
         />
       );
     case "device":

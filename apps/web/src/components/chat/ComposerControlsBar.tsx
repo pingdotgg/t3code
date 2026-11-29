@@ -33,6 +33,7 @@ import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 import { resolveComposerJcodeHarness } from "./composerJcodeHarness";
 import { WorkModeControl } from "./WorkModeControl";
+import { useTandemChat } from "../../tandem/TandemChatContext";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -62,8 +63,6 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
-  workMode: ChatComposerProps["workMode"];
-  onWorkModeChange: ChatComposerProps["onWorkModeChange"];
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
@@ -92,6 +91,7 @@ export function ComposerControlsBar(props: {
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
+  const { workMode, onWorkModeChange } = useTandemChat();
   const {
     environmentId,
     routeKind,
@@ -287,10 +287,10 @@ export function ComposerControlsBar(props: {
       {composerModelPicker}
       {jcodeHarness.toggle}
       <WorkModeControl
-        workMode={props.workMode}
+        workMode={workMode}
         size={controlSize}
         hidden={composerControlsHidden}
-        onWorkModeChange={props.onWorkModeChange}
+        onWorkModeChange={onWorkModeChange}
       />
 
       <>
@@ -332,7 +332,7 @@ export function ComposerControlsBar(props: {
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
-            workModeMenu={{ workMode: props.workMode, onWorkModeChange: props.onWorkModeChange }}
+            workModeMenu={{ workMode, onWorkModeChange }}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>
