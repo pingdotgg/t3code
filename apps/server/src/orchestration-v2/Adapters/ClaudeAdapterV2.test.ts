@@ -9108,6 +9108,175 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  // regression: #40477 a repository cloned into the project was refused as a model or setting change.
+  it.effect(
+    "keeps a process running a background shell when a repository appears, but refuses a policy change",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const cloned = {
+          folders: [{ name: "m20b", path: "/workspace/scratch/m20b", isGitRepository: true }],
+          extraRoots: [],
+        };
+        const turn = (
+          ordinal: number,
+          runtimePolicy: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>,
+        ) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`attempt-workspace-grows:${ordinal}`),
+            text: `Request ${ordinal}`,
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ...CLAUDE_TEST_RUNTIME_POLICY,
+              ...runtimePolicy,
+            }),
+          });
+        yield* harness.runtime.startTurn(turn(1, {}));
+        const originalOptions = harness.getOpenedOptions();
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        const sent = yield* harness.runtime
+          .startTurn(turn(2, { workspace: cloned }))
+          .pipe(Effect.result);
+        assert.equal(sent._tag, "Success");
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000004771", result: "Two." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+        assert.lengthOf(harness.offeredMessages, 2);
+
+        const refused = yield* harness.runtime
+          .startTurn(turn(3, { workspace: cloned, runtimeMode: "approval-required" }))
+          .pipe(Effect.result);
+        assert.equal(refused._tag, "Failure");
+        if (refused._tag === "Failure") {
+          assert.instanceOf(
+            refused.failure.cause,
+            ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+          );
+        }
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+        assert.lengthOf(harness.offeredMessages, 2);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  // regression: #40477 the repository list a kept process skipped reaches the next process.
+  it.effect("opens the next process with the new repositories once background work ends", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const folder = (name: string) => ({
+        folders: [{ name, path: `/workspace/scratch/${name}`, isGitRepository: true }],
+        extraRoots: [],
+      });
+      const turn = (
+        ordinal: number,
+        workspace: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+      ) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-workspace-applies:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            workspace,
+          }),
+        });
+      const appendedPrompt = () =>
+        (harness.getOpenedOptions()?.systemPrompt as { readonly append?: string } | undefined)
+          ?.append ?? "";
+      yield* harness.runtime.startTurn(turn(1, folder("m20a")));
+      const originalOptions = harness.getOpenedOptions();
+      assert.include(appendedPrompt(), "/workspace/scratch/m20a");
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      yield* harness.runtime.startTurn(turn(2, folder("m20b")));
+      assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+      yield* Queue.offer(harness.sdkMessages, wakeNotification);
+      // Claude folds the notice into the request that follows this tool round.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: "msg_read_after_workspace_notice",
+            type: "message",
+            role: "assistant",
+            content: [
+              { type: "tool_use", id: "toolu_read_after_workspace", name: "Read", input: {} },
+            ],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000004773",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "toolu_read_after_workspace", content: "one" },
+            ],
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000004774",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000004772", result: "Two." }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+
+      yield* harness.runtime.startTurn(turn(3, folder("m20b")));
+      assert.notStrictEqual(harness.getOpenedOptions(), originalOptions);
+      assert.include(appendedPrompt(), "/workspace/scratch/m20b");
+      assert.notInclude(appendedPrompt(), "/workspace/scratch/m20a");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #34549 a model change sent with a steer was shown but never applied to the turn.
   it.effect("applies a model change sent with a steer to the running turn", () =>
     Effect.gen(function* () {
