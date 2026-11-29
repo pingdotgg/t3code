@@ -13,7 +13,7 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { KinCacheDailyInput } from "./kinHostCare.ts";
 import { KinBankSenderRpcs } from "./kinBankSenders.ts";
-import { KIN_RPC_AGGREGATES, KIN_RPC_SCOPES, kinRpcAccess } from "./kinRpcs.ts";
+import { KIN_RPC_AGGREGATES, KIN_RPC_SCOPES, kinAccessAllows, kinRpcAccess } from "./kinRpcs.ts";
 
 it("calls a session chat-only when it reaches Kin chats and none of the coding app", () => {
   const granted = (permissions: ReadonlyArray<AuthEnvironmentScope>) => ({
@@ -65,3 +65,20 @@ it("requires the Usage grant and the org owner for daily cache figures, with a r
   for (const localDate of ["2026-02-29", "2026-02-30", "2026-13-01", "2026-11-28T00:00:00Z", null])
     expect(accepts({ localDate })).toBe(false);
 });
+
+it.each(["kin.memory.readRules", "kin.memory.saveRules"])(
+  "requires the chat scope and actual org owner for %s",
+  (tag) => {
+    expect(clientRpcRequiredScopes(tag, {})).toEqual([AuthKinChatScope]);
+    const access = kinRpcAccess(tag);
+    expect(access).toBe("org_owner");
+    if (access === undefined) throw new Error("Missing rules access entry");
+    expect(kinAccessAllows("owner", access)).toBe(true);
+    expect(kinAccessAllows("co_owner", access)).toBe(false);
+    expect(kinAccessAllows("member", access)).toBe(false);
+    expect(kinAccessAllows(null, access)).toBe(false);
+    expect(
+      sessionGrantsScope({ authenticated: true, scopes: [AuthKinTasksScope] }, AuthKinChatScope),
+    ).toBe(false);
+  },
+);
