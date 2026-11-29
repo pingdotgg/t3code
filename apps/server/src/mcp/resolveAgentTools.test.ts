@@ -91,9 +91,9 @@ describe("listAgentTools", () => {
     ).toEqual(["github", "tracker"]);
   });
 
-  it("includes skills a provider only scans in the thread's folder", () => {
+  it("lists a provider's skills for the thread's folder when it scanned one, as the composer does", () => {
     const claudeInFolder = {
-      ...provider(claude, []),
+      ...provider(claude, [skill("machine-only")]),
       workspaceSnapshots: [{ cwd: "/work", skills: [skill("lint")] }],
     } as unknown as ServerProvider;
     const listed = (cwd: string | undefined) =>
@@ -105,6 +105,6 @@ describe("listAgentTools", () => {
         cwd,
       }).skills.map((row) => row.name);
     expect(listed("/work")).toEqual(["lint"]);
-    expect(listed("/elsewhere")).toEqual([]);
+    expect(listed("/elsewhere")).toEqual(["machine-only"]);
   });
 });

@@ -2470,6 +2470,54 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(db?.type === "stdio" ? db.env[0]?.value : undefined, "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+  it.effect("keeps a typed MCP value when the secret store can't take it", () => {
+    const layerSettings = ServerSettingsModule.layer.pipe(
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(
+        Layer.succeed(
+          ServerSecretStore.ServerSecretStore,
+          ServerSecretStore.ServerSecretStore.of({
+            get: () => Effect.succeedNone,
+            set: (name) =>
+              Effect.fail(
+                new ServerSecretStore.SecretStorePersistError({
+                  resource: name,
+                  cause: "unavailable",
+                }),
+              ),
+            create: () => Effect.void,
+            getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
+            remove: () => Effect.void,
+          }),
+        ),
+      ),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-mcp-typed-" }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      // A new token typed over a stored one, keeping its redacted marker.
+      const env = [{ name: "TOKEN", value: "typed-token", sensitive: true, valueRedacted: true }];
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: { tracker: { transport: { type: "stdio", command: "tracker-mcp", env } } },
+        }),
+      );
+
+      const tracker = (yield* serverSettings.getSettings).mcpServers.tracker?.transport;
+
+      assert.equal(tracker?.type === "stdio" ? tracker.env[0]?.value : undefined, "typed-token");
+      assert.include(yield* fileSystem.readFileString(serverConfig.settingsPath), "typed-token");
+    }).pipe(Effect.provide(layerSettings));
+  });
+
   it.effect("keeps the retired keys for another load when a token cannot be copied", () => {
     const cause = new ServerSecretStore.SecretStoreReadError({
       resource: "bitbucket-access-token",

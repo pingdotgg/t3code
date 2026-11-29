@@ -61,7 +61,7 @@ export function listAgentTools(input: {
   readonly projectId: ProjectId | null;
   readonly overrides: ThreadToolOverrides | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
-  /** The folder the thread's agents work in; its scanned skills join the machine's. */
+  /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
@@ -88,7 +88,7 @@ export function listAgentTools(input: {
   >();
   for (const provider of input.providers) {
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
-    for (const skill of [...provider.skills, ...(workspace?.skills ?? [])]) {
+    for (const skill of workspace?.skills ?? provider.skills) {
       if (!skill.enabled) continue;
       const key = skill.name.toLowerCase();
       const entry = skills.get(key) ?? {

@@ -218,7 +218,13 @@ export function forgetMissingMcpServerSecrets(
   const missing: string[] = [];
   const next = mapVariables(settings, (site) => {
     const { valueRedacted, ...rest } = site.variable;
-    if (!rest.sensitive || !valueRedacted || stored.has(siteSecretName(site))) {
+    // A value typed into the file is kept: it's what the next load moves to the store.
+    if (
+      !rest.sensitive ||
+      !valueRedacted ||
+      rest.value.length > 0 ||
+      stored.has(siteSecretName(site))
+    ) {
       return site.variable;
     }
     missing.push(`${site.server} ${rest.name}`);
@@ -231,7 +237,13 @@ export function forgetMissingMcpServerSecrets(
 export function mcpServerSecretNames(settings: ServerSettings): ReadonlyArray<string> {
   const names: string[] = [];
   for (const site of variableSites(settings)) {
-    if (site.variable.sensitive && site.variable.valueRedacted) names.push(siteSecretName(site));
+    if (
+      site.variable.sensitive &&
+      site.variable.valueRedacted &&
+      site.variable.value.length === 0
+    ) {
+      names.push(siteSecretName(site));
+    }
   }
   return names;
 }
@@ -243,7 +255,14 @@ export function materializeMcpServerSecrets(
 ): ServerSettings {
   if (secrets.size === 0) return settings;
   return mapVariables(settings, (site) => {
-    if (!site.variable.sensitive || !site.variable.valueRedacted) return site.variable;
+    // A value typed into the file that couldn't move to the store yet is newer than the stored one.
+    if (
+      !site.variable.sensitive ||
+      !site.variable.valueRedacted ||
+      site.variable.value.length > 0
+    ) {
+      return site.variable;
+    }
     return { ...site.variable, value: secrets.get(siteSecretName(site)) ?? "" };
   });
 }
