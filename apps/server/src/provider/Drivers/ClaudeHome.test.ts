@@ -78,6 +78,11 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         yield* fileSystem.makeDirectory(target);
         yield* fileSystem.symlink(target, link);
 
+        const newHome = path.join(link, "new", "profile");
+        const keyBeforeCreate = yield* makeClaudeContinuationGroupKey({ homePath: newHome });
+        yield* fileSystem.makeDirectory(newHome, { recursive: true });
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: newHome })).toBe(keyBeforeCreate);
+
         const direct = yield* makeClaudeContinuationGroupKey({ homePath: target });
         expect(yield* makeClaudeContinuationGroupKey({ homePath: link })).toBe(direct);
         expect(

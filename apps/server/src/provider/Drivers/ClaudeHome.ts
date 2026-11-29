@@ -158,13 +158,22 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    // The spawn keeps the literal login path. For continuation, resolve the existing prefix
+    // so creating a new home inside a symlinked directory doesn't change its key.
+    let prefix = resolvedHomePath;
+    for (;;) {
+      const resolved = yield* Effect.result(fileSystem.realPath(prefix));
+      if (resolved._tag === "Success") {
+        return `claude:home:${path.resolve(resolved.success, path.relative(prefix, resolvedHomePath))}`;
+      }
+      const parent = path.dirname(prefix);
+      if (resolved.failure.reason._tag !== "NotFound" || parent === prefix) {
+        return `claude:home:${resolvedHomePath}`;
+      }
+      prefix = parent;
+    }
   },
 );
 
