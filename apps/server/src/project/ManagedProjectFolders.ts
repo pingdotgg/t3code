@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFSP from "node:fs/promises";
+
 import {
   CommandId,
   GitCommandError,
@@ -34,6 +37,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { resolveLocalDirectory } from "../workspace/resolveLocalDirectory.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -569,6 +573,44 @@ const make = Effect.gen(function* () {
       );
   });
 
+  const removeClaimedTree = Effect.fn("ManagedProjectFolders.removeClaimedTree")(function* (
+    target: string,
+    device: bigint,
+    claimedInode?: bigint,
+  ): Effect.fn.Return<void, PlatformError.PlatformError> {
+    const entry = yield* fileSystem.lstat(target);
+    if (
+      entry.dev !== device ||
+      (claimedInode !== undefined &&
+        (entry.type !== "Directory" || !Option.contains(entry.ino, claimedInode)))
+    ) {
+      return yield* PlatformError.systemError({
+        _tag: "BadResource",
+        module: "FileSystem",
+        method: "removeClaimedTree",
+        pathOrDescriptor: target,
+      });
+    }
+    if (entry.type !== "Directory") return yield* fileSystem.remove(target);
+    // Recursive fs.rm can report a child error while other child deletes are still running.
+    const children = yield* fileSystem.readDirectory(target);
+    for (const child of children) {
+      yield* removeClaimedTree(path.join(target, child), device);
+    }
+    // rmdir only removes an empty directory; fs.rm without recursion rejects directories.
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.rmdir(target),
+      catch: (cause) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method: "rmdir",
+          pathOrDescriptor: target,
+          cause,
+        }),
+    });
+  });
+
   const rollbackNamedFolder = Effect.fn("ManagedProjectFolders.rollbackNamedFolder")(function* ({
     workspaceRoot,
     canonicalParent,
@@ -587,8 +629,20 @@ const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      for (const project of (yield* projects.snapshot).projects) {
-        const target = yield* resolveLocalDirectory(project.workspaceRoot, path, fileSystem).pipe(
+      const registeredFolders = (yield* projects.snapshot).projects.flatMap((project) => [
+        project.workspaceRoot,
+        ...(project.trackedFolders ?? [])
+          .filter((folder) => folder.discovered !== true)
+          .map((folder) => folder.path),
+      ]);
+      for (const folder of registeredFolders) {
+        if (
+          isWithinRoot(path, folder, canonicalRoot) ||
+          isWithinRoot(path, folder, workspaceRoot)
+        ) {
+          return false;
+        }
+        const target = yield* resolveLocalDirectory(folder, path, fileSystem).pipe(
           Effect.catchIf(
             (error) => error.reason._tag === "NotFound",
             () => Effect.succeed({ kind: "not_directory" } as const),
@@ -596,35 +650,24 @@ const make = Effect.gen(function* () {
         );
         if (target.kind !== "local") continue;
         const resolved = yield* fileSystem.realPath(target.path);
-        if (path.relative(canonicalRoot, resolved) === "") return false;
+        if (isWithinRoot(path, resolved, canonicalRoot)) return false;
       }
-      const current = yield* fileSystem.lstat(canonicalRoot);
-      return (
-        current.type === "Directory" &&
-        current.dev === identity.dev &&
-        Option.exists(identity.ino, (ino) => ino !== 0n && Option.contains(current.ino, ino))
-      );
+      return true;
     });
     // Another project's root on a hung mount must not hold the lock (and the original error)
     // forever. Ownership that cannot be settled in time, or at all, keeps the folder.
     const removeUnownedFolder = isUnowned.pipe(
       Effect.timeoutOption(ROLLBACK_OWNERSHIP_TIMEOUT),
-      Effect.flatMap((unowned) =>
-        Option.getOrElse(unowned, () => false)
-          ? fileSystem.remove(canonicalRoot, { recursive: true })
-          : Effect.void,
-      ),
+      Effect.flatMap((unowned) => {
+        const inode = Option.getOrUndefined(identity.ino);
+        return Option.contains(unowned, true) && inode !== undefined && inode !== 0n
+          ? removeClaimedTree(canonicalRoot, identity.dev, inode)
+          : Effect.void;
+      }),
     );
-    // ProjectService also accepts and stores the original path through a symlink, so both keys are
-    // held. A native removal outlives any timeout, so this fiber keeps the locks until it really
-    // settles: registering the folder waits for that, and the caller only stops waiting.
+    // Registrations in this tree wait until the deletes settle; the caller only stops waiting.
     const rollback = yield* projects
-      .withWorkspaceLock(
-        canonicalRoot,
-        workspaceRoot === canonicalRoot
-          ? removeUnownedFolder
-          : Effect.suspend(() => projects.withWorkspaceLock(workspaceRoot, removeUnownedFolder)),
-      )
+      .withWorkspaceRemoval({ canonicalRoot, workspaceRoot }, removeUnownedFolder)
       .pipe(Effect.ignore, Effect.forkIn(scope));
     yield* Fiber.await(rollback).pipe(Effect.timeoutOption(ROLLBACK_WAIT_TIMEOUT));
   });

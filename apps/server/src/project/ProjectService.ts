@@ -45,11 +45,11 @@ import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import * as WorkspaceLocks from "./WorkspaceLocks.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
   mergeProjectFolders,
-  projectFolders,
   sameProjectFolders,
 } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -164,8 +164,8 @@ export class ProjectService extends Context.Service<
       workspaceRoot: string,
       options?: { readonly includeDeleted?: boolean },
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
-    readonly withWorkspaceLock: <A, E, R>(
-      workspaceRoot: string,
+    readonly withWorkspaceRemoval: <A, E, R>(
+      roots: { readonly canonicalRoot: string; readonly workspaceRoot: string },
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     /**
@@ -214,7 +214,7 @@ export const make = Effect.gen(function* () {
   );
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
-  const workspaceLocks = yield* KeyedLock.make<string>();
+  const workspaceLocks = WorkspaceLocks.make(path);
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -238,6 +238,12 @@ export const make = Effect.gen(function* () {
     deletedAt: row.deletedAt,
   });
 
+  const discoverWorkspaceFolders = (workspaceRoot: string) =>
+    discoverFolders(workspaceRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+
   // Clients read `trackedFolders` off the project, so the stored list is brought back in step
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
@@ -247,10 +253,7 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     if ((folderSyncDue.get(row.projectId) ?? 0) > now) return;
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
-    const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+    const discovered = yield* discoverWorkspaceFolders(row.workspaceRoot);
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
       return;
     const command = {
@@ -322,13 +325,6 @@ export const make = Effect.gen(function* () {
       detail: `${workspaceRoot} holds a repository's worktrees but is not a checkout itself. Add one of its worktrees as the project instead.`,
     });
   });
-  // A folder may be missing from disk: it shows as missing until it is restored or removed.
-  const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
-    projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
     workspaceRoot: string,
@@ -368,7 +364,7 @@ export const make = Effect.gen(function* () {
       );
     }
     // Only a folder being added has to be there: one already tracked may have gone missing since.
-    return yield* Effect.forEach(
+    yield* Effect.forEach(
       normalized.filter((folder) => !known.some((existing) => existing.path === folder.path)),
       (folder) =>
         fileSystem.stat(folder.path).pipe(
@@ -379,7 +375,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
       { discard: true },
-    ).pipe(Effect.andThen(withDiscovered(workspaceRoot, normalized)));
+    );
+    return normalized;
   });
 
   // Git for Windows can't trust an index written inside the distro and rereads every file across the
@@ -405,6 +402,7 @@ export const make = Effect.gen(function* () {
     // Runs under the same lock only when this call commits, so retries skip it and writes keep
     // the commit order.
     onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    addedTrackedFolders: ReadonlyArray<ProjectTrackedFolder> = [],
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -458,20 +456,51 @@ export const make = Effect.gen(function* () {
       return { receipt };
     });
     const commitAtWorkspace = Effect.gen(function* () {
-      if (workspaceRoot === undefined) return yield* planAndCommit;
-      const canonicalRoot = yield* fileSystem
-        .realPath(workspaceRoot)
-        .pipe(Effect.orElseSucceed(() => workspaceRoot));
-      // Rollback locks the physical root. The lexical lock still protects the stored path.
-      const validateAndCommit = normalizeWorkspaceRoot({ projectId, workspaceRoot }).pipe(
-        Effect.andThen(planAndCommit),
-      );
-      return yield* workspaceLocks.withLock(
-        canonicalRoot,
-        canonicalRoot === workspaceRoot
-          ? validateAndCommit
-          : workspaceLocks.withLock(workspaceRoot, validateAndCommit),
-      );
+      const trackedPaths = [
+        ...new Set(
+          addedTrackedFolders
+            .filter((folder) => folder.discovered !== true && path.isAbsolute(folder.path))
+            .map((folder) => path.resolve(folder.path)),
+        ),
+      ];
+      if (workspaceRoot === undefined && trackedPaths.length === 0) return yield* planAndCommit;
+      const resolvePath = Effect.fnUntraced(function* (workspaceRoot: string) {
+        const canonicalRoot = yield* fileSystem
+          .realPath(workspaceRoot)
+          .pipe(Effect.orElseSucceed(() => null));
+        return { canonicalRoot, workspaceRoot };
+      });
+      const resolveAccess = Effect.gen(function* () {
+        return {
+          kind: "registration" as const,
+          root: workspaceRoot === undefined ? undefined : yield* resolvePath(workspaceRoot),
+          tracked: yield* Effect.forEach(trackedPaths, resolvePath),
+        };
+      });
+      let access = yield* resolveAccess;
+      for (;;) {
+        const result = yield* workspaceLocks.withLock(
+          access,
+          Effect.gen(function* () {
+            if (workspaceRoot !== undefined) {
+              yield* normalizeWorkspaceRoot({ projectId, workspaceRoot });
+            }
+            const current = yield* resolveAccess;
+            // An alias can change while registration is waiting on the old physical root.
+            if (
+              current.root?.canonicalRoot !== access.root?.canonicalRoot ||
+              current.tracked.some(
+                (folder, index) => folder.canonicalRoot !== access.tracked[index]?.canonicalRoot,
+              )
+            ) {
+              return { retry: current } as const;
+            }
+            return { outcome: yield* planAndCommit } as const;
+          }),
+        );
+        if ("outcome" in result) return result.outcome;
+        access = result.retry;
+      }
     });
     const outcome = yield* projectLocks
       .withLock(projectId, commitAtWorkspace)
@@ -614,23 +643,27 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
-      const trackedFolders = yield* normalizeTrackedFolders(
-        input.projectId,
+      const discovered = yield* discoverWorkspaceFolders(workspaceRoot);
+      const command = {
+        type: "project.create",
+        commandId: input.commandId,
+        projectId: input.projectId,
+        title: input.title,
         workspaceRoot,
-        input.trackedFolders ?? [],
-      );
+        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+      } as const;
       yield* commit(
-        {
-          type: "project.create",
-          commandId: input.commandId,
-          projectId: input.projectId,
-          title: input.title,
-          workspaceRoot,
-          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-          trackedFolders,
-        },
-        undefined,
+        command,
+        Effect.fnUntraced(function* () {
+          const trackedFolders = yield* normalizeTrackedFolders(
+            input.projectId,
+            workspaceRoot,
+            input.trackedFolders ?? [],
+          );
+          return { ...command, trackedFolders: mergeProjectFolders(discovered, trackedFolders) };
+        }),
         saveProjectSettings(input.projectId, { scripts: input.scripts }),
+        input.trackedFolders,
       );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
@@ -712,9 +745,11 @@ export const make = Effect.gen(function* () {
             ],
             current.trackedFolders,
           );
-          return { ...command, trackedFolders };
+          const discovered = yield* discoverWorkspaceFolders(root);
+          return { ...command, trackedFolders: mergeProjectFolders(discovered, trackedFolders) };
         }),
         saveProjectSettings(input.projectId, input),
+        [...(input.trackedFolders ?? []), ...(input.trackFolders ?? [])],
       );
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
@@ -933,7 +968,12 @@ export const make = Effect.gen(function* () {
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,
-    withWorkspaceLock: workspaceLocks.withLock,
+    withWorkspaceRemoval: Effect.fn("ProjectService.withWorkspaceRemoval")(
+      <A, E, R>(
+        roots: Parameters<ProjectService["Service"]["withWorkspaceRemoval"]>[0],
+        effect: Effect.Effect<A, E, R>,
+      ) => workspaceLocks.withLock({ kind: "removal", root: roots }, effect),
+    ),
     workspaceScanDirectory,
     snapshot,
     listPage,
