@@ -11,6 +11,7 @@ mod browser_inline_logins;
 mod browser_passkeys;
 #[cfg(feature = "panel-database")]
 use conn_panel_database as database;
+mod declarative_browser;
 pub(crate) use conn_ui::chrome;
 use conn_ui::color;
 mod device;
@@ -262,6 +263,10 @@ pub struct RightPanel {
     terminal: Entity<TerminalPanel>,
     /// One browser per open browser tab, each with its own Chromium view.
     browsers: Vec<(BrowserTabId, Entity<BrowserPanel>)>,
+    /// Opt-in out-of-process declarative browser panel (enabled via `CONN_DECLARATIVE_BROWSER`).
+    declarative_browser: Option<Entity<declarative_browser::DeclarativeBrowserPanel>>,
+    /// URL queued for the declarative browser before it mounts.
+    pending_declarative_url: Option<String>,
     /// The browser tab that shows while `tab` is Browser.
     active_browser: Option<BrowserTabId>,
     /// Addresses asked for before a tab's browser exists; it loads them when made, as the
@@ -412,6 +417,8 @@ impl RightPanel {
             diff: None,
             terminal,
             browsers: Vec::new(),
+            declarative_browser: None,
+            pending_declarative_url: None,
             active_browser: None,
             pending_browser_urls: Vec::new(),
             browsers_by_use: Vec::new(),
@@ -468,6 +475,14 @@ impl RightPanel {
         source: Navigation,
         cx: &mut Context<'_, Self>,
     ) {
+        if declarative_browser::is_enabled() {
+            if let Some(panel) = &self.declarative_browser {
+                panel.update(cx, |p, cx| p.navigate(url, cx));
+            } else {
+                self.pending_declarative_url = Some(url);
+            }
+            return;
+        }
         match self.browser(id) {
             Some(browser) => browser.update(cx, |b, cx| match source {
                 Navigation::User => b.navigate(url, cx),
@@ -478,6 +493,44 @@ impl RightPanel {
                 self.pending_browser_urls.push((id, url, source));
             }
         }
+    }
+
+    fn declarative_owner_key(&self) -> String {
+        if let Some(thread_id) = &self.thread_id {
+            return format!("thread:{thread_id}");
+        }
+        if let Some(project_id) = &self.project_id {
+            return format!("project:{project_id}");
+        }
+        "default".to_owned()
+    }
+
+    fn ensure_declarative_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<declarative_browser::DeclarativeBrowserPanel> {
+        if let Some(panel) = &self.declarative_browser {
+            return panel.clone();
+        }
+        let tokens = self.tokens.clone();
+        let panel =
+            cx.new(|cx| declarative_browser::DeclarativeBrowserPanel::new(tokens, window, cx));
+        let owner_key = self.declarative_owner_key();
+        let thread_id = self.thread_id.clone();
+        let project_id = self.project_id.clone();
+        let workspace_root = self.workspace_root.clone();
+        let visible = self.surface_visible && self.tab == RightPanelTab::Browser;
+        let pending_url = self.pending_declarative_url.take();
+        panel.update(cx, |p, cx| {
+            p.set_context(owner_key, thread_id, project_id, workspace_root, cx);
+            p.set_visible(visible, cx);
+            if let Some(url) = pending_url {
+                p.navigate(url, cx);
+            }
+        });
+        self.declarative_browser = Some(panel.clone());
+        panel
     }
 
     fn browser(&self, id: BrowserTabId) -> Option<Entity<BrowserPanel>> {
@@ -1356,6 +1409,9 @@ impl RightPanel {
         for (_, browser) in &self.browsers {
             browser.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
         }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_tokens(tokens.clone(), cx));
+        }
         cx.notify();
     }
 
@@ -1441,6 +1497,15 @@ impl RightPanel {
         #[cfg(feature = "panel-database")]
         if let Some(database) = &self.database {
             database.update(cx, |p, cx| p.deliver_pending(cx));
+        }
+        if let Some(panel) = &self.declarative_browser {
+            let owner_key = self.declarative_owner_key();
+            let thread = self.thread_id.clone();
+            let project = self.project_id.clone();
+            let workspace_root = self.workspace_root.clone();
+            panel.update(cx, |p, cx| {
+                p.set_context(owner_key, thread, project, workspace_root, cx);
+            });
         }
         cx.notify();
     }
@@ -1539,6 +1604,9 @@ impl RightPanel {
         for (id, browser) in &self.browsers {
             let show = show_browser && self.active_browser == Some(*id);
             browser.update(cx, |b, cx| b.set_visible(show, cx));
+        }
+        if let Some(panel) = &self.declarative_browser {
+            panel.update(cx, |p, cx| p.set_visible(show_browser, cx));
         }
         if let Some(shown) = self.shown_browser()
             && self.browser(shown).is_some()
@@ -1862,10 +1930,17 @@ impl Render for RightPanel {
             RightPanelTab::Files | RightPanelTab::File => self.files.clone().into_any_element(),
             RightPanelTab::Diff => self.ensure_diff(cx).into_any_element(),
             RightPanelTab::Terminal => self.terminal.clone().into_any_element(),
-            RightPanelTab::Browser => match self.active_browser {
-                Some(id) => self.ensure_browser(id, window, cx).into_any_element(),
-                None => div().into_any_element(),
-            },
+            RightPanelTab::Browser => {
+                if declarative_browser::is_enabled() {
+                    self.ensure_declarative_browser(window, cx)
+                        .into_any_element()
+                } else {
+                    match self.active_browser {
+                        Some(id) => self.ensure_browser(id, window, cx).into_any_element(),
+                        None => div().into_any_element(),
+                    }
+                }
+            }
             #[cfg(feature = "panel-api")]
             RightPanelTab::Api => {
                 if let Some(url) = web_panel::configured_api_panel_url() {

@@ -27,8 +27,10 @@ conn-panel-diff.workspace = true
 conn-panel-files.workspace = true
 conn-panel-laravel-toolbar = { workspace = true, optional = true }
 conn-panel-mcp = { workspace = true, optional = true }
+conn-panel-proto.workspace = true
 conn-panel-terminal.workspace = true
 conn-preview-driver.workspace = true
+conn-process.workspace = true
 conn-contract.workspace = true
 conn-state.workspace = true
 conn-theme = { workspace = true, features = ["highlight"] }

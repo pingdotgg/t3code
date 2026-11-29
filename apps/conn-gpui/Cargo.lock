@@ -1722,8 +1722,10 @@ dependencies = [
  "conn-panel-files",
  "conn-panel-laravel-toolbar",
  "conn-panel-mcp",
+ "conn-panel-proto",
  "conn-panel-terminal",
  "conn-preview-driver",
+ "conn-process",
  "conn-state",
  "conn-theme",
  "conn-ui",
@@ -1990,6 +1992,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "conn-panel-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
