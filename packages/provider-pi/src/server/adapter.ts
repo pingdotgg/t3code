@@ -330,6 +330,9 @@ interface PiStreamItemState {
   completed: boolean;
   flushScheduled: boolean;
   published: boolean;
+  // Length of the last emitted text while every change since has appended to it; null once the
+  // text was replaced, until the next emission.
+  sentLength: number | null;
   readonly startedAt: DateTime.Utc;
 }
 
@@ -1249,6 +1252,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           streaming: boolean,
         ) {
           item.published = true;
+          const appendedFrom =
+            !streaming || item.sentLength === null ? {} : { appendedFrom: item.sentLength };
+          item.sentLength = item.text.length;
           const emittedAt = yield* DateTime.now;
           const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);
           yield* emitItemNode(
@@ -1277,6 +1283,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 text: item.text,
                 streaming,
               },
+              ...appendedFrom,
             });
             yield* emit({
               type: "message.updated",
@@ -1298,6 +1305,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 createdAt: item.startedAt,
                 updatedAt: emittedAt,
               },
+              ...appendedFrom,
             });
             return;
           }
@@ -1313,6 +1321,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               text: item.text,
               streaming,
             },
+            ...appendedFrom,
           });
         });
 
@@ -1354,6 +1363,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           completed: false,
           flushScheduled: false,
           published: false,
+          sentLength: 0,
           startedAt,
         };
         turn.streamItems.set(nativeItemId, item);
@@ -2386,7 +2396,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (deltaType === "text_start" || deltaType === "thinking_start") {
               // A provider that reconnects mid-block starts it again; its earlier text is abandoned.
               const restarted = turn.streamItems.get(streamItemId(turn, contentIndex));
-              if (restarted !== undefined && !restarted.completed) restarted.text = "";
+              if (restarted !== undefined && !restarted.completed) {
+                restarted.text = "";
+                restarted.sentLength = null;
+              }
               return;
             }
             if (deltaType === "text_delta" || deltaType === "thinking_delta") {

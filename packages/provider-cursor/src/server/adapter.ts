@@ -1008,7 +1008,10 @@ interface ActiveCursorTextSegment {
   readonly nativeItemId: string;
   readonly startedAt: DateTime.Utc;
   readonly ordinal: number;
+  // Only ever appended to.
   text: string;
+  // Length of the last emitted text.
+  sentLength: number;
 }
 
 interface ActiveCursorTextStream {
@@ -1419,6 +1422,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (segment === null || segment.text.length === 0) {
             return;
           }
+          const appendedFrom = completed ? {} : { appendedFrom: segment.sentLength };
+          segment.sentLength = segment.text.length;
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CursorAgentSdk.CURSOR_PROVIDER,
@@ -1475,6 +1480,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               createdAt: segment.startedAt,
               updatedAt: now,
             },
+            ...appendedFrom,
           });
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -1499,6 +1505,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               text: segment.text,
               streaming: !completed,
             },
+            ...appendedFrom,
           });
         });
 
@@ -1510,6 +1517,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (segment === null || segment.text.length === 0) {
             return;
           }
+          const appendedFrom = completed ? {} : { appendedFrom: segment.sentLength };
+          segment.sentLength = segment.text.length;
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CursorAgentSdk.CURSOR_PROVIDER,
@@ -1567,6 +1576,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               text: segment.text,
               streaming: !completed,
             },
+            ...appendedFrom,
           });
         });
 
@@ -1584,6 +1594,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               startedAt: yield* DateTime.now,
               ordinal: yield* resolveItemOrdinal(input.context, nativeItemId),
               text: "",
+              sentLength: 0,
             };
           }
           input.stream.current.text += input.text;
@@ -2326,6 +2337,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               startedAt: yield* DateTime.now,
               ordinal: ++input.subagent.nextChildOrdinal,
               text: "",
+              sentLength: 0,
             };
           }
           input.stream.current.text += input.text;

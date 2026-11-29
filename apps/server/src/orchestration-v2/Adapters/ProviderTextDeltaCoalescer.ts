@@ -7,9 +7,16 @@ import * as Semaphore from "effect/Semaphore";
 export interface ProviderTextDeltaUpdate {
   readonly turnId: string;
   readonly itemId: string;
+  /** While streaming, the text appended since the item's previous update; once completed, all of it. */
   readonly text: string;
+  /** The item's whole text so far. Every update shares it, so a flush costs only its new text. */
+  readonly snapshot: string;
   readonly completed: boolean;
 }
+
+/** The `appendedFrom` of the provider event that carries a streaming update's snapshot. */
+export const providerTextAppendedFrom = (update: ProviderTextDeltaUpdate) =>
+  update.completed ? {} : { appendedFrom: update.snapshot.length - update.text.length };
 
 export interface ProviderTextDeltaCoalescer {
   readonly append: (input: {
@@ -30,7 +37,8 @@ interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
   readonly text: string;
-  readonly dirty: boolean;
+  // Text appended since the last flush; a second accumulator so a flush never slices `text`.
+  readonly unsent: string;
 }
 
 function providerTextBufferKey(turnId: string, itemId: string): string {
@@ -58,13 +66,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           const current = yield* Ref.get(buffered);
           const updates: Array<ProviderTextDeltaUpdate> = [];
           for (const message of current.values()) {
-            if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+            if (!options.predicate(message) || (options.onlyDirty && message.unsent.length === 0)) {
               continue;
             }
             updates.push({
               turnId: message.turnId,
               itemId: message.itemId,
-              text: message.text,
+              text: options.completed ? message.text : message.unsent,
+              snapshot: message.text,
               completed: options.completed,
             });
           }
@@ -75,13 +84,16 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           yield* Ref.update(buffered, (current) => {
             const next = new Map(current);
             for (const [key, message] of current) {
-              if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+              if (
+                !options.predicate(message) ||
+                (options.onlyDirty && message.unsent.length === 0)
+              ) {
                 continue;
               }
               if (options.completed) {
                 next.delete(key);
               } else {
-                next.set(key, { ...message, dirty: false });
+                next.set(key, { ...message, unsent: "" });
               }
             }
             return next;
@@ -112,7 +124,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         turnId,
                         itemId,
                         text: `${existing?.text ?? ""}${delta}`,
-                        dirty: true,
+                        unsent: `${existing?.unsent ?? ""}${delta}`,
                       });
                       return next;
                     });
@@ -135,7 +147,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             const existing = (yield* Ref.get(buffered)).get(key);
             const text = finalText !== undefined ? finalText : (existing?.text ?? "");
             if (emitEmpty || text.length > 0) {
-              yield* input.emit({ turnId, itemId, text, completed: true });
+              yield* input.emit({ turnId, itemId, text, snapshot: text, completed: true });
             }
             yield* Ref.update(buffered, (current) => {
               const next = new Map(current);

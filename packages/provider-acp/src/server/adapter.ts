@@ -1913,6 +1913,9 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
+  // Length of the last emitted text while every change since has appended to it; null once the
+  // text was replaced, until the next emission.
+  sentLength: number | null;
   finalAnswer?: boolean;
 }
 
@@ -3929,6 +3932,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
           const text = segment.text;
+          const appendedFrom =
+            completed || segment.sentLength === null ? {} : { appendedFrom: segment.sentLength };
+          segment.sentLength = text.length;
           const now = yield* DateTime.now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
@@ -3978,7 +3984,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               createdAt: segment.startedAt,
               updatedAt: now,
             };
-            yield* emitProviderEvent({ type: "message.updated", driver, message });
+            yield* emitProviderEvent({ type: "message.updated", driver, message, ...appendedFrom });
             yield* emitProviderEvent(
               kind === "user"
                 ? {
@@ -4032,6 +4038,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       text,
                       streaming: !completed,
                     },
+                    ...appendedFrom,
                   },
             );
             if (completed) yield* rememberSnapshotMessage(message);
@@ -4059,6 +4066,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               text,
               streaming: !completed,
             },
+            ...appendedFrom,
           });
         });
 
@@ -4158,6 +4166,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   text: "",
                   emitted: false,
                   dirty: false,
+                  sentLength: 0,
                 }
               : { ...closed, emitted: false, dirty: false };
           if (closed === undefined) stream.nextSegment += 1;
@@ -4211,6 +4220,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
+          segment.sentLength = null;
           yield* publishTextSegment(context, kind);
         });
 

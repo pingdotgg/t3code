@@ -4,7 +4,10 @@ import {
   mcpToolResultOutput,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  providerTextAppendedFrom,
+} from "./ProviderTextDeltaCoalescer.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   dynamicToolTitle,
@@ -10076,8 +10079,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const context = yield* Ref.get(activeTurn);
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const block = context.reasoning.blocks.get(update.itemId);
-              if (block === undefined || update.text.length === 0) return;
-              block.text = update.text;
+              if (block === undefined || update.snapshot.length === 0) return;
+              block.text = update.snapshot;
               const now = yield* DateTime.now;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
@@ -10101,13 +10104,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ordinal: block.ordinal,
                   type: "reasoning",
                   title: "Thinking",
-                  text: update.text,
+                  text: update.snapshot,
                   streaming: !update.completed,
                   status: update.completed ? "completed" : "running",
                   startedAt: block.startedAt,
                   completedAt: update.completed ? now : null,
                   updatedAt: now,
                 },
+                ...providerTextAppendedFrom(update),
               });
             }),
         });
@@ -10121,7 +10125,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
           readonly finalAnswer?: boolean;
+          readonly appendedFrom?: number;
         }) {
+          const appendedFrom =
+            input.appendedFrom === undefined ? {} : { appendedFrom: input.appendedFrom };
           const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
           const artifacts = buildAssistantArtifacts({
             idAllocator,
@@ -10147,11 +10154,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 type: "message.updated",
                 driver: CLAUDE_PROVIDER,
                 message: artifacts.message,
+                ...appendedFrom,
               }),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
+                ...appendedFrom,
               }),
             ],
             { concurrency: 1 },
@@ -10166,16 +10175,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const context = yield* Ref.get(activeTurn);
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const item = context.assistant.streamItems.get(update.itemId);
-              if (item === undefined || update.text.length === 0) return;
+              if (item === undefined || update.snapshot.length === 0) return;
               context.assistant.emittedNativeItemIds.add(update.itemId);
               yield* publishAssistantArtifacts({
                 context,
                 nativeItemId: update.itemId,
-                text: update.text,
+                text: update.snapshot,
                 status: update.completed ? item.status : "running",
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,
                 completedAt: yield* DateTime.now,
+                ...providerTextAppendedFrom(update),
               });
             }),
         });

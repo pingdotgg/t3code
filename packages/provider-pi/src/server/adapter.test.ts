@@ -6871,6 +6871,43 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // Streamed text is published on a real timer, so this runs on the live clock.
+  it.live("marks a streamed snapshot that only extends the one before it", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+      const text = (event: Record<string, unknown>) =>
+        fake.emit({ type: "message_update", assistantMessageEvent: { contentIndex: 0, ...event } });
+      const snapshot = Effect.fnUntraced(function* (wanted: string) {
+        const event = yield* takeEvent(
+          (event) => event.type === "message.updated" && event.message.text === wanted,
+        );
+        return event.type === "message.updated" ? (event.appendedFrom ?? null) : null;
+      });
+      yield* text({ type: "text_start" });
+      yield* text({ type: "text_delta", delta: "Intro\n\n" });
+      assert.equal(yield* snapshot("Intro\n\n"), 0);
+      yield* text({ type: "text_delta", delta: "more" });
+      yield* text({ type: "text_delta", delta: " text" });
+      assert.equal(yield* snapshot("Intro\n\nmore text"), "Intro\n\n".length);
+      // A block started again is not an append, so a consumer has to read it whole.
+      yield* text({ type: "text_start" });
+      yield* text({ type: "text_delta", delta: "Rewritten" });
+      assert.equal(yield* snapshot("Rewritten"), null);
+      yield* text({ type: "text_delta", delta: " reply" });
+      assert.equal(yield* snapshot("Rewritten reply"), "Rewritten".length);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("does not show an empty text block that outlives the stream flush", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

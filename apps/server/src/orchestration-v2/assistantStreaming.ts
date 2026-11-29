@@ -78,9 +78,15 @@ function matchListItemFence(line: string): { marker: string; indent: number } | 
   return fence ? { marker: fence[2]!, indent: col } : null;
 }
 
-/** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
-function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
-  const resumed = text.startsWith(previous.text);
+/**
+ * Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. A caller
+ * that already knows it does passes `resumed`, which saves comparing the whole of `previous`.
+ */
+function advanceScan(
+  previous: AssistantTextScan,
+  text: string,
+  resumed = text.startsWith(previous.text),
+): AssistantTextScan {
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -189,6 +195,9 @@ interface StreamTrack {
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
+  // The latest snapshot's length while every snapshot since the first has said it extends the one
+  // before, which makes `scan.text` and the delivered `text` its prefixes. Null once one has not.
+  readonly appendOnlyLength: number | null;
 }
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
@@ -253,6 +262,13 @@ export function makeAssistantStreamingFilter(
       if (mode === "turn") return null;
       const previous = tracks.get(key);
       const delivered = previous?.text ?? "";
+      const appendOnlyLength =
+        previous === undefined ||
+        (previous.appendOnlyLength !== null &&
+          (event.type === "message.updated" || event.type === "turn_item.updated") &&
+          event.appendedFrom === previous.appendOnlyLength)
+          ? message.text.length
+          : null;
       const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
         track(key, {
           text: delivered,
@@ -260,22 +276,33 @@ export function makeAssistantStreamingFilter(
           held: message.text !== delivered ? event : null,
           dueAt: now + idleFlushMs,
           scan,
+          appendOnlyLength,
         });
         return null;
       };
       if (previous && now - previous.at < 400) return hold();
-      const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
+      const scan =
+        appendOnlyLength === null
+          ? advanceScan(previous?.scan ?? EMPTY_SCAN, message.text)
+          : advanceScan(previous?.scan ?? EMPTY_SCAN, message.text, true);
       const boundary = readyBoundary(scan);
-      const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
       // An idle delivery may already show more than the next boundary; never shrink it. A
-      // provider rewrite or truncation is not a prefix and replaces it.
-      if (delivered.startsWith(ready)) return hold(scan);
+      // provider rewrite or truncation is not a prefix and replaces it. Append-only text has the
+      // delivered text as a prefix, so lengths decide without comparing it again.
+      if (
+        appendOnlyLength === null
+          ? delivered.startsWith(boundary === -1 ? "" : message.text.slice(0, boundary))
+          : boundary <= delivered.length
+      )
+        return hold(scan);
+      const ready = message.text.slice(0, boundary);
       track(key, {
         text: ready,
         at: now,
         held: ready !== message.text ? event : null,
         dueAt: now + idleFlushMs,
         scan,
+        appendOnlyLength,
       });
       return withText(event, ready);
     },
@@ -298,6 +325,7 @@ export function makeAssistantStreamingFilter(
           held: null,
           dueAt: now,
           scan: current.scan,
+          appendOnlyLength: current.appendOnlyLength,
         });
       }
       return due;

@@ -266,3 +266,75 @@ it("scans each streamed line once while a long code fence is still open", () => 
   text += "```\n";
   assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
 });
+
+// What the adapters emit: `appendedFrom` on a snapshot that only extends the one before it.
+const streamOf = (texts: ReadonlyArray<string>, marked: boolean) =>
+  texts.map((text, index) => {
+    const previous = texts[index - 1] ?? "";
+    return {
+      ...snapshot("m", text, true),
+      ...(marked && text.startsWith(previous) ? { appendedFrom: previous.length } : {}),
+    };
+  });
+
+it("reads only the new text of a long reply whose snapshots are marked as appends", () => {
+  const texts = ["Intro\n\n"];
+  for (let chunk = 1; chunk < 2_000; chunk++) texts.push(texts[chunk - 1] + "a".repeat(64));
+  const events = streamOf(texts, true);
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const startsWith = vi.spyOn(String.prototype, "startsWith");
+  let compared = 0;
+  try {
+    for (const [index, event] of events.entries()) {
+      assert.equal(shown(filter.filter(event, index * 50)), index === 0 ? "Intro\n\n" : null);
+    }
+    for (const [prefix] of startsWith.mock.calls) compared += String(prefix).length;
+  } finally {
+    startsWith.mockRestore();
+  }
+  // Unmarked, the same stream compares the whole text so far on every delivery attempt: 16 MB.
+  expect(compared).toBeLessThan(texts.at(-1)!.length);
+});
+
+it.each([
+  {
+    name: "paragraphs, a list and a fence",
+    texts: [
+      "Intro",
+      "Intro\n\n- one\n- tw",
+      "Intro\n\n- one\n- two\n\n```ts\nx()",
+      "Intro\n\n- one\n- two\n\n```ts\nx()\n```\n\nEnd",
+    ],
+  },
+  {
+    name: "a rewrite and a truncation",
+    texts: [
+      "One\n\nTwo",
+      "One\n\nTwo\n\nThree",
+      "Uno\n\nDos\n\nTres",
+      "Uno\n\nDos\n\nTres\n\nCuatro",
+      "Uno\n\n",
+      "Uno\n\nDos\n\n",
+    ],
+  },
+  {
+    name: "a line ending split across snapshots",
+    texts: [
+      "Intro\r\nBody\r\n\r",
+      "Intro\r\nBody\r\n\r\nNext",
+      "Intro\r\nBody\r\n\r\nNext\r\n\r\nLast",
+    ],
+  },
+])("delivers marked and unmarked snapshots alike across $name", ({ texts }) => {
+  // Snapshots 500 ms apart reach a boundary check each time; 300 ms apart, idle delivery too.
+  for (const gap of [500, 300, 900]) {
+    const run = (marked: boolean) => {
+      const filter = makeAssistantStreamingFilter("paragraph", 800);
+      return streamOf(texts, marked).flatMap((event, index) => [
+        ...filter.takeIdleFlushes(index * gap).map(shown),
+        shown(filter.filter(event, index * gap)),
+      ]);
+    };
+    assert.deepEqual(run(true), run(false));
+  }
+});

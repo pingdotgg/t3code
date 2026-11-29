@@ -21,7 +21,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import { assert, beforeAll, describe, it } from "@effect/vitest";
+import { assert, beforeAll, describe, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -103,6 +103,7 @@ import {
 } from "@t3tools/provider-acp/server/adapter";
 
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
+import { makeAssistantStreamingFilter } from "../assistantStreaming.ts";
 
 import { makeGrokAcpAdapterFlavor } from "@t3tools/provider-grok/testing";
 import {
@@ -3868,6 +3869,55 @@ describe("AcpAdapterV2", () => {
         assert.equal(new Set(snapshots.map((item) => DateTime.formatIso(item.startedAt!))).size, 1);
         assert.equal(snapshots.at(-1)?.status, "completed");
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("streams a long ACP reply the server reads once, not once per snapshot", () =>
+    Effect.gen(function* () {
+      const chunk = "a".repeat(64);
+      const pause: ScriptedTextStep = { advance: "50 millis" };
+      const events = yield* runScriptedTextTurn([
+        answer("answer", "Intro\n\n"),
+        ...Array.from({ length: 400 }, () => [answer("answer", chunk), pause]).flat(),
+        // A full update replaces the text, so its snapshot cannot be marked as an append.
+        agentMessage("answer", "Rewritten\n\n"),
+        pause,
+        answer("answer", "tail"),
+        pause,
+      ]);
+      const streamed = events.flatMap((event) =>
+        event.type === "message.updated" && event.message.streaming
+          ? [[event.message.text.length, event.appendedFrom ?? null] as const]
+          : [],
+      );
+      assert.isAbove(streamed.length, 400);
+      assert.deepEqual(streamed.slice(-2), [
+        ["Rewritten\n\n".length, null],
+        ["Rewritten\n\ntail".length, "Rewritten\n\n".length],
+      ]);
+      const appended = streamed.slice(0, -2);
+      assert.deepEqual(
+        appended.map(([, from]) => from),
+        [0, ...appended.slice(0, -1).map(([length]) => length)],
+      );
+
+      const filter = makeAssistantStreamingFilter("paragraph");
+      const startsWith = vi.spyOn(String.prototype, "startsWith");
+      let compared = 0;
+      const delivered: Array<string> = [];
+      try {
+        for (const [index, event] of events.entries()) {
+          const shown = filter.filter(event, index * 50);
+          if (shown?.type === "message.updated") delivered.push(shown.message.text);
+        }
+        for (const [prefix] of startsWith.mock.calls) compared += String(prefix).length;
+      } finally {
+        startsWith.mockRestore();
+      }
+      assert.deepEqual(delivered, ["Intro\n\n", "Rewritten\n\n", "Rewritten\n\ntail"]);
+      // Only the rewrite is compared against the text before it. Unmarked, every delivery
+      // attempt compares the whole text so far: over a megabyte for this reply.
+      assert.isBelow(compared, 4 * 400 * chunk.length);
     }).pipe(Effect.provide(layerTest)),
   );
 

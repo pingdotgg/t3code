@@ -170,8 +170,20 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 
       assert.equal(completedText, "item final");
       assert.deepEqual(yield* Ref.get(updates), [
-        { turnId: "turn-1", itemId: "message-1", text: "item final", completed: true },
-        { turnId: "turn-1", itemId: "message-2", text: "turn final", completed: true },
+        {
+          turnId: "turn-1",
+          itemId: "message-1",
+          text: "item final",
+          snapshot: "item final",
+          completed: true,
+        },
+        {
+          turnId: "turn-1",
+          itemId: "message-2",
+          text: "turn final",
+          snapshot: "turn final",
+          completed: true,
+        },
       ]);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("50 millis");

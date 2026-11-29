@@ -1265,6 +1265,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       update: (current: string) => string,
       completed = "text" in data,
       phase?: "final_answer",
+      appended = false,
     ) {
       const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
       const updatedAt = yield* DateTime.now;
@@ -1274,6 +1275,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt: updatedAt,
         text: "",
       };
+      // Every change to a block's text is emitted from here, so the text before a delta is the
+      // previous snapshot.
+      const appendedFrom = !completed && appended ? { appendedFrom: entry.text.length } : {};
       entry.text = update(entry.text);
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
@@ -1292,6 +1296,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           type: "turn_item.updated",
           driver,
           turnItem: { ...base, type: "reasoning", text: entry.text, streaming: !completed },
+          ...appendedFrom,
         });
         return;
       }
@@ -1313,7 +1318,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         createdAt: entry.startedAt,
         updatedAt,
       };
-      yield* emit({ type: "message.updated", driver, message });
+      yield* emit({ type: "message.updated", driver, message, ...appendedFrom });
       yield* emit({
         type: "turn_item.updated",
         driver,
@@ -1325,6 +1330,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           streaming: !completed,
           ...(phase === undefined ? {} : { phase }),
         },
+        ...appendedFrom,
       });
     });
 
@@ -2963,8 +2969,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.reasoning.ended": {
           const data = event.data;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
-          return yield* emitText(state, turn, data, kind, (text) =>
-            "delta" in data ? text + data.delta : "text" in data ? data.text : text,
+          return yield* emitText(
+            state,
+            turn,
+            data,
+            kind,
+            (text) => ("delta" in data ? text + data.delta : "text" in data ? data.text : text),
+            "text" in data,
+            undefined,
+            "delta" in data,
           );
         }
         case "session.tool.input.started":

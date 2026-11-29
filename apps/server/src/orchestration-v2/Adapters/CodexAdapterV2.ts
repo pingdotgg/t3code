@@ -7,7 +7,10 @@ import {
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  providerTextAppendedFrom,
+} from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
   type McpToolPresentation,
@@ -4316,7 +4319,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (context === undefined) return;
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
-                { id: update.itemId, text: update.text },
+                { id: update.itemId, text: update.snapshot },
                 update.completed,
               );
               const interrupted = (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(
@@ -4343,6 +4346,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   nativeItemRef,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
+                ...providerTextAppendedFrom(update),
               });
             }),
         });
@@ -4424,7 +4428,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
-                { id: update.itemId, text: update.text },
+                { id: update.itemId, text: update.snapshot },
                 update.completed,
               );
               yield* emitProviderEvent({
@@ -4443,6 +4447,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
+                ...providerTextAppendedFrom(update),
               });
               if (finalAnswerItem && update.completed) {
                 imageTurn(update.turnId).answer = { id: update.itemId, text: update.text };
@@ -5051,7 +5056,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeItemId: update.itemId,
                 // A finished proposal stays active until Implement consumes it.
                 status: "active",
-                markdown: update.text,
+                markdown: update.snapshot,
                 completed: update.completed && !interrupted,
               });
               yield* emitProviderEvent({
