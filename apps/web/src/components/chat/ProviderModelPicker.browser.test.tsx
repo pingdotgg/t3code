@@ -14,6 +14,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {
@@ -342,4 +343,125 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await page.getByRole("button", { name: /^Claude/ }).click();
   await expect.element(page.getByRole("option", { name: /Claude model/ })).toBeVisible();
   await expect.element(search).not.toHaveFocus();
+});
+
+it("collapses and expands the docked provider sidebar, remembering the preference", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+
+  const storageKey = "t3code:model-picker-sidebar-collapsed:v1";
+  const previous = window.localStorage.getItem(storageKey);
+  window.localStorage.removeItem(storageKey);
+  using _storage = {
+    [Symbol.dispose]() {
+      if (previous === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, previous);
+    },
+  };
+
+  const entries = deriveProviderInstanceEntries(
+    ["Codex", "Claude"].map((name) => ({
+      instanceId: ProviderInstanceId.make(name.toLowerCase()),
+      driver: ProviderDriverKind.make(name.toLowerCase()),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: name.toLowerCase(), name: `${name} model`, isCustom: false, capabilities: {} },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const [codex] = entries;
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={codex!.instanceId}
+        model="codex"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+        triggerAriaLabel="Choose model"
+        effortColumn={<div>Effort</div>}
+        onInstanceModelChange={() => {}}
+      />
+    </SharedTooltipProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const sidebar = document.querySelector<HTMLElement>("[data-model-picker-sidebar]");
+  expect(sidebar).not.toBeNull();
+  expect(sidebar?.dataset.sidebarExpanded).toBe("true");
+  const expandedWidth = sidebar!.getBoundingClientRect().width;
+
+  await page.getByRole("button", { name: "Collapse providers" }).click();
+  await vi.waitFor(() => {
+    expect(sidebar?.dataset.sidebarExpanded).toBe("false");
+    expect(sidebar!.getBoundingClientRect().width).toBeLessThan(expandedWidth);
+  });
+
+  // Closing and reopening keeps the collapsed sidebar state.
+  await userEvent.keyboard("{Escape}");
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const reopenedSidebar = document.querySelector<HTMLElement>("[data-model-picker-sidebar]");
+  expect(reopenedSidebar?.dataset.sidebarExpanded).toBe("false");
+
+  await page.getByRole("button", { name: "Expand providers" }).click();
+  await vi.waitFor(() => {
+    expect(reopenedSidebar?.dataset.sidebarExpanded).toBe("true");
+    expect(reopenedSidebar!.getBoundingClientRect().width).toBeGreaterThanOrEqual(expandedWidth);
+  });
+});
+
+it("shows the full model name and sub-provider in a tooltip on hover", async () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const fullName = "openai/gpt-6.2-codex-extra-long-model-name-for-hover-tooltip";
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="long-model"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={
+          new Map([[instanceId, [{ slug: "long-model", name: fullName, subProvider: "litellm" }]]])
+        }
+        triggerAriaLabel="Choose model"
+        effortColumn={<div>Effort</div>}
+        onInstanceModelChange={() => {}}
+      />
+    </SharedTooltipProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const option = page.getByRole("option", { name: new RegExp(fullName) });
+  await expect.element(option).toBeVisible();
+  await option.hover();
+  await expect.element(page.getByText(`${fullName} · litellm`, { exact: true })).toBeVisible();
 });
