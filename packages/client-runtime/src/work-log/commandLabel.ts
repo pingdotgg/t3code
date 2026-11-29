@@ -1642,8 +1642,16 @@ function commandProgramNameInternal(
   );
 }
 
-export function commandProgramName(command: string, depth = 0): string | null {
-  return commandProgramNameInternal(command, depth, "shell", MAX_COMMAND_SEGMENTS);
+/** `shell` is the dialect the tool reported for a bare command; leave it out when unknown. */
+export function commandProgramName(command: string, shell?: "posix"): string | null {
+  return commandProgramNameInternal(
+    command,
+    0,
+    "shell",
+    MAX_COMMAND_SEGMENTS,
+    false,
+    shell === "posix",
+  );
 }
 
 // Escape bytes and other control characters render as invisible gaps; display

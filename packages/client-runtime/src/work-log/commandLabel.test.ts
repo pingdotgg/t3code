@@ -188,6 +188,11 @@ describe("commandProgramName", () => {
     },
   );
 
+  it("applies POSIX escapes to a bare command from a tool known to run a POSIX shell", () => {
+    expect(commandProgramName(String.raw`cd x\ #tag; git --version`, "posix")).toBe("git");
+    expect(commandProgramName(String.raw`cd x\\ #tag; git --version`, "posix")).toBeNull();
+  });
+
   it.each([
     [">/tmp/log && npm test", "npm"],
     ["cd /tmp && 2>& 1 node app.js", "node"],

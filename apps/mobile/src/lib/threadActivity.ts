@@ -2419,7 +2419,11 @@ function liveToolActivitySummary(
   if (presentation) return presentation.displayName;
   const command = activity.workEntry.command?.trim();
   if (command) {
-    const program = commandProgramName(command);
+    const item = activity.workEntry.structuredPayload;
+    const program = commandProgramName(
+      command,
+      item?.type === "command_execution" ? item.shell : undefined,
+    );
     if (program === null || program === undefined) {
       return status === "inProgress"
         ? resolve(msg("Running command"))
