@@ -292,13 +292,14 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 const ASCII_WORD = /^\w+$/;
 const UNICODE_WORD = new RegExp(`^[${WORD_CHARS}]+$`, "u");
 
-// A whole-word search for a bare word asks fff for the word itself, so substring hits are dropped
-// natively instead of filling pages with lines the JS check then discards. `-u` keeps `\b` and `i`
-// to ASCII (matching plain search), and `\x0a` avoids `\n` switching fff to its multiline matcher.
+// Whole-word search asks fff for the word itself, so substring hits do not fill pages. `i` folds
+// ASCII only, like plain search; `\x0a` keeps fff off its multiline matcher. A Unicode edge is `\b`
+// (true next to bytes that are not UTF-8) or a non-word character of the JS check (`\b` calls `‿` a
+// word character).
 function buildWholeWordPattern(query: string, caseSensitive: boolean): string {
   if (ASCII_WORD.test(query)) return `(?${caseSensitive ? "" : "i"}-u)\\b${query}\\b`;
-  const sep = `[^${WORD_CHARS}\\x0a]`;
-  return `(?u)(?:^|${sep})${caseSensitive ? query : `(?i-u:${query.toLowerCase()})`}(?:$|${sep})`;
+  const edge = `(?:\\b|[^${WORD_CHARS}\\x0a])`;
+  return `(?u)${edge}${caseSensitive ? query : `(?i-u:${query.toLowerCase()})`}${edge}`;
 }
 
 // fff's ranges for that pattern are not used: the JS word check decides, on every hit in the line.

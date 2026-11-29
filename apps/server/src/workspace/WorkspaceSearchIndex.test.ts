@@ -1114,6 +1114,8 @@ it.live.each([
     query: "wörld",
     caseSensitive: false,
     expected: [
+      "invalid.txt:1:0-5",
+      "invalid.txt:2:1-6",
       "unicode.txt:151:0-5",
       "unicode.txt:152:0-5",
       "unicode.txt:154:6-11",
@@ -1135,6 +1137,15 @@ it.live.each([
     yield* fileSystem.writeFileString(
       path.join(cwd, "unicode.txt"),
       `${"wörlds\n".repeat(150)}wörld\nWöRLD\nWÖRLD\nWÖRLD wörld\nöwörld\nwörld\u203ffoo\nübers\nüber\u017f\n`,
+    );
+    // A byte that is not UTF-8 next to a word still bounds it.
+    yield* fileSystem.writeFile(
+      path.join(cwd, "invalid.txt"),
+      Buffer.concat([
+        Buffer.from("wörld"),
+        Buffer.from([0xff, 0x0a, 0xff]),
+        Buffer.from("wörld\n"),
+      ]),
     );
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
