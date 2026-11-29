@@ -22,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -77,6 +78,8 @@ export class ScratchProjectError extends Schema.TaggedError<ScratchProjectError>
 
 /** How long a failed create may spend proving its folder has no other owner. */
 const ROLLBACK_OWNERSHIP_TIMEOUT = Duration.seconds(2);
+/** How long a failed create waits for its rollback before returning. The rollback runs on. */
+const ROLLBACK_WAIT_TIMEOUT = Duration.seconds(5);
 
 /** Where No project threads keep their folders, whether or not this T3 home allows them. */
 export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
@@ -264,6 +267,7 @@ const isGitMissing = (error: GitManagerServiceError) =>
   error.cause.cause.reason._tag === "NotFound";
 
 const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -565,11 +569,11 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const rollbackNamedFolder = ({
+  const rollbackNamedFolder = Effect.fn("ManagedProjectFolders.rollbackNamedFolder")(function* ({
     workspaceRoot,
     canonicalParent,
     identity,
-  }: Effect.Success<ReturnType<typeof claimNamedFolder>>) => {
+  }: Effect.Success<ReturnType<typeof claimNamedFolder>>) {
     const canonicalRoot = path.join(canonicalParent, path.basename(workspaceRoot));
     const isUnowned = Effect.gen(function* () {
       const parent = yield* resolveLocalDirectory(path.dirname(workspaceRoot), path, fileSystem);
@@ -611,16 +615,19 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ),
     );
-    // ProjectService also accepts and stores the original path through a symlink.
-    return projects
+    // ProjectService also accepts and stores the original path through a symlink, so both keys are
+    // held. A native removal outlives any timeout, so this fiber keeps the locks until it really
+    // settles: registering the folder waits for that, and the caller only stops waiting.
+    const rollback = yield* projects
       .withWorkspaceLock(
         canonicalRoot,
         workspaceRoot === canonicalRoot
           ? removeUnownedFolder
           : Effect.suspend(() => projects.withWorkspaceLock(workspaceRoot, removeUnownedFolder)),
       )
-      .pipe(Effect.ignore);
-  };
+      .pipe(Effect.ignore, Effect.forkIn(scope));
+    yield* Fiber.await(rollback).pipe(Effect.timeoutOption(ROLLBACK_WAIT_TIMEOUT));
+  });
 
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",

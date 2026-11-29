@@ -10,8 +10,10 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -789,6 +791,9 @@ it.effect.each(["ordinary", "symlinked"] as const)(
       if (rootKind === "symlinked" && (yield* HostProcess.Platform) === "win32") return;
       const lockKeys: string[] = [];
       const ownerKeys: string[] = [];
+      const removing = yield* Deferred.make<void>();
+      const finishRemove = yield* Deferred.make<void>();
+      const removed = yield* Deferred.make<void>();
       yield* withScratch(
         ({ baseDir }) =>
           withGitEnv(
@@ -803,19 +808,40 @@ it.effect.each(["ordinary", "symlinked"] as const)(
                 yield* fileSystem.symlink(physicalParent, folders.namedProjectsRoot);
               }
 
-              const failure = yield* Effect.flip(folders.createNamedProject({ name: "Rejected" }));
+              const caller = yield* folders
+                .createNamedProject({ name: "Rejected" })
+                .pipe(Effect.flip, Effect.forkChild);
+              yield* Deferred.await(removing);
+              yield* TestClock.adjust("5 seconds");
+              assert.isDefined(caller.pollUnsafe(), "the rejected create still waits for remove");
+              const failure = yield* Fiber.join(caller);
+              assert.equal(failure._tag, "NamedProjectCreateError");
+              assert.equal(failure.message, "Failed to create the project.");
+
+              yield* Deferred.succeed(finishRemove, undefined);
+              yield* Deferred.await(removed);
               const physicalParent = yield* fileSystem.realPath(folders.namedProjectsRoot);
               const physicalKey = path.join(physicalParent, "rejected");
 
-              assert.equal(failure._tag, "NamedProjectCreateError");
               const alias = path.join(folders.namedProjectsRoot, "rejected");
               const expectedKeys = alias === physicalKey ? [physicalKey] : [physicalKey, alias];
               assert.deepEqual(lockKeys, expectedKeys);
               assert.deepEqual(ownerKeys, expectedKeys);
               assert.deepEqual(yield* fileSystem.readDirectory(physicalParent), []);
-            }),
+            }).pipe(Effect.ensuring(Deferred.succeed(finishRemove, undefined))),
           ),
         {
+          fileSystem: (real) => ({
+            ...real,
+            remove: (target, options) =>
+              /[/\\]rejected$/.test(target)
+                ? Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishRemove)),
+                    Effect.andThen(real.remove(target, options)),
+                    Effect.tap(() => Deferred.succeed(removed, undefined)),
+                  )
+                : real.remove(target, options),
+          }),
           projects: (real) =>
             ProjectService.ProjectService.of({
               ...real,
@@ -965,6 +991,183 @@ it.effect.each(["stalls", "fails"] as const)(
             execute: ({ cwd, operation }) =>
               Effect.fail(
                 new GitCommandError({ command: "git", cwd, operation, detail: "init failed" }),
+              ),
+          }),
+        },
+      );
+    }),
+);
+
+it.effect.each([
+  { registrationPath: "canonical", createExit: "scaffold failure", removeOutcome: "succeeds" },
+  { registrationPath: "claim alias", createExit: "scaffold failure", removeOutcome: "fails" },
+  { registrationPath: "different symlink", createExit: "cancellation", removeOutcome: "succeeds" },
+])(
+  "bounds rollback after $createExit and blocks registration via $registrationPath until remove $removeOutcome",
+  ({ registrationPath, createExit, removeOutcome }) =>
+    Effect.gen(function* () {
+      if (registrationPath !== "canonical" && (yield* HostProcess.Platform) === "win32") return;
+      const scaffolding = yield* Deferred.make<void>();
+      const removing = yield* Deferred.make<void>();
+      const finishRemove = yield* Deferred.make<void>();
+
+      yield* withScratch(
+        ({ baseDir }) =>
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const projects = yield* ProjectService.ProjectService;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const physicalParent = path.join(yield* fileSystem.realPath(baseDir), "physical");
+            yield* fileSystem.makeDirectory(physicalParent);
+            if (registrationPath !== "canonical") {
+              yield* fileSystem.symlink(physicalParent, folders.namedProjectsRoot);
+            }
+            const otherAlias = path.join(baseDir, "other-alias");
+            if (registrationPath === "different symlink") {
+              yield* fileSystem.symlink(physicalParent, otherAlias);
+            }
+            const registrationParent =
+              registrationPath === "canonical"
+                ? physicalParent
+                : registrationPath === "claim alias"
+                  ? folders.namedProjectsRoot
+                  : otherAlias;
+            const registrationRoot = path.join(registrationParent, "waiting");
+            const canonicalRoot = path.join(physicalParent, "waiting");
+
+            const creation = yield* folders
+              .createNamedProject({
+                name: "Waiting",
+                ...(registrationPath === "canonical" ? { parentPath: physicalParent } : {}),
+              })
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(scaffolding);
+            const caller = yield* Effect.forkChild(
+              createExit === "cancellation"
+                ? Fiber.interrupt(creation).pipe(Effect.andThen(Fiber.await(creation)))
+                : Fiber.await(creation),
+              { startImmediately: true },
+            );
+            yield* Deferred.await(removing);
+            yield* TestClock.adjust("4999 millis");
+            assert.isUndefined(caller.pollUnsafe());
+            yield* TestClock.adjust("1 millis");
+            assert.isDefined(caller.pollUnsafe(), "the caller still waits after five seconds");
+            const originalExit = yield* Fiber.join(caller);
+            if (createExit === "cancellation") {
+              if (!Exit.isFailure(originalExit))
+                return assert.fail("Expected create to be interrupted");
+              assert.isTrue(Cause.hasInterruptsOnly(originalExit.cause));
+            } else {
+              const failure = Option.getOrThrow(Exit.findErrorOption(originalExit));
+              assert.equal(failure._tag, "NamedProjectFolderError");
+              assert.equal(failure.message, "Failed to create the project folder.");
+              assert.include(String(failure.cause), "init failed");
+            }
+
+            // Taking a free lock finishes at once, so a pending probe means the removal holds it.
+            const lockProbe = yield* projects
+              .withWorkspaceLock(canonicalRoot, Effect.void)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            assert.isUndefined(lockProbe.pollUnsafe());
+
+            const waitingId = ProjectId.make("project:waiting");
+            const registration = yield* projects
+              .create({
+                commandId: CommandId.make("command:register-waiting"),
+                projectId: waitingId,
+                title: "Waiting",
+                workspaceRoot: registrationRoot,
+              })
+              .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+            const elsewhere = yield* projects.create({
+              commandId: CommandId.make("command:create-elsewhere"),
+              projectId: ProjectId.make("project:elsewhere"),
+              title: "Elsewhere",
+              workspaceRoot: path.join(baseDir, "elsewhere"),
+              createWorkspaceRootIfMissing: true,
+            });
+            const updated = yield* projects.update({
+              commandId: CommandId.make("command:update-elsewhere"),
+              projectId: elsewhere.id,
+              title: "Still working",
+            });
+            assert.equal(updated.title, "Still working");
+            assert.isUndefined(registration.pollUnsafe());
+            assert.deepEqual(
+              (yield* projects.snapshot).projects.map((project) => project.id),
+              [elsewhere.id],
+            );
+            assert.isTrue(yield* fileSystem.exists(canonicalRoot));
+
+            yield* Deferred.succeed(finishRemove, undefined);
+            yield* Fiber.join(lockProbe);
+            const registered = yield* Fiber.join(registration);
+            const laterCreate = projects.create({
+              commandId: CommandId.make("command:retry-registration"),
+              projectId: ProjectId.make("project:retry"),
+              title: "Retry registration",
+              workspaceRoot: registrationRoot,
+              createWorkspaceRootIfMissing: true,
+            });
+            if (removeOutcome === "fails") {
+              assert.equal((yield* registered).id, waitingId);
+              const owner = yield* projects.getByWorkspaceRoot(registrationRoot);
+              assert.equal(Option.getOrThrow(owner).id, waitingId);
+              assert.isTrue(yield* fileSystem.exists(canonicalRoot));
+              assert.equal((yield* Effect.flip(laterCreate))._tag, "ProjectConflictError");
+            } else {
+              const error = Option.getOrThrow(Exit.findErrorOption(registered));
+              assert.instanceOf(error, ProjectService.ProjectOperationError);
+              assert.propertyVal(error, "operation", "dispatch-project-command");
+              assert.nestedPropertyVal(error, "cause.cause._tag", "WorkspaceRootNotExistsError");
+              assert.deepEqual(
+                (yield* projects.snapshot).projects.map((project) => project.id),
+                [elsewhere.id],
+              );
+              assert.isFalse(yield* fileSystem.exists(canonicalRoot));
+              assert.equal((yield* laterCreate).workspaceRoot, registrationRoot);
+            }
+          }).pipe(Effect.ensuring(Deferred.succeed(finishRemove, undefined))),
+        {
+          fileSystem: (real) => ({
+            ...real,
+            remove: (target, options) =>
+              /[/\\]waiting$/.test(target)
+                ? Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishRemove)),
+                    Effect.andThen(
+                      removeOutcome === "fails"
+                        ? Effect.fail(
+                            PlatformError.systemError({
+                              _tag: "PermissionDenied",
+                              module: "FileSystem",
+                              method: "remove",
+                              pathOrDescriptor: target,
+                            }),
+                          )
+                        : real.remove(target, options),
+                    ),
+                  )
+                : real.remove(target, options),
+          }),
+          git: Layer.mock(GitVcsDriver.GitVcsDriver)({
+            readConfigValue: () => Effect.succeed(null),
+            execute: ({ cwd, operation }) =>
+              Deferred.succeed(scaffolding, undefined).pipe(
+                Effect.andThen(
+                  createExit === "cancellation"
+                    ? Effect.never
+                    : Effect.fail(
+                        new GitCommandError({
+                          command: "git",
+                          cwd,
+                          operation,
+                          detail: "init failed",
+                        }),
+                      ),
+                ),
               ),
           }),
         },
