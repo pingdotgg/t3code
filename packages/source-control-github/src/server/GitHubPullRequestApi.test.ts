@@ -3305,9 +3305,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
         Effect.succeed(
           output(
             encodeJson({
-              workflow_runs: ["queued", "in_progress", "completed", "action_required", null].map(
-                (status, index) => ({ id: index, name: `${status}`, html_url: null, status }),
-              ),
+              workflow_runs: [
+                "queued",
+                "in_progress",
+                "waiting",
+                "completed",
+                "action_required",
+                null,
+              ].map((status, index) => ({ id: index, name: `${status}`, html_url: null, status })),
             }),
           ),
         ),
@@ -3327,6 +3332,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(runs).toEqual([
         { pullRequestNumbers: [], id: 0, name: "queued", url: null },
         { pullRequestNumbers: [], id: 1, name: "in_progress", url: null },
+        { pullRequestNumbers: [], id: 2, name: "waiting", url: null, waiting: true },
       ]);
     }),
   );
