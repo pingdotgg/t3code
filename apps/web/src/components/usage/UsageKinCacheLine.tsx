@@ -4,6 +4,7 @@ import {
   kinCacheDayLine,
   kinCacheLabel,
 } from "@t3tools/client-runtime/kin/kinCacheDaily";
+import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -41,6 +42,7 @@ function KinCacheLines(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string | null;
 }) {
+  const messages = useMessages();
   const result = useAtomValue(
     kinClient.cacheDays({ environmentId: props.environmentId, input: {} }),
   );
@@ -48,7 +50,10 @@ function KinCacheLines(props: {
   const lines =
     days === null
       ? null
-      : [kinCacheDayLine("today", days.day), kinCacheDayLine("yesterday", days.before)];
+      : [
+          kinCacheDayLine("today", days.day, messages),
+          kinCacheDayLine("yesterday", days.before, messages),
+        ];
   return (
     <section aria-label={props.label ?? undefined} className="flex flex-col">
       {props.label === null ? null : (

@@ -211,7 +211,12 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     readonly driver: string | undefined;
     readonly model: ModelSelection;
     readonly instructionsSha: string | null;
-    readonly idleChat?: string;
+    readonly ownerChat?: {
+      readonly chatId: string;
+      readonly audience: string | null;
+      readonly seenAudience?: string;
+      readonly authorized: boolean;
+    };
     readonly confined?: {
       readonly chatId: string;
       readonly audience: string | null;
@@ -247,7 +252,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     FROM kin_leads l LEFT JOIN kin_agents a USING (org_id, agent_id)
     WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} LIMIT 1`;
   const chat =
-    input.confined?.chatId ?? input.idleChat ?? (yield* turnChat(wakeup))?.chatId ?? null;
+    input.confined?.chatId ?? input.ownerChat?.chatId ?? (yield* turnChat(wakeup))?.chatId ?? null;
   const members =
     chat === null
       ? []
@@ -262,7 +267,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     model: fingerprintJson(input.model),
     instructions: input.instructionsSha,
     lead: fingerprintJson(lead ?? null),
-    members: input.confined?.audience ?? fingerprintJson(members),
+    members: input.confined?.audience ?? input.ownerChat?.audience ?? fingerprintJson(members),
     standing: input.standing,
     stop: input.stopRevision,
   };
@@ -282,7 +287,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
       w.standing_key AS fingerprint, w.started_at AS "startedAt",
       w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
       w.aborted_at IS NOT NULL AS aborted,
-      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT ${input.confined?.chatId ?? null}
+      CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT ${input.confined?.chatId ?? input.ownerChat?.chatId ?? null}
         THEN 1 ELSE 0 END AS ended
     FROM kin_wakeups w
     LEFT JOIN kin_agent_threads t USING (org_id, agent_id, thread_id)
@@ -390,9 +395,7 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
           ? "shared"
           : !ownerThread
             ? "co_owner"
-            : chat !== lead?.ownerChat
-              ? "owner_other_chat"
-              : "owner";
+            : "owner";
   const sessionExists =
     sessionStart !== undefined && history.some((member) => member.wakeupId === sessionStart);
   const endedDetail =
@@ -450,12 +453,14 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     provider: input.driver,
     ownerThread,
     confined: confined !== undefined,
-    otherChatText,
+    otherChatText: otherChatText || input.ownerChat?.authorized === false,
     audienceChanged:
-      confined?.seenAudience !== undefined && confined.seenAudience !== confined.audience,
+      (confined?.seenAudience !== undefined && confined.seenAudience !== confined.audience) ||
+      (input.ownerChat?.seenAudience !== undefined &&
+        input.ownerChat.seenAudience !== input.ownerChat.audience),
     sameChat:
       chat !== null &&
-      (confined !== undefined || chat === lead?.ownerChat) &&
+      (confined !== undefined || input.ownerChat !== undefined || chat === lead?.ownerChat) &&
       (priorFingerprint === undefined || chat === priorFingerprint.chat),
     previousCompleted:
       previous?.status === "completed" &&
@@ -484,6 +489,8 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     sameMembers:
       confined === undefined
         ? members.length <= FINGERPRINT_ROWS_LIMIT &&
+          (input.ownerChat?.audience == null ||
+            input.ownerChat.audience === input.ownerChat.seenAudience) &&
           fingerprint.members === priorFingerprint?.members
         : confined.audience !== null &&
           confined.audience === confined.seenAudience &&

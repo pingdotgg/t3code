@@ -1,3 +1,4 @@
+import { ownerSessionAudience, ownerSessionWake } from "./sessionAudience.ts";
 import type { KinAgentId, KinOrgId, KinWakeupId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -158,6 +159,7 @@ export const captureChatCursor = Effect.fn("KinSessionChanges.captureChatCursor"
 });
 
 interface Input {
+  readonly ownerWakeupId?: string;
   readonly orgId: KinOrgId;
   readonly agentId: KinAgentId;
   readonly chatId: string;
@@ -837,7 +839,18 @@ export const sessionChanges = Effect.fn("KinSessionChanges.since")(function* (in
     WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND owner_chat_id = ${input.chatId}
     LIMIT 1`,
   );
-  if (owner === undefined) return yield* new SessionChangesNotOwnerChat({});
+  if (owner === undefined) {
+    const scope =
+      input.ownerWakeupId === undefined
+        ? undefined
+        : yield* ownerSessionAudience(input, input.chatId);
+    if (
+      scope === undefined ||
+      input.ownerWakeupId === undefined ||
+      !(yield* ownerSessionWake({ ...input, wakeupId: input.ownerWakeupId }, input.chatId, scope))
+    )
+      return yield* new SessionChangesNotOwnerChat({});
+  }
   const notes =
     input.definitions === undefined
       ? []

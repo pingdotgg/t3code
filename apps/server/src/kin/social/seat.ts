@@ -2,6 +2,8 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { isScopedOwnerWakeThread } from "../lead/sessionAudience.ts";
+
 /** A remit that includes social media: the agents that get Social's tools and section. */
 export const isSocialDomain = (domain: string) => /^(social|marketing|content|brand)/.test(domain);
 
@@ -12,10 +14,12 @@ export const isSocialDomain = (domain: string) => /^(social|marketing|content|br
 export const socialSeatThread = Effect.fn("KinSocial.seatThread")(
   function* (threadId: ThreadId) {
     const sql = yield* SqlClient.SqlClient;
-    // The lead's own thread only: a shared chat's turn (chat_id set) never carries them.
+    // The owner's own threads only (one per chat he alone reads, a mixed wake's, or the old one
+    // with no chat); a shared or co-owner chat's turn never carries them.
+    const owners = isScopedOwnerWakeThread(threadId);
     const rows = yield* sql<{ domain: string }>`SELECT l.domain FROM kin_agent_threads t
       JOIN kin_leads l ON l.org_id = t.org_id AND l.agent_id = t.agent_id
-      WHERE t.thread_id = ${threadId} AND t.ended_at IS NULL AND t.chat_id IS NULL
+      WHERE t.thread_id = ${threadId} AND t.ended_at IS NULL AND (${owners} OR t.chat_id IS NULL)
       ORDER BY t.thread_id LIMIT 1`;
     return rows[0] !== undefined && isSocialDomain(rows[0].domain);
   },

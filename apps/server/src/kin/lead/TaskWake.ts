@@ -18,6 +18,7 @@ import { forkParked } from "../../serverActivation.ts";
 import { SHARED_THREAD_PREFIX } from "./Audience.ts";
 import { hashedEventId } from "./eventIds.ts";
 import { KinEventQueue } from "./KinEventQueue.ts";
+import { OWNER_CHAT_THREAD_PREFIX } from "./sessionAudience.ts";
 import { ownerLevelSql } from "../people/KinAccess.ts";
 
 /**
@@ -71,14 +72,17 @@ export const noticeState = (
 };
 
 /**
- * The agent and chat a task delegated from `threadId` answers in: the chat it was asked from
- * while only owner-level people ever were in it, else the agent's direct chat with its owner.
+ * A task's reporter goes to its original chat only while that chat can still hear the work.
+ * A retired owner-chat thread may have delegated before a new reader joined.
  */
 export const taskChat = Effect.fn("KinTaskWake.taskChat")(function* (threadId: ThreadId) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ orgId: KinOrgId; agentId: KinAgentId; chatId: string }>`
     SELECT t.org_id AS "orgId", t.agent_id AS "agentId",
-      CASE WHEN t.chat_id IS NULL OR EXISTS (SELECT 1 FROM kin_chat_members m
+      CASE WHEN t.chat_id IS NULL
+        OR (t.ended_at IS NOT NULL
+          AND substr(t.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX})
+        OR EXISTS (SELECT 1 FROM kin_chat_members m
           WHERE m.org_id = t.org_id AND m.chat_id = t.chat_id AND m.principal_kind = 'person'
             AND NOT ${sql.literal(ownerLevelSql("m.org_id", "m.person_id"))})
         THEN l.owner_chat_id ELSE t.chat_id END AS "chatId"

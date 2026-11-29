@@ -24,6 +24,12 @@ import {
   WARM_SESSION_MS,
   warmSession,
 } from "../lead/sessionCarry.ts";
+import {
+  OWNER_CHAT_THREAD_PREFIX,
+  ownerSessionAudience,
+  ownerSessionWake,
+} from "../lead/sessionAudience.ts";
+import { laneFor } from "../reply/replyLane.ts";
 import { KinSessionContext, type SeenSession } from "../lead/turn/sessionContext.ts";
 import { leadThreadInstructions } from "../lead/turn/session.ts";
 import { KinCacheSessions } from "./cacheSessions.ts";
@@ -76,7 +82,8 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
     JOIN kin_wakeups w ON w.org_id = s.org_id AND w.wakeup_id = s.wakeup_id AND w.kind = 'turn'
     JOIN kin_cache_parts p ON p.fingerprint = w.cache_part AND p.org_id = s.org_id AND p.agent_id = s.agent_id
     JOIN kin_leads l ON l.org_id = s.org_id AND l.agent_id = s.agent_id
-    WHERE s.compaction_started_at IS NULL AND p.seat = 'owner' AND w.status = 'completed'
+    WHERE substr(s.thread_id, 1, ${OWNER_CHAT_THREAD_PREFIX.length}) = ${OWNER_CHAT_THREAD_PREFIX}
+      AND s.compaction_started_at IS NULL AND p.seat = 'owner'  AND w.status = 'completed'
       AND w.last_request_at > ${now - WARM_SESSION_MS} AND w.last_request_at <= ${now - COMPACT_AT_MS}
       AND w.context_tokens > ${SMALL_CONVERSATION_TOKENS}
     ORDER BY w.last_request_at, s.thread_id`;
@@ -109,11 +116,19 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
           JOIN kin_leads l USING (org_id, agent_id)
           LEFT JOIN kin_org_state o USING (org_id)
           WHERE a.org_id = ${orgId} AND a.agent_id = ${agentId} AND t.thread_id = ${threadId}
-            AND a.paused_at IS NULL AND a.retired_at IS NULL AND t.ended_at IS NULL
+            AND a.paused_at IS NULL AND a.retired_at IS NULL AND t.ended_at IS NULL AND t.chat_id = ${prior.chatId}
             AND l.models_json = ${candidate.modelsJson} AND COALESCE(o.paused, 0) = 0
             AND NOT EXISTS (SELECT 1 FROM kin_wakeups WHERE org_id = ${orgId} AND agent_id = ${agentId}
               AND kind = 'turn' AND status = 'running')`;
           if (idle === undefined || (yield* budget.admit(orgId, "P1")).atLimit) return false;
+          const previousTurn = { orgId, agentId, wakeupId: prior.wakeupId };
+          const scope = yield* ownerSessionAudience(previousTurn, prior.chatId);
+          if (
+            scope === undefined ||
+            scope.audience !== (prior.audience ?? null) ||
+            !(yield* ownerSessionWake(previousTurn, prior.chatId, scope))
+          )
+            return false;
           const own = Option.getOrUndefined(decodeModel(candidate.modelsJson));
           if (own === undefined || prior.standing === undefined) return false;
           const model = (yield* turnModel(orgId, own)).model;
@@ -131,7 +146,12 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
               standing: prior.standing,
               seenStanding: { wakeupId: prior.wakeupId, key: prior.standing },
               enabled: true,
-              idleChat: prior.chatId,
+              ownerChat: {
+                chatId: prior.chatId,
+                audience: scope.audience,
+                ...(prior.audience === undefined ? {} : { seenAudience: prior.audience }),
+                authorized: true,
+              },
               now: time,
               wallNow: time,
               stopRevision: refresh?.stopRevision(orgId) ?? 0,
@@ -151,13 +171,15 @@ export const check = Effect.fn("KinSessionCompaction.check")(function* (input: C
             return false;
           const memoryHead = facts.previousCursor.memoryHead;
           if (memoryHead === null) return false;
+          const lane = Option.getOrUndefined(yield* laneFor(previousTurn));
+          if (lane?.chatId !== prior.chatId) return false;
           const standing = yield* prompt
             .inspectStanding({
               orgId,
               agentId,
               wakeupId: prior.wakeupId,
               memoryHead,
-              lane: { chatId: prior.chatId, mode: "reply" },
+              lane,
             })
             .pipe(Effect.orElseSucceed(() => null));
           if (standing !== prior.standing) return false;
