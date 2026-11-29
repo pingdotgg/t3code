@@ -218,7 +218,7 @@ export function forgetMissingMcpServerSecrets(
   const missing: string[] = [];
   const next = mapVariables(settings, (site) => {
     const { valueRedacted, ...rest } = site.variable;
-    // A value typed into the file is kept: it's what the next load moves to the store.
+    // A value typed into the file is kept as written.
     if (
       !rest.sensitive ||
       !valueRedacted ||
@@ -255,7 +255,7 @@ export function materializeMcpServerSecrets(
 ): ServerSettings {
   if (secrets.size === 0) return settings;
   return mapVariables(settings, (site) => {
-    // A value typed into the file that couldn't move to the store yet is newer than the stored one.
+    // A value typed into the file wins over a stored one.
     if (
       !site.variable.sensitive ||
       !site.variable.valueRedacted ||

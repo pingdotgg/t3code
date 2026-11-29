@@ -2286,6 +2286,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("sets one MCP server in a project's overrides and keeps the rest of the entry", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project-app");
+      const linear = {
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url: "https://mcp.linear.app/mcp",
+          headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+        },
+      };
+      yield* serverSettings.updateSettings({
+        projectSettingsOverrides: {
+          [project]: { defaultAutoPull: false, mcpServers: { linear } },
+        },
+      });
+
+      const saved = yield* serverSettings.updateProjectMcpServer(project, "docs", {
+        enabled: false,
+      });
+
+      assert.deepStrictEqual(saved.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {
+          // The stored secret is kept.
+          linear: {
+            ...linear,
+            transport: {
+              ...linear.transport,
+              headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
+            },
+          },
+          docs: { enabled: false },
+        },
+      });
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("keeps both MCP secrets when two variables swap names", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
