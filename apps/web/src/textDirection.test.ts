@@ -94,6 +94,21 @@ describe("markdownProseDirection", () => {
     ["Arabic after a zero-width space", "https://x.com\u200Bمرحبا\u200Bبكم English", "rtl"],
     ["Arabic after an em dash", "https://x.com—مرحبا—بكم English", "rtl"],
     ["Arabic in a visible angle autolink", "<https://x.com\u200Bمرحبا\u200Bبكم> English", "rtl"],
+    [
+      "Arabic after an angle autolink adjacent to a bare URL",
+      "https://x.com\u200B<https://y.com>مرحبا؟",
+      "rtl",
+    ],
+    [
+      "English link label in a referenced footnote",
+      "[^1]\n\n[^1]:\n    [English](https://x.com/a\u200Bمرحبا\u200Bبكم)",
+      "ltr",
+    ],
+    [
+      "Arabic after a bare URL in prose with a footnote",
+      "https://x.com\u200Bمرحبا\u200Bبكم English [^1]\n\n[^1]: 123",
+      "rtl",
+    ],
     ["Arabic after a URL with an em dash in its path", "https://x.com/a—b مرحبا", "rtl"],
     [
       "Arabic after an angle autolink with a zero-width space in its path",

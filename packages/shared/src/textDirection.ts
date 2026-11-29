@@ -1,4 +1,5 @@
 import type { Nodes } from "mdast";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -64,12 +65,12 @@ const URL_PROSE_BREAK = new RegExp(
   String.raw`${URL_WORD_BREAK.source}[^\p{L}${WORD_SEPARATOR_CHARACTERS}]*(?=${RTL_LETTER.source})\p{L}`,
   "u",
 );
-const NOT_URL_PROSE_BREAK = `(?!${URL_PROSE_BREAK.source})`;
+const VISIBLE_URL = String.raw`https?://(?:(?!${URL_PROSE_BREAK.source})[^\s<>])+`;
 const MARKDOWN_CODE_OR_URL = new RegExp(
-  String.raw`${MARKDOWN_CODE.source}|<https?://(?:${NOT_URL_PROSE_BREAK}[^\s<>])+>|https?://(?:${NOT_URL_PROSE_BREAK}\S)+`,
+  `${MARKDOWN_CODE.source}|<${VISIBLE_URL}>|${VISIBLE_URL}`,
   "giu",
 );
-const markdownParser = unified().use(remarkParse).freeze();
+const markdownParser = unified().use(remarkParse).use(remarkGfm).freeze();
 
 function withoutExplicitHttpDestinations(markdown: string): string {
   if (!markdown.includes("[") || !URL_PROSE_BREAK.test(markdown)) return markdown;
@@ -84,7 +85,8 @@ function withoutExplicitHttpDestinations(markdown: string): string {
     if (!HTTP_URL.test(node.url) || !URL_PROSE_BREAK.test(node.url)) return;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (start === undefined || end === undefined || markdown[start] === "<") return;
+    if (start === undefined || end === undefined) return;
+    if (node.type === "link" && markdown[start] !== "[") return;
 
     // The parser accounts for container prefixes and supplies the source end of the label.
     const hiddenStart =
