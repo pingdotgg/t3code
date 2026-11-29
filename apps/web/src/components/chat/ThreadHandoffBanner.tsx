@@ -90,6 +90,10 @@ export function useThreadHandoffBannerItem(
   const canMove = useAtomValue(
     canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
   );
+  // Adopting is local to this machine, so it does not need linked environments switched on.
+  const canAdopt = useAtomValue(
+    threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
+  );
   const handoff = shell?.handoff ?? null;
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";
@@ -102,7 +106,7 @@ export function useThreadHandoffBannerItem(
         "Its agent can change only what {origin} started here and cannot use this machine's links, until you make it a normal thread.",
         { origin },
       ),
-      ...(canMove
+      ...(canAdopt
         ? {
             actions: (
               <Button

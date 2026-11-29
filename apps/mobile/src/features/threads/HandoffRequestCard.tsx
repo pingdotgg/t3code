@@ -36,7 +36,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { threadHasQueuedMessages, useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
 
 const TITLE = msg("Move this thread");
@@ -168,6 +168,8 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
       return;
     }
+    // Linking took a while; a message queued here meanwhile would be stranded by the move.
+    if (threadHasQueuedMessages(scopedThreadKey(props.environmentId, item.threadId))) return;
     targets.refresh();
     await answer("move", () => move(machine.environmentId));
   };

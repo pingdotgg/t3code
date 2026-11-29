@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   isAtomCommandInterrupted,
@@ -83,6 +84,10 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const openLinkedRead = useOpenLinkedThreadRead();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const canMove = useCanMoveThreads(thread.environmentId);
+  // Adopting is local to this machine, so it does not need linked environments switched on.
+  const canAdopt = useAtomValue(
+    threadHandoffEnvironment.adopt.permissionAtom(thread.environmentId),
+  );
   const { presentationById } = useEnvironments();
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -118,7 +123,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     if (movedId !== undefined) follow(connectedThere);
   }, [movedId, connectedThere]);
   if (handoff === null && threadAwaitsAdoption(thread)) {
-    return <AdoptMovedThread thread={thread} canAdopt={canMove} />;
+    return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }
   if (handoff === null || (handoff.state === "failed" && dismissed === handoff.handoffId)) {
     return null;
