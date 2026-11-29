@@ -332,7 +332,7 @@ export function PullRequestMergeControls(props: {
           status
             ? status.label
             : scope
-              ? m(pullRequestStackMergeLabel(label, scope.layers.length, pr.number))
+              ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
               : label
         }
         icon={status?.icon ?? PullRequestGlyph.merged}

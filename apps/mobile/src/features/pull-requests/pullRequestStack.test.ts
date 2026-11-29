@@ -1,7 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { ProjectId, type PullRequestStack, type ThreadPullRequestLink } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { m } from "../../i18n/messages";
 import {
   pullRequestLayerParams,
   pullRequestStackMerge,
@@ -104,11 +103,10 @@ describe("mobile stack merge scope", () => {
     ).toBe("This merge request is no longer in the stack. Refresh it.");
   });
   it("names one stack layer in the singular in the merge button label", () => {
-    const bottom = pullRequestStackMerge(stack, 1, GITHUB);
-    expect(m(pullRequestStackMergeLabel("Squash and merge", bottom.layers.length, 1))).toBe(
+    expect(pullRequestStackMergeLabel("Squash and merge", 1, 1)).toBe(
       "Squash and merge, 1 stack layer through #1",
     );
-    expect(m(pullRequestStackMergeLabel("Squash and merge", 2, 2))).toBe(
+    expect(pullRequestStackMergeLabel("Squash and merge", 2, 2)).toBe(
       "Squash and merge, 2 stack layers through #2",
     );
   });
