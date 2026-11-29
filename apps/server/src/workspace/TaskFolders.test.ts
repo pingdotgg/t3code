@@ -430,6 +430,16 @@ it.live("leaves a hook's link to an empty folder alone", () =>
 
       assert.isTrue(Exit.isSuccess(created), String(Exit.isFailure(created) && created.cause));
       assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
+
+      // Nor is the repository added through it later, from the thread's details.
+      const root = Exit.isSuccess(created) ? created.value.taskFolder.root : null;
+      state.thread = { worktreePath: root, branch: "feature" };
+      const added = yield* (yield* TaskFolders.TaskFolders)
+        .addRepository({ threadId, repositoryPath: lib })
+        .pipe(Effect.flip);
+      assert.include(added.detail, "already holds files");
+      assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
+      assert.deepStrictEqual(yield* fileSystem.readDirectory(target), []);
     }),
   ),
 );
