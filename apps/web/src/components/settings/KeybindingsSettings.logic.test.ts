@@ -11,6 +11,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 
 import {
   buildKeybindingRows,
+  buildKeybindingCommandOptions,
   buildWhenVariableOptions,
   commandLabel,
   filterKeybindingRows,
@@ -25,6 +26,18 @@ import {
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
+  it("offers an unbound workflow command and lists an assigned shortcut under Navigation", () => {
+    expect(buildKeybindingCommandOptions([])).toContain("workflows.open");
+    const bindings = compileResolvedKeybindingsConfig([
+      { command: "workflows.open", key: "mod+shift+w" },
+    ]);
+    const rows = buildKeybindingRows(bindings, "Linux x86_64");
+    expect(filterKeybindingRows(rows, "Open workflows").map((row) => row.command)).toEqual([
+      "workflows.open",
+    ]);
+    expect(groupKeybindingRows(rows).map((group) => group.id)).toEqual(["navigation"]);
+  });
+
   it("finds a shortcut by the label its row shows", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
