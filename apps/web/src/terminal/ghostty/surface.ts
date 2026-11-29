@@ -558,14 +558,15 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly onResize: (cols: number, rows: number) => void;
   readonly onSelectionChange: () => void;
   readonly beforeKey: (event: KeyboardEvent) => boolean;
-  readonly onLinkActivate: (text: string, event: MouseEvent) => void;
+  /** `pwd` is the directory the shell had reported when the link's row was printed, as sent. */
+  readonly onLinkActivate: (text: string, event: MouseEvent, pwd: string) => void;
   readonly canActivateLink?: (text: string) => boolean;
-  readonly validateLink?: (text: string) => Promise<boolean>;
+  readonly validateLink?: (text: string, pwd?: string) => Promise<boolean>;
   /**
    * Reports hovered candidates once their rendered text is stable for 250 ms; null cancels.
    * `fallbackText` is the candidate's shorter reading, used when `text` is no file.
    */
-  readonly onLinkHover?: (text: string | null, fallbackText?: string) => void;
+  readonly onLinkHover?: (text: string | null, fallbackText?: string, pwd?: string) => void;
   /** The host must prevent the default menu; native Paste cannot reach a canvas terminal. */
   readonly onContextMenu?: (event: MouseEvent) => void;
 }
@@ -1114,10 +1115,6 @@ export class GhosttyTerminalSurface {
     return this.core.isAlternateScreen();
   }
 
-  pwd(): string {
-    return this.core.pwd();
-  }
-
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1467,7 +1464,7 @@ export class GhosttyTerminalSurface {
       event.stopPropagation();
       this.linkActivationPointerId = event.pointerId;
       this.linkActivationLink = link;
-      this.linkActivationValidation = this.validateLink(link.text);
+      this.linkActivationValidation = this.validateLink(link);
       this.linkActivationOrigin = {
         x: event.clientX,
         y: event.clientY,
@@ -1690,10 +1687,8 @@ export class GhosttyTerminalSurface {
         changedAt = Math.max(changedAt, this.linkRowStability[y]?.changedAt ?? now);
       }
       const delay = Math.max(0, TERMINAL_LINK_HOVER_DELAY_MS - (now - changedAt));
-      const report = () =>
-        link.fallback
-          ? this.options.onLinkHover?.(link.text, link.fallback.text)
-          : this.options.onLinkHover?.(link.text);
+      const pwd = this.core.pwdAt(link.range.start.y);
+      const report = () => this.options.onLinkHover?.(link.text, link.fallback?.text, pwd);
       if (delay === 0) {
         report();
         return;
@@ -2234,9 +2229,9 @@ export class GhosttyTerminalSurface {
     return link.fallback && canActivate(link.fallback.text) ? link.fallback : null;
   }
 
-  private validateLink(text: string): Promise<boolean> | undefined {
-    if (this.options.canActivateLink?.(text) !== false) return;
-    const validation = this.options.validateLink?.(text);
+  private validateLink(link: TerminalLinkWithRange): Promise<boolean> | undefined {
+    if (this.options.canActivateLink?.(link.text) !== false) return;
+    const validation = this.options.validateLink?.(link.text, this.core.pwdAt(link.range.start.y));
     // A drag can abandon the press before activateLink subscribes to its result.
     void validation?.catch(() => {});
     return validation;
@@ -2245,10 +2240,11 @@ export class GhosttyTerminalSurface {
   private activateLink(
     link: TerminalLinkWithRange,
     event: MouseEvent,
-    validation = this.validateLink(link.text),
+    validation = this.validateLink(link),
   ): void {
+    const pwd = this.core.pwdAt(link.range.start.y);
     if (!validation) {
-      this.options.onLinkActivate(link.text, event);
+      this.options.onLinkActivate(link.text, event, pwd);
       return;
     }
     const requestId = this.linkActivationRequestId;
@@ -2262,9 +2258,9 @@ export class GhosttyTerminalSurface {
             !isSameTerminalLink(link, this.findLinkAt(event.clientX, event.clientY))
           )
             return;
-          if (valid) return this.options.onLinkActivate(candidate.text, event);
+          if (valid) return this.options.onLinkActivate(candidate.text, event, pwd);
           const fallback = candidate.fallback;
-          const fallbackValidation = fallback && this.options.validateLink?.(fallback.text);
+          const fallbackValidation = fallback && this.options.validateLink?.(fallback.text, pwd);
           if (fallback && fallbackValidation) settle(fallback, fallbackValidation);
           else this.clearSelection();
         },

@@ -695,7 +695,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       surface.selectAll();
       expect(surface.getSelection()).toBe("src/main.ts");
       harness.pointer("pointerdown", 5, 1);
-      expect(validateLink).toHaveBeenCalledWith("src/main.ts");
+      expect(validateLink).toHaveBeenCalledWith("src/main.ts", "");
       if (scenario === "dragged") harness.pointer("pointermove", 45, 1);
       harness.pointer("pointerup", 5, 0);
       expect(onLinkActivate).not.toHaveBeenCalled();
@@ -739,7 +739,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     const harness = createHarness();
     const onLinkActivate = vi.fn();
     const onLinkHover = vi.fn();
-    const validateLink = vi.fn(async (text: string) => text === existing);
+    const validateLink = vi.fn(async (text: string, _pwd?: string) => text === existing);
     const surface = await harness.create({
       beforeKey: () => true,
       canActivateLink: () => false,
@@ -747,18 +747,23 @@ describe("GhosttyTerminalSurface visibility", () => {
       onLinkActivate,
       onLinkHover,
     });
-    surface.write("./a:1:22:DD");
+    // regression: #37145 a link keeps the directory its row was printed in, not the latest one
+    const report = (pwd: string) => `\x1b]1337;CurrentDir=${pwd}\x07`;
+    surface.write(`${report("/repo")}./a:1:22:DD\r\n${report("/repo/sub")}$ `);
     harness.flushFrame();
     vi.advanceTimersByTime(250);
     harness.pointer("pointermove", 5, 0);
-    expect(onLinkHover).toHaveBeenLastCalledWith("./a:1:22:DD", "./a:1:22");
+    expect(onLinkHover).toHaveBeenLastCalledWith("./a:1:22:DD", "./a:1:22", "/repo");
     harness.pointer("pointerdown", 5, 1);
     harness.pointer("pointerup", 5, 0);
     await vi.waitFor(() =>
       expect(validateLink).toHaveBeenCalledTimes(existing === "./a:1:22:DD" ? 1 : 2),
     );
     await Promise.resolve();
-    expect(onLinkActivate.mock.calls.map(([text]) => text)).toEqual(opened ? [opened] : []);
+    expect(validateLink.mock.calls.map(([, pwd]) => pwd)).not.toContain("/repo/sub");
+    expect(onLinkActivate.mock.calls.map(([text, , pwd]) => [text, pwd])).toEqual(
+      opened ? [[opened, "/repo"]] : [],
+    );
   });
 
   it("only requests validation for a stable visible link under the pointer", async () => {
@@ -771,7 +776,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(onLinkHover).not.toHaveBeenCalled();
 
     harness.pointer("pointermove", 5, 0);
-    expect(onLinkHover).toHaveBeenLastCalledWith("src/first.ts");
+    expect(onLinkHover).toHaveBeenLastCalledWith("src/first.ts", undefined, "");
     onLinkHover.mockClear();
     for (let index = 0; index < 100; index++) {
       surface.write(`\r\x1b[2Ksrc/file-${index}.ts`);
@@ -783,7 +788,9 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.advanceTimersByTime(1);
     harness.flushFrame();
     vi.advanceTimersByTime(1_000);
-    expect(onLinkHover.mock.calls.filter(([text]) => text !== null)).toEqual([["src/file-99.ts"]]);
+    expect(onLinkHover.mock.calls.filter(([text]) => text !== null)).toEqual([
+      ["src/file-99.ts", undefined, ""],
+    ]);
     onLinkHover.mockClear();
 
     harness.pointer("pointerleave", 5, 0);
@@ -794,7 +801,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.advanceTimersByTime(99);
     expect(onLinkHover.mock.calls.filter(([text]) => text !== null)).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(onLinkHover).toHaveBeenLastCalledWith("src/recent.ts");
+    expect(onLinkHover).toHaveBeenLastCalledWith("src/recent.ts", undefined, "");
     onLinkHover.mockClear();
 
     harness.pointer("pointerleave", 5, 0);
@@ -804,7 +811,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.write("\x1b[2;1Hother output");
     harness.flushFrame();
     harness.pointer("pointermove", 5, 0);
-    expect(onLinkHover).toHaveBeenLastCalledWith("src/still.ts");
+    expect(onLinkHover).toHaveBeenLastCalledWith("src/still.ts", undefined, "");
     onLinkHover.mockClear();
 
     surface.write("\x1b[H\x1b[2Ksrc/move.ts");
@@ -816,7 +823,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.advanceTimersByTime(249);
     expect(onLinkHover.mock.calls.filter(([text]) => text !== null)).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(onLinkHover).toHaveBeenLastCalledWith("src/move.ts");
+    expect(onLinkHover).toHaveBeenLastCalledWith("src/move.ts", undefined, "");
     onLinkHover.mockClear();
 
     for (const [index, cancel] of [

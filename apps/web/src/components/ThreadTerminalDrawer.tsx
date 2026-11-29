@@ -555,9 +555,7 @@ function TerminalSessionViewport({
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
-  const readLinkDirectory = useEffectEvent(() =>
-    terminalLinkDirectory(terminalRef.current?.pwd() ?? "", cwd, hostname),
-  );
+  const readLinkDirectory = useEffectEvent((pwd = "") => terminalLinkDirectory(pwd, cwd, hostname));
   const hoveredMetadataQuery = (text: string | undefined) =>
     hoveredLink && text !== undefined && canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
@@ -585,7 +583,7 @@ function TerminalSessionViewport({
       exists(fallbackMetadataQuery)
     );
   });
-  const validateTerminalLink = useEffectEvent(async (text: string) => {
+  const validateTerminalLink = useEffectEvent(async (text: string, pwd?: string) => {
     if (isTerminalUrl(text)) return true;
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -594,7 +592,7 @@ function TerminalSessionViewport({
       return false;
     const query = getFileMetadataQueryAtom(
       environmentId,
-      resolveTerminalLinkTarget(text, cwd, hostname, readLinkDirectory()),
+      resolveTerminalLinkTarget(text, cwd, hostname, readLinkDirectory(pwd)),
       cwd,
       metadataThreadRef,
     );
@@ -771,16 +769,16 @@ function TerminalSessionViewport({
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
         onSelectionChange: () => {},
         beforeKey: (event) => handleBeforeKey(event),
-        onLinkActivate: (text, event) => handleLinkActivate(text, event),
+        onLinkActivate: (text, event, pwd) => handleLinkActivate(text, event, pwd),
         canActivateLink: (text) => canActivateTerminalLink(text),
-        validateLink: (text) => validateTerminalLink(text),
-        onLinkHover: (text, fallback) =>
+        validateLink: (text, pwd) => validateTerminalLink(text, pwd),
+        onLinkHover: (text, fallback, pwd) =>
           setHoveredLink(
             text !== null && !isTerminalUrl(text)
               ? {
                   text,
                   ...(fallback === undefined ? {} : { fallback }),
-                  directory: readLinkDirectory(),
+                  directory: readLinkDirectory(pwd),
                 }
               : null,
           ),
@@ -1157,7 +1155,7 @@ function TerminalSessionViewport({
         return false;
       }
 
-      function handleLinkActivate(text: string, event: MouseEvent): void {
+      function handleLinkActivate(text: string, event: MouseEvent, pwd: string): void {
         if (
           !isTerminalUrl(text) &&
           !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
@@ -1198,7 +1196,7 @@ function TerminalSessionViewport({
           );
           return;
         }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readLinkDirectory());
+        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readLinkDirectory(pwd));
         void (async () => {
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {

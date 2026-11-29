@@ -173,6 +173,33 @@ interface GhosttyMouseReport {
 }
 
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+const DIRECTORY_REPORT_PREFIXES = ["7;", "9;9;", "1337;CurrentDir="].map((prefix) =>
+  new TextEncoder().encode(prefix),
+);
+
+/** The index after the first whole directory report (OSC 7, 9;9 or 1337) at or after `from`. */
+function directoryReportEnd(bytes: Uint8Array, from: number): number {
+  for (
+    let start = bytes.indexOf(0x1b, from);
+    start !== -1;
+    start = bytes.indexOf(0x1b, start + 1)
+  ) {
+    if (
+      bytes[start + 1] !== 0x5d ||
+      !DIRECTORY_REPORT_PREFIXES.some((prefix) =>
+        prefix.every((byte, index) => bytes[start + 2 + index] === byte),
+      )
+    )
+      continue;
+    for (let end = start + 2; end < bytes.length; end += 1) {
+      if (bytes[end] === 0x07) return end + 1;
+      if (bytes[end] === 0x1b) return bytes[end + 1] === 0x5c ? end + 2 : end;
+    }
+    return -1;
+  }
+  return -1;
+}
 const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const encoder = new TextEncoder();
 
@@ -262,6 +289,9 @@ export class GhosttyTerminalCore {
   private ptyWriterId = 0;
   private ptyWriter: ((data: string) => void) | null = null;
   private scratch = 0;
+  // Where the shell's directory changed. Ghostty moves each reference with its row through
+  // scrolling, pruning and reflow, so a row keeps the directory its output was printed in.
+  private directoryMarks: Array<{ readonly ref: number; readonly pwd: string }> = [];
   private graphemes = 0;
   private graphemeCapacity = 0;
   private style = 0;
@@ -401,15 +431,24 @@ export class GhosttyTerminalCore {
     // the next escape can reopen it; Ghostty still parses OSC/DCS and split VT
     // sequences itself. Once that group ends, the remaining bytes can be batched.
     let synchronized = onSynchronizedOutputEnd !== undefined && this.isSynchronizedOutput();
+    // Stop after each directory report, while the cursor is still where the shell sent it.
+    let reportEnd = directoryReportEnd(bytes, 0);
     try {
       for (let start = 0; start < bytes.length;) {
         const nextEscape = synchronized ? bytes.indexOf(0x1b, start + 1) : -1;
-        const end = nextEscape === -1 ? bytes.length : nextEscape;
+        const end = Math.min(
+          nextEscape === -1 ? bytes.length : nextEscape,
+          reportEnd === -1 ? bytes.length : reportEnd,
+        );
         this.runtime.call("ghostty_terminal_vt_write", this.terminal, pointer + start, end - start);
         start = end;
         if (synchronized && !this.isSynchronizedOutput()) {
           synchronized = false;
           onSynchronizedOutputEnd?.();
+        }
+        if (end === reportEnd || end === bytes.length) {
+          this.markDirectory();
+          if (end === reportEnd) reportEnd = directoryReportEnd(bytes, end);
         }
       }
     } finally {
@@ -420,6 +459,7 @@ export class GhosttyTerminalCore {
   resetAndWrite(data: string): void {
     this.ensureActive();
     this.runtime.call("ghostty_terminal_reset", this.terminal);
+    this.freeDirectoryMarks(this.directoryMarks.splice(0));
     // RIS restores the built-in steady cursor; reapply the embedder default before replay.
     this.applyDefaultCursorBlink();
     this.rows = [];
@@ -569,9 +609,25 @@ export class GhosttyTerminalCore {
     );
   }
 
-  /** The directory the shell last reported (OSC 7, OSC 9;9 or OSC 1337), as it was sent. */
-  pwd(): string {
+  /**
+   * The directory the shell had reported (OSC 7, OSC 9;9 or OSC 1337, as it was sent) when the
+   * viewport row was printed; empty before any report.
+   */
+  pwdAt(viewportRow: number): string {
     this.ensureActive();
+    // Marks belong to the primary screen; a full-screen program shows the current directory's files.
+    if (this.isAlternateScreen()) return this.pwd();
+    const row = this.convertPoint(0, viewportRow, 1, 2)?.y;
+    if (row === undefined) return this.pwd();
+    for (let index = this.directoryMarks.length - 1; index >= 0; index -= 1) {
+      const mark = this.directoryMarks[index]!;
+      const markRow = this.directoryMarkRow(mark.ref);
+      if (markRow === null || markRow <= row) return mark.pwd;
+    }
+    return "";
+  }
+
+  private pwd(): string {
     this.runtime.bytes(this.scratch, 8).fill(0);
     if (
       this.runtime.call("ghostty_terminal_get", this.terminal, 13, this.scratch) !== GHOSTTY_SUCCESS
@@ -581,6 +637,61 @@ export class GhosttyTerminalCore {
     const view = this.runtime.view(this.scratch, 8);
     const length = view.getUint32(4, true);
     return length === 0 ? "" : decoder.decode(this.runtime.bytes(view.getUint32(0, true), length));
+  }
+
+  /** The mark's screen row, or null once its row has left the scrollback. */
+  private directoryMarkRow(ref: number): number | null {
+    if (this.runtime.call("ghostty_tracked_grid_ref_has_value", ref) === 0) return null;
+    const layout = this.runtime.layout("GhosttyPointCoordinate");
+    const coordinate = this.runtime.alloc(layout.size);
+    const row =
+      this.runtime.call("ghostty_tracked_grid_ref_point", ref, 2, coordinate) === GHOSTTY_SUCCESS
+        ? this.runtime.readField(coordinate, "GhosttyPointCoordinate", "y")
+        : null;
+    this.runtime.free(coordinate, layout.size);
+    return row;
+  }
+
+  private freeDirectoryMarks(marks: ReadonlyArray<{ readonly ref: number }>): void {
+    for (const mark of marks) this.runtime.call("ghostty_tracked_grid_ref_free", mark.ref);
+  }
+
+  private markDirectory(): void {
+    const pwd = this.pwd();
+    if (pwd === (this.directoryMarks.at(-1)?.pwd ?? "") || this.isAlternateScreen()) return;
+    this.runtime.bytes(this.scratch, 2).fill(0);
+    this.runtime.call("ghostty_terminal_get", this.terminal, 4, this.scratch);
+    const pointLayout = this.runtime.layout("GhosttyPoint");
+    const point = this.runtime.alloc(pointLayout.size);
+    this.runtime
+      .view(point + pointLayout.fields.value!.offset, pointLayout.fields.value!.size)
+      .setUint32(4, this.runtime.view(this.scratch, 2).getUint16(0, true), true);
+    const slot = this.runtime.alloc(4);
+    const tracked =
+      this.runtime.call("ghostty_terminal_grid_ref_track", this.terminal, point, slot) ===
+      GHOSTTY_SUCCESS;
+    const ref = this.runtime.readPointer(slot);
+    this.runtime.free(slot, 4);
+    this.runtime.free(point, pointLayout.size);
+    if (!tracked) return;
+    // Rows above a mark that sits on the first row, or has left the scrollback, no longer exist,
+    // and a second report on one row (a prompt that also sends its own) replaces the first.
+    const rows = this.directoryMarks.map((mark) => this.directoryMarkRow(mark.ref));
+    if (rows.length > 0 && rows.at(-1) === this.directoryMarkRow(ref)) {
+      rows.pop();
+      this.freeDirectoryMarks(this.directoryMarks.splice(-1));
+    }
+    this.freeDirectoryMarks(
+      this.directoryMarks.splice(
+        0,
+        Math.max(
+          0,
+          rows.findLastIndex((row) => !row),
+        ),
+      ),
+    );
+    if (pwd === (this.directoryMarks.at(-1)?.pwd ?? "")) this.freeDirectoryMarks([{ ref }]);
+    else this.directoryMarks.push({ ref, pwd });
   }
 
   isApplicationCursorKeys(): boolean {
@@ -1055,6 +1166,7 @@ export class GhosttyTerminalCore {
       if (iterator) this.runtime.call("ghostty_render_state_row_iterator_free", iterator);
     }
     if (this.renderState) this.runtime.call("ghostty_render_state_free", this.renderState);
+    this.freeDirectoryMarks(this.directoryMarks.splice(0));
     if (this.terminal) {
       if (this.ptyWriterId) this.runtime.detachPtyWriter(this.terminal, this.ptyWriterId);
       this.runtime.call("ghostty_terminal_free", this.terminal);

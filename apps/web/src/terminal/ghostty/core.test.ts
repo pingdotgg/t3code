@@ -71,14 +71,31 @@ describe("GhosttyTerminalCore snapshots", () => {
     return core;
   }
 
-  // regression: #37145 the shell's directory was never read, so links ignored `cd`
-  it("reads the directory the shell last reported", async () => {
+  // regression: #37145 the shell's directory was never read, so links ignored `cd`, and output
+  // printed before a `cd` has to keep the directory it was printed in.
+  it("keeps for each row the directory the shell had reported when it was printed", async () => {
     const core = await createCore();
-    expect(core.pwd()).toBe("");
-    core.write("\x1b]1337;CurrentDir=/repo/s\u00fcb\x07");
-    expect(core.pwd()).toBe("/repo/s\u00fcb");
-    core.write("\x1b]7;file://host/repo/a%20b\x1b\\");
-    expect(core.pwd()).toBe("file://host/repo/a%20b");
+    const report = (pwd: string) => `\x1b]1337;CurrentDir=${pwd}\x07`;
+    const rows = () => [0, 1, 2].map((row) => core.pwdAt(row));
+    core.write("first\r\n");
+    expect(rows()).toEqual(["", "", ""]);
+    // One chunk, as a replayed history is: the reports still land on their own rows.
+    core.write(`${report("/repo")}$ grep\r\n${report("/repo/s\u00fcb")}$ `);
+    expect(rows()).toEqual(["", "/repo", "/repo/s\u00fcb"]);
+    // A prompt that also sends its own report replaces ours on that row.
+    core.write("\x1b]7;file://host/repo/a%20b\x1b\\ls\r\n");
+    expect(rows()).toEqual(["/repo", "file://host/repo/a%20b", "file://host/repo/a%20b"]);
+    // Wrapping the rows above moves the mark with its row.
+    core.resize(4, 3, 8, 16);
+    core.resize(12, 3, 8, 16);
+    expect(rows()).toEqual(["/repo", "file://host/repo/a%20b", "file://host/repo/a%20b"]);
+    // Rows that scrolled out of the viewport keep theirs.
+    core.write(`${report("/later")}x\r\ny\r\nz`);
+    expect(rows()).toEqual(["/later", "/later", "/later"]);
+    core.scroll(-3);
+    expect(rows()).toEqual(["", "/repo", "file://host/repo/a%20b"]);
+    core.resetAndWrite("fresh");
+    expect(rows()).toEqual(["", "", ""]);
   });
 
   function createSession(history: string) {
