@@ -264,6 +264,7 @@ async fn answer_panel(connection: &Connection, request_id: &str) {
             database: None,
             mcp: None,
             mcp_call: None,
+            addon_result: None,
         },
         selection: None,
     };

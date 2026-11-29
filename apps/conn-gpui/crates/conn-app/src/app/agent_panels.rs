@@ -41,6 +41,7 @@ impl ConnApp {
                             database: None,
                             mcp: None,
                             mcp_call: None,
+                            addon_result: None,
                         },
                         selection: None,
                     };
@@ -152,6 +153,7 @@ impl ConnApp {
                 database: None,
                 mcp: None,
                 mcp_call: None,
+                addon_result: None,
             },
             selection,
         }
@@ -175,7 +177,37 @@ impl ConnApp {
             database: None,
             mcp: None,
             mcp_call: None,
+            addon_result: None,
         };
+
+        // `panel_list_tools` inspects installed add-ons live without focusing the window or
+        // opening any tab, so it answers regardless of which thread the user is viewing.
+        if request.panel == AgentPanelKind::Addon
+            && request.addon_action.as_deref() == Some("list_tools")
+        {
+            let catalog = this.update(cx, |app, cx| {
+                let addons = app.reload_panel_addons(cx);
+                #[cfg(feature = "panel-api")]
+                let include_web_api =
+                    crate::panels::web_panel::configured_api_panel_url().is_some();
+                #[cfg(not(feature = "panel-api"))]
+                let include_web_api = false;
+                let panels = crate::panels::addons::build_tool_catalog(
+                    &addons,
+                    include_web_api,
+                    request.addon_id.as_deref(),
+                );
+                serde_json::json!({ "panels": panels })
+            });
+            match catalog {
+                Ok(value) => resp.addon_result = Some(value),
+                Err(_) => {
+                    resp.ok = false;
+                    resp.error = Some("Conn window closed.".to_owned());
+                }
+            }
+            return resp;
+        }
 
         // The shown panel is this environment's thread, not one with the same id elsewhere.
         let Some((on_thread, window_handle)) = this
@@ -210,7 +242,11 @@ impl ConnApp {
             return resp;
         }
 
-        let target_tab = agent_panel_tab(request.panel);
+        if request.panel == AgentPanelKind::Addon {
+            return Self::handle_addon_panel_request(this, request, window_handle, resp, cx).await;
+        }
+
+        let target_tab = agent_panel_tab(request.panel, request.addon_id.as_deref());
 
         // A thread without a project opens Tasks in place of Files or MCP, so there is no MCP
         // panel to run a server or a call in.
@@ -265,7 +301,10 @@ impl ConnApp {
                 }
                 None
             }
-            AgentPanelKind::Diff | AgentPanelKind::Files | AgentPanelKind::Terminal => None,
+            AgentPanelKind::Diff
+            | AgentPanelKind::Files
+            | AgentPanelKind::Terminal
+            | AgentPanelKind::Addon => None,
         };
 
         if let Some(action) = action {
@@ -320,6 +359,17 @@ impl ConnApp {
                         resp.error = Some("MCP connect cancelled.".to_owned());
                     }
                 },
+                Ok(Ok(crate::panels::AgentPanelDispatch::AddonTool(rx))) => match rx.await {
+                    Ok(Ok(value)) => resp.addon_result = Some(value),
+                    Ok(Err(err)) => {
+                        resp.ok = false;
+                        resp.error = Some(err);
+                    }
+                    Err(_) => {
+                        resp.ok = false;
+                        resp.error = Some("Panel tool call cancelled.".to_owned());
+                    }
+                },
                 _ => {
                     resp.ok = false;
                     resp.error = Some("Conn window closed.".to_owned());
@@ -329,4 +379,169 @@ impl ConnApp {
 
         resp
     }
+
+    async fn handle_addon_panel_request(
+        this: gpui_kit::WeakEntity<Self>,
+        request: conn_contract::AgentPanelRequest,
+        window_handle: Option<gpui_kit::AnyWindowHandle>,
+        mut resp: conn_contract::AgentPanelResponse,
+        cx: &mut gpui_kit::AsyncApp,
+    ) -> conn_contract::AgentPanelResponse {
+        if request.addon_action.as_deref() != Some("call_tool") {
+            resp.ok = false;
+            resp.error = Some(
+                "Unsupported or missing addonAction (expected \"list_tools\" or \"call_tool\")."
+                    .to_owned(),
+            );
+            return resp;
+        }
+        let Some(addon_id) = request
+            .addon_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            resp.ok = false;
+            resp.error = Some("Missing addonId for call_tool request.".to_owned());
+            return resp;
+        };
+        let Some(tool_name) = request
+            .addon_tool
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            resp.ok = false;
+            resp.error = Some("Missing addonTool for call_tool request.".to_owned());
+            return resp;
+        };
+        let tool_args = request.addon_args.unwrap_or_else(|| serde_json::json!({}));
+
+        let prepared = this.update(cx, |app, cx| {
+            app.validate_and_open_addon_for_tool(&addon_id, &tool_name, cx)
+        });
+        match prepared {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                resp.ok = false;
+                resp.error = Some(err);
+                return resp;
+            }
+            Err(_) => {
+                resp.ok = false;
+                resp.error = Some("Conn window closed.".to_owned());
+                return resp;
+            }
+        }
+
+        let Some(window_handle) = window_handle else {
+            resp.ok = false;
+            resp.error = Some("Conn window closed.".to_owned());
+            return resp;
+        };
+        let action = crate::panels::AgentPanelAction::AddonCallTool {
+            addon_id,
+            tool: tool_name,
+            args: tool_args,
+        };
+        let dispatched = window_handle.update(cx, |_, window, cx| {
+            this.update(cx, |app, cx| {
+                app.right_panel.update(cx, |panel, cx| {
+                    panel.dispatch_agent_action(action, window, cx)
+                })
+            })
+        });
+        match dispatched {
+            Ok(Ok(crate::panels::AgentPanelDispatch::AddonTool(rx))) => match rx.await {
+                Ok(Ok(value)) => resp.addon_result = Some(value),
+                Ok(Err(err)) => {
+                    resp.ok = false;
+                    resp.error = Some(err);
+                }
+                Err(_) => {
+                    resp.ok = false;
+                    resp.error = Some("Panel tool call cancelled.".to_owned());
+                }
+            },
+            _ => {
+                resp.ok = false;
+                resp.error = Some("Conn window closed.".to_owned());
+            }
+        }
+        resp
+    }
+
+    fn validate_and_open_addon_for_tool(
+        &mut self,
+        addon_id: &str,
+        tool_name: &str,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        #[cfg(feature = "panel-api")]
+        if addon_id == "api" && crate::panels::web_panel::configured_api_panel_url().is_some() {
+            let entry = crate::panels::addons::builtin_web_api_catalog_entry();
+            if !entry.tools.iter().any(|t| t.name == tool_name) {
+                return Err(format_unknown_addon_tool(addon_id, tool_name, &entry.tools));
+            }
+            self.select_right_panel_tab(conn_state::RightPanelTab::Api, cx);
+            return Ok(());
+        }
+
+        let mut addon = self
+            .panel_addons
+            .iter()
+            .find(|a| a.manifest.id == addon_id)
+            .cloned();
+        if addon.is_none() {
+            // Re-scan once on cache miss so freshly installed add-ons work immediately without
+            // requiring a prior `panel_list_tools` call.
+            let reloaded = self.reload_panel_addons(cx);
+            addon = reloaded.iter().find(|a| a.manifest.id == addon_id).cloned();
+        }
+        let Some(addon) = addon else {
+            #[cfg(feature = "panel-api")]
+            if addon_id == "api" {
+                return Err(
+                    "Add-on panel 'api' is not installed (set CONN_WEB_PANEL_API_URL to enable the web API panel)."
+                        .to_owned(),
+                );
+            }
+            return Err(format!("Add-on panel '{addon_id}' is not installed."));
+        };
+
+        if addon.manifest.needs_project && !self.shown_thread_has_project() {
+            return Err(format!(
+                "Add-on panel '{}' requires a project thread.",
+                addon.manifest.name
+            ));
+        }
+
+        if !addon.manifest.tools.iter().any(|t| t.name == tool_name) {
+            return Err(format_unknown_addon_tool(
+                addon_id,
+                tool_name,
+                &addon.manifest.tools,
+            ));
+        }
+
+        self.select_right_panel_tab(conn_state::RightPanelTab::Addon(addon_id.to_owned()), cx);
+        Ok(())
+    }
+}
+
+fn format_unknown_addon_tool(
+    panel_id: &str,
+    tool_name: &str,
+    declared: &[crate::panels::addons::PanelAddonTool],
+) -> String {
+    if declared.is_empty() {
+        return format!("Add-on panel '{panel_id}' does not declare any tools.");
+    }
+    let names: Vec<&str> = declared.iter().map(|t| t.name.as_str()).collect();
+    format!(
+        "Panel '{panel_id}' does not declare tool '{tool_name}'. Available tools: {}.",
+        names.join(", ")
+    )
 }

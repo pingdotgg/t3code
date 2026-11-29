@@ -257,6 +257,11 @@ impl ConnApp {
         {
             return Some(not_on_thread.to_owned());
         }
+        if request.panel == AgentPanelKind::Addon
+            && request.addon_action.as_deref() == Some("call_tool")
+        {
+            return Some(not_on_thread.to_owned());
+        }
         let mut error = None;
         if request.panel == AgentPanelKind::Database
             && let Some(sql) = request.sql.clone()
@@ -280,16 +285,31 @@ impl ConnApp {
                 ));
             }
         }
-        let tab = agent_panel_tab(request.panel);
-        let tab = if self.thread_has_project(&owner.thread) {
+        let tab = agent_panel_tab(request.panel, request.addon_id.as_deref());
+        let tab = if self.thread_has_project(&owner.thread) || !self.tab_needs_project(&tab) {
             tab
         } else {
-            tab.without_project()
+            RightPanelTab::Tasks
         };
         self.thread_panels
             .prepare(owner, tab, &mut self.right_panel_tabs);
         self.save_thread_panels(cx);
         error
+    }
+
+    /// Re-scans installed web-panel add-ons on disk and updates both the app and right panel.
+    pub(crate) fn reload_panel_addons(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+    ) -> std::sync::Arc<[crate::panels::addons::PanelAddon]> {
+        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> =
+            std::sync::Arc::from(crate::panels::addons::load_addons());
+        self.panel_addons = std::sync::Arc::clone(&shared);
+        self.right_panel.update(cx, |panel, cx| {
+            panel.set_addons(std::sync::Arc::clone(&shared), cx)
+        });
+        cx.notify();
+        shared
     }
 
     /// Shows the browser tab whose record on `environment` is `record`, for an agent's

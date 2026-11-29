@@ -292,6 +292,8 @@ const TOOLS: &[(&str, ConnToolIcon, &str)] = &[
     ("mcp_call", ConnMark, "Call an MCP tool"),
     ("mcp_connect", ConnMark, "Connect an MCP server"),
     ("panel_open", ConnMark, "Open a panel"),
+    ("panel_list_tools", ConnMark, "List panel tools"),
+    ("panel_call_tool", ConnMark, "Call a panel tool"),
     (
         "preview_cdp_endpoint",
         Browser,
@@ -697,6 +699,8 @@ mod tests {
             "mcp_call",
             "mcp_connect",
             "orchestrator_capabilities",
+            "panel_call_tool",
+            "panel_list_tools",
             "panel_open",
             "preview_act",
             "preview_cdp_endpoint",

@@ -62,6 +62,10 @@ pub(super) async fn open(cx: &Cx<'_>, args: &Args) -> ToolResult {
         run: None,
         mcp_server: None,
         mcp_call: None,
+        addon_id: None,
+        addon_action: None,
+        addon_tool: None,
+        addon_args: None,
         focus_window: bool_arg(args, "focusWindow").unwrap_or(true),
     };
     let shown = broker
@@ -69,6 +73,136 @@ pub(super) async fn open(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .await
         .map_err(|e| ToolError::Message(e.message))?;
     Ok(json!({"panel":panel,"shownOn":shown.device_name.unwrap_or_else(|| "Conn desktop".into())}))
+}
+
+/// Timeout for `panel_list_tools` desktop relay.
+const ADDON_LIST_TOOLS_TIMEOUT: Duration = Duration::from_secs(15);
+/// Timeout for `panel_call_tool` desktop relay (covers `WebPanelHost::invoke_tool`'s 30s timeout).
+const ADDON_CALL_TOOL_TIMEOUT: Duration = Duration::from_secs(35);
+
+pub(super) async fn list_tools(cx: &Cx<'_>, args: &Args) -> ToolResult {
+    let mut decoded = args.clone();
+    super::trim_non_blank(&mut decoded, &["panelId"])?;
+    let args = &decoded;
+    let caller = cx.require_thread("panel_list_tools")?;
+    cx.writing_caller().await?;
+    let broker = cx
+        .config()
+        .features
+        .panels
+        .as_ref()
+        .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
+    if !broker.has_desktop() {
+        return Err(ToolError::Message(
+            "No Conn desktop app is connected to this server, so Conn cannot list panel tools. Ask the user to open Conn on their Mac.".into(),
+        ));
+    }
+    let panel_filter = str_arg(args, "panelId").map(str::to_owned);
+    let request = AgentPanelRequest {
+        request_id: "pending".into(),
+        thread_id: caller.thread_id.clone(),
+        panel: AgentPanelKind::Addon,
+        tab_id: None,
+        sql: None,
+        connection: None,
+        run: None,
+        mcp_server: None,
+        mcp_call: None,
+        addon_id: panel_filter.clone(),
+        addon_action: Some("list_tools".into()),
+        addon_tool: None,
+        addon_args: None,
+        focus_window: false,
+    };
+    let shown = broker
+        .show(request, ADDON_LIST_TOOLS_TIMEOUT)
+        .await
+        .map_err(|e| ToolError::Message(e.message))?;
+    let raw = shown.addon_result.ok_or_else(|| {
+        ToolError::Message(
+            "The Conn desktop answered panel_list_tools without a catalog. It may run an older Conn."
+                .into(),
+        )
+    })?;
+    let mut panels = match raw {
+        Value::Array(items) => items,
+        Value::Object(mut obj) => obj
+            .remove("panels")
+            .and_then(|v| v.as_array().cloned())
+            .ok_or_else(|| {
+                ToolError::Message(
+                    "The Conn desktop returned an invalid panel_list_tools catalog.".into(),
+                )
+            })?,
+        _ => {
+            return Err(ToolError::Message(
+                "The Conn desktop returned an invalid panel_list_tools catalog.".into(),
+            ));
+        }
+    };
+    if let Some(filter) = panel_filter.as_deref() {
+        panels.retain(|entry| entry.get("id").and_then(Value::as_str) == Some(filter));
+    }
+    Ok(json!({
+        "panels": panels,
+        "shownOn": shown.device_name.unwrap_or_else(|| "Conn desktop".into()),
+    }))
+}
+
+pub(super) async fn call_tool(cx: &Cx<'_>, args: &Args) -> ToolResult {
+    let mut decoded = args.clone();
+    super::trim_non_blank(&mut decoded, &["panelId", "tool"])?;
+    let args = &decoded;
+    let caller = cx.require_thread("panel_call_tool")?;
+    cx.writing_caller().await?;
+    let broker = cx
+        .config()
+        .features
+        .panels
+        .as_ref()
+        .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
+    if !broker.has_desktop() {
+        return Err(ToolError::Message(
+            "No Conn desktop app is connected to this server, so nothing can run panel tools. Ask the user to open Conn on their Mac.".into(),
+        ));
+    }
+    let panel_id = str_arg(args, "panelId")
+        .ok_or_else(|| ToolError::Message("panelId is required.".into()))?;
+    let tool_name =
+        str_arg(args, "tool").ok_or_else(|| ToolError::Message("tool is required.".into()))?;
+    let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let request = AgentPanelRequest {
+        request_id: "pending".into(),
+        thread_id: caller.thread_id.clone(),
+        panel: AgentPanelKind::Addon,
+        tab_id: None,
+        sql: None,
+        connection: None,
+        run: None,
+        mcp_server: None,
+        mcp_call: None,
+        addon_id: Some(panel_id.to_owned()),
+        addon_action: Some("call_tool".into()),
+        addon_tool: Some(tool_name.to_owned()),
+        addon_args: Some(tool_args),
+        focus_window: bool_arg(args, "focusWindow").unwrap_or(true),
+    };
+    let shown = broker
+        .show(request, ADDON_CALL_TOOL_TIMEOUT)
+        .await
+        .map_err(|e| ToolError::Message(e.message))?;
+    let result = shown.addon_result.ok_or_else(|| {
+        ToolError::Message(
+            "The Conn desktop ran the panel tool but sent no result. It may run an older Conn."
+                .into(),
+        )
+    })?;
+    Ok(json!({
+        "panelId": panel_id,
+        "tool": tool_name,
+        "shownOn": shown.device_name.unwrap_or_else(|| "Conn desktop".into()),
+        "result": result,
+    }))
 }
 
 /// How long `panel_open` waits for the desktop tab the Browser panel makes to register.
@@ -113,6 +247,10 @@ async fn browser_tab(
         run: None,
         mcp_server: None,
         mcp_call: None,
+        addon_id: None,
+        addon_action: None,
+        addon_tool: None,
+        addon_args: None,
         focus_window: bool_arg(args, "focusWindow").unwrap_or(true),
     };
     let shown = broker
@@ -179,6 +317,10 @@ pub(super) async fn database_query(cx: &Cx<'_>, args: &Args) -> ToolResult {
         run: Some(true),
         mcp_server: None,
         mcp_call: None,
+        addon_id: None,
+        addon_action: None,
+        addon_tool: None,
+        addon_args: None,
         focus_window: bool_arg(args, "focusWindow").unwrap_or(true),
     };
     let shown = broker

@@ -114,7 +114,7 @@ pub(crate) use conn_panel_terminal as terminal;
 pub(crate) use conn_panel_terminal::demo as terminal_demo;
 pub(crate) mod terminal_drawer;
 mod web_bridge;
-mod web_panel;
+pub(crate) mod web_panel;
 #[cfg(feature = "zed-files")]
 pub(crate) use conn_panel_files::zed_preview;
 pub(crate) use conn_panel_terminal::target as terminal_target;
@@ -231,6 +231,11 @@ pub(crate) enum AgentPanelAction {
     },
     McpConnect(conn_contract::AgentPanelMcpServer),
     McpCall(conn_contract::AgentPanelMcpCall),
+    AddonCallTool {
+        addon_id: String,
+        tool: String,
+        args: serde_json::Value,
+    },
 }
 
 /// Outcome of [`RightPanel::dispatch_agent_action`].
@@ -241,6 +246,7 @@ pub(crate) enum AgentPanelDispatch {
     ),
     McpConnect(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpResult, String>>),
     McpCall(tokio::sync::oneshot::Receiver<Result<conn_contract::AgentPanelMcpCallResult, String>>),
+    AddonTool(tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>>),
 }
 
 /// Right-panel GPUI entity mounted inside Conn's right-panel card.
@@ -923,6 +929,18 @@ impl RightPanel {
         Arc::clone(&self.addons)
     }
 
+    /// Replaces the discovered add-on list live (for example, on `panel_list_tools` re-scan).
+    pub(crate) fn set_addons(
+        &mut self,
+        addons: Arc<[addons::PanelAddon]>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.addons = addons;
+        self.addon_hosts
+            .retain(|id, _| self.addons.iter().any(|addon| addon.manifest.id == *id));
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_addons_for_test(&mut self, addons: Arc<[addons::PanelAddon]>) {
         self.addons = addons;
@@ -931,6 +949,11 @@ impl RightPanel {
     #[cfg(test)]
     pub(crate) fn addon_mounted_for_test(&self, id: &str) -> bool {
         self.addon_hosts.contains_key(id)
+    }
+
+    #[cfg(all(test, feature = "panel-api"))]
+    pub(crate) fn web_api_mounted_for_test(&self) -> bool {
+        self.web_api.is_some()
     }
 
     fn web_panel_context(&self) -> web_panel::WebPanelContext {
@@ -1005,11 +1028,8 @@ impl RightPanel {
         Some(host)
     }
 
-    /// Invokes a live tool handler on add-on `addon_id`, mounting its web panel host on demand.
-    #[expect(
-        dead_code,
-        reason = "wired by Phase B MCP tool dispatch in conn-server"
-    )]
+    /// Invokes a live tool handler on add-on `addon_id` (or `"api"` when `CONN_WEB_PANEL_API_URL`
+    /// is active), mounting its web panel host on demand.
     pub(crate) fn invoke_addon_tool(
         &mut self,
         addon_id: &str,
@@ -1018,6 +1038,13 @@ impl RightPanel {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> tokio::sync::oneshot::Receiver<Result<serde_json::Value, String>> {
+        #[cfg(feature = "panel-api")]
+        if addon_id == "api"
+            && let Some(url) = web_panel::configured_api_panel_url()
+        {
+            let host = self.ensure_web_api(&url, window, cx);
+            return host.update(cx, |panel, cx| panel.invoke_tool(tool, args, cx));
+        }
         let Some(host) = self.ensure_addon_host(addon_id, window, cx) else {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = tx.send(Err(format!("Add-on panel '{addon_id}' is not installed.")));
@@ -1260,6 +1287,13 @@ impl RightPanel {
                     AgentPanelDispatch::McpCall(rx)
                 }
             }
+            AgentPanelAction::AddonCallTool {
+                addon_id,
+                tool,
+                args,
+            } => AgentPanelDispatch::AddonTool(
+                self.invoke_addon_tool(&addon_id, &tool, args, window, cx),
+            ),
         }
     }
 

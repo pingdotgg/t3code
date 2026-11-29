@@ -330,9 +330,39 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
     })
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_PANELS_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Thread-local override for [`default_panels_dir`] in tests so parallel tests never race on
+/// process-wide `CONN_PANELS_DIR`.
+#[cfg(test)]
+pub(crate) struct TestPanelsDirGuard {
+    previous: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl Drop for TestPanelsDirGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TEST_PANELS_DIR.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_panels_dir(dir: PathBuf) -> TestPanelsDirGuard {
+    let previous = TEST_PANELS_DIR.with(|slot| slot.borrow_mut().replace(dir));
+    TestPanelsDirGuard { previous }
+}
+
 /// Resolves the panels directory from `CONN_PANELS_DIR` or `~/.conn/panels`.
 #[must_use]
 pub(crate) fn default_panels_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = TEST_PANELS_DIR.with(|slot| slot.borrow().clone()) {
+        return Some(dir);
+    }
     if let Ok(raw) = std::env::var(PANELS_DIR_ENV) {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
@@ -394,6 +424,83 @@ pub(crate) fn scan_default_addons() -> Vec<PanelAddon> {
     default_panels_dir()
         .map(|dir| scan_addons_in(&dir))
         .unwrap_or_default()
+}
+
+/// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels`.
+#[must_use]
+pub(crate) fn load_addons() -> Vec<PanelAddon> {
+    scan_default_addons()
+}
+
+/// One panel's entry in the `panel_list_tools` catalog returned to agents.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PanelToolCatalogEntry {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) needs_project: bool,
+    pub(crate) tools: Vec<PanelAddonTool>,
+}
+
+/// Canonical manifest for the built-in web API panel (`apps/panels/api/conn-panel.json`).
+#[cfg(feature = "panel-api")]
+const BUILTIN_WEB_API_MANIFEST_JSON: &str =
+    include_str!("../../../../../panels/api/conn-panel.json");
+
+/// Returns the tool catalog entry for the opt-in `CONN_WEB_PANEL_API_URL` panel (`id: "api"`).
+#[cfg(feature = "panel-api")]
+#[must_use]
+pub(crate) fn builtin_web_api_catalog_entry() -> PanelToolCatalogEntry {
+    match serde_json::from_str::<PanelAddonManifest>(BUILTIN_WEB_API_MANIFEST_JSON) {
+        Ok(manifest) => PanelToolCatalogEntry {
+            id: "api".to_owned(),
+            name: manifest.name,
+            needs_project: manifest.needs_project,
+            tools: manifest.tools,
+        },
+        Err(err) => {
+            log::warn!("failed to parse built-in web API panel manifest: {err}");
+            PanelToolCatalogEntry {
+                id: "api".to_owned(),
+                name: "API Client".to_owned(),
+                needs_project: false,
+                tools: Vec::new(),
+            }
+        }
+    }
+}
+
+/// Builds the live tool catalog from discovered add-ons plus the opt-in `CONN_WEB_PANEL_API_URL`
+/// `"api"` web panel when active, optionally filtered to one `panel_id`.
+#[must_use]
+pub(crate) fn build_tool_catalog(
+    addons: &[PanelAddon],
+    include_web_api: bool,
+    filter_id: Option<&str>,
+) -> Vec<PanelToolCatalogEntry> {
+    let mut entries = Vec::new();
+    #[cfg(feature = "panel-api")]
+    if include_web_api {
+        entries.push(builtin_web_api_catalog_entry());
+    }
+    #[cfg(not(feature = "panel-api"))]
+    let _ = include_web_api;
+
+    for addon in addons {
+        if include_web_api && addon.manifest.id == "api" {
+            continue;
+        }
+        entries.push(PanelToolCatalogEntry {
+            id: addon.manifest.id.clone(),
+            name: addon.manifest.name.clone(),
+            needs_project: addon.manifest.needs_project,
+            tools: addon.manifest.tools.clone(),
+        });
+    }
+    if let Some(filter) = filter_id {
+        entries.retain(|entry| entry.id == filter);
+    }
+    entries
 }
 
 #[cfg(test)]
@@ -650,5 +757,56 @@ mod tests {
             manifest.tools.iter().any(|t| t.name == "api_request"),
             "canonical API manifest must declare api_request tool"
         );
+    }
+
+    #[test]
+    fn build_tool_catalog_merges_addons_web_api_and_filters() {
+        let temp = TempDir::new().expect("tempdir");
+        let notes_dir = temp.path().join("notes");
+        write_file(&notes_dir.join("dist/index.html"), "<!doctype html>");
+        write_file(
+            &notes_dir.join(MANIFEST_FILENAME),
+            r#"{
+                "id": "notes",
+                "name": "Notes",
+                "needsProject": true,
+                "entry": "dist/index.html",
+                "tools": [
+                    {
+                        "name": "notes_add",
+                        "description": "Add a note",
+                        "inputSchema": { "type": "object", "required": ["text"] }
+                    }
+                ]
+            }"#,
+        );
+        let addons = scan_addons_in(temp.path());
+
+        let without_api = build_tool_catalog(&addons, false, None);
+        assert_eq!(without_api.len(), 1, "only discovered add-ons included");
+        assert_eq!(without_api[0].id, "notes", "notes add-on id preserved");
+        assert!(without_api[0].needs_project, "needsProject preserved");
+        assert_eq!(
+            without_api[0].tools[0].name, "notes_add",
+            "tool schema preserved"
+        );
+
+        #[cfg(feature = "panel-api")]
+        {
+            let with_api = build_tool_catalog(&addons, true, None);
+            assert_eq!(
+                with_api.len(),
+                2,
+                "built-in web API entry included alongside add-ons"
+            );
+            assert_eq!(with_api[0].id, "api", "web API entry uses id api");
+            assert!(
+                with_api[0].tools.iter().any(|t| t.name == "api_request"),
+                "web API entry exposes api_request schema"
+            );
+            let only_api = build_tool_catalog(&addons, true, Some("api"));
+            assert_eq!(only_api.len(), 1, "panelId filter narrows catalog");
+            assert_eq!(only_api[0].id, "api", "filtered entry matches api");
+        }
     }
 }
