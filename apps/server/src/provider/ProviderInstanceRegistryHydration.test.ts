@@ -170,7 +170,8 @@ describe("layerSettingsWatcher", () => {
       const reconciled = yield* Queue.unbounded<void>();
       let reloads = 0;
       const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
-        reconcile: () => Queue.offer(reconciled, undefined),
+        reconcile: () => Effect.void,
+        refreshRuntimeConfigs: Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
         rebuild: () => Effect.void,
         applySecret: () => Effect.succeed([]),

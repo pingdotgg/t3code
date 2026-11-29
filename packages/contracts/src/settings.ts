@@ -738,8 +738,18 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
+const UseCliProxy = Schema.Boolean.pipe(
+  Schema.withDecodingDefault(Effect.succeed(false)),
+  Schema.annotateKey({
+    title: "Use CLI proxy",
+    description:
+      "Send this instance's model requests through the CLI proxy configured on this machine.",
+  }),
+);
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
+    useCliProxy: UseCliProxy,
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
@@ -790,7 +800,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "useCliProxy"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
@@ -819,6 +829,7 @@ const InstanceIdleCompaction = Schema.Literals(
 
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
+    useCliProxy: UseCliProxy,
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(true)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -883,7 +894,14 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "autoCompactWindow", "idleCompaction", "launchArgs"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "autoCompactWindow",
+      "idleCompaction",
+      "launchArgs",
+      "useCliProxy",
+    ],
   },
 );
 export type ClaudeSettings = typeof ClaudeSettings.Type;
@@ -989,6 +1007,45 @@ export const UsageLimitSourceConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
+
+const CliProxyAddress = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
+    if (!/^https?:\/\/[^/?#@\\\s]+(?:\/v1|\/)?$/i.test(value)) return false;
+    const url = URL.parse(value);
+    return url !== null && !url.username && !url.password;
+  }),
+).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (value) => new URL(value).origin,
+      encode: (value) => value,
+    }),
+  ),
+);
+
+export const CliProxyConnection = Schema.Struct({
+  addresses: Schema.Array(CliProxyAddress)
+    .check(Schema.isMaxLength(4))
+    .pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({
+        title: "Proxy addresses",
+        description:
+          "HTTP or HTTPS addresses in order of preference, reached from this machine. Localhost means the machine running T3 Code.",
+      }),
+    ),
+  apiKey: SettingsSecretValue.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    secretSetting,
+    Schema.annotateKey({
+      title: "Client API key",
+      description: "The CLI proxy's client key, not its management key.",
+    }),
+  ),
+});
+export type CliProxyConnection = typeof CliProxyConnection.Type;
 
 export const TextGeneratorKind = Schema.Literals(["openaiCompatible", "anthropic"]);
 export type TextGeneratorKind = typeof TextGeneratorKind.Type;
@@ -1429,6 +1486,7 @@ export const CloudSpeechCredentials = Schema.Struct({
 });
 
 export const ServerSettings = Schema.Struct({
+  cliProxy: Schema.optionalKey(CliProxyConnection),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -1912,6 +1970,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  cliProxy: Schema.optionalKey(CliProxyConnection),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
@@ -2150,6 +2209,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "providers" ||
       key === "providerInstances" ||
       key === "usageLimitSources" ||
+      key === "cliProxy" ||
       key === "textGenerators" ||
       key === "secretProviders"
     ) {

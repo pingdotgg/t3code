@@ -1,3 +1,9 @@
+import { CLI_PROXY_IDENTITY_ENV } from "../../provider/CliProxyRuntime.ts";
+import {
+  claudeCliProxySettingsConflict,
+  claudeCliProxySettingsOverride,
+  CLI_PROXY_CLAUDE_CONFLICT,
+} from "../../provider/Drivers/ClaudeSkills.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -14425,6 +14431,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   launchArgSettings?.enabledPlugins,
                 )
               : undefined;
+          if (adapterOptions.environment[CLI_PROXY_IDENTITY_ENV]) {
+            const conflict =
+              (yield* claudeCliProxySettingsConflict(
+                adapterOptions.settings,
+                turnInput.runtimePolicy.cwd ?? undefined,
+                adapterOptions.environment,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )) ??
+              (claudeCliProxySettingsOverride(launchArgSettings)
+                ? CLI_PROXY_CLAUDE_CONFLICT
+                : undefined);
+            if (conflict !== undefined) return yield* queryRunnerError(conflict, "open");
+          }
           const launchSdkSettings =
             launchArgSettings === undefined
               ? undefined

@@ -1,3 +1,4 @@
+import { claudeCliProxySettingsConflict } from "./Drivers/ClaudeSkills.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK's spawn hook returns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 
@@ -501,6 +502,16 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+    const proxyConflict = yield* claudeCliProxySettingsConflict(
+      claudeSettings,
+      cwd,
+      claudeEnvironment,
+    );
+    if (proxyConflict !== undefined)
+      return yield* new ClaudeCapabilitiesProbeSdkError({
+        operation: "settings",
+        cause: proxyConflict,
+      });
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,

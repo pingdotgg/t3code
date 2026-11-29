@@ -57,6 +57,7 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -68,6 +69,7 @@ import {
   mapSettingsSecretValues,
   withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
+  CLI_PROXY_SECRET_NAME,
   SECRET_REDACTED,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
@@ -527,6 +529,34 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
       ) {
         delete nativeConfig.launchArgs;
       }
+    }
+    if (
+      retiredCliMode &&
+      (instance.environment === undefined || Array.isArray(instance.environment))
+    ) {
+      const environment: unknown[] = instance.environment ?? [];
+      const saved = new Set(
+        environment.flatMap((variable) =>
+          isSettingsRecord(variable) && typeof variable.name === "string"
+            ? [variable.name.toUpperCase()]
+            : [],
+        ),
+      );
+      return [
+        id,
+        {
+          ...instance,
+          config: nativeConfig,
+          environment: [
+            ...environment,
+            ...Object.keys(
+              competingCliEnvironment[instance.driver === "codex" ? "codex" : "claudeAgent"],
+            )
+              .filter((name) => !saved.has(name))
+              .map((name) => ({ name, value: "", sensitive: false })),
+          ],
+        },
+      ];
     }
     return [id, { ...instance, config: nativeConfig }];
   });
@@ -1174,7 +1204,12 @@ const make = Effect.gen(function* () {
         return secret;
       });
       for (const secret of pending.values()) {
-        const value = yield* secretStore.get(secret.secretName).pipe(
+        const read = secretStore.get(secret.secretName);
+        const value = yield* (
+          secret.secretName === CLI_PROXY_SECRET_NAME
+            ? read.pipe(Effect.orElseSucceed(() => Option.none()))
+            : read
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new ServerSettingsError({

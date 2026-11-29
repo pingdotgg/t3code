@@ -8,6 +8,7 @@ import {
   type ProviderInstanceConfigMap,
   ServerSettings,
 } from "@t3tools/contracts";
+import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,6 +32,7 @@ import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import { resolveCliProxyConfigMap } from "./CliProxyRuntime.ts";
 import type * as PortScanner from "../preview/PortScanner.ts";
 
 type ProviderInstanceRegistryHydrationEnv =
@@ -134,6 +136,17 @@ const vaultConfigs = (settings: ServerSettings) =>
 // A host built earlier (for the ACP registry) lacks PortDiscovery; build this one fresh.
 export const providerHostLayer = Layer.fresh(ProviderHostLive.layer);
 
+const deriveRuntimeConfigMap = (
+  settings: ServerSettings,
+  service: Settings.ServerSettingsService["Service"],
+) =>
+  resolveCliProxyConfigMap(
+    deriveProviderInstanceConfigMap(settings),
+    settings.cliProxy,
+    (entry) =>
+      ManagedProviders.disallowedDriverReason(service.managedPolicy, entry.driver) !== undefined,
+  );
+
 export const layerSettingsWatcher = (
   settingsChanges: Stream.Stream<ServerSettings>,
   // The settings the registry was built from: a change queued during startup differs from these.
@@ -151,7 +164,7 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
-                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
+                yield* mutator.refreshRuntimeConfigs;
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);
@@ -187,11 +200,6 @@ export const layer: Layer.Layer<
     const initialSettings: ServerSettings | undefined = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => undefined),
     );
-    const initialConfigMap =
-      initialSettings === undefined
-        ? ({} as ProviderInstanceConfigMap)
-        : deriveProviderInstanceConfigMap(initialSettings);
-
     // Drivers launch from the host environment, minus launch overrides a policy ignores.
     const hostEnvironment = ManagedProviders.providerHostEnvironment(
       serverSettings.managedPolicy,
@@ -199,21 +207,39 @@ export const layer: Layer.Layer<
     );
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
-    const layerMutable = ProviderInstanceRegistry.layer({
-      drivers: BUILT_IN_DRIVERS,
-      configMap: initialConfigMap,
-      blockedReason: (driver) =>
-        ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
-    }).pipe(
+    const layerMutable = Layer.unwrap(
+      Effect.gen(function* () {
+        const resolve = (settings: ServerSettings) =>
+          deriveRuntimeConfigMap(settings, serverSettings);
+        const resolver = yield* SecretResolverCore.SecretResolver;
+        const refreshRuntimeConfigs = serverSettings.getSettings.pipe(
+          Effect.flatMap(resolve),
+          Effect.provideService(SecretResolverCore.SecretResolver, resolver),
+          Effect.option,
+        );
+        return ProviderInstanceRegistry.layer({
+          drivers: BUILT_IN_DRIVERS,
+          configMap:
+            initialSettings === undefined
+              ? {}
+              : yield* resolve(initialSettings).pipe(
+                  Effect.provideService(SecretResolverCore.SecretResolver, resolver),
+                ),
+          refreshRuntimeConfigs,
+          blockedReason: (driver) =>
+            ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),
+        });
+      }),
+    ).pipe(
       Layer.provide(ProviderOrchestrationAdapterInfrastructure.layer),
       Layer.provide(AcpRegistrySupport.layerFromHost),
       Layer.provide(providerHostLayer),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
-      Layer.provide(SecretResolver.layer),
     );
 
     return layerSettingsWatcher(settingsChanges, initialSettings).pipe(
       Layer.provideMerge(layerMutable),
+      Layer.provide(SecretResolver.layer),
     );
   }),
 ) as Layer.Layer<
