@@ -207,7 +207,7 @@ const promptSectionPlaces = {
   playbooks: "standing",
   thisCompany: "standing",
   whatWeSell: "standing",
-  setUp: "standing",
+  setUp: "message",
   checkIns: "checkIns",
   work: "work",
   started: "message",
@@ -2982,7 +2982,7 @@ export class KinLeadPrompt extends Context.Service<
             : setUp
               ? [
                   ownerPart(promptSectionPlaces.setUp, PROMPT_HEADINGS.setUp),
-                  ownerPart("standing", CHIEF_OF_STAFF_SET_UP),
+                  ownerPart("message", CHIEF_OF_STAFF_SET_UP),
                 ]
               : []),
           ...(checkIns.length === 0
