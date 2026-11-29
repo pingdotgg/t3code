@@ -13,8 +13,7 @@ pub const RIGHT_PANEL_MAX_WIDTH: f32 = 1200.0;
 pub const RIGHT_PANEL_DEFAULT_WIDTH: f32 = 600.0;
 
 /// Top-level right-panel surfaces matching Conn desktop (`RightPanelTabs.tsx`, `rightPanelStore.ts`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RightPanelTab {
     Files,
     Diff,
@@ -32,6 +31,82 @@ pub enum RightPanelTab {
     /// A file opened from the Files tree (Conn's `file` surface); its path lives in
     /// [`PanelSurface::File`]. Not offered in the add menu.
     File,
+    /// A dynamically discovered web-panel add-on (`~/.conn/panels/<id>/conn-panel.json`).
+    Addon(String),
+}
+
+impl RightPanelTab {
+    const ADDON_PREFIX: &str = "addon:";
+
+    /// Returns the add-on id when this tab is [`RightPanelTab::Addon`].
+    #[must_use]
+    pub fn addon_id(&self) -> Option<&str> {
+        match self {
+            Self::Addon(id) => Some(id.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Serialized wire/storage representation of this tab (`kebab-case` for built-ins,
+    /// `"addon:<id>"` for add-ons).
+    #[must_use]
+    pub fn as_serialized_str(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        match self {
+            Self::Files => Cow::Borrowed("files"),
+            Self::Diff => Cow::Borrowed("diff"),
+            Self::Terminal => Cow::Borrowed("terminal"),
+            Self::Browser => Cow::Borrowed("browser"),
+            Self::Api => Cow::Borrowed("api"),
+            Self::Database => Cow::Borrowed("database"),
+            Self::Mcp => Cow::Borrowed("mcp"),
+            Self::Tasks => Cow::Borrowed("tasks"),
+            Self::PullRequest => Cow::Borrowed("pull-request"),
+            Self::PullRequests => Cow::Borrowed("pull-requests"),
+            Self::LinkedItems => Cow::Borrowed("linked-items"),
+            Self::Device => Cow::Borrowed("device"),
+            Self::File => Cow::Borrowed("file"),
+            Self::Addon(id) => Cow::Owned(format!("{}{id}", Self::ADDON_PREFIX)),
+        }
+    }
+
+    /// Parses the wire/storage representation produced by [`Self::as_serialized_str`].
+    #[must_use]
+    pub fn from_serialized_str(raw: &str) -> Option<Self> {
+        match raw {
+            "files" => Some(Self::Files),
+            "diff" => Some(Self::Diff),
+            "terminal" => Some(Self::Terminal),
+            "browser" => Some(Self::Browser),
+            "api" => Some(Self::Api),
+            "database" => Some(Self::Database),
+            "mcp" => Some(Self::Mcp),
+            "tasks" => Some(Self::Tasks),
+            "pull-request" => Some(Self::PullRequest),
+            "pull-requests" => Some(Self::PullRequests),
+            "linked-items" => Some(Self::LinkedItems),
+            "device" => Some(Self::Device),
+            "file" => Some(Self::File),
+            other => other
+                .strip_prefix(Self::ADDON_PREFIX)
+                .filter(|id| !id.is_empty())
+                .map(|id| Self::Addon(id.to_owned())),
+        }
+    }
+}
+
+impl serde::Serialize for RightPanelTab {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.as_serialized_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for RightPanelTab {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::from_serialized_str(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown right panel tab: `{raw}`")))
+    }
 }
 
 /// Names one browser tab; ids are never reused within a window.
@@ -51,7 +126,7 @@ impl PanelSurface {
     #[must_use]
     pub fn kind(&self) -> RightPanelTab {
         match self {
-            Self::Kind(tab) => *tab,
+            Self::Kind(tab) => tab.clone(),
             Self::File(_) => RightPanelTab::File,
             Self::Browser(_) => RightPanelTab::Browser,
         }
@@ -109,13 +184,13 @@ impl RightPanelTab {
     /// (`needsProject` in the lab's `Panel.tsx`): the Files tree, MCP and API. A single file
     /// opened from a chat link shows on any thread, as in Conn's web app.
     #[must_use]
-    pub const fn needs_project(self) -> bool {
+    pub const fn needs_project(&self) -> bool {
         matches!(self, Self::Files | Self::Mcp | Self::Api)
     }
 
     /// The kind that shows in place of this one on a thread without a project: Tasks.
     #[must_use]
-    pub const fn without_project(self) -> Self {
+    pub fn without_project(self) -> Self {
         if self.needs_project() {
             Self::Tasks
         } else {
@@ -125,7 +200,7 @@ impl RightPanelTab {
 
     /// The surface's single-key shortcut in the add-surface menu.
     #[must_use]
-    pub const fn menu_shortcut(self) -> &'static str {
+    pub const fn menu_shortcut(&self) -> &'static str {
         match self {
             Self::Browser => "B",
             Self::Api => "R",
@@ -138,7 +213,7 @@ impl RightPanelTab {
             Self::PullRequest => "P",
             Self::LinkedItems => "L",
             Self::Device => "M",
-            Self::PullRequests | Self::File => "",
+            Self::PullRequests | Self::File | Self::Addon(_) => "",
         }
     }
 
@@ -343,6 +418,50 @@ mod surface_tests {
     fn file_is_not_in_the_add_menu() {
         assert!(!RightPanelTab::MENU_ORDER.contains(&RightPanelTab::File));
         assert_eq!(RightPanelTab::from_menu_shortcut(""), None);
+    }
+
+    #[test]
+    fn right_panel_tab_serialization_is_backwards_compatible_and_supports_addons() {
+        let cases = [
+            (RightPanelTab::Files, "\"files\""),
+            (RightPanelTab::Diff, "\"diff\""),
+            (RightPanelTab::Terminal, "\"terminal\""),
+            (RightPanelTab::Browser, "\"browser\""),
+            (RightPanelTab::Api, "\"api\""),
+            (RightPanelTab::Database, "\"database\""),
+            (RightPanelTab::Mcp, "\"mcp\""),
+            (RightPanelTab::Tasks, "\"tasks\""),
+            (RightPanelTab::PullRequest, "\"pull-request\""),
+            (RightPanelTab::PullRequests, "\"pull-requests\""),
+            (RightPanelTab::LinkedItems, "\"linked-items\""),
+            (RightPanelTab::Device, "\"device\""),
+            (RightPanelTab::File, "\"file\""),
+            (
+                RightPanelTab::Addon("api-addon".to_owned()),
+                "\"addon:api-addon\"",
+            ),
+        ];
+        for (tab, expected_json) in cases {
+            let encoded = serde_json::to_string(&tab).expect("serialize tab");
+            assert_eq!(encoded, expected_json, "serialize {tab:?}");
+            let decoded: RightPanelTab =
+                serde_json::from_str(expected_json).expect("deserialize tab");
+            assert_eq!(decoded, tab, "deserialize {expected_json}");
+        }
+        assert!(
+            serde_json::from_str::<RightPanelTab>("\"addon:\"").is_err(),
+            "empty addon id must fail deserialization"
+        );
+        assert!(
+            serde_json::from_str::<RightPanelTab>("\"unknown-tab\"").is_err(),
+            "unknown tab must fail deserialization"
+        );
+        assert_eq!(
+            RightPanelTab::Addon("demo".to_owned()).addon_id(),
+            Some("demo")
+        );
+        assert_eq!(RightPanelTab::Files.addon_id(), None);
+        assert_eq!(RightPanelTab::Addon("demo".to_owned()).menu_shortcut(), "");
     }
 }
 

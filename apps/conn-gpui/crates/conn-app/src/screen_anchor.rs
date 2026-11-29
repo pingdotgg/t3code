@@ -59,9 +59,20 @@ pub(crate) fn page_on_screen(
     )
 }
 
-/// The window's content view in AppKit screen coordinates, read from the native window.
+/// The window's content view in AppKit screen coordinates plus its macOS `CGWindowID` and
+/// primary display height in points, for converting GPUI window-local rects into global
+/// top-left CoreGraphics / Accessibility screen coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WindowScreenGeometry {
+    pub content_view: ScreenRect,
+    pub primary_screen_height: f64,
+    pub window_id: Option<u32>,
+}
+
+/// The window's content view in AppKit screen coordinates, plus its `CGWindowID` and primary
+/// display height in points, read from the native window.
 #[cfg(target_os = "macos")]
-pub(crate) fn content_view_on_screen(window: &gpui_kit::Window) -> Option<ScreenRect> {
+pub(crate) fn window_screen_geometry(window: &gpui_kit::Window) -> Option<WindowScreenGeometry> {
     use objc2::runtime::AnyObject;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -105,29 +116,46 @@ pub(crate) fn content_view_on_screen(window: &gpui_kit::Window) -> Option<Screen
     };
     // SAFETY: Called on the AppKit main thread inside a window update, with the window's live
     // `NSView` from GPUI. Every selector is a documented `NSView` or `NSWindow` method:
-    // `window`, `bounds`, `convertRect:toView:` (nil means window base coordinates) and
-    // `convertRectToScreen:`, which returns a rect with a bottom-left origin whatever the
-    // view's `isFlipped` says.
-    let rect: NsRect = unsafe {
+    // `window`, `bounds`, `convertRect:toView:` (nil means window base coordinates),
+    // `convertRectToScreen:` (returns a rect with a bottom-left origin whatever `isFlipped`
+    // says), and `windowNumber` (returns the window's `NSInteger` `CGWindowID`, or `<= 0` when
+    // no window device exists yet).
+    let (rect, window_number): (NsRect, isize) = unsafe {
         let view: &AnyObject = handle.ns_view.cast::<AnyObject>().as_ref();
         let ns_window: Option<objc2::rc::Retained<AnyObject>> = objc2::msg_send![view, window];
         let ns_window = ns_window?;
         let bounds: NsRect = objc2::msg_send![view, bounds];
         let nil: *mut AnyObject = std::ptr::null_mut();
         let in_window: NsRect = objc2::msg_send![view, convertRect: bounds, toView: nil];
-        objc2::msg_send![&*ns_window, convertRectToScreen: in_window]
+        let on_screen: NsRect = objc2::msg_send![&*ns_window, convertRectToScreen: in_window];
+        let number: isize = objc2::msg_send![&*ns_window, windowNumber];
+        (on_screen, number)
     };
-    Some(ScreenRect {
-        x: rect.origin.x,
-        y: rect.origin.y,
-        width: rect.size.width,
-        height: rect.size.height,
+    let primary_screen_height = core_graphics::display::CGDisplay::main()
+        .bounds()
+        .size
+        .height;
+    let window_id = u32::try_from(window_number).ok().filter(|&id| id > 0);
+    Some(WindowScreenGeometry {
+        content_view: ScreenRect {
+            x: rect.origin.x,
+            y: rect.origin.y,
+            width: rect.size.width,
+            height: rect.size.height,
+        },
+        primary_screen_height,
+        window_id,
     })
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn content_view_on_screen(_window: &gpui_kit::Window) -> Option<ScreenRect> {
+pub(crate) fn window_screen_geometry(_window: &gpui_kit::Window) -> Option<WindowScreenGeometry> {
     None
+}
+
+/// The window's content view in AppKit screen coordinates, read from the native window.
+pub(crate) fn content_view_on_screen(window: &gpui_kit::Window) -> Option<ScreenRect> {
+    window_screen_geometry(window).map(|geometry| geometry.content_view)
 }
 
 /// The page area on screen, for a passkey request. `None` when the window cannot say.

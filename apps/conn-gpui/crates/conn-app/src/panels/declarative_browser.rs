@@ -46,6 +46,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::JoinHandle;
 
+use super::annotator_surfaces::{self, SurfaceHitTester};
 use super::chrome::{self, ConnTooltipExt as _};
 use super::color::to_hsla;
 use super::header::superhero_icon;
@@ -197,11 +198,13 @@ struct ManagedInput {
 /// Host-owned CEF surface that survives `conn-browser-panel` child restarts.
 struct BrowserSurface {
     surface_id: String,
+    annotator_id: String,
     snapshot: SurfaceSnapshot,
     last_reported: Option<SurfaceSnapshot>,
     scheme: ColorScheme,
     pending_navigate: Option<String>,
     view: Rc<RefCell<Option<BrowserView>>>,
+    hit_tester: Rc<RefCell<Option<Arc<dyn SurfaceHitTester>>>>,
     rendered_frame: Option<(u64, Arc<RenderImage>)>,
     focus_handle: FocusHandle,
     last_bounds: Rc<Cell<Option<WebRect>>>,
@@ -234,13 +237,16 @@ impl BrowserSurface {
             }
         });
 
+        let annotator_id = format!("declarative-browser.{surface_id}");
         Self {
             surface_id,
+            annotator_id,
             snapshot: SurfaceSnapshot::default(),
             last_reported: None,
             scheme: ColorScheme::System,
             pending_navigate: None,
             view,
+            hit_tester: Rc::new(RefCell::new(None)),
             rendered_frame: None,
             focus_handle,
             last_bounds: Rc::new(Cell::new(None)),
@@ -339,6 +345,8 @@ impl BrowserSurface {
     }
 
     fn release(&mut self, cx: &mut gpui_kit::App) {
+        self.hit_tester.borrow_mut().take();
+        annotator_surfaces::remove(&self.annotator_id);
         if let Some((_, image)) = self.rendered_frame.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -347,6 +355,13 @@ impl BrowserSurface {
         if let Some(view) = view {
             view.close();
         }
+    }
+}
+
+impl Drop for BrowserSurface {
+    fn drop(&mut self) {
+        self.hit_tester.borrow_mut().take();
+        annotator_surfaces::remove(&self.annotator_id);
     }
 }
 
@@ -824,6 +839,9 @@ impl DeclarativeBrowserPanel {
         for (id, surface) in &self.surfaces {
             let show = panel_visible && self.active_surface_id.as_deref() == Some(id.as_str());
             surface.set_hidden(!show);
+            if !show {
+                annotator_surfaces::remove(&surface.annotator_id);
+            }
         }
     }
 
@@ -933,6 +951,7 @@ impl DeclarativeBrowserPanel {
             .unwrap_or_else(|| surface.snapshot.url.clone());
         let initial_scheme = surface.scheme;
         let view_slot = surface.view.clone();
+        let hit_tester_slot = surface.hit_tester.clone();
         let creating_flag = surface.creating_view.clone();
         let last_bounds = surface.last_bounds.clone();
         let last_scale = surface.last_scale.clone();
@@ -963,6 +982,8 @@ impl DeclarativeBrowserPanel {
                     browser_view.set_hidden(hidden);
                     applied_hidden.set(Some(hidden));
 
+                    *hit_tester_slot.borrow_mut() =
+                        browser_view.cdp().map(annotator_surfaces::cdp_hit_tester);
                     *view_slot.borrow_mut() = Some(browser_view);
                     if let Some(panel) = entity.upgrade() {
                         panel.update(cx, |panel, cx| {
@@ -1377,6 +1398,8 @@ impl DeclarativeBrowserPanel {
             cursor_style,
             current_image,
             view_for_prepaint,
+            hit_tester_for_prepaint,
+            annotator_id,
             last_bounds,
             last_scale,
             applied_size,
@@ -1403,6 +1426,8 @@ impl DeclarativeBrowserPanel {
                 cursor_style,
                 current_image,
                 surface.view.clone(),
+                surface.hit_tester.clone(),
+                surface.annotator_id.clone(),
                 surface.last_bounds.clone(),
                 surface.last_scale.clone(),
                 surface.applied_size.clone(),
@@ -1428,9 +1453,9 @@ impl DeclarativeBrowserPanel {
                     height: f32::from(bounds.size.height),
                 };
                 last_bounds.set(Some(rect));
+                let usable = rect.width >= 1.0 && rect.height >= 1.0;
 
                 if view_for_prepaint.borrow().is_some() {
-                    let usable = rect.width >= 1.0 && rect.height >= 1.0;
                     if usable {
                         let size_key = (
                             rect.width.round() as i32,
@@ -1455,6 +1480,23 @@ impl DeclarativeBrowserPanel {
                     panel.update(cx, |panel, cx| {
                         panel.maybe_create_view_deferred(&surface_id_prepaint, cx);
                     });
+                }
+
+                if usable && panel_visible.get() {
+                    if let Some(tester) = hit_tester_for_prepaint.borrow().as_ref()
+                        && let Some((window_id, global_frame)) =
+                            annotator_surfaces::window_surface_frame(window, bounds)
+                    {
+                        annotator_surfaces::upsert(
+                            &annotator_id,
+                            Some("Browser"),
+                            window_id,
+                            global_frame,
+                            tester,
+                        );
+                    }
+                } else {
+                    annotator_surfaces::remove(&annotator_id);
                 }
                 bounds
             },

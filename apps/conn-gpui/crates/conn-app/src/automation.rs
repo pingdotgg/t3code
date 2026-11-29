@@ -593,7 +593,7 @@ pub(crate) async fn run(
         "panel" => {
             let name = text(cmd, "tab");
             let Some(tab) = RightPanelTab::MENU_ORDER.into_iter().find(|tab| {
-                crate::panels::header::panel_tab_label(*tab).eq_ignore_ascii_case(name)
+                crate::panels::header::panel_tab_label(tab, &[]).eq_ignore_ascii_case(name)
             }) else {
                 return Err(format!("unknown tab `{name}`"));
             };

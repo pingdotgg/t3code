@@ -514,7 +514,7 @@ impl SavedThreadPanel {
             tabs: tabs
                 .iter()
                 .map(|surface| match surface {
-                    PanelSurface::Kind(tab) => SavedSurface::Panel { tab: *tab },
+                    PanelSurface::Kind(tab) => SavedSurface::Panel { tab: tab.clone() },
                     PanelSurface::File(path) => SavedSurface::File { path: path.clone() },
                     PanelSurface::Browser(id) => SavedSurface::Browser { url: url(*id) },
                 })
@@ -629,7 +629,7 @@ mod tests {
             RightPanelTab::Diff,
         ] {
             assert!(!tab.needs_project(), "{tab:?}");
-            assert_eq!(tab.without_project(), tab);
+            assert_eq!(tab.clone().without_project(), tab);
         }
         assert_eq!(
             PanelSurface::File("a".to_owned()).without_project(),
@@ -1051,5 +1051,35 @@ mod tests {
             "localhost:3000/a"
         );
         assert_eq!(browser_tab_title("", ""), "Browser");
+    }
+
+    #[test]
+    fn saved_thread_panels_round_trips_addon_tabs_with_builtins() {
+        let mut panels = ThreadPanels::default();
+        let mut shown = ThreadPanel::default();
+        panels.switch(Some("a".into()), &mut shown);
+        shown.tabs.add(RightPanelTab::Files);
+        let addon_surface = shown.tabs.add(RightPanelTab::Addon("api-addon".to_owned()));
+        shown.open = true;
+
+        let json = panels.save(&shown, |_| None).to_json();
+        assert!(
+            json.contains(r#""tab":"addon:api-addon""#),
+            "addon tab serializes cleanly as addon:<id>: {json}"
+        );
+        let parsed = SavedThreadPanels::from_json(&json).expect("valid saved format");
+
+        let mut restored = ThreadPanels::default();
+        let mut restored_shown = ThreadPanel::default();
+        restored.restore(parsed);
+        restored.switch(Some("a".into()), &mut restored_shown);
+        assert_eq!(restored_shown.tabs.active(), Some(&addon_surface));
+        assert_eq!(
+            restored_shown.tabs.tabs(),
+            &[
+                PanelSurface::Kind(RightPanelTab::Files),
+                PanelSurface::Kind(RightPanelTab::Addon("api-addon".to_owned())),
+            ]
+        );
     }
 }

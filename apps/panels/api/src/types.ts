@@ -91,10 +91,43 @@ export interface ConnPanelBridgeConfig {
   readonly token: string;
 }
 
+export type ApiHeaderInput =
+  | Readonly<Record<string, string>>
+  | readonly { readonly name: string; readonly value: string; readonly enabled?: boolean }[];
+
+export interface ApiRequestToolArgs {
+  readonly method?: string;
+  readonly url: string;
+  readonly headers?: ApiHeaderInput;
+  readonly body?: string | Record<string, unknown> | unknown[] | null;
+  readonly bodyMode?: BodyMode;
+  readonly send?: boolean;
+}
+
+export interface ApiRequestToolSendResult {
+  readonly status: number;
+  readonly statusText: string;
+  readonly url: string;
+  readonly headers: readonly ApiHeader[];
+  readonly body: string;
+  readonly durationMs: number;
+  readonly size: number;
+  readonly error: string | null;
+}
+
+export interface ApiRequestToolPopulateResult {
+  readonly populated: true;
+  readonly url: string;
+  readonly method: string;
+}
+
+export type ApiRequestToolResult = ApiRequestToolSendResult | ApiRequestToolPopulateResult;
+
 export interface ConnPanelApi {
   setContext: (context: ConnPanelContext) => void;
   setTheme: (theme: ConnPanelTheme) => void;
   setBridge: (bridge: ConnPanelBridgeConfig) => void;
+  handleToolCall: (tool: string, args: unknown) => Promise<unknown>;
 }
 
 export type ConnPanelPendingCall =

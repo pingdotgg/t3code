@@ -823,7 +823,7 @@ fn every_right_panel_surface_has_labelled_unique_ax_controls(cx: &mut TestAppCon
     };
     let mut problems: Vec<String> = Vec::new();
     for tab in RightPanelTab::MENU_ORDER {
-        cx.update(|cx| app.update(cx, |app, cx| app.select_right_panel_tab(tab, cx)));
+        cx.update(|cx| app.update(cx, |app, cx| app.select_right_panel_tab(tab.clone(), cx)));
         render_twice(cx, window);
         let elements = cx
             .update_window(window, |_, window, _| window.elements())
