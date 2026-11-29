@@ -301,6 +301,7 @@ export const IssueListCursors = Schema.Record(
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
+export const ISSUE_LIST_MAX_SCOPES = 250;
 
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
@@ -312,6 +313,15 @@ export const IssueListInput = Schema.Struct({
   ),
   /** Narrows to one host, named as the host itself. Absent means every host the workspace has. */
   host: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Narrows standalone trackers to these scopes (Jira project keys, Linear team keys).
+   * Absent or empty reads every accessible scope of the tracker.
+   */
+  scopes: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(ISSUE_LIST_MAX_SCOPES),
+    ),
+  ),
   /** Rows per scope, which with a continuation is rows per slice. */
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
   /** Carry on from an earlier answer: only the scopes named here are read, one slice each. */
@@ -333,6 +343,13 @@ export const IssueListInput = Schema.Struct({
 });
 export type IssueListInput = typeof IssueListInput.Type;
 
+/** One container the connected account can read, offered when browsing or binding a project. */
+export const IssueTrackerScope = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type IssueTrackerScope = typeof IssueTrackerScope.Type;
+
 /** One tracker account the workspace has projects on, and whether it can be read right now. */
 export const IssueTrackerSummary = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -342,6 +359,15 @@ export const IssueTrackerSummary = Schema.Struct({
   /** False when the tracker's tool or credentials are missing, with `detail` saying which. */
   configured: Schema.Boolean,
   detail: Schema.NullOr(TrimmedNonEmptyString),
+  /**
+   * Standalone tracker scopes available to pick directly on the Issues page without per-project
+   * bindings (Jira projects, Linear teams). Absent for git hosts and older servers.
+   */
+  availableScopes: Schema.optional(Schema.Array(IssueTrackerScope)),
+  /** Singular container noun for standalone trackers ("project", "team"). */
+  scopeNoun: Schema.optional(TrimmedNonEmptyString),
+  /** Workspace or site hostname for standalone trackers (e.g. "yourteam.atlassian.net"). */
+  workspace: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueTrackerSummary = typeof IssueTrackerSummary.Type;
 
@@ -657,13 +683,6 @@ export const issueTrackerBindingScopes = (binding: IssueTrackerProjectBinding) =
   binding.scope,
   ...(binding.additionalScopes ?? []),
 ];
-
-/** One container the connected account can read, offered when a project is bound. */
-export const IssueTrackerScope = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  name: TrimmedNonEmptyString,
-});
-export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
 /**
  * A standalone tracker as the settings page sees it: the descriptor, whether a credential is

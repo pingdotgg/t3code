@@ -17,6 +17,7 @@ export function issueViewMatches(
     const normalized = issueListPreferences(value);
     return JSON.stringify({
       ...normalized,
+      scopes: normalized.scopes?.toSorted(),
       label: normalized.label?.toSorted(),
       hideProjects: normalized.hideProjects?.map((pair) => JSON.stringify(pair)).toSorted(),
     });

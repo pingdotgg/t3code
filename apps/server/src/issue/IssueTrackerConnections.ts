@@ -4,8 +4,11 @@
  * git-host issues. A tracker's first account predates accounts and has no id; each added one
  * gets its own. Disconnecting an account clears the bindings that pointed at it.
  */
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
@@ -22,18 +25,23 @@ import {
 } from "@t3tools/contracts";
 import type {
   IssueTrackerCredential,
+  IssueTrackerError,
   StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
-import * as IssueService from "./IssueService.ts";
 import {
   decodeIssueTrackerCredential,
   encodeIssueTrackerCredential,
   issueTrackerSecretName,
 } from "./IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+
+/** A tracker may fail with no detail; the wire errors carry a non-empty one. */
+export function trackerDetail(error: IssueTrackerError): string {
+  return error.detail.trim() || "The issue tracker request failed.";
+}
 
 const decoder = new TextDecoder();
 
@@ -42,6 +50,13 @@ export class IssueTrackerConnections extends Context.Service<
   {
     /** Every standalone tracker account, each probed against its stored credential, and the bindings. */
     readonly list: Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError>;
+    /**
+     * Short-lived cached view of `list` for frequent readers like `IssueService.list`, so searching
+     * or filtering issues does not re-probe every connected tracker on each request.
+     */
+    readonly listCached: (options?: {
+      readonly refresh?: boolean | undefined;
+    }) => Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError>;
     /**
      * Vets the credential with the tracker and stores it only when the tracker accepts it. A null
      * token removes the stored one and unbinds every project that pointed at the account.
@@ -141,7 +156,7 @@ const make = Effect.gen(function* () {
           ...accountFields(accountId),
           connected: true,
           account: null,
-          detail: IssueService.trackerDetail(error),
+          detail: trackerDetail(error),
           scopes: [],
           fields: credential.fields,
         }),
@@ -158,38 +173,58 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
-    trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
-    accounts: bindings.listAccounts.pipe(
-      Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
-      Effect.flatMap((accounts) =>
-        Effect.forEach(
-          accounts.flatMap((account) => {
-            const api = registry.standalone.find((tracker) => tracker.kind === account.tracker);
-            return api === undefined ? [] : [{ api, accountId: account.accountId }];
-          }),
-          ({ api, accountId }) => current(api, accountId),
-          { concurrency: 4 },
+  const readList: Effect.Effect<IssueTrackerConnectionList, IssueTrackerConnectionError> =
+    Effect.all({
+      trackers: Effect.forEach(registry.standalone, (api) => current(api, null), {
+        concurrency: 4,
+      }),
+      accounts: bindings.listAccounts.pipe(
+        Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
+        Effect.flatMap((accounts) =>
+          Effect.forEach(
+            accounts.flatMap((account) => {
+              const api = registry.standalone.find((tracker) => tracker.kind === account.tracker);
+              return api === undefined ? [] : [{ api, accountId: account.accountId }];
+            }),
+            ({ api, accountId }) => current(api, accountId),
+            { concurrency: 4 },
+          ),
         ),
       ),
-    ),
-    bindings: bindings.list().pipe(
-      // No single tracker is at fault; the first registered one carries the report.
-      Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
-    ),
-  }).pipe(
-    Effect.map(({ trackers, accounts, bindings: bound }) => {
-      const all = [...bound];
-      return {
-        trackers,
-        accounts,
-        bindings: Object.fromEntries(all.filter(([, binding]) => binding.accountId === undefined)),
-        accountBindings: Object.fromEntries(
-          all.filter(([, binding]) => binding.accountId !== undefined),
-        ),
-      };
-    }),
+      bindings: bindings.list().pipe(
+        // No single tracker is at fault; the first registered one carries the report.
+        Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
+      ),
+    }).pipe(
+      Effect.map(({ trackers, accounts, bindings: bound }) => {
+        const all = [...bound];
+        return {
+          trackers,
+          accounts,
+          bindings: Object.fromEntries(
+            all.filter(([, binding]) => binding.accountId === undefined),
+          ),
+          accountBindings: Object.fromEntries(
+            all.filter(([, binding]) => binding.accountId !== undefined),
+          ),
+        };
+      }),
+    );
+
+  const cachedList = yield* Cache.makeWith((_key: string) => readList, {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.seconds(60) : Duration.zero),
+  });
+  const invalidateList = Cache.invalidate(cachedList, "all");
+
+  const list: IssueTrackerConnections["Service"]["list"] = invalidateList.pipe(
+    Effect.andThen(Cache.get(cachedList, "all")),
   );
+
+  const listCached: IssueTrackerConnections["Service"]["listCached"] = (options) =>
+    (options?.refresh === true ? invalidateList : Effect.void).pipe(
+      Effect.andThen(Cache.get(cachedList, "all")),
+    );
 
   const disconnect = Effect.fn("IssueTrackerConnections.disconnect")(function* (
     api: StandaloneIssueTrackerApi,
@@ -270,7 +305,7 @@ const make = Effect.gen(function* () {
           new IssueTrackerConnectionError({
             tracker: input.tracker,
             reason: error.reason === "unauthenticated" ? "rejected" : "failed",
-            detail: IssueService.trackerDetail(error),
+            detail: trackerDetail(error),
             cause: error,
           }),
       ),
@@ -321,35 +356,39 @@ const make = Effect.gen(function* () {
       scopes: probed.scopes,
       fields: credential.fields,
     };
-  });
+  }, Effect.ensuring(invalidateList));
 
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
-  )(function* (input) {
-    if (input.binding === null) {
-      // Older clients cannot see a project bound with an added account and offer it as unbound;
-      // an unbind that does not name the binding's account leaves it alone.
-      const current = (yield* bindings
-        .list(input.projectId)
-        .pipe(
-          Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
-        )).get(input.projectId);
-      if (current !== undefined && current.accountId !== input.accountId) return;
-    } else {
-      yield* requireAccount(
-        (yield* requireTracker(input.binding.tracker)).kind,
-        input.binding.accountId,
-      );
-    }
-    // Unbinding names no tracker; the first registered one carries any report.
-    const tracker = input.binding?.tracker ?? anyTracker;
-    const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* bindings
-      .set({ projectId: input.projectId, binding: input.binding, updatedAt })
-      .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
-  }, accountLock.withPermits(1));
+  )(
+    function* (input) {
+      if (input.binding === null) {
+        // Older clients cannot see a project bound with an added account and offer it as unbound;
+        // an unbind that does not name the binding's account leaves it alone.
+        const current = (yield* bindings
+          .list(input.projectId)
+          .pipe(
+            Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
+          )).get(input.projectId);
+        if (current !== undefined && current.accountId !== input.accountId) return;
+      } else {
+        yield* requireAccount(
+          (yield* requireTracker(input.binding.tracker)).kind,
+          input.binding.accountId,
+        );
+      }
+      // Unbinding names no tracker; the first registered one carries any report.
+      const tracker = input.binding?.tracker ?? anyTracker;
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* bindings
+        .set({ projectId: input.projectId, binding: input.binding, updatedAt })
+        .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
+    },
+    accountLock.withPermits(1),
+    Effect.ensuring(invalidateList),
+  );
 
-  return IssueTrackerConnections.of({ list, connect, bindProject });
+  return IssueTrackerConnections.of({ list, listCached, connect, bindProject });
 });
 
 export const layer = Layer.effect(IssueTrackerConnections, make);

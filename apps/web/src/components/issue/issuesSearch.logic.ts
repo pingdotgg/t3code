@@ -2,6 +2,7 @@ import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_MAX_SCOPES,
   type EnvironmentId,
   type IssueListInput,
   type ProjectId,
@@ -24,6 +25,20 @@ const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
   return names.length === 0 ? undefined : names.slice(0, 20);
 };
 
+const scopes = (raw: unknown): ReadonlyArray<string> | undefined => {
+  const seen = new Set<string>();
+  const picked: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : [raw]) {
+    const value = bounded(item);
+    const key = value?.toLowerCase();
+    if (!value || !key || seen.has(key)) continue;
+    seen.add(key);
+    picked.push(value);
+    if (picked.length >= ISSUE_LIST_MAX_SCOPES) break;
+  }
+  return picked.length === 0 ? undefined : picked;
+};
+
 const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   const pairs = (Array.isArray(raw) ? raw : []).flatMap((pair) => {
     const environmentId = Array.isArray(pair) ? bounded(pair[0]) : undefined;
@@ -43,10 +58,15 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
   hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
+  scopes: scopes(raw.scopes),
   q: bounded(raw.q),
   label: labels(raw.label),
   assignee: bounded(raw.assignee),
   order: raw.order === "created" ? "created" : undefined,
+  groupBy:
+    raw.groupBy === "project" || raw.groupBy === "status" || raw.groupBy === "assignee"
+      ? raw.groupBy
+      : undefined,
   selectedEnvironmentId: bounded(raw.selectedEnvironmentId) as EnvironmentId | undefined,
   selectedProjectId: bounded(raw.selectedProjectId) as ProjectId | undefined,
   selectedHost: bounded(raw.selectedHost),

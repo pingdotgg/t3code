@@ -1,13 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
+  groupIssueRows,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  standaloneScopeTrackers,
   type HeldIssuePage,
+  type IssueListGroupBy,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
@@ -27,12 +30,16 @@ import {
   ArrowDownUpIcon,
   AtSignIcon,
   CalendarArrowDownIcon,
+  ChevronDownIcon,
   CircleCheckIcon,
+  CircleDotIcon,
   ClockIcon,
+  FolderGit2Icon,
   LayersIcon,
   PenLineIcon,
   Plug2Icon,
   UserCheckIcon,
+  UserIcon,
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -46,7 +53,11 @@ import {
   writeIssueListPreferences,
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
-import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
+import {
+  IssueGlyph,
+  IssueStateGlyph,
+  issueTrackerPresentation,
+} from "~/components/issue/issuePresentation";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
@@ -56,13 +67,13 @@ import {
   PullRequestSearchInput,
   type PullRequestFilterOption,
 } from "~/components/pullRequest/PullRequestListFilters";
+import { PullRequestActorAvatar } from "~/components/pullRequest/pullRequestPresentation";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
-import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPanelTabs";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
@@ -78,7 +89,20 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSearchInput,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
@@ -219,6 +243,7 @@ export function IssuesPage() {
     involvement: search.who,
     limit: PAGE_SIZE,
     ...(search.host ? { host: search.host } : {}),
+    ...(search.scopes?.length ? { scopes: search.scopes } : {}),
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
@@ -322,28 +347,55 @@ export function IssuesPage() {
         )
       : held;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const groupBy: IssueListGroupBy = search.groupBy ?? "tracker";
+  const rowGroups =
+    groupBy === "tracker" ? [] : groupIssueRows(groups, groupBy, search.order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
   );
 
+  const currentScopeTrackers = standaloneScopeTrackers(held);
+  const currentTrackers = [...held.values()].flatMap((page) => page.answer.trackers);
+  const [cachedTrackers, setCachedTrackers] = useState<{
+    readonly trackers: ReadonlyArray<IssueTrackerSummary>;
+    readonly scopeTrackers: ReadonlyArray<IssueTrackerSummary>;
+  }>({ trackers: [], scopeTrackers: [] });
+
+  const scopeTrackers =
+    currentScopeTrackers.length > 0
+      ? currentScopeTrackers
+      : list.isPending
+        ? cachedTrackers.scopeTrackers
+        : [];
+  const activeScopeTracker = chosenHost
+    ? (scopeTrackers.find((tracker) => tracker.host.toLowerCase() === chosenHost) ?? null)
+    : scopeTrackers.length === 1
+      ? (scopeTrackers[0] ?? null)
+      : null;
+
   const hostOptions = hostOptionsFor(
-    [...held.values()].flatMap((page) => page.answer.trackers),
+    currentTrackers.length > 0 ? currentTrackers : list.isPending ? cachedTrackers.trackers : [],
     search.host,
     resolve,
   );
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
+    if (currentTrackers.length > 0) {
+      setCachedTrackers({ trackers: currentTrackers, scopeTrackers: currentScopeTrackers });
+    }
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
       ...(merged.host ? { host: merged.host } : {}),
+      ...(merged.scopes?.length ? { scopes: merged.scopes } : {}),
       q: merged.q || undefined,
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
       ...(merged.order ? { order: merged.order } : {}),
+      ...(merged.groupBy ? { groupBy: merged.groupBy } : {}),
       ...(merged.selectedEnvironmentId
         ? { selectedEnvironmentId: merged.selectedEnvironmentId }
         : {}),
@@ -515,6 +567,68 @@ export function IssuesPage() {
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
 
+  const renderRow = (row: (typeof groups)[number]["rows"][number], showScope: boolean) => {
+    const key = issueEntryKey(row);
+    const selected =
+      renderedSurface?.kind === "issue" &&
+      renderedSurface.environmentId === row.environmentId &&
+      issueEntryKey({
+        ...renderedSurface,
+        host: renderedSurface.host ?? "",
+        projectId: renderedSurface.projectId as ProjectId,
+      }) === key;
+    return (
+      <IssueRow
+        key={`${row.environmentId}:${key}`}
+        entry={row}
+        selected={selected}
+        showScope={showScope}
+        showTracker={showTracker}
+        {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
+          ? { environmentLabel: environmentLabels.get(row.environmentId) }
+          : {})}
+        onSelect={selectEntry}
+      />
+    );
+  };
+
+  const renderMore = (host: string, environmentIds: ReadonlyArray<EnvironmentId>) =>
+    environmentIds.map((environmentId) => {
+      const moreFailure = held.get(environmentId)?.moreFailure ?? null;
+      return (
+        <Fragment key={`${host}:${environmentId}`}>
+          {moreFailure === null ? null : (
+            <p className="px-3 text-xs text-destructive">{moreFailure}</p>
+          )}
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            className="self-start"
+            disabled={loadingMore !== null}
+            onClick={() => void loadMore(environmentId, host)}
+          >
+            {loadingMore === `${environmentId} ${host}` ? (
+              <T>Loading…</T>
+            ) : moreFailure === null ? (
+              <T>Load more</T>
+            ) : (
+              <T>Retry</T>
+            )}
+          </Button>
+        </Fragment>
+      );
+    });
+
+  const projectGroupLabel = (() => {
+    if (activeScopeTracker !== null && (chosenHost || groups.length <= 1)) {
+      const provider = issueTrackerPresentation(activeScopeTracker.tracker).providerName;
+      return activeScopeTracker.scopeNoun === "team"
+        ? gt("{provider} team", { provider })
+        : gt("{provider} project", { provider });
+    }
+    return gt("Project", { $context: "issue grouping option" });
+  })();
+
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
       title={gt("Issues unavailable")}
@@ -572,100 +686,133 @@ export function IssuesPage() {
           </Button>
         </div>
       ) : null}
-      {groups.map((group) => {
-        const presentation = issueTrackerPresentation(group.tracker.tracker);
-        const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
-        return (
-          <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
-            <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
-              <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
-              <span className="shrink-0">{presentation.providerName}</span>
-              <span className="min-w-0 truncate font-normal">
-                {presentation.providerName.toLowerCase() !== group.tracker.host
-                  ? `· ${group.tracker.host} `
-                  : null}
-                ·{" "}
-                {gt("{count, plural, one {{count} project} other {{count} projects}}", {
-                  count: group.tracker.projectCount,
-                })}
-              </span>
-            </h2>
-            {!group.tracker.configured ? (
-              <p className="px-3 text-sm text-muted-foreground">
-                {group.tracker.detail === null
-                  ? gt("This tracker cannot be read right now.")
-                  : issueTrackerDetailText(group.tracker.detail, resolve)}
-              </p>
-            ) : null}
-            {group.errors.map((error) => (
-              <p
-                key={`${error.environmentId}:${error.projectTitle}`}
-                className="px-3 text-xs text-destructive"
-              >
-                {error.projectTitle}: {error.message}
-              </p>
-            ))}
-            {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
-              <p className="px-3 text-sm text-muted-foreground">
-                {debouncedQuery ? (
-                  <T>Nothing matches that.</T>
-                ) : (
-                  <T>No issues under these filters.</T>
-                )}
-              </p>
-            ) : null}
-            {group.rows.map((row) => {
-              const key = issueEntryKey(row);
-              const selected =
-                renderedSurface?.kind === "issue" &&
-                renderedSurface.environmentId === row.environmentId &&
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? "",
-                  projectId: renderedSurface.projectId as ProjectId,
-                }) === key;
-              return (
-                <IssueRow
-                  key={`${row.environmentId}:${key}`}
-                  entry={row}
-                  selected={selected}
-                  showScope={showScope}
-                  showTracker={showTracker}
-                  {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                    ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                    : {})}
-                  onSelect={selectEntry}
-                />
-              );
-            })}
-            {group.more.map((environmentId) => {
-              const moreFailure = held.get(environmentId)?.moreFailure ?? null;
-              return (
-                <Fragment key={environmentId}>
-                  {moreFailure === null ? null : (
-                    <p className="px-3 text-xs text-destructive">{moreFailure}</p>
+      {groupBy === "tracker" ? (
+        groups.map((group) => {
+          const presentation = issueTrackerPresentation(group.tracker.tracker);
+          const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
+          return (
+            <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
+              <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
+                <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
+                <span className="shrink-0">{presentation.providerName}</span>
+                <span className="min-w-0 truncate font-normal">
+                  {presentation.providerName.toLowerCase() !== group.tracker.host
+                    ? `· ${group.tracker.host} `
+                    : null}
+                  ·{" "}
+                  {group.tracker.scopeNoun === "team"
+                    ? gt("{count, plural, one {{count} team} other {{count} teams}}", {
+                        count: group.tracker.projectCount,
+                      })
+                    : gt("{count, plural, one {{count} project} other {{count} projects}}", {
+                        count: group.tracker.projectCount,
+                      })}
+                </span>
+              </h2>
+              {!group.tracker.configured ? (
+                <p className="px-3 text-sm text-muted-foreground">
+                  {group.tracker.detail === null
+                    ? gt("This tracker cannot be read right now.")
+                    : issueTrackerDetailText(group.tracker.detail, resolve)}
+                </p>
+              ) : null}
+              {group.errors.map((error) => (
+                <p
+                  key={`${error.environmentId}:${error.projectTitle}`}
+                  className="px-3 text-xs text-destructive"
+                >
+                  {error.projectTitle}: {error.message}
+                </p>
+              ))}
+              {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
+                <p className="px-3 text-sm text-muted-foreground">
+                  {debouncedQuery ? (
+                    <T>Nothing matches that.</T>
+                  ) : (
+                    <T>No issues under these filters.</T>
                   )}
-                  <Button
-                    size="sm"
-                    variant="ghost-muted"
-                    className="self-start"
-                    disabled={loadingMore !== null}
-                    onClick={() => void loadMore(environmentId, group.tracker.host)}
-                  >
-                    {loadingMore === `${environmentId} ${group.tracker.host}` ? (
-                      <T>Loading…</T>
-                    ) : moreFailure === null ? (
-                      <T>Load more</T>
+                </p>
+              ) : null}
+              {group.rows.map((row) => renderRow(row, showScope))}
+              {renderMore(group.tracker.host, group.more)}
+            </section>
+          );
+        })
+      ) : (
+        <>
+          {groups.map((group) => (
+            <Fragment key={`notices:${issueTrackerKey(group.tracker)}`}>
+              {!group.tracker.configured ? (
+                <p className="px-3 text-sm text-muted-foreground">
+                  {issueTrackerPresentation(group.tracker.tracker).providerName}:{" "}
+                  {group.tracker.detail === null
+                    ? gt("This tracker cannot be read right now.")
+                    : issueTrackerDetailText(group.tracker.detail, resolve)}
+                </p>
+              ) : null}
+              {group.errors.map((error) => (
+                <p
+                  key={`${error.environmentId}:${error.projectTitle}`}
+                  className="px-3 text-xs text-destructive"
+                >
+                  {error.projectTitle}: {error.message}
+                </p>
+              ))}
+            </Fragment>
+          ))}
+          {rowGroups.length === 0 && groups.some((group) => group.tracker.configured) ? (
+            <p className="px-3 text-sm text-muted-foreground">
+              {debouncedQuery ? (
+                <T>Nothing matches that.</T>
+              ) : (
+                <T>No issues under these filters.</T>
+              )}
+            </p>
+          ) : null}
+          {rowGroups.map((rowGroup) => {
+            const presentation =
+              rowGroup.tracker !== undefined ? issueTrackerPresentation(rowGroup.tracker) : null;
+            const showScope =
+              groupBy !== "project" &&
+              new Set(rowGroup.rows.map((row) => row.scope.toLowerCase())).size > 1;
+            return (
+              <section key={rowGroup.key} className="flex flex-col gap-1">
+                <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
+                  {rowGroup.kind === "project" && presentation !== null ? (
+                    <presentation.Icon aria-hidden className="size-3.5 shrink-0" />
+                  ) : rowGroup.kind === "status" && rowGroup.state !== undefined ? (
+                    <IssueStateGlyph state={rowGroup.state} className="size-3.5" />
+                  ) : rowGroup.kind === "assignee" ? (
+                    rowGroup.assignee ? (
+                      <PullRequestActorAvatar actor={rowGroup.assignee} />
                     ) : (
-                      <T>Retry</T>
+                      <UserIcon aria-hidden className="size-3.5 shrink-0" />
+                    )
+                  ) : null}
+                  <span className="truncate">
+                    {rowGroup.kind === "assignee" && rowGroup.assignee === null ? (
+                      <T>Unassigned</T>
+                    ) : (
+                      rowGroup.label
                     )}
-                  </Button>
-                </Fragment>
-              );
-            })}
-          </section>
-        );
-      })}
+                  </span>
+                  <span className="shrink-0 font-normal">
+                    {rowGroup.sublabel ? `· ${rowGroup.sublabel} ` : null}· {rowGroup.rows.length}
+                  </span>
+                </h2>
+                {rowGroup.rows.map((row) => renderRow(row, showScope))}
+              </section>
+            );
+          })}
+          {groups.map((group) =>
+            group.more.length > 0 ? (
+              <div key={`more:${issueTrackerKey(group.tracker)}`} className="flex flex-col gap-1">
+                {renderMore(group.tracker.host, group.more)}
+              </div>
+            ) : null,
+          )}
+        </>
+      )}
     </div>
   );
 
@@ -726,15 +873,16 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
-                <PullRequestCompactFilterMenu
-                  label={gt("Sort issues")}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt("Sort", { $context: "verb, button that sorts a list" })}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
+                <SortAndGroupMenu
+                  sort={search.order ?? "updated"}
+                  sortOptions={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                  onSort={(order) =>
                     updateSearch({ order: order === "created" ? "created" : undefined })
+                  }
+                  groupBy={groupBy}
+                  projectGroupLabel={projectGroupLabel}
+                  onGroupBy={(next) =>
+                    updateSearch({ groupBy: next === "tracker" ? undefined : next })
                   }
                 />
                 <IssueFiltersMenu
@@ -763,10 +911,12 @@ export function IssuesPage() {
                       status: view.status,
                       hideProjects: view.hideProjects,
                       host: view.host,
+                      scopes: view.scopes,
                       q: view.q,
                       label: view.label,
                       assignee: view.assignee,
                       order: view.order,
+                      groupBy: view.groupBy,
                     })
                   }
                 />
@@ -775,7 +925,16 @@ export function IssuesPage() {
                     label={gt("Filter by tracker")}
                     value={search.host ?? ""}
                     options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
+                    onChange={(host) =>
+                      updateSearch({ host: host || undefined, scopes: undefined })
+                    }
+                  />
+                ) : null}
+                {activeScopeTracker !== null ? (
+                  <ScopeFilterMenu
+                    tracker={activeScopeTracker}
+                    selected={search.scopes ?? []}
+                    onChange={(scopes) => updateSearch({ scopes })}
                   />
                 ) : null}
                 <Button
@@ -906,6 +1065,221 @@ export function IssuesPage() {
         ) : null}
       </div>
     </SidebarInset>
+  );
+}
+
+function SortAndGroupMenu({
+  sort,
+  sortOptions,
+  onSort,
+  groupBy,
+  projectGroupLabel,
+  onGroupBy,
+}: {
+  sort: IssueListSort;
+  sortOptions: ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
+  onSort: (sort: IssueListSort) => void;
+  groupBy: IssueListGroupBy;
+  projectGroupLabel: string;
+  onGroupBy: (groupBy: IssueListGroupBy) => void;
+}) {
+  const gt = useGT();
+  const currentSort = sortOptions.find((option) => option.value === sort) ?? sortOptions[0];
+  const groupOptions: ReadonlyArray<PullRequestFilterOption<IssueListGroupBy>> = [
+    { value: "tracker", label: gt("Tracker"), Icon: Plug2Icon },
+    { value: "project", label: projectGroupLabel, Icon: FolderGit2Icon },
+    {
+      value: "status",
+      label: gt("Status", { $context: "issue grouping option" }),
+      Icon: CircleDotIcon,
+    },
+    {
+      value: "assignee",
+      label: gt("Assignee", { $context: "issue grouping option" }),
+      Icon: UserIcon,
+    },
+  ];
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={
+          currentSort ? gt("Sort issues: {value}", { value: currentSort.label }) : gt("Sort issues")
+        }
+        render={<Button variant="outline" />}
+      >
+        <ArrowDownUpIcon aria-hidden className="size-4" />
+        <span>{gt("Sort", { $context: "verb, button that sorts a list" })}</span>
+      </MenuTrigger>
+      <MenuPopup align="start" side="bottom">
+        <MenuGroup>
+          <MenuGroupLabel>{gt("Sort", { $context: "noun, sort menu section" })}</MenuGroupLabel>
+          <MenuRadioGroup value={sort} onValueChange={(next) => onSort(next as IssueListSort)}>
+            {sortOptions.map((option) => (
+              <MenuRadioItem key={option.value} value={option.value}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <PullRequestFilterOptionIcon option={option} />
+                  {option.label}
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>{gt("Group by")}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={groupBy}
+            onValueChange={(next) => onGroupBy(next as IssueListGroupBy)}
+          >
+            {groupOptions.map((option) => (
+              <MenuRadioItem key={option.value} value={option.value}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <PullRequestFilterOptionIcon option={option} />
+                  {option.label}
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function ScopeFilterMenu({
+  tracker,
+  selected,
+  onChange,
+}: {
+  tracker: IssueTrackerSummary;
+  selected: ReadonlyArray<string>;
+  onChange: (scopes: ReadonlyArray<string> | undefined) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const presentation = issueTrackerPresentation(tracker.tracker);
+  const isTeam = tracker.scopeNoun === "team";
+  const available = tracker.availableScopes ?? [];
+  const knownKeys = new Set(available.map((scope) => scope.key.toLowerCase()));
+  // Keep any remembered scope key visible so the user can always uncheck it.
+  const allOptions = [
+    ...available,
+    ...selected
+      .filter((key) => !knownKeys.has(key.toLowerCase()))
+      .map((key) => ({ key, name: key })),
+  ];
+  const selectedSet = new Set(selected.map((key) => key.toLowerCase()));
+  const orderedSelected = allOptions
+    .filter((scope) => selectedSet.has(scope.key.toLowerCase()))
+    .map((scope) => scope.key);
+  const needle = query.trim().toLowerCase();
+  const visible = needle
+    ? allOptions.filter(
+        (scope) =>
+          scope.name.toLowerCase().includes(needle) || scope.key.toLowerCase().includes(needle),
+      )
+    : allOptions;
+
+  const allLabel = isTeam
+    ? gt("All {provider} teams", { provider: presentation.providerName })
+    : gt("All {provider} projects", { provider: presentation.providerName });
+  const triggerLabel =
+    orderedSelected.length === 0
+      ? allLabel
+      : orderedSelected.length <= 2
+        ? orderedSelected.join(", ")
+        : isTeam
+          ? gt("{count, plural, one {{count} team} other {{count} teams}}", {
+              count: orderedSelected.length,
+            })
+          : gt("{count, plural, one {{count} project} other {{count} projects}}", {
+              count: orderedSelected.length,
+            });
+  const searchPlaceholder = isTeam
+    ? gt("Search {provider} teams", { provider: presentation.providerName })
+    : gt("Search {provider} projects", { provider: presentation.providerName });
+  const sourceLabel = tracker.workspace ?? presentation.providerName;
+
+  const toggleScope = (scopeKey: string, checked: boolean) => {
+    const next = new Set(selected.map((key) => key.toLowerCase()));
+    if (checked) next.add(scopeKey.toLowerCase());
+    else next.delete(scopeKey.toLowerCase());
+    const ordered = allOptions
+      .filter((scope) => next.has(scope.key.toLowerCase()))
+      .map((scope) => scope.key);
+    onChange(ordered.length > 0 ? ordered : undefined);
+  };
+
+  return (
+    <Menu
+      onOpenChange={(open) => {
+        if (!open) setQuery("");
+      }}
+    >
+      <MenuTrigger
+        aria-label={
+          isTeam
+            ? gt("Filter {provider} teams: {value}", {
+                provider: presentation.providerName,
+                value: triggerLabel,
+              })
+            : gt("Filter {provider} projects: {value}", {
+                provider: presentation.providerName,
+                value: triggerLabel,
+              })
+        }
+        render={<Button variant="outline" />}
+      >
+        <presentation.Icon aria-hidden className="size-4 shrink-0" />
+        <span className="truncate">{triggerLabel}</span>
+        <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="bottom">
+        <MenuSearchInput
+          autoFocus
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          placeholder={searchPlaceholder}
+          aria-label={searchPlaceholder}
+        />
+        {needle.length === 0 ? (
+          <>
+            <MenuCheckboxItem
+              closeOnClick={false}
+              checked={orderedSelected.length === 0}
+              onCheckedChange={() => onChange(undefined)}
+            >
+              <span className="truncate">{allLabel}</span>
+            </MenuCheckboxItem>
+            <MenuSeparator />
+          </>
+        ) : null}
+        {visible.length === 0 ? (
+          <MenuItem disabled>
+            {isTeam ? gt("No matching teams.") : gt("No matching projects.")}
+          </MenuItem>
+        ) : null}
+        {visible.map((scope) => (
+          <MenuCheckboxItem
+            key={scope.key}
+            closeOnClick={false}
+            checked={selectedSet.has(scope.key.toLowerCase())}
+            onCheckedChange={(checked) => toggleScope(scope.key, checked)}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate">{scope.name}</span>
+              <MenuItemDetail>{scope.key}</MenuItemDetail>
+            </span>
+          </MenuCheckboxItem>
+        ))}
+        <MenuSeparator />
+        <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
+          <T>
+            Read straight from <Var>{sourceLabel}</Var>. No need to link each T3 project.
+          </T>
+        </p>
+      </MenuPopup>
+    </Menu>
   );
 }
 

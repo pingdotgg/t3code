@@ -76,8 +76,19 @@ export interface IssueTarget extends IssueScopeTarget {
 export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
+export interface TrackerScopedIssueSummary extends TrackerIssueSummary {
+  /** Which scope the issue came from, when one listing spans several scopes. */
+  readonly scope: string;
+}
+
 export interface TrackerIssuePage {
   readonly items: ReadonlyArray<TrackerIssueSummary>;
+  /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
+  readonly nextCursor: string | null;
+}
+
+export interface TrackerScopedIssuePage {
+  readonly items: ReadonlyArray<TrackerScopedIssueSummary>;
   /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
   readonly nextCursor: string | null;
 }
@@ -133,6 +144,25 @@ export interface IssueTrackerApi {
         readonly refresh?: boolean | undefined;
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
+
+  /**
+   * Lists issues across multiple scopes (or all accessible scopes when `scopes` is empty) in one
+   * query. Each returned item carries its own `scope`.
+   */
+  readonly listIssuesInScopes?: (
+    input: Omit<IssueScopeTarget, "scope"> &
+      IssueInvolvementFilter & {
+        readonly scopes: ReadonlyArray<string>;
+        readonly state: IssueListState;
+        readonly limit: number;
+        readonly query?: string | undefined;
+        readonly labels?: ReadonlyArray<string> | undefined;
+        readonly assignee?: string | undefined;
+        readonly sort: IssueListSort;
+        readonly cursor?: string | undefined;
+        readonly refresh?: boolean | undefined;
+      },
+  ) => Effect.Effect<TrackerScopedIssuePage, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;

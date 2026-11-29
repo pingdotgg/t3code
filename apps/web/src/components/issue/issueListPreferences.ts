@@ -1,8 +1,10 @@
 import * as Schema from "effect/Schema";
 
+import type { IssueListGroupBy } from "@t3tools/client-runtime/issue-list";
 import {
   EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_MAX_SCOPES,
   IssueInvolvement,
   IssueListState,
   ProjectId,
@@ -21,11 +23,14 @@ export interface IssueListPreferences {
   /** Projects left out of the list, so a project added later shows. */
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  /** Standalone tracker scopes picked directly on the Issues page (Jira project keys, Linear team keys). */
+  readonly scopes?: ReadonlyArray<string> | undefined;
   readonly q?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
+  readonly groupBy?: Exclude<IssueListGroupBy, "tracker"> | undefined;
 }
 
 const DEFAULT_ISSUE_LIST_PREFERENCES = {
@@ -49,10 +54,14 @@ export const IssueListPreferencesSchema = Schema.Struct({
     ),
   ),
   host: Schema.optional(BoundedPreference),
+  scopes: Schema.optional(
+    Schema.Array(BoundedPreference).check(Schema.isMaxLength(ISSUE_LIST_MAX_SCOPES)),
+  ),
   q: Schema.optional(BoundedPreference),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
+  groupBy: Schema.optional(Schema.Literals(["project", "status", "assignee"])),
 });
 const decodePreferences = Schema.decodeUnknownOption(IssueListPreferencesSchema);
 
@@ -68,11 +77,27 @@ export function issueListPreferences(search: {
   readonly status: IssueListState;
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
+  readonly scopes?: ReadonlyArray<string> | undefined;
   readonly q?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
+  readonly groupBy?: Exclude<IssueListGroupBy, "tracker"> | undefined;
 }): IssueListPreferences {
+  const scopes = (() => {
+    if (!search.scopes?.length) return undefined;
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const raw of search.scopes) {
+      const value = bounded(raw.trim());
+      const key = value.toLowerCase();
+      if (!value || seen.has(key)) continue;
+      seen.add(key);
+      normalized.push(value);
+      if (normalized.length >= ISSUE_LIST_MAX_SCOPES) break;
+    }
+    return normalized.length > 0 ? normalized : undefined;
+  })();
   return {
     who: search.who,
     status: search.status,
@@ -80,10 +105,12 @@ export function issueListPreferences(search: {
       ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
       : {}),
     ...(search.host ? { host: bounded(search.host) } : {}),
+    ...(scopes ? { scopes } : {}),
     ...(search.q ? { q: bounded(search.q) } : {}),
     ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order ? { order: search.order } : {}),
+    ...(search.groupBy ? { groupBy: search.groupBy } : {}),
   };
 }
 

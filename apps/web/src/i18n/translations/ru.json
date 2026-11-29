@@ -13164,5 +13164,32 @@
   "236911500e5aff7c": "Агенты постоянно ждут, пока система освобождает память.",
   "81aafe06d7fede9a": "Там, где T3 Code хранит данные и рабочие деревья",
   "9429f8ff8866edac": "Процессор",
-  "79a21371b8db96da": "Работа ждёт свободного процессора или диска, поэтому агенты работают медленно."
+  "79a21371b8db96da": "Работа ждёт свободного процессора или диска, поэтому агенты работают медленно.",
+  "b0e0534fecd8d03b": "{provider} team",
+  "71f8beb93b6ef8e1": "{provider} project",
+  "9572399b2856e9cf": "Project",
+  "df98d24c3f888fd8": "{count, plural, one {{count} team} other {{count} teams}}",
+  "7dd29755b2bb5e51": "Tracker",
+  "4c1ceba05cb027ca": "Status",
+  "c78802f56792af5c": "Assignee",
+  "42b9ca8593d5ded9": "Sort issues: {value}",
+  "80775608dab02f65": "Sort",
+  "d8ff792c8eedcf4b": "Group by",
+  "b8a9752c726e35ca": "All {provider} teams",
+  "1ba7b12fd8182686": "All {provider} projects",
+  "b97f4b54ebb79a8b": "Search {provider} teams",
+  "f44c7184b2e4296b": "Search {provider} projects",
+  "a8e3b0f20530f653": "Filter {provider} teams: {value}",
+  "87b205923d69103f": "Filter {provider} projects: {value}",
+  "fade64a8c1057b5d": "No matching teams.",
+  "d27f13e1e62caffb": "Unassigned",
+  "820c6f6e0fdd1a79": [
+    "Read straight from ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". No need to link each T3 project."
+  ]
 }
