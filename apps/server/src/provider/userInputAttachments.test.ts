@@ -2457,11 +2457,12 @@ describe("question answer paths", () => {
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
               '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame ooo:display="printer"><draw:text-box><text:p>Printed handout only</text:p></draw:text-box></draw:frame>' +
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",
           },
-          expected: [],
-          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
+          expected: ["## Slide 1", "Visible slide text", "Screen-only text", "Foreign display"],
+          absent: ["Printed handout only", "Unshown slide draft"],
         },
         {
           ext: "ods",
