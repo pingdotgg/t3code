@@ -2671,8 +2671,8 @@ mod tests {
     }
 
     /// `Job::Read` is served before a queued `Job::Shell` so multi-MB shell saves never
-    /// head-of-line block thread opens.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    /// head-of-line block thread opens. On one thread, so the task sees both jobs queued.
+    #[tokio::test(flavor = "current_thread")]
     async fn reads_are_served_before_shell_saves() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let path = dir.path().join("local.sqlite3");
