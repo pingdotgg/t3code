@@ -66,7 +66,9 @@ rest. Their threads also show a warning icon in the thread list.
 You can hide the notice until the problem clears, for an hour, or until tomorrow
 (on mobile, swipe the pill away to hide it until the problem clears). Hiding
 lasts only on that device, and a different problem, or the same one coming back
-later, shows again. The thread warning icons stay.
+later, shows again. The thread warning icons stay. A machine running an older T3
+Code can't tell when a problem clears, so there only the timed choices are
+offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
 

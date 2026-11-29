@@ -506,6 +506,18 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("starts a new episode after a gap nobody sampled", () =>
+    Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      yield* TestClock.adjust("5 seconds");
+      const first = (yield* hostResources.readPressure).severeSince?.cpu;
+      yield* TestClock.adjust("1 minute");
+      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
+      expect([first, afterGap]).toEqual([5_000, 65_000]);
+    }).pipe(Effect.provide(pressured({}))),
+  );
+
   it.effect("reports a nearly full disk with its free space", () =>
     Effect.gen(function* () {
       setup();
