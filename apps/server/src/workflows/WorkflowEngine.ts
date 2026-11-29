@@ -172,9 +172,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
     const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
-    return rest === undefined
-      ? undefined
-      : DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), Duration.fromInputUnsafe(rest));
+    if (rest === undefined) return undefined;
+    const due = DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), rest);
+    return Number.isNaN(DateTime.toDateUtc(due).getTime()) ? undefined : due;
   };
   const toRun = (row: WorkflowStore.RunSummaryRow): WorkflowStore.WorkflowRun => {
     const resumes = resumesAt(row);
@@ -908,9 +908,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (trigger.schedule.type === "interval") {
       return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
     }
-    const days = trigger.schedule.weekdays;
+    // Read as the schedule does: repeats once, in order, and all seven are every day.
+    const days = [...new Set(trigger.schedule.weekdays)].toSorted();
     return `daily at ${trigger.schedule.timeOfDay}${
-      days === undefined ? "" : ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+      days.length > 0 && days.length < 7
+        ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+        : ""
     }`;
   };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
@@ -1327,7 +1330,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: false })),
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: true })),
       ];
-      return rows.toSorted((a, b) => b.started_at.localeCompare(a.started_at)).map(toRun);
+      // The two reads are separate, so a run that turned skipped between them can be in both.
+      return [...new Map(rows.map((row) => [row.run_id, row])).values()]
+        .toSorted((a, b) => b.started_at.localeCompare(a.started_at))
+        .map(toRun);
     }),
     about: Effect.fn("Workflows.about")(function* (item) {
       // Keyed as the subject was kept, so an item named without its address is found too.
