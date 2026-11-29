@@ -423,7 +423,7 @@ const sameRepositoryChecks = [
   },
 ];
 
-it.effect("adds unstarted same-repository workflow runs as pending, not as approvals", () =>
+it.effect("adds unstarted same-repository workflow runs as pending or held, not as approvals", () =>
   Effect.gen(function* () {
     const provider = yield* make;
     const detail = yield* provider.getChangeRequest({
@@ -442,6 +442,12 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
       },
+      {
+        name: "Deploy",
+        status: "action-required",
+        description: "This workflow run is waiting for its environment's protection rules.",
+        url: "https://github.com/acme/web/actions/runs/203",
+      },
     ]);
   }).pipe(
     Effect.provide(
@@ -449,7 +455,8 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
-        // Run 201 is represented by its running job; run 202 is queued before any job exists.
+        // Run 201 is represented by its running job; run 202 is queued before any job exists; run
+        // 203 is held by its environment.
         listUnfinishedWorkflowRuns: () =>
           Effect.succeed([
             {
@@ -463,6 +470,13 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+            },
+            {
+              pullRequestNumbers: [],
+              id: 203,
+              name: "Deploy",
+              url: "https://github.com/acme/web/actions/runs/203",
+              waiting: true,
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),

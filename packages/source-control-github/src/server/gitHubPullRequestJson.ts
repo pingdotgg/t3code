@@ -404,6 +404,8 @@ export interface GitHubWorkflowRunApproval {
   readonly id: number;
   readonly name: string;
   readonly url: string | null;
+  /** Held by an environment's protection rules. */
+  readonly waiting?: true;
 }
 
 export interface GitHubPullRequestHead {
@@ -634,6 +636,8 @@ function hasTeamReviewRequest(raw: ReadonlyArray<ReviewRequestFields> | undefine
 
 function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
   const status = raw.status?.trim().toUpperCase();
+  // A job held by its environment's protection rules, such as required reviewers.
+  if (status === "WAITING") return "action-required";
   if (status !== undefined && status !== "COMPLETED" && status !== "") {
     return "pending";
   }
@@ -1284,6 +1288,7 @@ export function decodeUnfinishedWorkflowRunsJson(
         id: run.id,
         name: trimmed(run.name) ?? `Workflow run ${run.id}`,
         url: trimmed(run.html_url),
+        ...(run.status === "waiting" && { waiting: true }),
       })),
   );
 }

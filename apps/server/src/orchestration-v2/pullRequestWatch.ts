@@ -104,7 +104,13 @@ export function evaluatePullRequestWatch(
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
-    if (!approvalAnnounced && awaiting.length > 0) {
+    // A hold can come up while other checks run, as a deployment job does; one wake once they finish
+    // says the rest is done.
+    if (
+      !approvalAnnounced &&
+      awaiting.length > 0 &&
+      !checks.some((check) => check.status === "pending")
+    ) {
       if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
       approvalAnnounced = true;
     }
