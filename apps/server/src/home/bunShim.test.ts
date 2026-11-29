@@ -92,29 +92,39 @@ describe("routing", () => {
     };
   };
 
+  // A copy's caller is empty (`fork-exec`); only a few named files keep the `bun-shim` caller.
   it.each([
-    [["test"]],
-    [["test", "packages/api"]],
-    [["test", "packages/small", "packages/tiny"]],
-    [["test", "packages/api", "packages/small"]],
-    [["test", `${packages}/api`]],
-    [["test", "--bail", "-t", "renders a row", "packages/api"]],
-    [["test", "--shard=1/4", "--timeout", "30000"]],
-    [["test", "--isolate", "--timeout", "60000", "packages/api"]],
-    [["test", "--parallel=4", "--retry", "2", "--max-concurrency", "5", "--dots"]],
-    [["test", "--only-failures", "--no-orphans", "--path-ignore-patterns=**/e2e/**"]],
-    [["test", "--no-env-file", "packages/api"]],
-    [["test", "packages/api/a.test.ts", "packages/api/c.spec.mjs", "./packages/tiny/two_test.cjs"]],
-    [["test", "packages/tiny", "--timeout", "30000", "packages/api/a.test.ts"]],
+    [["test"], ""],
+    [["test", "packages/api"], ""],
+    [["test", "packages/small", "packages/tiny"], ""],
+    [["test", "packages/api", "packages/small"], ""],
+    [["test", `${packages}/api`], ""],
+    [["test", "--bail", "-t", "renders a row", "packages/api"], ""],
+    [["test", "--shard=1/4", "--timeout", "30000"], ""],
+    [["test", "--isolate", "--timeout", "60000", "packages/api"], ""],
+    [["test", "--parallel=4", "--retry", "2", "--max-concurrency", "5", "--dots"], ""],
+    [["test", "--only-failures", "--no-orphans", "--path-ignore-patterns=**/e2e/**"], ""],
+    [["test", "--no-env-file", "packages/api"], ""],
+    [["test", "packages/tiny", "--timeout", "30000", "packages/api/a.test.ts"], ""],
+    [
+      ["test", "packages/api/a.test.ts", "packages/api/c.spec.mjs", "./packages/tiny/two_test.cjs"],
+      "bun-shim",
+    ],
   ])(
     "sends a whole suite, or files and directories with enough test files, to fork-exec: bun %j",
-    (args) => {
+    (args, caller) => {
       expect(bun(args)).toEqual({
         code: 0,
-        calls: [`t3(bun-shim) fork-exec -- bun ${args.join(" ")}`],
+        calls: [`t3(${caller}) fork-exec -- bun ${args.join(" ")}`],
       });
     },
   );
+
+  it("ignores a T3CODE_FORK_CALLER already in the environment for a copy-only run", () => {
+    expect(bun(["test", "packages/api"], { T3CODE_FORK_CALLER: "light" }).calls).toEqual([
+      "t3() fork-exec -- bun test packages/api",
+    ]);
+  });
 
   it.each([
     [["test", "packages/small"]],
@@ -135,7 +145,7 @@ describe("routing", () => {
     executable(NodePath.join(endless, "find"), "#!/bin/sh\nwhile :; do echo a.test.ts; done\n");
     expect(bun(["test", "packages/small"], { PATH: `${endless}:${bin}:/usr/bin:/bin` })).toEqual({
       code: 0,
-      calls: ["t3(bun-shim) fork-exec -- bun test packages/small"],
+      calls: ["t3() fork-exec -- bun test packages/small"],
     });
   });
 
@@ -162,9 +172,7 @@ describe("routing", () => {
     expect(bun(["test"], { T3CODE_HOME: undefined }).calls).toEqual(["real test"]);
     expect(bun(["test"], { T3CODE_HOME: home }).calls).toEqual(["real test"]);
     expect(bun(["test"], { MEGPT_HEAVY_SLOT: "1" }).calls).toEqual(["real test"]);
-    expect(bun(["test"], { MEGPT_HEAVY_SLOT: "" }).calls).toEqual([
-      "t3(bun-shim) fork-exec -- bun test",
-    ]);
+    expect(bun(["test"], { MEGPT_HEAVY_SLOT: "" }).calls).toEqual(["t3() fork-exec -- bun test"]);
     NodeFS.renameSync(NodePath.join(bin, "t3"), NodePath.join(bin, "t3.off"));
     try {
       expect(bun(["test"]).calls).toEqual(["real test"]);
@@ -176,13 +184,56 @@ describe("routing", () => {
   it("runs the real bun when no copy started (75) and passes every other code through", () => {
     expect(bun(["test"], { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "4" })).toEqual({
       code: 4,
-      calls: ["t3(bun-shim) fork-exec -- bun test", "real test"],
+      calls: ["t3() fork-exec -- bun test", "real test"],
     });
     for (const code of ["1", "70", "124"])
       expect(bun(["test"], { FAKE_T3_EXIT: code })).toEqual({
         code: Number(code),
-        calls: ["t3(bun-shim) fork-exec -- bun test"],
+        calls: ["t3() fork-exec -- bun test"],
       });
+    const named = [
+      "test",
+      "packages/api/a.test.ts",
+      "packages/api/c.spec.mjs",
+      "packages/tiny/two_test.cjs",
+    ];
+    expect(bun(named, { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "4" })).toEqual({
+      code: 4,
+      calls: [`t3(bun-shim) fork-exec -- bun ${named.join(" ")}`, `real ${named.join(" ")}`],
+    });
+  });
+
+  describe("with a floor of one test file", () => {
+    beforeAll(() => {
+      reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 1 });
+    });
+    afterAll(() => {
+      reconcileBunShim(bin, OWNER, { skipWhenSet: ["MEGPT_HEAVY_SLOT"], minTestFiles: 3 });
+    });
+
+    const api = ["a.test.ts", "nested/b_spec.tsx", "c.spec.mjs"].map((f) => `packages/api/${f}`);
+    const tiny = ["two_test.cjs", "three.spec.jsx"].map((f) => `packages/tiny/${f}`);
+
+    it.each([
+      ["1 file", ["test", api[0]!], "bun-shim"],
+      ["4 files", ["test", ...api, tiny[0]!], "bun-shim"],
+      ["5 files", ["test", ...api, ...tiny], ""],
+      ["a directory", ["test", "--timeout", "60000", "packages/small"], ""],
+      ["a directory beside a file", ["test", api[0]!, "packages/tiny"], ""],
+      ["no path", ["test"], ""],
+    ])("%s calls fork-exec with caller %j", (_, args, caller) => {
+      expect(bun(args)).toEqual({
+        code: 0,
+        calls: [`t3(${caller}) fork-exec -- bun ${args.join(" ")}`],
+      });
+    });
+
+    it("runs the real bun when a copy-only call exits 75", () => {
+      expect(bun(["test", "packages/small"], { FAKE_T3_EXIT: "75", FAKE_BUN_EXIT: "3" })).toEqual({
+        code: 3,
+        calls: ["t3() fork-exec -- bun test packages/small", "real test packages/small"],
+      });
+    });
   });
 });
 

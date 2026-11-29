@@ -13,6 +13,11 @@ import { shellQuote } from "./forkExecProtocol.ts";
 
 const MARKER = "# t3-bun-shim 1";
 const REAL = ".bun.t3-real";
+/**
+ * The most test files a run may name, with no directory, and still stay on the host while it is
+ * calm. Anything bigger fans out over many cores for minutes, which one calm reading cannot see.
+ */
+const LOCAL_FIRST_MAX_FILES = 4;
 /** The T3 home whose server wrote the shim; only that server removes it. */
 const ownerLine = (owner: string) => `# t3-home ${owner}`;
 
@@ -22,10 +27,9 @@ export interface BunShimSettings {
 }
 
 /**
- * Routes `bun test` from an agent (terminals strip T3CODE_*) with no skip variable set, when every
- * other word is an existing path or a flag that writes nothing (a copy's writes never come back), and
- * the files named plus the test files in the directories reach `minTestFiles`. 75 means nothing
- * started, so the real bun runs it; other codes are the result.
+ * Routes `bun test` from an agent when every other word is an existing path or a flag that writes
+ * nothing, and the files named plus the test files in directories reach `minTestFiles`. Up to
+ * LOCAL_FIRST_MAX_FILES named files, no directory: `bun-shim`, local while calm; else always a copy.
  */
 const script = (binDir: string, owner: string, settings: BunShimSettings) => `#!/bin/sh
 ${MARKER}
@@ -38,6 +42,7 @@ real=${shellQuote(NodePath.join(binDir, REAL))}
 t3=${shellQuote(NodePath.join(binDir, "t3"))}
 skip_vars=${shellQuote(settings.skipWhenSet.join(" "))}
 min_test_files=${settings.minTestFiles}
+local_first_max_files=${LOCAL_FIRST_MAX_FILES}
 if ! [ -x "$real" ]; then
   real=
   old_ifs=$IFS
@@ -80,6 +85,7 @@ routable() {
   shift
   paths=0
   found=0
+  dirs=0
   top=
   while [ $# -gt 0 ]; do
     case $1 in
@@ -99,6 +105,7 @@ routable() {
         if [ -f "$1" ]; then
           found=$((found + 1))
         elif [ -d "$1" ]; then
+          dirs=1
           if [ "$found" -lt "$min_test_files" ]; then
             found=$((found + $(test_files "$1" $((min_test_files - found)))))
           fi
@@ -112,7 +119,12 @@ routable() {
   [ "$paths" -eq 0 ] || [ "$found" -ge "$min_test_files" ]
 }
 if routable "$@"; then
-  T3CODE_FORK_CALLER=bun-shim "$t3" fork-exec -- bun "$@"
+  # Only a few named files stay local-first; a suite, a directory or a long list always gets a copy.
+  if [ "$paths" -eq 1 ] && [ "$dirs" -eq 0 ] && [ "$found" -le "$local_first_max_files" ]; then
+    T3CODE_FORK_CALLER=bun-shim "$t3" fork-exec -- bun "$@"
+  else
+    env -u T3CODE_FORK_CALLER "$t3" fork-exec -- bun "$@"
+  fi
   code=$?
   [ "$code" -eq 75 ] || exit "$code"
 fi
