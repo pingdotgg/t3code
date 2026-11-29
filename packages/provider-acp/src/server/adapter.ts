@@ -179,9 +179,6 @@ const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
 const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
 const ACP_HOST_SLEEP_TOLERANCE_MILLIS = 10_000;
-// Provider threads from before acpInstructions was recorded (2026-11-29) hold the
-// instructions without a record; newer ones without a record never received them.
-const ACP_INSTRUCTION_RECORDS_SINCE = DateTime.makeUnsafe("2026-11-29T00:00:00Z");
 // Below this, ordinary context swings could look like a summary.
 const ACP_SILENT_COMPACTION_MIN_TOKENS = 20_000;
 
@@ -9311,6 +9308,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(activeInteractionMode, null);
             yield* Ref.set(promptInstructionStates, new Map());
             yield* Ref.set(promptRuntimeInstructions, new Map());
+            // A new conversation holds no instructions, even when the agent reuses the id.
+            yield* Ref.update(nativeMetadataBySessionId, (current) => {
+              const existing = current.get(candidate.sessionId);
+              if (existing?.acpInstructions === undefined) return current;
+              const { acpInstructions: _, ...rest } = existing;
+              return new Map(current).set(candidate.sessionId, rest);
+            });
             yield* Ref.set(deliveredAppContext, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
@@ -10522,14 +10526,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (recorded.runtimeInstructions === current.runtimeInstructions) {
                 previousRuntimeInstructions = runtimeInstructions;
               }
-            } else if (
-              recorded === undefined &&
-              turnInput.nativeThreadHasTurns === true &&
-              DateTime.isLessThan(turnInput.providerThread.createdAt, ACP_INSTRUCTION_RECORDS_SINCE)
-            ) {
-              previousInstructionState = instructionState;
-              previousRuntimeInstructions = runtimeInstructions;
-              yield* recordInstructionDelivery(sessionId, () => current, { stageOver });
             } else {
               yield* recordInstructionDelivery(sessionId, () => ({ sessionId }), {
                 stageOver,

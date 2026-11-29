@@ -3240,33 +3240,19 @@ describe("AcpAdapterV2", () => {
           ),
         );
 
-        // Conversations from before the record existed already hold the instructions.
+        // Without a record, delivery is unknown: send once, then record it.
         const { acpInstructions: _record, ...unrecorded } = thread.nativeMetadata ?? {};
-        const legacy = { ...thread, nativeMetadata: unrecorded };
-        const olderThread = DateTime.makeUnsafe("2026-11-20T00:00:00Z");
-        const adopted = yield* (yield* attach()).runTurn(
-          { ...legacy, createdAt: olderThread },
-          "First turn on the new build.",
+        const unknown = yield* (yield* attach()).runTurn(
+          { ...thread, nativeMetadata: unrecorded },
+          "Record missing.",
           { agentFeedback: "auto" },
         );
-        assert.equal(adopted.prompt, "First turn on the new build.");
-        // A newer conversation without a record only lost it, and a fresh one never got them.
-        assert.isTrue(
-          instructionsSent(
-            yield* (yield* attach()).runTurn(
-              { ...legacy, createdAt: DateTime.makeUnsafe("2027-01-01T00:00:00Z") },
-              "Record lost.",
-            ),
-          ),
-        );
-        assert.isTrue(
-          instructionsSent(
-            yield* (yield* attach()).runTurn(
-              { ...legacy, createdAt: olderThread },
-              "Fresh conversation.",
-              { nativeThreadHasTurns: false },
-            ),
-          ),
+        assert.isTrue(instructionsSent(unknown));
+        assert.equal(
+          (yield* (yield* attach()).runTurn(unknown.providerThread, "Recorded again.", {
+            agentFeedback: "auto",
+          })).prompt,
+          "Recorded again.",
         );
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
