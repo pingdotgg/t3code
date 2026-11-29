@@ -11,7 +11,7 @@ import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
-type NavState = ReturnType<Container["getRootState"]>;
+type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
 type NavRoute = NavState["routes"][number];
 
 let container: Container | null = null;
@@ -31,7 +31,7 @@ export function flushRootNavigation(): void {
 
 function stackOf(tab: keyof TabRoutes): NavState | undefined {
   const tabs = container?.getRootState()?.routes[0]?.state;
-  const stack = tabs?.routes.find((route: NavRoute) => route.name === tab)?.state;
+  const stack = tabs?.routes.find((route) => route.name === tab)?.state;
   // A partial state (no key) belongs to a tab that has not mounted yet.
   return typeof stack?.key === "string" ? (stack as NavState) : undefined;
 }
