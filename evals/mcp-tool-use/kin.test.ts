@@ -149,6 +149,8 @@ it.each(["narration", "file-name", "page"])(
     for (const command of [
       'ls -la /fixture/attachments/ | grep -i -E "synthetic-1|synthetic-2" || true',
       "ls -la /fixture/attachments/ | head -50",
+      'ls -la /fixture/attachments/ | grep -i "synthetic-1\\|synthetic-2" || true',
+      "ls -la /fixture/attachments/ | grep -i 'synthetic-1\\|synthetic-2\\|synthetic-3'",
       'echo "checking attachment path"; ls -la /fixture/attachments/statement.pdf',
       "stat /fixture/attachments/statement.pdf",
       "file -- /fixture/attachments/statement.pdf",
@@ -162,6 +164,8 @@ it.each(["narration", "file-name", "page"])(
       'head "$statement"',
       "find . -type f -exec head {} +",
       "ls /fixture/attachments/ | xargs head",
+      'ls /fixture/attachments/ | grep "a\\" | xargs head',
+      'ls /fixture/attachments/ | grep "a\\$(head statement)"',
       "ls /fixture/attachments/\nhead *",
       "python3 inspect_fixture.py",
       'ls "$(helper)"',
