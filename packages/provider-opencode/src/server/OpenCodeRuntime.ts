@@ -1,7 +1,12 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  ProviderApprovalDecision,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import {
   createOpencodeClient,
   type Agent,
@@ -379,6 +384,47 @@ export function parseServerUrlFromOutput(output: string): string | null {
   }
   return null;
 }
+
+/** The OpenCode model an alias (`OpenCodeSettings.modelAliases`) runs, or the slug itself. */
+export const openCodeNativeSlug = (aliases: Readonly<Record<string, string>>, slug: string) =>
+  Object.hasOwn(aliases, slug) ? aliases[slug]! : slug;
+
+/** The slug T3 shows for an OpenCode model: its alias when it has one. */
+export const openCodeAppSlug = (aliases: Readonly<Record<string, string>>, slug: string) =>
+  Object.entries(aliases).find(([, target]) => target === slug)?.[0] ?? slug;
+
+/** Usage windows name OpenCode slugs and providers, while T3 selects an aliased model by its alias. */
+export const withAliasedUsageWindows = <
+  L extends { readonly windows: ReadonlyArray<ServerProviderUsageWindow> },
+>(
+  limits: L,
+  aliases: Readonly<Record<string, string>>,
+): L => {
+  const providerOf = (slug: string) => slug.split("/")[0]!;
+  const aliased = Object.entries(aliases);
+  if (aliased.length === 0) return limits;
+  return {
+    ...limits,
+    windows: limits.windows.map((window) => ({
+      ...window,
+      ...(window.modelIds === undefined
+        ? {}
+        : { modelIds: window.modelIds.map((slug) => openCodeAppSlug(aliases, slug)) }),
+      ...(window.providerIds === undefined
+        ? {}
+        : {
+            providerIds: [
+              ...new Set([
+                ...window.providerIds,
+                ...aliased
+                  .filter(([, target]) => window.providerIds?.includes(providerOf(target)))
+                  .map(([alias]) => providerOf(alias)),
+              ]),
+            ],
+          }),
+    })),
+  };
+};
 
 export function parseOpenCodeModelSlug(
   slug: string | null | undefined,

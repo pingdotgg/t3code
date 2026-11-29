@@ -184,13 +184,23 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   return result.text;
 }, Effect.scoped);
 
-export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
+export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
+  modelAliases: Readonly<Record<string, string>> = {},
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = (input) =>
     server
-      .withConnection((connection) => runOnServer(connection, input))
+      .withConnection((connection) =>
+        runOnServer(connection, {
+          ...input,
+          modelSelection: {
+            ...input.modelSelection,
+            model: OpenCodeRuntime.openCodeNativeSlug(modelAliases, input.modelSelection.model),
+          },
+        }),
+      )
       .pipe(
         Effect.provideService(ProviderHost.ProviderHost, host),
         Effect.provideService(FileSystem.FileSystem, fileSystem),

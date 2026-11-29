@@ -30,6 +30,7 @@ import {
   loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
+  openCode2ProviderModels,
   type OpenCode2Model,
   type OpenCode2Workspace,
 } from "./status.ts";
@@ -1461,3 +1462,57 @@ it.effect("reads later changes after a catalog read that never answered", () =>
     NodeAssert.deepEqual(seen.at(-1), live);
   }),
 );
+
+it("lists an aliased OpenCode model only as its alias", () => {
+  const catalog: ReadonlyArray<OpenCode2Model> = [
+    {
+      providerID: "console-yolo",
+      id: "abliterated-model-large-v2",
+      name: "Abliterated",
+      variants: [],
+    },
+    { providerID: "opencode-go", id: "glm-5.3", name: "GLM 5.3", variants: [] },
+  ];
+  const models = openCode2ProviderModels(
+    { customModels: [], modelAliases: { "yolo/yolo": "console-yolo/abliterated-model-large-v2" } },
+    catalog,
+  );
+  NodeAssert.deepEqual(
+    models.map((entry) => [entry.slug, entry.name]),
+    [
+      ["opencode-go/glm-5.3", "GLM 5.3"],
+      ["yolo/yolo", "yolo"],
+    ],
+  );
+});
+
+it("matches usage windows of an aliased model to its alias", () => {
+  const limits = OpenCodeRuntime.withAliasedUsageWindows(
+    {
+      windows: [
+        {
+          id: "model",
+          label: "Console · yolo",
+          kind: "other" as const,
+          usedPercent: 100,
+          modelIds: ["console-yolo/abliterated-model-large-v2"],
+        },
+        {
+          id: "provider",
+          label: "Console",
+          kind: "other" as const,
+          usedPercent: 100,
+          providerIds: ["console-yolo"],
+        },
+      ],
+    },
+    { "yolo/yolo": "console-yolo/abliterated-model-large-v2" },
+  );
+  NodeAssert.deepEqual(
+    limits.windows.map((window) => [window.modelIds, window.providerIds]),
+    [
+      [["yolo/yolo"], undefined],
+      [undefined, ["console-yolo", "yolo"]],
+    ],
+  );
+});

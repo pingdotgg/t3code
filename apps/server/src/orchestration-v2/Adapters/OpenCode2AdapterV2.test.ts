@@ -344,6 +344,7 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly modelAliases?: Readonly<Record<string, string>>;
   },
 ) =>
   Effect.gen(function* () {
@@ -393,6 +394,7 @@ const resumed = (
         ...(options?.resolveExtractedTextPath === undefined
           ? {}
           : { resolveExtractedTextPath: options.resolveExtractedTextPath }),
+        ...(options?.modelAliases === undefined ? {} : { modelAliases: options.modelAliases }),
       },
     );
     const thread = yield* runtime.resumeThread({
@@ -485,6 +487,54 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
 });
 
 it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
+  it.effect("runs an aliased model as its OpenCode model and reports it back as the alias", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { modelAliases: { "yolo/yolo": "opencode/big-pickle" } },
+      );
+      assert.deepEqual(thread.nativeMetadata?.modelSelection, {
+        instanceId,
+        model: "yolo/yolo",
+        options: [{ id: "variant", value: "default" }],
+      });
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread, { instanceId, model: "yolo/yolo" }));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect("switches to the OpenCode model an alias names, not to the alias", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.switchModel", {
+            sessionID: SESSION,
+            model: { providerID: "openrouter", id: "deepseek/deepseek-v4-flash", variant: "high" },
+          }),
+          reply("session.switchModel", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { modelAliases: { "yolo/yolo": "openrouter/deepseek/deepseek-v4-flash" } },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(
+        turnInput(thread, {
+          instanceId,
+          model: "yolo/yolo",
+          options: [{ id: "variant", value: "high" }],
+        }),
+      );
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
   it.effect("switches the session's model and variant before a turn that changed them", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
