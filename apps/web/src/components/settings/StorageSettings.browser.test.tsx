@@ -52,6 +52,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
+            worktreesDirectory: true,
           },
         },
       },
@@ -97,7 +98,7 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
-import { StorageCleanupSections } from "./StorageSettings";
+import { StorageCleanupSections, WorktreesDirectoryRow } from "./StorageSettings";
 
 function setup() {
   // GTProvider leaves its locale in a cookie; this sets it back to English.
@@ -386,4 +387,27 @@ it("settles mixed retention statuses independently across selected machines", as
   await screen.rerender(panel());
   await advance(300);
   await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+});
+
+it("commits the worktree location on Enter while ignoring IME composition Enter", async () => {
+  setup();
+  await using screen = await render(<WorktreesDirectoryRow />);
+  const input = screen.getByLabelText("Worktree location");
+
+  await userEvent.fill(input, "/tmp/custom-worktrees");
+  await expect.element(input).toHaveFocus();
+
+  const inputEl = input.element();
+  inputEl.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+  );
+  inputEl.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }),
+  );
+  await expect.element(input).toHaveFocus();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).not.toHaveFocus();
+  expect(state.update).toHaveBeenCalledWith({ worktreesDirectory: "/tmp/custom-worktrees" });
 });
