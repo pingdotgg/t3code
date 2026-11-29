@@ -1711,9 +1711,21 @@ export function commandHighlightLanguage(command: string): "powershell" | "shell
     .replace(/\.exe$/u, "");
   if (name && POWERSHELL_PROGRAMS.has(name)) {
     // PowerShell reserves `<`, so a heredoc means a POSIX shell is feeding pwsh its script.
-    return /<<-?\s*['"]?\w/u.test(command) ? "shellscript" : "powershell";
+    return hasUnquotedHeredoc(command) ? "shellscript" : "powershell";
   }
   return isPowerShellScript(command) ? "powershell" : "shellscript";
+}
+
+function hasUnquotedHeredoc(command: string): boolean {
+  let quote: '"' | "'" | null = null;
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index]!;
+    if (character === "\\" && quote !== "'") index += 1;
+    else if (quote !== null) quote = character === quote ? null : quote;
+    else if (character === '"' || character === "'") quote = character;
+    else if (character === "<" && command[index + 1] === "<") return true;
+  }
+  return false;
 }
 
 function isPowerShellScript(command: string): boolean {

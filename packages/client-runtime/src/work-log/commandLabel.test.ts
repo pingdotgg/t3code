@@ -328,6 +328,7 @@ describe("commandHighlightLanguage", () => {
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell"],
     [`pwsh -NoProfile -Command - <<'EOF'\nGet-ChildItem\nEOF`, "shellscript"],
     [`pwsh -File - <<'EOF'\nGet-ChildItem\nEOF`, "shellscript"],
+    [`pwsh -Command 'Write-Output "<<EOF"'; Get-ChildItem`, "powershell"],
   ])("highlights %s as %s", (command, language) => {
     expect(commandHighlightLanguage(command)).toBe(language);
   });
