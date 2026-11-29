@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadTitleTextFromPrompt } from "./threadTitle.ts";
+import { deriveThreadTitleSeed, threadTitleTextFromPrompt } from "./threadTitle.ts";
 
 describe("threadTitleTextFromPrompt", () => {
   it("names a mentioned model by its slug, without the reference syntax", () => {
@@ -16,5 +16,27 @@ describe("threadTitleTextFromPrompt", () => {
     expect(threadTitleTextFromPrompt("Read @\u1109\u1175\u110b\u1161\u11ab/a.txt")).toBe(
       "Read @\uc2dc\uc548/a.txt",
     );
+  });
+});
+
+describe("deriveThreadTitleSeed", () => {
+  it.each([
+    {
+      source: "prompt with the cut before a joiner",
+      input: { text: `${"a".repeat(48)} 👩‍💻 notes`, attachments: [] },
+      expected: `${"a".repeat(48)}...`,
+    },
+    {
+      source: "file name with the cut after a joiner",
+      input: { text: "", attachments: [{ type: "file", name: `${"a".repeat(41)} 👩‍💻.txt` }] },
+      expected: `File: ${"a".repeat(41)}...`,
+    },
+    {
+      source: "fallback label with the cut inside a multi-part emoji",
+      input: { text: "", attachments: [], fallbackLabels: [`${"a".repeat(44)} 👩🏽‍❤️‍👩🏻 label`] },
+      expected: `${"a".repeat(44)}...`,
+    },
+  ] as const)("keeps joined emoji intact in a $source", ({ input, expected }) => {
+    expect(deriveThreadTitleSeed(input)).toBe(expected);
   });
 });
