@@ -292,6 +292,38 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("does not name or color a merged account after whichever environment is listed first", () => {
+    const instance = (displayName: string, accentColor: string) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        displayName,
+        accentColor,
+        auth: { status: "authenticated", email: "same@example.com" },
+        usageLimits: { checkedAt, windows: [window] },
+      });
+    const mainPc = [
+      EnvironmentId.make("env-main-pc"),
+      {
+        entry: { target: { label: "Main PC" } },
+        serverConfig: { providers: [instance("Claude - Main PC", "#16a34a")] },
+      },
+    ] as const;
+    const mac = [
+      EnvironmentId.make("env-mac"),
+      {
+        entry: { target: { label: "Mac" } },
+        serverConfig: { providers: [instance("Claude - Mac", "#dc2626")] },
+      },
+    ] as const;
+    const presentation = (entries: ReadonlyArray<typeof mainPc | typeof mac>) =>
+      collectLimitAccounts(new Map(entries)).map(({ displayName, accentColor }) => ({
+        displayName,
+        accentColor,
+      }));
+    expect(presentation([mac, mainPc])).toEqual(presentation([mainPc, mac]));
+  });
+
   it("uses the freshest reported plan even when the newest quota has no plan", () => {
     const snapshot = (label: string | undefined, checkedAt: string, usedPercent: number) =>
       provider({
