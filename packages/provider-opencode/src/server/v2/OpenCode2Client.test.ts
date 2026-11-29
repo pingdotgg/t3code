@@ -514,3 +514,40 @@ describe("OpenCode2Client usage limits", () => {
     }),
   );
 });
+
+describe("OpenCode2Client base URL", () => {
+  it.effect.each([
+    { baseUrl: "http://remote.test/prefix", query: {} },
+    { baseUrl: "http://remote.test/prefix/", query: {} },
+    { baseUrl: "http://remote.test/prefix#settings", query: {} },
+    { baseUrl: "http://remote.test/prefix?tab=settings", query: { tab: "settings" } },
+  ])("builds endpoints under the configured path for $baseUrl", ({ baseUrl, query }) =>
+    Effect.gen(function* () {
+      const seen: Array<{ url: string; params: Record<string, unknown> }> = [];
+      const transport = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const { "location[directory]": _, ...params } = UrlParams.toRecord(request.urlParams);
+          seen.push({ url: request.url, params });
+          const body = request.url.endsWith("/api/info")
+            ? INFO_BODY
+            : request.url.endsWith("/api/event")
+              ? ": connected\n\n"
+              : Buffer.from("iVBORw0KGgo=", "base64");
+          return HttpClientResponse.fromWeb(request, new Response(body));
+        }),
+      );
+      const service = yield* OpenCode2Client.make.pipe(
+        Effect.provideService(HttpClient.HttpClient, transport),
+      );
+      const api = yield* service.connect({ baseUrl, password: "secret" });
+      yield* api.client.server.info();
+      yield* Effect.scoped(Effect.asVoid(api.events));
+      yield* api.readImage("/workspace/sample.png", "/workspace");
+      assert.deepEqual(seen, [
+        { url: "http://remote.test/prefix/api/info", params: query },
+        { url: "http://remote.test/prefix/api/event", params: query },
+        { url: "http://remote.test/prefix/api/fs/read/sample.png", params: query },
+      ]);
+    }),
+  );
+});

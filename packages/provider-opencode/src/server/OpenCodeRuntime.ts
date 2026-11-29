@@ -36,6 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
+import { splitServerUrl } from "./v2/OpenCode2Client.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NetService from "@t3tools/shared/Net";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -592,7 +593,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
 
   const createOpenCodeSdkClient: OpenCodeRuntime["Service"]["createOpenCodeSdkClient"] = (input) =>
     createOpencodeClient({
-      baseUrl: input.baseUrl,
+      baseUrl: splitServerUrl(input.baseUrl).baseUrl,
       directory: input.directory,
       ...(input.serverPassword
         ? {
@@ -601,6 +602,14 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
             },
           }
         : {}),
+      fetch: ((request: Request) => {
+        const url = new URL(request.url);
+        for (const [key, value] of splitServerUrl(input.baseUrl).query) {
+          url.searchParams.append(key, value);
+        }
+        // @effect-diagnostics-next-line globalFetch:off - The SDK sends each built Request here.
+        return globalThis.fetch(new Request(url, request));
+      }) as typeof fetch,
       throwOnError: true,
     });
 

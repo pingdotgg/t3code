@@ -260,14 +260,19 @@ const fillCompactionRecents = HttpClient.transformResponse(
   }),
 );
 
+export const splitServerUrl = (configured: string) => {
+  const url = new URL(configured);
+  return { baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, "")}`, query: url.searchParams };
+};
 /** @public */
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const paths = yield* Path.Path.pipe(Effect.provide(Path.layer));
   return OpenCode2Client.of({
-    connect: Effect.fn("OpenCode2Client.connect")(function ({ baseUrl, password }) {
+    connect: Effect.fn("OpenCode2Client.connect")(function ({ baseUrl: configured, password }) {
+      const { baseUrl, query } = splitServerUrl(configured);
       const authenticated = HttpClient.mapRequest(
-        httpClient,
+        HttpClient.mapRequest(httpClient, HttpClientRequest.appendUrlParams(query)),
         HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
       );
       return OpenCode.make({ baseUrl }).pipe(
