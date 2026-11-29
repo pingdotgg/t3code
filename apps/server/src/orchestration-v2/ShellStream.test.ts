@@ -23,7 +23,7 @@ import {
   dedupeShellEnrichment,
   omitIdleSubagentShells,
   omitOlderSettledShells,
-  omitUnchangedPullRequests,
+  patchThreadUpdates,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
@@ -713,12 +713,13 @@ describe("skipUnchangedThreadShells", () => {
   );
 });
 
-describe("omitUnchangedPullRequests", () => {
+describe("patchThreadUpdates", () => {
   const now = "2026-10-01T00:00:00.000Z";
   const threadId = ThreadId.make("lead");
   const updated = (
     sequence: number,
-    numbers: ReadonlyArray<number>,
+    title: string,
+    numbers: ReadonlyArray<number> = [1],
     location: "active" | "archive" = "active",
   ): OrchestrationV2ShellStreamItem => ({
     kind: "thread.updated",
@@ -727,7 +728,7 @@ describe("omitUnchangedPullRequests", () => {
     thread: v2PullRequestThread({
       id: threadId,
       projectId: ProjectId.make("project-a"),
-      title: `Update ${sequence}`,
+      title,
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -751,37 +752,77 @@ describe("omitUnchangedPullRequests", () => {
       settledAt: null,
     }),
   });
-
-  it.effect("resends links after anything that can leave the client without them", () =>
-    Effect.gen(function* () {
-      const items = yield* Stream.fromIterable<OrchestrationV2ShellStreamItem>([
-        updated(1, [1]),
-        updated(2, [1]),
-        // A metadata refresh leaves the client's rows alone.
-        { kind: "snapshot", snapshot: emptyShellSnapshot, resolvedRepositoryIdentityRoots: [] },
-        updated(3, [1]),
-        { kind: "snapshot", snapshot: emptyShellSnapshot },
-        updated(4, [1]),
-        { kind: "thread.removed", sequence: 5, location: "active", threadId },
-        updated(6, [1]),
-        updated(7, [1], "archive"),
-        updated(8, [1]),
-        updated(9, []),
-        updated(10, [1]),
-        updated(11, [1, 2]),
-      ]).pipe(omitUnchangedPullRequests, Stream.runCollect);
-      // Each update's links, or "unchanged" when they were left out and marked.
-      expect(
-        Array.from(items).flatMap((item) =>
-          item.kind !== "thread.updated"
-            ? []
-            : [
-                item.pullRequestsUnchanged === true && !("pullRequests" in item.thread)
-                  ? "unchanged"
-                  : item.thread.pullRequests?.map((link) => link.number),
-              ],
+  // Each thread item as "full", or the fields a patch carries besides the id.
+  const sent = (items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
+    Stream.fromIterable(items).pipe(
+      patchThreadUpdates,
+      Stream.runCollect,
+      Effect.map((out) =>
+        Array.from(out).flatMap((item) =>
+          item.kind === "thread.updated"
+            ? ["full"]
+            : item.kind === "thread.patched"
+              ? [
+                  [
+                    ...Object.keys(item.thread).filter((key) => key !== "id"),
+                    ...(item.cleared ?? []).map((key) => `-${key}`),
+                  ].join(","),
+                ]
+              : [],
         ),
-      ).toEqual([[1], "unchanged", "unchanged", [1], [1], [1], [1], [], [1], [1, 2]]);
+      ),
+    );
+
+  it.effect("sends only changed fields, and a full row whenever the client may lack it", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* sent([
+          updated(1, "A"),
+          updated(2, "B"),
+          // A metadata refresh leaves the client's rows alone.
+          { kind: "snapshot", snapshot: emptyShellSnapshot, resolvedRepositoryIdentityRoots: [] },
+          updated(3, "B", [1, 2]),
+          // An authoritative snapshot replaces every row.
+          { kind: "snapshot", snapshot: emptyShellSnapshot },
+          updated(4, "B"),
+          { kind: "thread.removed", sequence: 5, location: "active", threadId },
+          updated(6, "B"),
+          updated(7, "B", [1], "archive"),
+          updated(8, "B"),
+          updated(9, "B", []),
+          updated(10, "B"),
+        ]),
+      ).toEqual([
+        "full",
+        "title",
+        "pullRequests",
+        "full",
+        "full",
+        "full",
+        "full",
+        "pullRequests",
+        "pullRequests",
+      ]);
+    }),
+  );
+
+  it.effect("clears an optional field the row no longer has", () =>
+    Effect.gen(function* () {
+      const linked = updated(1, "A");
+      if (linked.kind !== "thread.updated") throw new Error("expected an update");
+      const { pullRequests: _links, ...unlinked } = linked.thread;
+      expect(yield* sent([linked, { ...linked, sequence: 2, thread: unlinked }])).toEqual([
+        "full",
+        "-pullRequests",
+      ]);
+    }),
+  );
+
+  it.effect("keeps each subscription's rows apart", () =>
+    Effect.gen(function* () {
+      const items = [updated(1, "A"), updated(2, "B")];
+      expect(yield* sent(items)).toEqual(["full", "title"]);
+      expect(yield* sent(items)).toEqual(["full", "title"]);
     }),
   );
 });

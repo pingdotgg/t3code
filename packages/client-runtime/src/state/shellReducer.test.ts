@@ -420,7 +420,7 @@ describe("applyShellStreamEvents", () => {
     expect(applyShellStreamEvents(seed, [])).toBe(seed);
   });
 
-  it("keeps the links it holds for an update marked unchanged", () => {
+  it("merges a patch onto the row it holds", () => {
     const link: ThreadPullRequestLink = {
       host: "github.com",
       repository: "pingdotgg/t3code",
@@ -431,31 +431,43 @@ describe("applyShellStreamEvents", () => {
       snapshot: null,
       stack: null,
     };
-    const linked = { ...a, pullRequests: [link] };
+    const linked = { ...a, pullRequests: [link], lastError: "Stopped" };
     const seed = { ...v2ShellSnapshot, threads: [linked, b], snapshotSequence: 4 };
-    const { pullRequests: _links, ...withoutLinks } = linked;
-    const renamed = { ...withoutLinks, title: "Renamed" };
-    const marked = (sequence: number, thread: typeof v2ThreadShell): ShellStreamEvent => ({
-      kind: "thread.updated",
+    const patched = (
+      sequence: number,
+      thread: Extract<ShellStreamEvent, { kind: "thread.patched" }>["thread"],
+      cleared?: ReadonlyArray<string>,
+    ): ShellStreamEvent => ({
+      kind: "thread.patched",
       sequence,
-      location: "active",
       thread,
-      pullRequestsUnchanged: true,
+      ...(cleared === undefined ? {} : { cleared }),
     });
+    const { lastError: _cleared, ...withoutError } = linked;
+    const expected = { ...withoutError, title: "Renamed" };
     // A single delta and a batch take separate paths.
-    const single = applyShellStreamEvent(seed, marked(5, renamed));
+    const single = applyShellStreamEvent(
+      seed,
+      patched(5, { id: a.id, title: "Renamed" }, ["lastError"]),
+    );
     const batched = applyShellStreamEvents(seed, [
-      marked(5, renamed),
+      patched(5, { id: a.id, title: "Renamed" }, ["lastError"]),
       update(6, { ...b, title: "Other" }),
     ]);
     for (const next of [single, batched]) {
-      expect(next.threads[0]).toEqual({ ...linked, title: "Renamed" });
+      expect(next.threads[0]).toEqual(expected);
+      expect(next.threads[0]?.pullRequests).toBe(linked.pullRequests);
     }
-    expect(applyShellStreamEvent(seed, marked(5, withoutLinks)).threads).toBe(seed.threads);
-    // Unmarked, a row without links has none.
-    expect(
-      applyShellStreamEvent(seed, update(5, renamed)).threads[0]?.pullRequests,
-    ).toBeUndefined();
+    expect(single.snapshotSequence).toBe(5);
+    expect(batched.snapshotSequence).toBe(6);
+    // A patch that changes nothing keeps the rows.
+    const same = applyShellStreamEvent(seed, patched(5, { id: a.id, title: a.title }));
+    expect(same.threads).toBe(seed.threads);
+    expect(same.snapshotSequence).toBe(5);
+    // The server patches only rows it sent; one the client lacks cannot become a partial row.
+    const unknown = patched(5, { id: ThreadId.make("unknown"), title: "Partial" });
+    expect(applyShellStreamEvent(seed, unknown).threads).toBe(seed.threads);
+    expect(applyShellStreamEvents(seed, [unknown, update(6, b)]).threads).toEqual(seed.threads);
   });
 
   it("does not advance the cursor for an unknown future event", () => {

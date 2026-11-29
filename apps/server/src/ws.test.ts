@@ -461,10 +461,10 @@ it.live("shell resume skips unknown types, synchronizes, and receives the live t
   resumeSkipsUnknownTypes("shell"),
 );
 
-// A lead thread can link hundreds of pull requests; a client that holds them is not sent them
-// again by an update that changed something else.
+// A busy shell resends thread rows every few seconds though only a few fields change, and a lead
+// thread's rows carry hundreds of pull request links.
 it.live.each([true, false])(
-  "a shell subscriber that opts in (%s) is sent unchanged pull request links once",
+  "a shell subscriber that opts in (%s) is sent a thread once, then only what changed",
   (optIn) =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -529,17 +529,20 @@ it.live.each([true, false])(
       const items = yield* subscribeOrchestrationV2Shell({
         afterSequence: before!.sequence,
         requestCompletionMarker: true,
-        ...(optIn ? { omitUnchangedPullRequests: true as const } : {}),
+        ...(optIn ? { patchThreadUpdates: true as const } : {}),
       }).pipe(
         Effect.flatMap((stream) =>
           stream.pipe(
             Stream.tap((item) =>
               item.kind === "synchronized" ||
-              (item.kind === "thread.updated" && item.sequence === live[0])
+              ((item.kind === "thread.updated" || item.kind === "thread.patched") &&
+                item.sequence === live[0])
                 ? sendNext
                 : Effect.void,
             ),
-            Stream.filter((item) => item.kind === "thread.updated"),
+            Stream.filter(
+              (item) => item.kind === "thread.updated" || item.kind === "thread.patched",
+            ),
             Stream.takeUntil((item) => item.sequence === live[1]),
             Stream.runCollect,
           ),
@@ -562,15 +565,21 @@ it.live.each([true, false])(
       );
       assert.deepEqual(
         Array.from(items, (item) => [
+          item.kind,
           item.thread.title,
           item.thread.pullRequests?.map((pullRequest) => pullRequest.number),
-          item.pullRequestsUnchanged,
         ]),
-        [
-          ["Lead", [1], undefined],
-          optIn ? ["Renamed", undefined, true] : ["Renamed", [1], undefined],
-          ["Renamed", [1, 2], undefined],
-        ],
+        optIn
+          ? [
+              ["thread.updated", "Lead", [1]],
+              ["thread.patched", "Renamed", undefined],
+              ["thread.patched", undefined, [1, 2]],
+            ]
+          : [
+              ["thread.updated", "Lead", [1]],
+              ["thread.updated", "Renamed", [1]],
+              ["thread.updated", "Renamed", [1, 2]],
+            ],
       );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
