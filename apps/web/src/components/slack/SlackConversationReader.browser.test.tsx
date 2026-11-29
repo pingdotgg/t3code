@@ -209,6 +209,21 @@ it("renders Slack links as new-tab links and an unsafe URL as plain text", async
   expect(screen.container.querySelector("a[href^='javascript']")).toBeNull();
 });
 
+it.each([
+  ["panel", "javascript:alert(1)"],
+  ["panel", "data:text/html,<b>x</b>"],
+  ["page", "javascript:alert(1)"],
+  ["page", "data:text/html,<b>x</b>"],
+] as const)(
+  "offers no Open in Slack link in the %s for the permalink %s",
+  async (placement, unsafe) => {
+    const { registry } = setup(AsyncResult.success(conversation({ permalink: unsafe })));
+    await using screen = await render(reader(registry, { placement }));
+    await expect.element(screen.getByText("Message 4")).toBeVisible();
+    expect(screen.container.querySelector("a")).toBeNull();
+  },
+);
+
 it("marks the newest message seen once, and the divider stays where it opened", async () => {
   const { registry, setConversation } = setup();
   await using screen = await render(reader(registry));
@@ -514,4 +529,64 @@ it("reads an empty conversation when its Activity row arrives", async () => {
   );
   await setActivity(activity([row({ ref: threadRef, ts: ts(2) })]));
   await expect.element(screen.getByText("Message 2")).toBeVisible();
+});
+
+it.each([
+  ["environment", { environmentId: EnvironmentId.make("other-environment") }],
+  ["conversation", { conversation: threadRef }],
+] as const)("drops a read still in flight when the %s changes", async (_name, next) => {
+  const { registry } = setup(
+    AsyncResult.success(conversation({ messages: [message(3), message(4)], nextCursor: "c1" })),
+  );
+  const pending = Promise.withResolvers<Result<SlackConversation>>();
+  state.read = vi.fn().mockReturnValue(pending.promise);
+  await using screen = await render(reader(registry));
+  await userEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+  expect(state.read).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(reader(registry, next));
+  await act(() =>
+    pending.resolve(AsyncResult.success(conversation({ messages: [message(1), message(2)] }))),
+  );
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+  expect(messageTexts(screen.container)).toEqual(["Message 3", "Message 4"]);
+});
+
+it("keeps reading newer pages until the cursor ends", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi
+    .fn()
+    .mockResolvedValueOnce(
+      AsyncResult.success(conversation({ messages: [message(5)], nextCursor: "n1" })),
+    )
+    .mockResolvedValueOnce(AsyncResult.success(conversation({ messages: [message(6)] })));
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ts: ts(6) })]));
+  await expect.element(screen.getByText("Message 6")).toBeVisible();
+  expect(messageTexts(screen.container).slice(-2)).toEqual(["Message 5", "Message 6"]);
+  expect(state.read).toHaveBeenCalledTimes(2);
+  expect(state.read).toHaveBeenNthCalledWith(1, {
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4) },
+  });
+  expect(state.read).toHaveBeenNthCalledWith(2, {
+    environmentId,
+    input: { channelId, limit: 50, after: ts(4), cursor: "n1" },
+  });
+});
+
+it("stops after five newer pages when the cursor never ends", async () => {
+  const { registry, setActivity } = setup();
+  state.read = vi.fn(async () =>
+    AsyncResult.success(conversation({ messages: [message(5)], nextCursor: "more" })),
+  );
+  await using screen = await render(reader(registry));
+  await expect.element(screen.getByText("Message 4")).toBeVisible();
+
+  await setActivity(activity([row({ ts: ts(9) })]));
+  await expect.element(screen.getByText("Message 5")).toBeVisible();
+  await act(() => Promise.resolve());
+  expect(state.read).toHaveBeenCalledTimes(5);
 });

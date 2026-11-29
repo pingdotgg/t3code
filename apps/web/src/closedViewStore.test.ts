@@ -65,7 +65,7 @@ describe("closedViewStore", () => {
     const { storage, name } = useClosedViewStore.persist.getOptions();
     await storage!.setItem(name!, {
       state: { entries: [entry as ClosedViewEntry, ...useClosedViewStore.getState().entries] },
-      version: 1,
+      version: useClosedViewStore.persist.getOptions().version!,
     });
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
@@ -133,7 +133,7 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("Private page");
   });
 
-  it("keeps a closed Slack tab across a reload and drops one with a foreign id", async () => {
+  it("keeps a closed Slack tab across a reload and drops one with a foreign id or bad conversation", async () => {
     const slack = (id: string) =>
       ({ kind: "panel-tab", threadRef: refA, surface: { kind: "slack", id } }) as const;
     const kept = {
@@ -147,10 +147,15 @@ describe("closedViewStore", () => {
       state: {
         entries: [
           { ...slack("slack:other"), id: "bad" } as unknown as ClosedViewEntry,
+          {
+            ...slack("slack"),
+            id: "bad-conversation",
+            surface: { kind: "slack", id: "slack", conversation: { channelId: "nope" } },
+          } as unknown as ClosedViewEntry,
           ...useClosedViewStore.getState().entries,
         ],
       },
-      version: 1,
+      version: useClosedViewStore.persist.getOptions().version!,
     });
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.getState().entries).toEqual([{ ...kept, id: keptId }]);

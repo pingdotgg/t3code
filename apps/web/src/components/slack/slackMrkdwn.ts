@@ -16,7 +16,7 @@ function decodeEntities(text: string): string {
   return text.replace(/&(?:amp|lt|gt);/g, (entity) => ENTITIES[entity]!);
 }
 
-function safeLinkUrl(raw: string): string | null {
+export function safeLinkUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
     return LINK_PROTOCOLS.has(url.protocol) ? raw : null;

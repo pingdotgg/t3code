@@ -184,7 +184,7 @@ export function SlackInbox({
       {conversation !== null && environmentId !== null ? (
         <div ref={readerRef} className="flex min-h-0 flex-1 flex-col">
           <SlackConversationReader
-            key={slackConversationKey(conversation)}
+            key={`${environmentId}|${slackConversationKey(conversation)}`}
             environmentId={environmentId}
             conversation={conversation}
             placement="panel"

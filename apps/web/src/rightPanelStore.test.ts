@@ -1373,6 +1373,53 @@ describe("slack surface", () => {
     expect(state.activeSurfaceId).toBe("slack");
   });
 
+  it.each(["migration", "reload at the current version"] as const)(
+    "keeps one Slack surface with the singleton id on %s",
+    async (path) => {
+      const saved = {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "slack:other",
+            surfaces: [
+              { id: "slack:other", kind: "slack", conversation: thread },
+              { id: "slack", kind: "slack", conversation: channel },
+              { id: "slack", kind: "slack", conversation: thread },
+              { id: "slack", kind: "slack", conversation: { channelId: "not-a-channel" } },
+            ],
+          },
+        },
+      };
+      if (path === "migration") {
+        useRightPanelStore.setState(migratePersistedRightPanelState(saved));
+      } else {
+        const { storage, name, version } = useRightPanelStore.persist.getOptions();
+        await storage!.setItem(name!, { state: saved, version: version! });
+        await useRightPanelStore.persist.rehydrate();
+      }
+      expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack", conversation: channel }]);
+      expect(panel().activeSurfaceId).toBe("slack");
+    },
+  );
+
+  it("drops a malformed Slack conversation when reloading at the current version", async () => {
+    const { storage, name, version } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "slack",
+            surfaces: [{ id: "slack", kind: "slack", conversation: { channelId: "nope" } }],
+          },
+        },
+      },
+      version: version!,
+    });
+    await useRightPanelStore.persist.rehydrate();
+    expect(slackSurfaces()).toEqual([{ id: "slack", kind: "slack" }]);
+  });
+
   it("reopens a closed Slack tab as the Slack surface", async () => {
     openSlackConversationInPanel(refA, channel);
     useRightPanelStore.getState().closeSurface(refA, "slack");

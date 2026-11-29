@@ -310,6 +310,18 @@ it("shows an unreadable row as Can't show this here, not a button, offering only
   await expect.element(screen.getByRole("button", { name: "Back" })).not.toBeInTheDocument();
 });
 
+it.each(["javascript:alert(1)", "data:text/html,<b>x</b>"])(
+  "offers no Open in Slack link for the unsafe permalink %s",
+  async (unsafe) => {
+    const { registry } = setup(activity([{ ...dana, permalink: unsafe }, marcus]));
+    await using screen = await render(inboxUi(registry));
+    await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+    await userEvent.hover(listItem(screen.container, "Dana Okafor"));
+    expect(listItem(screen.container, "Dana Okafor").querySelector("a")).toBeNull();
+    expect(listItem(screen.container, "Marcus Lindqvist").querySelector("a")).not.toBeNull();
+  },
+);
+
 it("dismisses with the row key, and the toast's Undo undismisses the same key", async () => {
   const { registry } = setup();
   await using screen = await render(inboxUi(registry));

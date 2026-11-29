@@ -8,6 +8,7 @@ import { ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { safeLinkUrl } from "./slackMrkdwn";
 
 export type SlackConversationActionsPlacement = "header" | "footer" | "row";
 
@@ -24,8 +25,9 @@ interface SlackConversationActionsProps {
 
 export function SlackConversationActions({ permalink, placement }: SlackConversationActionsProps) {
   const gt = useGT();
-  if (permalink === null) return null;
-  const link = <a href={permalink} target="_blank" rel="noopener noreferrer" />;
+  const href = permalink === null ? null : safeLinkUrl(permalink);
+  if (href === null) return null;
+  const link = <a href={href} target="_blank" rel="noopener noreferrer" />;
 
   if (placement === "row") {
     return (

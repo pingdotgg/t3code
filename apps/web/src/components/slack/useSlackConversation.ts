@@ -29,6 +29,7 @@ import { useSlackActivity } from "./useSlackActivity";
 
 const SLACK_CONVERSATION_PAGE_SIZE = 50;
 const SLACK_CONVERSATION_REFRESH_MS = 30_000;
+const SLACK_NEWER_MAX_PAGES = 5;
 
 export interface SlackConversationFailure {
   readonly reason: SlackErrorReason;
@@ -114,19 +115,33 @@ export function useSlackConversation(
       let after = newestTs;
       let known = messages;
       for (;;) {
-        const result = await runRead({
-          environmentId,
-          input: { ...conversationRef, limit: SLACK_CONVERSATION_PAGE_SIZE, after },
-        });
-        if (result._tag === "Success") {
+        let cursor: string | undefined;
+        let pages = 0;
+        do {
+          const result = await runRead({
+            environmentId,
+            input: {
+              ...conversationRef,
+              limit: SLACK_CONVERSATION_PAGE_SIZE,
+              after,
+              ...(cursor === undefined ? {} : { cursor }),
+            },
+          });
+          if (result._tag !== "Success") {
+            cursor = undefined;
+            break;
+          }
           const incoming = result.value.messages;
           setLoaded((current) => ({
             ...current,
             messages: mergeSlackMessages(current.messages, incoming),
           }));
           known = mergeSlackMessages(known, incoming);
-          after = newestSlackTs(known) ?? after;
-        }
+          cursor = result.value.nextCursor;
+          pages += 1;
+        } while (cursor !== undefined && pages < SLACK_NEWER_MAX_PAGES);
+        if (cursor !== undefined) fetchedForLiveTs.current = null;
+        after = newestSlackTs(known) ?? after;
         const queued = queuedLiveTs.current;
         if (queued === null) break;
         queuedLiveTs.current = null;

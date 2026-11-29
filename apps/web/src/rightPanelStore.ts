@@ -593,6 +593,51 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
+/** Keeps the first Slack surface with the singleton id and drops an invalid persisted conversation. */
+function withValidSlackSurface(surfaces: ReadonlyArray<RightPanelSurface>): RightPanelSurface[] {
+  let kept = false;
+  return surfaces.flatMap<RightPanelSurface>((surface) => {
+    if (surface?.kind !== "slack") return [surface];
+    if (surface.id !== "slack" || kept) return [];
+    kept = true;
+    const conversation = (surface as { conversation?: unknown }).conversation;
+    return [
+      {
+        id: "slack",
+        kind: "slack",
+        ...(isSlackConversationRef(conversation) ? { conversation } : {}),
+      },
+    ];
+  });
+}
+
+function withValidSlackThreadStates(
+  byThreadKey: Record<string, ThreadRightPanelState>,
+): Record<string, ThreadRightPanelState> {
+  return Object.fromEntries(
+    Object.entries(byThreadKey).map(([threadKey, threadState]) => {
+      if (!Array.isArray(threadState?.surfaces)) return [threadKey, threadState];
+      const surfaces = withValidSlackSurface(threadState.surfaces);
+      const droppedActive =
+        surfaces.length !== threadState.surfaces.length &&
+        !surfaces.some((surface) => surface.id === threadState.activeSurfaceId);
+      return [
+        threadKey,
+        {
+          ...threadState,
+          surfaces,
+          ...(droppedActive
+            ? {
+                activeSurfaceId: surfaces[0]?.id ?? null,
+                isOpen: threadState.isOpen && surfaces.length > 0,
+              }
+            : {}),
+        },
+      ];
+    }),
+  );
+}
+
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
@@ -610,7 +655,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
-              const surfaces = Array.isArray(validThreadState?.surfaces)
+              const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "plan" || kind === "agents") return [];
@@ -671,16 +716,6 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
-                    if (surface.kind === "slack") {
-                      const conversation = (surface as { conversation?: unknown }).conversation;
-                      return [
-                        {
-                          id: "slack",
-                          kind: "slack",
-                          ...(isSlackConversationRef(conversation) ? { conversation } : {}),
-                        },
-                      ];
-                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -715,6 +750,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
+              const surfaces = withValidSlackSurface(migratedSurfaces);
               const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
               const persistedActiveSurfaceId = surfaces.some(
                 (surface) => surface.id === rawActiveSurfaceId,
@@ -1376,6 +1412,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<RightPanelStoreState>;
+        return {
+          ...current,
+          ...saved,
+          byThreadKey:
+            saved.byThreadKey && typeof saved.byThreadKey === "object"
+              ? withValidSlackThreadStates(saved.byThreadKey)
+              : current.byThreadKey,
+        };
+      },
     },
   ),
 );

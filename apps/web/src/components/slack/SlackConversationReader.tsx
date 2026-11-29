@@ -1,5 +1,6 @@
 import {
   SLACK_DEFAULT_COMMAND,
+  slackConversationKey,
   slackWebUrl,
   type EnvironmentId,
   type SlackConversationRef,
@@ -21,6 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SlackConversationActions } from "./SlackConversationActions";
 import { SlackNotConnectedState, SlackReconnectingBanner } from "./SlackConnectionStates";
 import { SlackMessageText } from "./SlackMessageText";
+import { safeLinkUrl } from "./slackMrkdwn";
 import { slackPersonInitials, slackTsToIso } from "./slackPresentation.logic";
 import { useSlackConversation, type SlackConversationFailure } from "./useSlackConversation";
 
@@ -137,7 +139,7 @@ function MessageRow({ message }: { readonly message: SlackMessage }) {
                 className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
               >
                 <PaperclipIcon aria-hidden className="size-3.5 shrink-0" />
-                {file.permalink !== undefined && /^https?:\/\//.test(file.permalink) ? (
+                {file.permalink !== undefined && safeLinkUrl(file.permalink) !== null ? (
                   <a
                     href={file.permalink}
                     target="_blank"
@@ -226,7 +228,17 @@ function ReaderMessage({
   );
 }
 
-export function SlackConversationReader({
+/** Keyed by environment and conversation so no state or in-flight read outlives either. */
+export function SlackConversationReader(props: SlackConversationReaderProps) {
+  return (
+    <SlackConversationReaderBody
+      key={`${props.environmentId}|${slackConversationKey(props.conversation)}`}
+      {...props}
+    />
+  );
+}
+
+function SlackConversationReaderBody({
   environmentId,
   conversation: conversationRef,
   placement,
@@ -242,7 +254,7 @@ export function SlackConversationReader({
   const teamId =
     (status !== undefined && status._tag !== "not-connected" ? status.teamId : undefined) ??
     summary?.teamId;
-  const permalink =
+  const reportedPermalink =
     conversation?.permalink ??
     row?.permalink ??
     (teamId === undefined
@@ -252,6 +264,7 @@ export function SlackConversationReader({
           channelId: conversationRef.channelId,
           ...(conversationRef.threadTs === undefined ? {} : { threadTs: conversationRef.threadTs }),
         }));
+  const permalink = reportedPermalink === null ? null : safeLinkUrl(reportedPermalink);
   const readable = failure?.reason !== "not-found" && (row?.readable ?? true);
   const title = conversationTitle(gt, summary, row);
   const kind = conversationKindLabel(gt, conversationRef, summary);
