@@ -54,8 +54,8 @@ export interface CarryFacts {
 
 // Leave five minutes of the one-hour cache for launching the request.
 export const WARM_SESSION_MS = 55 * 60_000;
-// Measured past the first briefing: a cold resume rewrites that briefing as a fresh start writes
-// its own, so 5,000 more tokens cap continuity at about $0.04 over a fresh start, at $8 per million.
+// Measure past the whole first request, warm or cold. At $8 per million, rewriting up to
+// 5,000 conversation tokens costs about $0.04 on top of the fresh briefing's rewrite cost.
 export const SMALL_CONVERSATION_TOKENS = 5_000;
 export const warmSession = (gap: number | null) =>
   gap !== null && Number.isFinite(gap) && gap >= 0 && gap < WARM_SESSION_MS;
@@ -275,13 +275,12 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
     stamp: string | null;
     fingerprint: string | null;
     providerThreadId: string | null;
-    cachePart: string | null;
     aborted: number;
     ended: number;
   }>`
     SELECT w.wakeup_id AS "wakeupId", w.status, w.carry_json AS stamp,
       w.standing_key AS fingerprint, w.started_at AS "startedAt",
-      w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId", w.cache_part AS "cachePart",
+      w.context_tokens AS "contextTokens", r.provider_thread_id AS "providerThreadId",
       w.aborted_at IS NOT NULL AS aborted,
       CASE WHEN t.ended_at IS NOT NULL OR t.thread_id IS NULL OR t.chat_id IS NOT ${input.confined?.chatId ?? null}
         THEN 1 ELSE 0 END AS ended
@@ -366,22 +365,15 @@ export const carryFacts = Effect.fn("KinSessionCarry.facts")(function* (
         AND w.thread_id = r.thread_id AND w.run_id = r.run_id AND w.wakeup_id <> ${wakeupId})
     LIMIT 1`;
   const last = history[0];
-  const [usage] =
+  const [initial] =
     sessionStart === undefined
       ? []
-      : yield* sql<{ size: number | null; fixed: number | null }>`
+      : yield* sql<{ size: number | null }>`
         SELECT COALESCE(
-          json_extract(w.cache_measurement, '$.read') + json_extract(w.cache_measurement, '$.written')
-            + COALESCE(json_extract(w.cache_measurement, '$.input'), 0),
-          w.context_tokens) AS size,
-          (SELECT MIN(json_extract(f.cache_measurement, '$.read')) FROM kin_wakeups f
-            WHERE f.org_id = w.org_id AND f.cache_part = ${previous?.cachePart ?? null}
-            AND f.kind = 'turn' AND json_extract(f.cache_measurement, '$.read') > 0
-            AND json_extract(f.cache_measurement, '$.read') >
-              COALESCE(json_extract(w.cache_measurement, '$.read'), 0)) AS fixed
-        FROM kin_wakeups w WHERE w.org_id = ${orgId} AND w.wakeup_id = ${sessionStart}`;
-  // The first read may be only the provider prefix, before Kin's marked block is warm.
-  const base = usage?.size == null ? usage?.fixed : Math.min(usage.size, usage.fixed ?? usage.size);
+          json_extract(cache_measurement, '$.read') + json_extract(cache_measurement, '$.written')
+            + COALESCE(json_extract(cache_measurement, '$.input'), 0), context_tokens) AS size
+        FROM kin_wakeups WHERE org_id = ${orgId} AND wakeup_id = ${sessionStart}`;
+  const base = initial?.size;
   const conversationTokens =
     last?.contextTokens == null || base == null ? null : Math.max(0, last.contextTokens - base);
   const gapMs = last?.lastRequest == null ? null : input.wallNow - last.lastRequest;

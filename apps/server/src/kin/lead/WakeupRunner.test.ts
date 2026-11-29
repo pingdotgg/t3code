@@ -3247,6 +3247,31 @@ describe("WakeupRunner", () => {
     ),
   );
 
+  it.effect.each([
+    ["warm first block", 31_000, 5_500, 38_000],
+    ["cold first block", 16_000, 20_500, 31_000],
+  ] as const)(
+    "cold admission measures past the first request: %s",
+    ([_start, read, written, peerRead]) =>
+      Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        yield* wake("tidewater-first");
+        const [first] = yield* carryRows;
+        const counters = JSON.stringify({ read, written, input: 100 });
+        const peer = JSON.stringify({ read: peerRead, written: 0, input: 100 });
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 40_000, cache_part = 'part',
+        cache_measurement = ${counters} WHERE wakeup_id = ${first!.wakeupId}`;
+        yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, started_at, status,
+        event_ids, cache_part, cache_measurement)
+        VALUES (${orgId}, ${agentId}, 'other-chat-request', ${selection.model}, 0,
+          'completed', '[]', 'part', ${peer})`;
+        yield* TestClock.adjust(WARM_SESSION_MS + 1);
+        yield* wake("tidewater-after-gap");
+        assert.include((yield* carryRows).at(-1), { sent: "carried", reason: null });
+        assert.deepStrictEqual(yield* sessions(), [1, 1]);
+      }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
+  );
+
   it.effect("a moved dev clock with a short real gap is aged on each clock, not across them", () =>
     Effect.gen(function* () {
       const clock = yield* Clock.Clock;
@@ -3546,6 +3571,7 @@ describe("WakeupRunner", () => {
 
   it.effect.each([
     "same readers",
+    "sensitive",
     "joined",
     "left",
     "demoted",
@@ -3558,6 +3584,10 @@ describe("WakeupRunner", () => {
     Effect.gen(function* () {
       const sql = yield* seedCarryRoom;
       yield* wake("tidewater-first", "room");
+      if (scenario === "sensitive") {
+        const [first] = yield* carryRows;
+        yield* sensitiveShown({ orgId, wakeupId: first!.wakeupId });
+      }
       switch (scenario) {
         case "joined":
           yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, access, created_at)
@@ -3600,9 +3630,11 @@ describe("WakeupRunner", () => {
         );
       else yield* next;
       const [, second] = yield* carryRows;
-      if (scenario === "same readers") assert.include(second, { reason: null, sent: "carried" });
+      if (scenario === "same readers" || scenario === "sensitive")
+        assert.include(second, { reason: null, sent: "carried" });
       else if (scenario === "off") assert.include(second, { sent: "fresh" });
       else assert.include(second, { reason: "members", sent: "fresh" });
+      if (scenario === "sensitive") assert.isTrue(yield* turnSensitive(orgId, second!.wakeupId));
     }).pipe(
       Effect.provide(carryHarness({ settings: { kinSessionCarry: scenario !== "off" } })),
       provideDeterministicTestRuntime,

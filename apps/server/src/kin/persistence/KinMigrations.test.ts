@@ -3266,7 +3266,25 @@ describe("Kin migrations", () => {
         assert.deepStrictEqual(yield* seen, [
           { thread_id: "thread", chat_id: "chat", wakeup_id: "turn", native_session_id: "native" },
         ]);
+        for (const id of ["room", "teammate"]) {
+          yield* sql`INSERT INTO kin_chats (org_id, chat_id, kind, last_seq, created_at)
+            VALUES ('org', ${id}, 'team_group', 0, ${timestamp})`;
+          yield* sql`INSERT INTO kin_agent_threads (thread_id, org_id, agent_id, chat_id, started_at)
+            VALUES (${id}, 'org', 'lead', ${id}, ${timestamp})`;
+          yield* sql`INSERT INTO kin_session_seen (org_id, agent_id, thread_id, chat_id, wakeup_id,
+            provider_thread_id, native_session_id, snapshot_json)
+            VALUES ('org', 'lead', ${id}, ${id}, 'turn', 'provider', 'native', '{"audience":"stamp"}')`;
+        }
         yield* sql`DELETE FROM kin_agent_threads WHERE thread_id = 'thread'`;
+        assert.lengthOf(yield* seen, 2);
+        yield* sql`DELETE FROM kin_chats WHERE chat_id = 'teammate'`;
+        assert.deepStrictEqual(
+          (yield* seen).map((row) => row.chat_id),
+          ["room"],
+        );
+        yield* sql`DELETE FROM kin_wakeups WHERE org_id = 'org' AND agent_id = 'lead'`;
+        assert.lengthOf(yield* seen, 1);
+        yield* sql`DELETE FROM kin_leads WHERE org_id = 'org' AND agent_id = 'lead'`;
         assert.isEmpty(yield* seen);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
