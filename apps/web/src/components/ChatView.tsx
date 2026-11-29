@@ -2179,6 +2179,7 @@ export default function ChatView(props: ChatViewProps) {
                 ? activeActivityRun.runId
                 : null))
           : null,
+        serverProjection?.runs ?? [],
       );
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,

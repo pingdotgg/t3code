@@ -5,11 +5,15 @@ import {
   TurnItemId,
   type OrchestrationV2PlanStep,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { ActiveStepsBar } from "./ActiveStepsBar";
 import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+
+const runId = RunId.make("run");
+const runs = [{ id: runId, ordinal: 1, startedAt: DateTime.makeUnsafe(0) }];
 
 function Strip({ steps, codey }: { steps: readonly OrchestrationV2PlanStep[]; codey?: boolean }) {
   const progress = deriveActiveSteps(
@@ -18,7 +22,7 @@ function Strip({ steps, codey }: { steps: readonly OrchestrationV2PlanStep[]; co
         item: {
           type: "todo_list",
           id: TurnItemId.make("plan"),
-          runId: RunId.make("run"),
+          runId,
           steps,
           ...(codey
             ? {
@@ -33,6 +37,7 @@ function Strip({ steps, codey }: { steps: readonly OrchestrationV2PlanStep[]; co
       },
     ],
     null,
+    runs,
   );
   return progress ? (
     <ActiveStepsBar

@@ -5,6 +5,10 @@ import type {
   RunId,
 } from "@t3tools/contracts";
 
+type StepRun = Pick<
+  OrchestrationV2ThreadProjection["runs"][number],
+  "id" | "ordinal" | "startedAt"
+>;
 type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
 type TodoList = Extract<TurnItem, { type: "todo_list" }>;
 type StepItem =
@@ -14,6 +18,7 @@ type StepItem =
 export function deriveActiveSteps(
   entries: readonly { readonly item: StepItem }[],
   workingRunId: RunId | null,
+  runs: readonly StepRun[],
 ) {
   const item = entries.findLast(
     ({ item }) =>
@@ -21,14 +26,21 @@ export function deriveActiveSteps(
       (item.steps.length > 0 || item.nativeItemRef?.driver === "codey"),
   )?.item;
   if (item?.type !== "todo_list") return null;
-  if (
-    item.nativeItemRef?.driver === "codey" &&
-    workingRunId !== null &&
-    item.runId !== workingRunId
-  ) {
-    return null;
+  if (item.nativeItemRef?.driver === "codey") {
+    const eligibleRunId = workingRunId ?? latestStartedRunId(runs);
+    if (eligibleRunId !== null && item.runId !== eligibleRunId) return null;
   }
   return summarizeSteps(item.id, item.steps, workingRunId !== null && item.runId === workingRunId);
+}
+
+function latestStartedRunId(runs: readonly StepRun[]): RunId | null {
+  let latest: StepRun | undefined;
+  for (const run of runs) {
+    if (run.startedAt !== null && (latest === undefined || run.ordinal > latest.ordinal)) {
+      latest = run;
+    }
+  }
+  return latest?.id ?? null;
 }
 
 // The latest complete TodoList artifact survives a bounded history window, even when its turn item
@@ -36,10 +48,7 @@ export function deriveActiveSteps(
 export function deriveThreadActiveSteps(
   projection: Pick<OrchestrationV2ThreadProjection, "plans" | "visibleTurnItems"> & {
     readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id">;
-    readonly runs: readonly Pick<
-      OrchestrationV2ThreadProjection["runs"][number],
-      "id" | "ordinal" | "startedAt"
-    >[];
+    readonly runs: readonly StepRun[];
   },
   workingRunId: RunId | null,
 ) {
