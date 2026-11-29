@@ -196,10 +196,11 @@ const make = Effect.gen(function* () {
           // An interrupt can land after the write committed; the thread then owns the checkout.
           Effect.onInterrupt(() =>
             threads.getThreadShell(threadId).pipe(
-              Effect.orElseSucceed(() => null),
               Effect.flatMap((written) =>
                 written === null ? (workspace?.undo ?? Effect.void) : Effect.void,
               ),
+              // A lookup that fails says nothing about the write: keep the checkout.
+              Effect.ignore,
             ),
           ),
           Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
