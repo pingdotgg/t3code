@@ -56,14 +56,33 @@ export function promptSuggestionToAccept(suggestion: string | null, draft: strin
   return draft.length === 0 ? suggestion : null;
 }
 
+/** The predicted prompt first, then the quick prompt; each until Escape dismisses it for that run. */
+export function promptSuggestionToShow(input: {
+  readonly environmentId: EnvironmentId;
+  readonly predicted: { readonly runId: RunId; readonly text: string } | null;
+  readonly latestRunId: RunId | undefined;
+  readonly quickPrompt: string;
+  readonly dismissed: ReadonlySet<string>;
+}): { readonly text: string; readonly key: string } | null {
+  if (input.predicted !== null) {
+    const key = dismissKey(input.environmentId, input.predicted.runId);
+    if (!input.dismissed.has(key)) return { text: input.predicted.text, key };
+  }
+  if (input.latestRunId === undefined || input.quickPrompt.trim().length === 0) return null;
+  const key = `${dismissKey(input.environmentId, input.latestRunId)}\u0000quick`;
+  return input.dismissed.has(key) ? null : { text: input.quickPrompt, key };
+}
+
 /**
  * The provider's predicted next prompt, while the run that produced it is the thread's latest
- * completed run and Escape has not dismissed it.
+ * completed run and Escape has not dismissed it. Without one, the user's quick prompt, until
+ * Escape dismisses it for that run.
  */
 export function usePromptSuggestion(
   environmentId: EnvironmentId,
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  quickPrompt: string,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
@@ -79,13 +98,18 @@ export function usePromptSuggestion(
       : null,
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
-  const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
+  const shown = promptSuggestionToShow({
+    environmentId,
+    predicted: offeredPromptSuggestion(data, thread?.latestRun, runs),
+    latestRunId: thread?.latestRun?.runId,
+    quickPrompt,
+    dismissed,
+  });
   return {
-    suggestion:
-      offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,
+    suggestion: shown?.text ?? null,
     dismiss: () => {
-      if (offered === null) return;
-      dismissedKeys = new Set(dismissedKeys).add(dismissKey(environmentId, offered.runId));
+      if (shown === null) return;
+      dismissedKeys = new Set(dismissedKeys).add(shown.key);
       for (const listener of listeners) listener();
     },
   };

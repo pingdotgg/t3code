@@ -905,6 +905,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
   },
   {
+    id: "quick-prompt",
+    title: msg("Quick prompt"),
+    to: "/settings/chat",
+    searchTerms: [msg("tab shortcut saved prompt status check progress empty composer insert")],
+  },
+  {
     id: "send-shortcut",
     title: msg("Send shortcut"),
     to: "/settings/chat",

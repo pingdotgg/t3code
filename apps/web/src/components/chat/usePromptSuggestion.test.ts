@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   MessageId,
   type OrchestrationV2Run,
   ProviderInstanceId,
@@ -8,7 +9,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { offeredPromptSuggestion } from "./usePromptSuggestion";
+import { offeredPromptSuggestion, promptSuggestionToShow } from "./usePromptSuggestion";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const run = (
@@ -67,5 +68,38 @@ describe("offeredPromptSuggestion", () => {
     // Cached detail that predates the shell's cancelled run cannot vouch for what ran in between.
     const unseen = run(RunId.make("run-3"), 3, "cancelled", false);
     expect(offeredPromptSuggestion(suggestion, summary(unseen), [turn])).toBeNull();
+  });
+});
+
+describe("promptSuggestionToShow", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const latestRunId = RunId.make("run-2");
+  const base = {
+    environmentId,
+    predicted: null,
+    latestRunId,
+    quickPrompt: "$bro where we at",
+    dismissed: new Set<string>(),
+  };
+
+  it("offers the quick prompt after a turn when nothing was predicted", () => {
+    expect(promptSuggestionToShow(base)?.text).toBe("$bro where we at");
+    expect(promptSuggestionToShow({ ...base, latestRunId: undefined })).toBeNull();
+    expect(promptSuggestionToShow({ ...base, quickPrompt: "  " })).toBeNull();
+  });
+
+  it("puts the predicted prompt first, and Escape on it reveals the quick prompt", () => {
+    const predicted = { runId: latestRunId, text: "Run the tests" };
+    const first = promptSuggestionToShow({ ...base, predicted });
+    expect(first?.text).toBe("Run the tests");
+    const second = promptSuggestionToShow({
+      ...base,
+      predicted,
+      dismissed: new Set([first!.key]),
+    });
+    expect(second?.text).toBe("$bro where we at");
+    expect(
+      promptSuggestionToShow({ ...base, predicted, dismissed: new Set([first!.key, second!.key]) }),
+    ).toBeNull();
   });
 });
