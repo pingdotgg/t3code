@@ -45,8 +45,10 @@ async function gunzip(bytes: ArrayBuffer) {
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
+  // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = (offset: number, length: number) =>
-    new TextDecoder().decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+    utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
@@ -101,8 +103,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = new TextDecoder().decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = new TextDecoder().decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
+    else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
