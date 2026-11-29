@@ -3301,12 +3301,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
   it.effect.each([
     // session/cancel ends the agent's commands, so only Stop may send it.
-    { ending: "Stop", cancels: 1, status: "interrupted" },
-    { ending: "a new message", cancels: 0, status: "interrupted" },
-    { ending: "the agent exiting", cancels: 0, status: "failed" },
+    { ending: "Stop", cancels: 1, status: "interrupted", commandStatus: "interrupted" },
+    { ending: "a new message", cancels: 0, status: "interrupted", commandStatus: "running" },
+    { ending: "the agent exiting", cancels: 0, status: "failed", commandStatus: "failed" },
   ] as const)(
     "ends a run held open by a running command on $ending",
-    ({ ending, cancels, status }) =>
+    ({ ending, cancels, status, commandStatus }) =>
       Effect.gen(function* () {
         const opened = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
         yield* opened.startTurn(1, false);
@@ -3322,10 +3322,131 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             ...(ending === "Stop" ? { requestRuntimeRestart: true } : {}),
           });
         }
-        const terminal = (yield* opened.throughTerminal).at(-1);
+        const settled = yield* opened.throughTerminal;
+        const terminal = settled.at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
+        const commandItem = [...started, ...settled].findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+        assert.equal(
+          commandItem?.type === "turn_item.updated" && commandItem.turnItem.status,
+          commandStatus,
+        );
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    {
+      outcome: "completed",
+      rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+    },
+    {
+      outcome: "failed",
+      rawOutput: { output: "Command exited with code 1.", exit_code: 1 },
+    },
+  ] as const)(
+    "updates a soft-interrupted command's original row when it ends ($outcome)",
+    ({ outcome, rawOutput }) =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+        yield* opened.startTurn(1, false);
+        const started = yield* opened.throughPromptSettled;
+        const turn = started.find((event) => event.type === "provider_turn.updated");
+        if (turn?.type !== "provider_turn.updated") return assert.fail("the turn must start");
+        const originalCommandItem = started.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+        assert.isDefined(originalCommandItem);
+
+        yield* opened.session.interruptTurn({
+          providerThread: opened.providerThread,
+          providerTurnId: turn.providerTurn.id,
+        });
+        const settled = yield* opened.throughTerminal;
+        assert.equal(opened.cancels(), 0, "a soft interrupt must not cancel the running command");
+        const itemAtSettle = [...started, ...settled].findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+        assert.equal(
+          itemAtSettle?.type === "turn_item.updated" && itemAtSettle.turnItem.status,
+          "running",
+          "a soft-interrupted command must stay running until it finishes",
+        );
+
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: outcome,
+          rawOutput,
+        });
+        const finishedUpdate = (yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId &&
+            event.turnItem.status === outcome,
+        )).at(-1);
+        assert.equal(
+          finishedUpdate?.type === "turn_item.updated" && finishedUpdate.turnItem.id,
+          originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
+          "eventual completion must update the soft-interrupted command's original row",
+        );
+        assert.include(JSON.stringify(finishedUpdate), rawOutput.output);
+        assert.lengthOf(
+          opened.offers,
+          1,
+          "the surviving command still wakes the thread when it ends",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("fails a soft-interrupted command's row when its agent exits", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* opened.startTurn(1, false);
+      const started = yield* opened.throughPromptSettled;
+      const turn = started.find((event) => event.type === "provider_turn.updated");
+      if (turn?.type !== "provider_turn.updated") return assert.fail("the turn must start");
+      const originalCommandItem = started.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      assert.isDefined(originalCommandItem);
+
+      yield* opened.session.interruptTurn({
+        providerThread: opened.providerThread,
+        providerTurnId: turn.providerTurn.id,
+      });
+      const settled = yield* opened.throughTerminal;
+      const itemAtSettle = [...started, ...settled].findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+      );
+      assert.equal(
+        itemAtSettle?.type === "turn_item.updated" && itemAtSettle.turnItem.status,
+        "running",
+      );
+
+      yield* opened.runtimeDies;
+      const failedUpdate = (yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId &&
+          event.turnItem.status === "failed",
+      )).at(-1);
+      assert.equal(
+        failedUpdate?.type === "turn_item.updated" && failedUpdate.turnItem.id,
+        originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
+      );
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect(
