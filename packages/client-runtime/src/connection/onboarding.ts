@@ -373,10 +373,38 @@ const registerSshConnection = Effect.fn(
     return yield* differentMachineError(registration.target.label);
   }
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  yield* registry.register(registration, {
-    knownAddressOnly: input.expectedEnvironmentId === undefined,
-  });
-  return registration.target.environmentId;
+  const gateway = yield* ClientCapabilities.SshEnvironmentGateway;
+  const { target } = registration.profile;
+  const { environmentId } = registration.target;
+  yield* registry
+    .register(registration, { knownAddressOnly: input.expectedEnvironmentId === undefined })
+    .pipe(
+      Effect.tapError(
+        Effect.fnUntraced(function* (error) {
+          if (error._tag !== "ConnectionPersistenceError") return;
+          const entries = yield* SubscriptionRef.get(registry.entries);
+          if (entries.has(environmentId)) return;
+          // A saved alias can reuse the tunnel even when the server now reports a different ID.
+          for (const entry of entries.values()) {
+            for (const route of connectionRoutes(entry)) {
+              const profile = Option.getOrNull(route.profile);
+              if (
+                profile?._tag === "SshConnectionProfile" &&
+                profile.target.alias === target.alias
+              ) {
+                return;
+              }
+            }
+          }
+          yield* gateway.disconnect(target).pipe(
+            Effect.ignore({
+              log: "Warn",
+            }),
+          );
+        }),
+      ),
+    );
+  return environmentId;
 });
 
 /** @public */
