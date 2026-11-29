@@ -660,6 +660,36 @@ describe("TeamGitHubBroker", () => {
           operation: "createPullRequest",
           status: 422,
         });
+        yield* withTeamTurnGitHubCredential(
+          Effect.gen(function* () {
+            const env = { ...process.env, ...(yield* McpGitEnvironment) };
+            for (const remote of [
+              "git@ghe.example:acme/app.git",
+              "ssh://git@ghe.example/acme/app.git",
+              "ssh://ghe.example/acme/app.git",
+            ]) {
+              const rewritten = yield* runHelper("git", ["ls-remote", "--get-url", remote], env);
+              expect(rewritten.status).toBe(0);
+              expect(rewritten.stdout.trim()).toBe("https://ghe.example:8443/acme/app.git");
+            }
+          }),
+          true,
+        ).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),
+          Effect.provideService(TeamGitHubBroker.TeamGitHubBroker, {
+            ...broker,
+            resolveMcpCredential: (input) =>
+              broker
+                .resolveMcpCredential(input)
+                .pipe(
+                  Effect.map((credential) =>
+                    credential === null
+                      ? null
+                      : { ...credential, apiBaseUrl: "https://ghe.example:8443/api/v3" },
+                  ),
+                ),
+          }),
+        );
         const preserved = yield* Effect.flip(
           withTeamTurnGitHubCredential(Effect.fail(toolError), true).pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, aliceMcpScope),

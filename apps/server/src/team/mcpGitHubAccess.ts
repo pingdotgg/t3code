@@ -148,12 +148,14 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
           const emptyNetrc = `${directory}/.netrc`;
           yield* fs.writeFileString(emptyConfig, "");
           yield* fs.writeFileString(emptyNetrc, "");
-          const allowedOrigin = TeamGitHubBroker.deriveAllowedGitOrigin(cred.apiBaseUrl)?.origin;
-          if (allowedOrigin === undefined)
+          const allowedGitOrigin = TeamGitHubBroker.deriveAllowedGitOrigin(cred.apiBaseUrl);
+          if (allowedGitOrigin === null)
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
               message: "The configured team GitHub server does not support Git authentication.",
             });
+          const allowedOrigin = allowedGitOrigin.origin;
+          const sshHost = allowedGitOrigin.hostname.toLowerCase();
           const host = yield* HostProcess.Environment;
           const env: NodeJS.ProcessEnv = Object.fromEntries(
             Object.keys(host)
@@ -174,22 +176,24 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
             GIT_TERMINAL_PROMPT: "0",
             GIT_CONFIG_NOSYSTEM: "1",
             GIT_CONFIG_GLOBAL: emptyConfig,
-            GIT_CONFIG_COUNT: "7",
+            GIT_CONFIG_COUNT: "8",
             GIT_ALLOW_PROTOCOL: "http:https",
             GIT_CONFIG_KEY_0: "credential.helper",
             GIT_CONFIG_VALUE_0: "",
             GIT_CONFIG_KEY_1: "http.extraHeader",
             GIT_CONFIG_VALUE_1: "",
             GIT_CONFIG_KEY_2: `url.${allowedOrigin}/.insteadOf`,
-            GIT_CONFIG_VALUE_2: `git@${pinned.host}:`,
+            GIT_CONFIG_VALUE_2: `git@${sshHost}:`,
             GIT_CONFIG_KEY_3: `url.${allowedOrigin}/.insteadOf`,
-            GIT_CONFIG_VALUE_3: `ssh://git@${pinned.host}/`,
+            GIT_CONFIG_VALUE_3: `ssh://git@${sshHost}/`,
             GIT_CONFIG_KEY_4: `http.${allowedOrigin}/.extraHeader`,
             GIT_CONFIG_VALUE_4: "",
             GIT_CONFIG_KEY_5: "core.askPass",
             GIT_CONFIG_VALUE_5: askpass,
             GIT_CONFIG_KEY_6: "protocol.ext.allow",
             GIT_CONFIG_VALUE_6: "never",
+            GIT_CONFIG_KEY_7: `url.${allowedOrigin}/.insteadOf`,
+            GIT_CONFIG_VALUE_7: `ssh://${sshHost}/`,
             GIT_SSH_COMMAND: "false",
             GIT_AUTHOR_NAME: cred.githubName || cred.githubLogin,
             GIT_COMMITTER_NAME: cred.githubName || cred.githubLogin,
