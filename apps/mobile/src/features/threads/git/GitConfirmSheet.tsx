@@ -32,6 +32,7 @@ type GitConfirmSheetProps = StaticScreenProps<
     readonly environmentId: string;
     readonly threadId: string;
     readonly confirmAction?: string;
+    readonly draft?: string;
   } & GitRepositoryRouteParams
 >;
 
@@ -75,6 +76,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
   const branchName = gitStatus.data?.refName ?? null;
   const includesCommit = confirmAction === "commit_push" || confirmAction === "commit_push_pr";
+  const draft = params.draft === "true";
   const environmentId = params.environmentId ?? "";
   const threadId = params.threadId ?? "";
 
@@ -97,7 +99,10 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy) return;
     returnToThread({ environmentId, threadId });
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      ...(draft ? { draft } : {}),
+    });
   };
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
@@ -105,7 +110,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      await gitActions.onRunSelectedThreadGitAction({
+        action: confirmAction,
+        featureBranch: true,
+        ...(draft ? { draft } : {}),
+      });
       return;
     }
 
@@ -121,11 +130,15 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     );
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      ...(draft ? { draft } : {}),
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
     copy,
+    draft,
     gitActions,
     gitState.selectedThreadBranches,
     includesCommit,

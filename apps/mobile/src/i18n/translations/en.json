@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "Push",
   "3aa2b202f93a00e7": "View {shortLabel}",
   "ba273b237ed0e6c8": "Create {shortLabel}",
+  "88afe2e27f0af149": "Create draft {shortLabel}",
   "f936de5702861228": "Git action in progress.",
   "3c26d723568eb2bf": "Git status is unavailable.",
   "5f0fe7f77c742927": "{kind, select, pr {Create and checkout a branch before pushing or opening a PR.} mr {Create and checkout a branch before pushing or opening an MR.} generic {Create and checkout a branch before pushing or opening a change request.} other {Create and checkout a branch before pushing or opening {changeRequest}.}}",

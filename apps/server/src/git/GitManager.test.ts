@@ -632,7 +632,9 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    draft?: boolean;
     filePaths?: readonly string[];
+    projectId?: ProjectId;
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
 ) {
@@ -4697,6 +4699,127 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headBranch: "feature/lookup-after-create",
       });
       expect(result.pr.url).toBeUndefined();
+    }),
+  );
+
+  it.effect("create_pr asked for as a draft opens a draft on every host", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/draft-pr"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "draft.txt"), "draft\n");
+      yield* runGit(repoDir, ["add", "draft.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Draft change"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/draft-pr"]);
+      const opened = {
+        number: 9,
+        title: "Draft change",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/9",
+        baseRefName: "main",
+        headRefName: "feature/draft-pr",
+      };
+      const draftFlags = (calls: ReadonlyArray<{ readonly operation: string }>) =>
+        calls.flatMap((call) =>
+          call.operation === "createChangeRequest" && "draft" in call ? [call.draft] : [],
+        );
+
+      const native = yield* makeManager({ providerScenario: { prListSequence: [[], [opened]] } });
+      const nativeResult = yield* runStackedAction(native.manager, {
+        cwd: repoDir,
+        action: "create_pr",
+        draft: true,
+      });
+      expect(nativeResult.pr).toMatchObject({ status: "created", number: 9 });
+      expect(draftFlags(native.providerCalls)).toEqual([true]);
+
+      const outside = yield* makeManager({
+        providerScenario: { prListSequence: [[], [opened]], createsDraftChangeRequests: false },
+      });
+      const refused = yield* Effect.flip(
+        runStackedAction(outside.manager, { cwd: repoDir, action: "create_pr", draft: true }),
+      );
+      expect(refused.message).toContain("needs this folder to belong to a project");
+      expect(draftFlags(outside.providerCalls)).toEqual([]);
+
+      // A worktree checkout is not a project root; the thread working in it names the project.
+      const projectId = ProjectId.make("project:draft-pr");
+      const threadId = ThreadId.make("thread:draft-pr");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+      const actions: Array<PullRequestActionInput> = [];
+      const converted = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [opened]],
+          createsDraftChangeRequests: false,
+        },
+        pullRequests: {
+          summary: () => Effect.succeed({ isDraft: false } as never),
+          runAction: (action) => Effect.sync(() => void actions.push(action)),
+        },
+        seed: Effect.gen(function* () {
+          yield* (yield* ProjectStore.ProjectStoreV2).apply({
+            sequence: 1,
+            eventId: EventId.make("event:draft-pr:project"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            occurredAt: DateTime.formatIso(createdAt),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId,
+              title: "Draft PR",
+              workspaceRoot: "/elsewhere",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: DateTime.formatIso(createdAt),
+              updatedAt: DateTime.formatIso(createdAt),
+            },
+          });
+          yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+            id: EventId.make("event:draft-pr:thread"),
+            type: "thread.created",
+            threadId,
+            providerInstanceId,
+            occurredAt: createdAt,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId,
+              title: "Draft PR",
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "feature/draft-pr",
+              worktreePath: repoDir,
+              activeProviderThreadId: null,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt,
+              updatedAt: createdAt,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+        }),
+      });
+      yield* runStackedAction(converted.manager, {
+        cwd: repoDir,
+        action: "create_pr",
+        draft: true,
+      });
+      expect(actions).toMatchObject([
+        { projectId, repository: "pingdotgg/codething-mvp", number: 9, action: "draft" },
+      ]);
     }),
   );
 

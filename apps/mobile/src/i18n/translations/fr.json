@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "Pousser",
   "3aa2b202f93a00e7": "Voir {shortLabel}",
   "ba273b237ed0e6c8": "Créer {shortLabel}",
+  "88afe2e27f0af149": "Créer {shortLabel} en brouillon",
   "f936de5702861228": "Action Git en cours.",
   "3c26d723568eb2bf": "Le statut Git est indisponible.",
   "5f0fe7f77c742927": "{kind, select, pr {Créez une branche et basculez dessus avant de pousser ou d’ouvrir une PR.} mr {Créez une branche et basculez dessus avant de pousser ou d’ouvrir une MR.} generic {Créez une branche et basculez dessus avant de pousser ou d’ouvrir une demande de modification.} other {Créez une branche et basculez dessus avant de pousser ou d’ouvrir {changeRequest}.}}",

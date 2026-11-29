@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "Pushen",
   "3aa2b202f93a00e7": "{shortLabel} anzeigen",
   "ba273b237ed0e6c8": "{shortLabel} erstellen",
+  "88afe2e27f0af149": "{shortLabel}-Entwurf erstellen",
   "f936de5702861228": "Git-Aktion läuft.",
   "3c26d723568eb2bf": "Git-Status ist nicht verfügbar.",
   "5f0fe7f77c742927": "{kind, select, pr {Erstelle einen Branch und checke ihn aus, bevor du pushst oder einen PR öffnest.} mr {Erstelle einen Branch und checke ihn aus, bevor du pushst oder einen MR öffnest.} generic {Erstelle einen Branch und checke ihn aus, bevor du pushst oder eine Änderungsanfrage öffnest.} other {Erstelle einen Branch und checke ihn aus, bevor du pushst oder {changeRequest} öffnest.}}",

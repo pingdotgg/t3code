@@ -46,8 +46,14 @@ describe("git action copy", () => {
   it("says PR for a GitHub ref", () => {
     expect(resolveQuickAction(status({ aheadCount: 1 }), false).label).toBe("Push & create PR");
     expect(resolveQuickAction(status({ pr: openPr }), false).label).toBe("View PR");
-    const [, , prItem] = buildMenuItems(status(), false);
+    const [, , prItem, draftItem] = buildMenuItems(status(), false);
     expect(prItem?.label).toBe("Create PR");
+    expect(draftItem).toMatchObject({ label: "Create draft PR", draft: true });
+    expect(buildMenuItems(status({ pr: openPr }), false).map((item) => item.id)).toEqual([
+      "commit",
+      "push",
+      "pr",
+    ]);
     expect(
       getGitActionDisabledReason({
         item: prItem!,
@@ -66,8 +72,9 @@ describe("git action copy", () => {
       resolveQuickAction(status({ ...gitLab, hasWorkingTreeChanges: true }), false).label,
     ).toBe("Commit, push & MR");
     expect(resolveQuickAction(status({ ...gitLab, pr: openPr }), false).label).toBe("View MR");
-    const [, , prItem] = buildMenuItems(status(gitLab), false);
+    const [, , prItem, draftItem] = buildMenuItems(status(gitLab), false);
     expect(prItem?.label).toBe("Create MR");
+    expect(draftItem?.label).toBe("Create draft MR");
     expect(
       getGitActionDisabledReason({
         item: prItem!,

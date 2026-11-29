@@ -27,12 +27,13 @@ export {
 } from "@t3tools/client-runtime/state/vcs";
 
 export interface GitActionMenuItem {
-  id: "commit" | "push" | "pr";
+  id: "commit" | "push" | "pr" | "draft_pr";
   label: string;
   disabled: boolean;
   icon: GitActionIconName;
   kind: "open_dialog";
   dialogAction?: GitDialogAction;
+  draft?: boolean;
 }
 
 export interface GitQuickAction {
@@ -191,6 +192,19 @@ export function buildMenuItems(
       icon: "pr",
       kind: "open_dialog",
       dialogAction: "create_pr",
+    },
+    {
+      id: "draft_pr",
+      label: resolve(
+        msg("Create draft {term, select, mr {MR} cr {change request} other {PR}}", {
+          term: changeRequestTermKind(terminology),
+        }),
+      ),
+      disabled: !canCreatePr,
+      icon: "pr",
+      kind: "open_dialog",
+      dialogAction: "create_pr",
+      draft: true,
     },
   ];
 }

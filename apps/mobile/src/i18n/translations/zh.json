@@ -720,6 +720,7 @@
   "53ea9b54f1f64945": "推送",
   "3aa2b202f93a00e7": "查看 {shortLabel}",
   "ba273b237ed0e6c8": "创建 {shortLabel}",
+  "88afe2e27f0af149": "创建草稿 {shortLabel}",
   "f936de5702861228": "Git 操作进行中。",
   "3c26d723568eb2bf": "Git 状态不可用。",
   "5f0fe7f77c742927": "{kind, select, pr {推送或打开 PR 前，请先创建并检出一个分支。} mr {推送或打开 MR 前，请先创建并检出一个分支。} generic {推送或打开 change request 前，请先创建并检出一个分支。} other {推送或打开 {changeRequest} 前，请先创建并检出一个分支。}}",

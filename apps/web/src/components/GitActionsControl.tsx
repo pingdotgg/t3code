@@ -186,6 +186,7 @@ interface PendingDefaultBranchAction {
   action: DefaultBranchConfirmableAction;
   branchName: string;
   includesCommit: boolean;
+  draft?: boolean;
   commitMessage?: string;
   onConfirmed?: () => void;
   filePaths?: string[];
@@ -198,6 +199,7 @@ interface RunGitActionWithToastInput {
   skipDefaultBranchPrompt?: boolean;
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
+  draft?: boolean;
   filePaths?: string[];
 }
 
@@ -1207,6 +1209,7 @@ function CheckoutGitActionsControl({
     skipDefaultBranchPrompt = false,
     statusOverride,
     featureBranch = false,
+    draft = false,
     filePaths,
   }: RunGitActionWithToastInput) {
     if (
@@ -1240,6 +1243,7 @@ function CheckoutGitActionsControl({
         action,
         branchName: actionBranch,
         includesCommit,
+        ...(draft ? { draft } : {}),
         ...(commitMessage ? { commitMessage } : {}),
         ...(onConfirmed ? { onConfirmed } : {}),
         ...(filePaths ? { filePaths } : {}),
@@ -1261,6 +1265,7 @@ function CheckoutGitActionsControl({
       action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
+      ...(draft ? { draft } : {}),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -1321,10 +1326,11 @@ function CheckoutGitActionsControl({
     if (!pendingDefaultBranchAction || !canWriteSourceControl) return;
     if (featureBranch && (!canCreateFeatureBranch || featureBranchUnavailableReason !== null))
       return;
-    const { action, commitMessage, onConfirmed, filePaths } = pendingDefaultBranchAction;
+    const { action, draft, commitMessage, onConfirmed, filePaths } = pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
     void runGitActionWithToast({
       action,
+      ...(draft ? { draft } : {}),
       ...(commitMessage ? { commitMessage } : {}),
       ...(onConfirmed ? { onConfirmed } : {}),
       ...(filePaths ? { filePaths } : {}),
@@ -1421,7 +1427,7 @@ function CheckoutGitActionsControl({
       return;
     }
     if (item.dialogAction === "create_pr") {
-      void runGitActionWithToast({ action: "create_pr" });
+      void runGitActionWithToast({ action: "create_pr", draft: item.draft === true });
       return;
     }
     setIsEditingFiles(false);

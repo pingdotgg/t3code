@@ -864,6 +864,14 @@ export const make = Effect.gen(function* () {
     const settings = yield* serverSettingsService.getSettings;
     if (!hasProjectSettingsOverrides(settings))
       return { settings, projectId: null as ProjectId | null };
+    const projectId = yield* projectIdFor(input);
+    return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
+  });
+  const projectIdFor = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+  }) {
     const threadProjectId =
       input.threadId === undefined
         ? null
@@ -871,14 +879,21 @@ export const make = Effect.gen(function* () {
             Effect.map((thread) => thread?.projectId ?? null),
             Effect.orElseSucceed(() => null),
           );
-    const projectId =
+    return (
       threadProjectId ??
       input.projectId ??
       (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
         Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
         Effect.orElseSucceed(() => null),
-      ));
-    return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
+      )) ??
+      (yield* threads.readShellSnapshot({ worktreePath: input.cwd }).pipe(
+        Effect.flatten,
+        Effect.map(
+          (snapshot) => [...snapshot.threads, ...snapshot.archivedThreads][0]?.projectId ?? null,
+        ),
+        Effect.orElseSucceed(() => null),
+      ))
+    );
   });
   const readThreadContext = Effect.fnUntraced(
     function* (threadId: ThreadId | undefined) {
@@ -2960,6 +2975,7 @@ export const make = Effect.gen(function* () {
     fallbackBranch: string | null,
     threadId: ThreadId | undefined,
     emit: GitActionProgressEmitter,
+    draft: boolean,
     pushRemoteRef?: { readonly remoteName: string; readonly upstreamRef: string },
   ) =>
     openPrFromBranch(
@@ -2968,7 +2984,7 @@ export const make = Effect.gen(function* () {
       emit,
       pushRemoteRef,
       undefined,
-      false,
+      draft,
       ({ provider, baseBranch, baseRef, headBranch }) =>
         Effect.gen(function* () {
           const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
@@ -3221,18 +3237,29 @@ export const make = Effect.gen(function* () {
               : { _tag: "approved-push", digest: input.pushHooks.approvedDigest },
           ),
         );
+    if (input.draft === true) yield* ensureDraft(input.cwd, input.projectId, result);
+    return result;
+  });
+
+  const ensureDraft = Effect.fn("GitManager.ensureDraft")(function* (
+    cwd: string,
+    projectId: ProjectId | null,
+    result: GitCreatePullRequestResult,
+  ) {
     const openedAsDraft =
       result.status === "created" &&
-      (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true;
-    if (input.draft === true && !openedAsDraft && !(yield* draftOpened(input, result))) {
-      // A retry finds the open PR and drafts it then.
-      return yield* new GitManagerError({
-        operation: "createPullRequest",
-        cwd: input.cwd,
-        detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
-      });
-    }
-    return result;
+      (yield* sourceControlProvider(cwd)).createsDraftChangeRequests === true;
+    if (openedAsDraft) return;
+    if (projectId !== null && (yield* draftOpened({ cwd, projectId }, result))) return;
+    // A retry finds the open PR and drafts it then.
+    return yield* new GitManagerError({
+      operation: "createPullRequest",
+      cwd,
+      detail:
+        projectId === null
+          ? "Opened the pull request, but could not make it a draft outside a project."
+          : "Opened the pull request, but the host does not list it yet to make it a draft.",
+    });
   });
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
@@ -4330,6 +4357,22 @@ export const make = Effect.gen(function* () {
             changeRequestTerms.shortLabelWithArticle,
           );
         }
+        const draftProjectId =
+          changeRequestTerms && input.draft === true ? yield* projectIdFor(input) : null;
+        // Refuse before anything is committed, pushed or opened: a host that drafts only after
+        // opening needs a project to do it, so the request would otherwise open ready for review.
+        if (
+          changeRequestTerms &&
+          input.draft === true &&
+          draftProjectId === null &&
+          (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests !== true
+        ) {
+          return yield* new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: `This host makes ${changeRequestTerms.shortLabelWithArticle} a draft only after opening it, which needs this folder to belong to a project. Add it as a project, or open a regular ${changeRequestTerms.shortLabel}.`,
+          });
+        }
 
         const commit = commitAction
           ? yield* Ref.set(currentPhase, Option.some("commit")).pipe(
@@ -4378,10 +4421,16 @@ export const make = Effect.gen(function* () {
                     currentBranch,
                     input.threadId,
                     progress.emit,
+                    input.draft === true,
                     "pushRemote" in push && push.pushRemote && push.upstreamBranch
                       ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
                       : undefined,
                   ),
+                ),
+                Effect.tap((result) =>
+                  input.draft === true
+                    ? ensureDraft(input.cwd, draftProjectId, result)
+                    : Effect.void,
                 ),
               )
           : { status: "skipped_not_requested" as const };
