@@ -61,6 +61,7 @@ export class ThreadHandoff extends Context.Service<
         readonly label: string;
         readonly projectId: ProjectId | null;
         readonly reason: string | null;
+        readonly projectSelectionRequired?: boolean;
       }>,
       ThreadHandoffError
     >;
@@ -211,8 +212,8 @@ const make = Effect.gen(function* () {
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
     if (key === undefined) {
       return yield* new ThreadHandoffError({
-        reason: "refused",
-        message: "This thread's project has no repository to match there. Pick the project there.",
+        reason: "project_required",
+        message: "Choose the destination project for this thread.",
       });
     }
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
@@ -235,7 +236,7 @@ const make = Effect.gen(function* () {
     }
     if (matches.length !== 1) {
       return yield* new ThreadHandoffError({
-        reason: "refused",
+        reason: "project_required",
         message:
           matches.length === 0
             ? `No project there has this repository (${key}). Add it there first.`
@@ -470,14 +471,19 @@ const make = Effect.gen(function* () {
               new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
           ),
         );
-      const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
+      const listed = yield* links.list.pipe(
+        Effect.mapError(
+          (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+        ),
+      );
       return yield* Effect.forEach(
         listed,
         (link) =>
-          link.status !== "reachable" || link.access === "read-only"
-            ? Effect.succeed({
-                environmentId: link.environmentId,
-                label: link.label,
+          Effect.gen(function* () {
+            const destination = { environmentId: link.environmentId, label: link.label };
+            if (link.status !== "reachable" || link.access === "read-only") {
+              return {
+                ...destination,
                 projectId: null,
                 reason:
                   link.status === "expired"
@@ -485,28 +491,27 @@ const make = Effect.gen(function* () {
                     : link.status !== "reachable"
                       ? "Not answering right now."
                       : "This link is read-only, so nothing can be moved over it.",
-              })
-            : remoteProject(
-                scopeFor(records.thread),
-                link.environmentId,
-                records.thread.projectId,
-                undefined,
-              ).pipe(
-                Effect.map((projectId) => ({
-                  environmentId: link.environmentId,
-                  label: link.label,
-                  projectId,
-                  reason: null,
-                })),
-                Effect.catch((error) =>
-                  Effect.succeed({
-                    environmentId: link.environmentId,
-                    label: link.label,
-                    projectId: null,
-                    reason: error.message,
-                  }),
-                ),
+              };
+            }
+            return yield* remoteProject(
+              scopeFor(records.thread),
+              link.environmentId,
+              records.thread.projectId,
+              undefined,
+            ).pipe(
+              Effect.map((projectId) => ({ ...destination, projectId, reason: null })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  ...destination,
+                  projectId: null,
+                  reason: error.message,
+                  ...(error.reason === "project_required"
+                    ? { projectSelectionRequired: true }
+                    : {}),
+                }),
               ),
+            );
+          }),
         { concurrency: 4 },
       );
     },
@@ -621,33 +626,21 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
-      // With nothing linked the user's client may still offer a machine it can link itself.
-      const listed = yield* links.list.pipe(Effect.orElseSucceed(() => []));
       const suggested =
         input.environmentId === undefined
           ? undefined
-          : listed.find((candidate) => candidate.environmentId === input.environmentId);
-      if (input.environmentId !== undefined && suggested === undefined) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message:
-            "That environment is not linked. Omit environmentId to let the user pick, or see t3_environment_links.",
-        });
-      }
-      // Fails now, while the asking agent can still say so, rather than in the user's card.
-      const projectId =
-        suggested === undefined
-          ? undefined
-          : yield* remoteProject(
-              scopeFor(thread),
-              suggested.environmentId,
-              thread.projectId,
-              input.projectId,
+          : yield* links.get(input.environmentId).pipe(
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
             );
       const suggestion =
-        suggested === undefined || projectId === undefined
+        input.environmentId === undefined
           ? {}
-          : { environmentId: suggested.environmentId, label: suggested.label, projectId };
+          : {
+              environmentId: input.environmentId,
+              ...(suggested === undefined ? {} : { label: suggested.label }),
+              ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+            };
       yield* closeOpenRequests(threadId);
       yield* recordRequest(
         {

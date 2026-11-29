@@ -325,7 +325,7 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
 
 const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   description:
-    "Ask the user to move THIS thread, with its git work and uncommitted edits, to a linked environment (`t3_environment_links`), as when they leave this machine: stop at a safe point, don't finish first. Their card picks the machine; `environmentId` only suggests one. Call it, don't ask in chat, then end your turn. `continuationPrompt` is the first message there.",
+    "Move THIS thread with its code and edits. Call this even if the destination is unlinked or unknown: the move card handles linking. Stop at a safe point when the user is leaving. `environmentId` suggests a machine. Call this instead of asking in chat, then end your turn. Put remaining work in `continuationPrompt`.",
   parameters: OrchestratorMcpThreadHandoffInput,
   success: OrchestratorMcpThreadHandoffResult,
   failure: OrchestratorMcpFailure,

@@ -736,8 +736,7 @@ export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImpo
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({
-      description:
-        "Your suggestion from t3_environment_links; the user picks. Omit to leave it to them.",
+      description: "Suggested machine, linked or not. Omit to let the user pick.",
     }),
   ),
   projectId: Schema.optional(

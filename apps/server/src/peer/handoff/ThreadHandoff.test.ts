@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  EnvironmentId,
   linkOriginIsFenced,
   MessageId,
   type OrchestrationV2ThreadProjection,
@@ -626,6 +627,7 @@ it.live(
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        yield* git(boxRepo, ["remote", "remove", "origin"]);
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
         // The laptop's turns stay open until the test lets one finish; each
@@ -637,6 +639,9 @@ it.live(
         yield* linkTo(a.links, b, "full-access");
         yield* a.handoff.start_();
         yield* createThread(a, laptopRepo);
+        expect(yield* a.handoff.options(threadId)).toMatchObject([
+          { environmentId: box.environmentId, projectId: null, projectSelectionRequired: true },
+        ]);
         const send = (id: string, text: string) =>
           a.orchestrator.dispatch({
             type: "message.dispatch",
@@ -666,7 +671,10 @@ it.live(
             capabilities: new Set(["orchestration"]),
             issuedAt: 0,
           },
-          { continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there." },
+          {
+            environmentId: EnvironmentId.make("unlinked-suggestion"),
+            continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
+          },
         );
         const cards = a.orchestrator
           .getThreadProjection(threadId)
@@ -686,7 +694,12 @@ it.live(
           ),
         );
         const accept = Effect.flatMap(openCard, (turnItemId) =>
-          a.handoff.start({ threadId, environmentId: box.environmentId, turnItemId }),
+          a.handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+            turnItemId,
+          }),
         );
         const runTurn = (id: string, text: string) =>
           send(id, text).pipe(
@@ -699,7 +712,7 @@ it.live(
 
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
-        yield* askToMove;
+        expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
         expect((yield* cards).map((card) => card.status)).toEqual(["accepted"]);
