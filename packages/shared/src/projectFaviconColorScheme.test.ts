@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveProjectFaviconColorScheme } from "./projectFaviconColorScheme";
+import { resolveProjectFaviconColorScheme } from "./projectFaviconColorScheme.ts";
 
 const svgDataUrl = (svg: string) =>
   `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
