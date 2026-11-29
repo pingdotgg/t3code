@@ -59,6 +59,8 @@ const wake = Effect.fn("CacheDailyTest.wake")(function* (
     readonly tokens?: string | null;
     readonly sent?: "fresh" | "carried" | "refill";
     readonly reason?: string;
+    /** Raw `carry_json`, as the compaction writer stores it. */
+    readonly carry?: string;
     readonly units?: number;
     /** A wake-up that never started a model run has none. */
     readonly run?: string | null;
@@ -68,9 +70,10 @@ const wake = Effect.fn("CacheDailyTest.wake")(function* (
   const start = options.at ?? at;
   const status = options.status ?? "completed";
   const carry =
-    options.sent === undefined
+    options.carry ??
+    (options.sent === undefined
       ? null
-      : JSON.stringify({ sent: options.sent, reason: options.reason });
+      : JSON.stringify({ sent: options.sent, reason: options.reason }));
   const kind = options.kind ?? "turn";
   const run = options.run === undefined ? (kind === "turn" ? `run-${id}` : null) : options.run;
   yield* sql`INSERT INTO kin_wakeups (org_id, wakeup_id, agent_id, model, started_at, ended_at,
@@ -223,20 +226,38 @@ it.effect("a keep-warm row is not a turn and its spend is counted once", () =>
         tokens: '{"input":0,"read":100,"written":0,"output":1,"cost":0.001}',
       });
       yield* wake("no-usage", { kind: "upkeep", tokens: null });
+      // A compaction shares the upkeep kind (sessionCompaction.ts); it is never a failed ping.
+      yield* wake("compacted", {
+        kind: "upkeep",
+        status: "failed",
+        carry: '{"action":"compaction","cachePart":"part-1"}',
+        tokens: '{"input":2,"read":1000,"written":0,"output":3,"cost":0.002}',
+      });
       const day = yield* figure;
       assert.strictEqual(day.turns, 1);
       assert.strictEqual(day.turnBudgetUnits, 100);
       assert.deepStrictEqual(day.upkeep.tokens, {
-        input: 10,
-        cacheRead: 600,
+        input: 12,
+        cacheRead: 1600,
         cacheWrite: 50,
-        output: 2,
+        output: 5,
       });
-      assert.strictEqual(day.upkeep.count, 3);
-      assert.strictEqual(day.upkeep.failedOrWithoutUsage, 2);
+      assert.strictEqual(day.upkeep.count, 4);
+      assert.strictEqual(day.upkeep.failedOrWithoutUsage, 3);
       assert.strictEqual(day.upkeep.budgetUnits, 25);
-      assert.strictEqual(day.upkeep.costUsd, 0.006);
-      assert.closeTo(day.costPerTurnUsd!, 0.0182, 1e-12);
+      assert.strictEqual(day.upkeep.costUsd, 0.008);
+      assert.deepStrictEqual(
+        day.upkeep.byKind.map(({ kind, count, failedOrWithoutUsage }) => ({
+          kind,
+          count,
+          failedOrWithoutUsage,
+        })),
+        [
+          { kind: "compaction", count: 1, failedOrWithoutUsage: 1 },
+          { kind: "upkeep", count: 3, failedOrWithoutUsage: 2 },
+        ],
+      );
+      assert.closeTo(day.costPerTurnUsd!, 0.0202, 1e-12);
     }),
   ),
 );

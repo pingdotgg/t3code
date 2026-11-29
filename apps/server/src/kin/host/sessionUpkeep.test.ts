@@ -16,6 +16,7 @@ import * as CacheParts from "./cacheParts.ts";
 import * as Upkeep from "./sessionUpkeep.ts";
 import { collectPing, makeCompactionRequest, makePingRequest } from "./sessionUpkeepQuery.ts";
 import { makeMigratedSqliteLayer } from "../persistence/migratedSqlite.testkit.ts";
+import { KEEP_WARM_PROMPT } from "../lead/LeadPrompt.ts";
 
 const minute = 60_000;
 const now = 1_794_009_600_000;
@@ -78,7 +79,7 @@ const miss = { read: 16_000, written: 19_000, input: 4, output: 1, cost: 0.16 };
 const run = (
   overrides: {
     fingerprint?: string;
-    placement?: "leadingBlock" | "system";
+    placement?: "first_block" | "system";
     enabled?: boolean;
     outcome?: {
       status: "failed" | "completed";
@@ -90,7 +91,7 @@ const run = (
     const seen: string[] = [];
     yield* Upkeep.check({
       enabled: overrides.enabled ?? true,
-      placement: overrides.placement ?? "leadingBlock",
+      placement: overrides.placement ?? "first_block",
       current: () => overrides.fingerprint ?? part.fingerprint,
       ping: (due) =>
         Effect.sync(() => {
@@ -327,7 +328,7 @@ it.effect("rechecks lowest priority at exactly 30% left after preparing a ping",
     let prepared = false;
     yield* Upkeep.check({
       enabled: true,
-      placement: "leadingBlock",
+      placement: "first_block",
       current: () => part.fingerprint,
       ping: Effect.fn("UpkeepTest.prepareAtThreshold")(function* (_, stillDue) {
         prepared = true;
@@ -575,7 +576,10 @@ it.effect.each(["ping", "compaction"] as const)(
         }
         assert.deepEqual(summaries, ["Dispatch has an open rate question."]);
       } else {
-        assert.deepEqual(request.message.message.content[0], block);
+        assert.deepEqual(request.message.message.content, [
+          block,
+          { type: "text", text: KEEP_WARM_PROMPT },
+        ]);
         assert.include(request.options, { maxTurns: 1 });
       }
       assert.isFalse(request.options.persistSession);

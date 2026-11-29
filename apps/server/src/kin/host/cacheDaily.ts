@@ -68,6 +68,9 @@ const meteredLedger = `CASE WHEN u.type = 'object' THEN
     json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'),
     json_extract(u.value, '$.turnTokenUsage.outputTokens')) IS NOT NULL ELSE 0 END`;
 const meteredRaw = `json_type(w.tokens_json, '$.input') IN ('integer', 'real') AND w.kind <> 'turn'`;
+// A compaction is stored as an upkeep row (sessionCompaction.ts) but is its own kind here.
+const kindOf = `CASE WHEN w.kind = 'upkeep' AND json_extract(w.carry_json, '$.action') = 'compaction'
+  THEN 'compaction' ELSE w.kind END`;
 
 const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
   orgId: KinOrgId,
@@ -88,7 +91,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
 
   const counts = yield* sql<Counts>`
     WITH activity AS (
-      SELECT w.kind, w.status, w.ended_at, c.units,
+      SELECT ${sql.literal(kindOf)} AS kind, w.status, w.ended_at, c.units,
         CASE WHEN w.kind <> 'turn' OR w.status = 'completed' THEN 1 ELSE 0 END AS counted,
         CASE WHEN w.kind = 'turn' THEN json_extract(w.carry_json, '$.sent') END AS sent,
         CASE WHEN w.kind = 'turn' AND json_extract(w.carry_json, '$.sent') = 'fresh'
@@ -110,14 +113,14 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
 
   const metered = yield* sql<Metered>`
     WITH wakeups AS MATERIALIZED (
-      SELECT w.kind, w.model, w.tokens_json FROM kin_wakeups w WHERE ${inDay}
+      SELECT ${sql.literal(kindOf)} AS kind, w.model, w.tokens_json FROM kin_wakeups w WHERE ${inDay}
     ), usage AS (
       SELECT w.kind, w.model,
         json_extract(w.tokens_json, '$.input') AS input,
         COALESCE(json_extract(w.tokens_json, '$.read'), 0) AS cached,
         COALESCE(json_extract(w.tokens_json, '$.written'), 0) AS written,
-        -- A keep-warm request is only sent on an hour's cache (sessionUpkeepQuery.send).
-        CASE WHEN w.kind = 'upkeep' THEN COALESCE(json_extract(w.tokens_json, '$.written'), 0)
+        -- Keep-warm and compaction requests are only sent on an hour's cache (sessionUpkeepQuery.ts).
+        CASE WHEN w.kind IN ('upkeep', 'compaction') THEN COALESCE(json_extract(w.tokens_json, '$.written'), 0)
           ELSE 0 END AS written1h,
         COALESCE(json_extract(w.tokens_json, '$.output'), 0) AS output,
         json_extract(w.tokens_json, '$.cost') AS reported

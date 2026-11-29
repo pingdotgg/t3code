@@ -3859,8 +3859,9 @@ const renderSession = (
   return {
     confinedStandingKey: NodeCrypto.createHash("sha256")
       .update(
+        // The whole text: a shared seat has no seatNow to carry a teammate's live status.
         JSON.stringify([
-          standingKey,
+          standing,
           confinedHeader,
           Object.entries(snapshotSignatures({ sections, index }).sections).filter(
             ([section]) => section !== "header" && section !== "recentChat",
