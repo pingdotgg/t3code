@@ -21,7 +21,7 @@ import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { environmentPresentations } from "../../state/presentation";
 import { AccountLimits, useRefreshLimits } from "./UsageLimitsSection";
 
-function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
+function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
   const gt = useGT();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -124,10 +124,13 @@ function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
   );
 }
 
-export function QuickUsageButton() {
+export function QuickUsageSheet({ onClose }: { readonly onClose: () => void }) {
+  const sheet = <QuickUsageSheetContent onClose={onClose} />;
+  return Platform.OS === "android" ? <OverlayPortal>{sheet}</OverlayPortal> : sheet;
+}
+
+export function QuickUsageTrigger({ onPress }: { readonly onPress: () => void }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const sheet = open ? <QuickUsageSheet onClose={() => setOpen(false)} /> : null;
   return (
     <View className="px-3 pb-1">
       <Button
@@ -135,9 +138,18 @@ export function QuickUsageButton() {
         icon="chart.bar.xaxis"
         tone="text"
         size="compact"
-        onPress={() => setOpen(true)}
+        onPress={onPress}
       />
-      {sheet && Platform.OS === "android" ? <OverlayPortal>{sheet}</OverlayPortal> : sheet}
     </View>
+  );
+}
+
+export function QuickUsageButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <QuickUsageTrigger onPress={() => setOpen(true)} />
+      {open ? <QuickUsageSheet onClose={() => setOpen(false)} /> : null}
+    </>
   );
 }

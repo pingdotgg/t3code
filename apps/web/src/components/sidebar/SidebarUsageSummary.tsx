@@ -7,7 +7,7 @@ import {
   displayLimitWindows,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
+import { collectLimitNotices, formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -56,6 +56,7 @@ export function SidebarUsageSummary() {
     ),
   ];
   const totalRows = groups.reduce((count, group) => count + group.windows.length, 0);
+  const [notice] = totalRows === 0 ? collectLimitNotices(presentations, m) : [];
   let rowsLeft = Math.max(0, Math.min(4, Math.floor((height / fontScale - 120) / 88)));
   const shown = groups.flatMap((group) => {
     const windows = group.windows.slice(0, rowsLeft);
@@ -69,7 +70,11 @@ export function SidebarUsageSummary() {
       <div className="font-medium">{gt("Usage limits")}</div>
       {totalRows === 0 ? (
         <p className="text-muted-foreground">
-          <T>No provider on the selected environments reports subscription limits.</T>
+          {notice ? (
+            <span className="line-clamp-3 wrap-anywhere">{notice}</span>
+          ) : (
+            <T>No provider on the selected environments reports subscription limits.</T>
+          )}
         </p>
       ) : null}
       {shown.map((group) => (

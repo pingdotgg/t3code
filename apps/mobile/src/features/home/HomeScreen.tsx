@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
-import { QuickUsageButton } from "../usage/QuickUsageButton";
+import { QuickUsageSheet, QuickUsageTrigger } from "../usage/QuickUsageButton";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -196,6 +196,16 @@ function renderHomeScrollView(props: ScrollViewProps) {
 }
 
 export function HomeScreen(props: HomeScreenProps) {
+  const [quickUsageOpen, setQuickUsageOpen] = useState(false);
+  return (
+    <>
+      <HomeScreenContent {...props} onOpenQuickUsage={() => setQuickUsageOpen(true)} />
+      {quickUsageOpen ? <QuickUsageSheet onClose={() => setQuickUsageOpen(false)} /> : null}
+    </>
+  );
+}
+
+function HomeScreenContent(props: HomeScreenProps & { readonly onOpenQuickUsage: () => void }) {
   const gt = useGT();
   const rowLayout = useThreadRowLayout();
   const m = useMessages();
@@ -641,7 +651,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           {Platform.OS === "ios" ? (
             <View style={{ paddingTop: emptyTopInset }}>
-              <QuickUsageButton />
+              <QuickUsageTrigger onPress={props.onOpenQuickUsage} />
             </View>
           ) : null}
           <View
@@ -693,7 +703,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
-      {Platform.OS === "ios" ? <QuickUsageButton /> : null}
+      {Platform.OS === "ios" ? <QuickUsageTrigger onPress={props.onOpenQuickUsage} /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
