@@ -77,10 +77,14 @@ export function createScrollSlop(send: (scroll: DeviceScroll) => void) {
 }
 
 const inside = (value: number) => Math.min(0.8, Math.max(0.2, value));
+// The share of a move along one axis that fits before the edge.
+const room = (at: number, by: number) =>
+  by < 0 ? (at - EDGE) / -by : by > 0 ? (1 - EDGE - at) / by : Infinity;
 
 /**
  * Plays scrolls as a finger drag in the opposite direction, for devices with no scroll input.
- * The finger lifts once scrolling goes quiet, and lifts and presses again before an edge.
+ * The finger lifts once scrolling goes quiet. A move that reaches an edge lifts there and goes on
+ * from a fresh press, so no part of a scroll is dropped.
  */
 export function createWheelDrag(touch: (phase: "down" | "move" | "up", point: Point) => void) {
   let drag: { start: Point; point: Point; pressed: boolean } | null = null;
@@ -91,29 +95,35 @@ export function createWheelDrag(touch: (phase: "down" | "move" | "up", point: Po
     if (drag?.pressed) touch("up", drag.point);
     drag = null;
   };
+  const moveTo = (current: NonNullable<typeof drag>, next: Point) => {
+    current.point = next;
+    if (!current.pressed) {
+      if (Math.hypot(next.x - current.start.x, next.y - current.start.y) < PRESS_AFTER) return;
+      current.pressed = true;
+      touch("down", current.start);
+    }
+    touch("move", next);
+  };
   return {
     scroll({ dx, dy, x, y }: DeviceScroll) {
+      const start = drag?.start ?? { x: inside(x), y: inside(y) };
+      let current = drag ?? { start, point: start, pressed: false };
+      drag = current;
+      let rest = { x: -dx, y: -dy };
+      for (;;) {
+        const share = Math.min(1, room(current.point.x, rest.x), room(current.point.y, rest.y));
+        moveTo(current, {
+          x: current.point.x + rest.x * share,
+          y: current.point.y + rest.y * share,
+        });
+        if (share === 1) break;
+        rest = { x: rest.x * (1 - share), y: rest.y * (1 - share) };
+        release();
+        current = { start, point: start, pressed: false };
+        drag = current;
+      }
       if (lift) clearTimeout(lift);
       lift = setTimeout(release, LIFT_AFTER_MS);
-      drag ??= (() => {
-        const start = { x: inside(x), y: inside(y) };
-        return { start, point: start, pressed: false };
-      })();
-      const next = { x: drag.point.x - dx, y: drag.point.y - dy };
-      if (next.x < EDGE || next.x > 1 - EDGE || next.y < EDGE || next.y > 1 - EDGE) {
-        const { start } = drag;
-        release();
-        drag = { start, point: start, pressed: false };
-        lift = setTimeout(release, LIFT_AFTER_MS);
-        return;
-      }
-      drag.point = next;
-      if (!drag.pressed) {
-        if (Math.hypot(next.x - drag.start.x, next.y - drag.start.y) < PRESS_AFTER) return;
-        drag.pressed = true;
-        touch("down", drag.start);
-      }
-      touch("move", next);
     },
     cancel: release,
   };
