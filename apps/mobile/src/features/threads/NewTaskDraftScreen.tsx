@@ -38,6 +38,7 @@ import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-co
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -629,6 +630,14 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
+  // One recheck per send: the send that follows a move goes out from the new machine.
+  const rebalancedToRef = useRef<EnvironmentId | null>(null);
+  const rebalancingRef = useRef(false);
+  const [sendAfterMove, setSendAfterMove] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly voice: VoiceThreadStart | undefined;
+  } | null>(null);
+
   async function startTask(
     voice?: VoiceThreadStart,
   ): Promise<import("@t3tools/contracts").MessageId | null> {
@@ -732,12 +741,38 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    if (
+      flow.automaticEnvironment.rechecksBeforeSend &&
+      rebalancedToRef.current !== selectedProject.environmentId
+    ) {
+      if (rebalancingRef.current) return null;
+      rebalancingRef.current = true;
+      // Shows "Starting the thread…" and blocks the composer while the machines answer.
+      flow.setSubmitting(true);
+      const rebalanced = await settlePromise(() => flow.rebalanceBeforeSend());
+      rebalancingRef.current = false;
+      const outcome = AsyncResult.isSuccess(rebalanced)
+        ? rebalanced.value
+        : ({ kind: "stay" } as const);
+      if (outcome.kind !== "stay") {
+        flow.setSubmitting(false);
+        if (outcome.kind === "moved") {
+          // The send reads the draft as the next render shows it on its new machine.
+          rebalancedToRef.current = outcome.environmentId;
+          setSendAfterMove({ environmentId: outcome.environmentId, voice });
+        }
+        return null;
+      }
+    }
+    rebalancedToRef.current = null;
     flow.settleAutomaticEnvironment();
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
       ...(voice ? { voice } : {}),
     });
     if (!message) {
+      // The recheck above may have set it.
+      flow.setSubmitting(false);
       return null;
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
@@ -813,7 +848,8 @@ export function NewTaskDraftScreen(props: {
         ].join("\n")
       : null;
   const startVoiceThread = useEffectEvent((key: string) => {
-    if (sentVoice === null || setupBlockReason !== null) return;
+    // A send moving machine resumes on its own once the draft shows the new machine.
+    if (sentVoice === null || setupBlockReason !== null || sendAfterMove !== null) return;
     void startTask(voiceThreadStartOf(sentVoice)).then((messageId) =>
       setStalledVoiceStart(messageId === null ? key : null),
     );
@@ -825,6 +861,20 @@ export function NewTaskDraftScreen(props: {
     const timer = setTimeout(() => startVoiceThread(voiceStartKey));
     return () => clearTimeout(timer);
   }, [voiceStartKey]);
+  const shownEnvironmentId = flow.selectedProject?.environmentId ?? null;
+  const resumeSendAfterMove = useEffectEvent((voice: VoiceThreadStart | undefined) => {
+    setSendAfterMove(null);
+    const key = voiceStartKey;
+    void startTask(voice).then((messageId) => {
+      if (voice !== undefined && key !== null) setStalledVoiceStart(messageId === null ? key : null);
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send that moved the draft to a less busy machine goes out once the render shows that machine
+  useEffect(() => {
+    if (sendAfterMove === null || shownEnvironmentId !== sendAfterMove.environmentId) return;
+    const timer = setTimeout(() => resumeSendAfterMove(sendAfterMove.voice));
+    return () => clearTimeout(timer);
+  }, [sendAfterMove, shownEnvironmentId]);
   // While it starts the note stays "Opening the chat…", which says the same.
   const voiceWaitNote =
     setupBlockReason !== null && !flow.submitting

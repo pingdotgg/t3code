@@ -69,6 +69,11 @@ export interface AutomaticEnvironmentState {
   readonly automatic: boolean;
   /** Load samples are wanted and the draft may still move. */
   readonly balancing: boolean;
+  /**
+   * The send samples the machines once more and moves the draft to the best one, so a
+   * machine picked minutes earlier (a long dictation) is not used after it got busy.
+   */
+  readonly rechecksBeforeSend: boolean;
 }
 
 /**
@@ -88,14 +93,12 @@ export function resolveAutomaticEnvironment(input: {
 }): AutomaticEnvironmentState {
   const mode = input.mode ?? (input.openedForDraft ? "manual" : "auto");
   const automatic = input.enabled && mode === "auto";
+  // Attachments and a chosen worktree or pull request already belong to their machine.
+  const movable = automatic && !input.hasAttachments && !input.hasWorkspaceChoice;
   return {
     automatic,
-    balancing:
-      automatic &&
-      input.resolvedEnvironmentId === null &&
-      !input.hasAttachments &&
-      !input.hasWorkspaceChoice &&
-      !input.submitting,
+    balancing: movable && input.resolvedEnvironmentId === null && !input.submitting,
+    rechecksBeforeSend: movable,
   };
 }
 

@@ -218,6 +218,13 @@ type NewTaskFlowContextValue = {
   readonly chooseAutomaticEnvironment: () => boolean;
   /** Fixes the machine of a draft still balancing, for a message about to be queued. */
   readonly settleAutomaticEnvironment: () => void;
+  /**
+   * Samples the machines once more for a send: "stay" sends from here, "moved" sends after
+   * the draft shows its new machine, "stale" drops the send (the user picked another project).
+   */
+  readonly rebalanceBeforeSend: () => Promise<
+    { readonly kind: "stay" | "stale" } | { readonly kind: "moved"; readonly environmentId: EnvironmentId }
+  >;
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -1019,6 +1026,16 @@ export function NewTaskFlowProvider(
     updateFlow({ environmentMode: "auto", loadBalancedEnvironmentId: null });
     return true;
   };
+  const rebalanceBeforeSend: NewTaskFlowContextValue["rebalanceBeforeSend"] = async () => {
+    const { projectKey } = readFlow();
+    const current = selectedProject?.environmentId ?? null;
+    const target = await automaticEnvironment.chooseBeforeSend();
+    if (readFlow().projectKey !== projectKey) return { kind: "stale" };
+    if (target === null || current === null || target === current) return { kind: "stay" };
+    const moved = await retargetEnvironment(target, { loadBalancedEnvironmentId: target }, false);
+    if (moved) return { kind: "moved", environmentId: target };
+    return readFlow().projectKey === projectKey ? { kind: "stay" } : { kind: "stale" };
+  };
   const settleAutomaticEnvironment = () => {
     if (automaticEnvironment.balancing && selectedProject !== null) {
       updateFlow({ loadBalancedEnvironmentId: selectedProject.environmentId });
@@ -1077,10 +1094,12 @@ export function NewTaskFlowProvider(
     automaticEnvironment: {
       automatic: automaticEnvironment.automatic,
       balancing: automaticEnvironment.balancing,
+      rechecksBeforeSend: automaticEnvironment.rechecksBeforeSend,
       pending: automaticEnvironment.pending,
     },
     chooseAutomaticEnvironment,
     settleAutomaticEnvironment,
+    rebalanceBeforeSend,
     setSelectedModelKey,
     setWorkspaceMode,
     selectBranch,
