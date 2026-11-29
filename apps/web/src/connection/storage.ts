@@ -529,10 +529,7 @@ export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
       }),
       write: (raw, sshTunnelClaim) =>
         Effect.tryPromise({
-          try: () =>
-            sshTunnelClaim === undefined
-              ? bridge.setConnectionCatalog(raw)
-              : bridge.setConnectionCatalog(raw, sshTunnelClaim),
+          try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
           catch: (cause) => catalogError("save", cause),
         }).pipe(
           Effect.flatMap((stored) =>
