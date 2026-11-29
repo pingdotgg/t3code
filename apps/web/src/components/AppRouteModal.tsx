@@ -18,7 +18,8 @@ import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { closeOpenPopups } from "./ui/open-popups";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /**
  * Large modal for the Settings and Usage routes. Esc, the close button, or a press on the
@@ -52,6 +53,8 @@ export function AppRouteModal({
   // 1.5rem inset is shorter than the strip.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   const router = useRouter();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
+  useEffect(closeOpenPopups, []);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
   // typed. Blur text fields before the navigation renders; other controls keep their focus.
@@ -115,6 +118,10 @@ export function AppRouteModal({
           onPointerDown={(event) => {
             backdropPressRef.current = event.target === event.currentTarget;
           }}
+          // A press released inside the popup still clicks the viewport, their common ancestor.
+          onPointerUp={(event) => {
+            if (event.target !== event.currentTarget) backdropPressRef.current = false;
+          }}
           onClick={(event) => {
             if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
             backdropPressRef.current = false;
@@ -160,20 +167,21 @@ function blurFocusedWithin(container: HTMLElement | null) {
 export function AppRouteModalClose() {
   const gt = useGT();
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <DialogPrimitive.Close
-            aria-label={gt("Close")}
-            render={<Button size="icon-sm" variant="ghost" />}
-          />
-        }
-      >
-        <XIcon />
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        <T>Close (Esc)</T>
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <DialogPrimitive.Close
+          aria-label={gt("Close")}
+          render={<Button size="icon-sm" variant="ghost" />}
+        />
+      }
+      label={
+        <>
+          <T>Close (Esc)</T>
+        </>
+      }
+      side="bottom"
+    >
+      <XIcon />
+    </SharedTooltipTrigger>
   );
 }

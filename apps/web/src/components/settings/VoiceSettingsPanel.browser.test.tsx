@@ -516,7 +516,7 @@ it.each([
   },
 );
 
-it("recovers from a failed download progress poll without notifying, but reports a failed initial load", async () => {
+it("caps progress while downloading, recovers from a failed poll, and reports a failed initial load", async () => {
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("voice-progress"),
     label: "Test environment",
@@ -538,6 +538,7 @@ it("recovers from a failed download progress poll without notifying, but reports
     supportsLanguageDetection: false,
     active: false,
     state: "downloading",
+    downloaded: 100,
   };
   const status = {
     supported: true,
@@ -553,17 +554,17 @@ it("recovers from a failed download progress poll without notifying, but reports
     gpuDevices: [],
   };
   const unavailable = () => new Response(null, { status: 503 });
+  const installed = deferred<Response>();
   const readModels = vi
-    .fn((_withBenchmarks: boolean) => unavailable())
-    .mockImplementationOnce(() => Response.json({ models: [model] }))
-    .mockImplementationOnce(unavailable)
-    .mockImplementationOnce(() => Response.json({ models: [{ ...model, state: "installed" }] }));
+    .fn(async (_withBenchmarks: boolean) => unavailable())
+    .mockResolvedValueOnce(Response.json({ models: [model] }))
+    .mockResolvedValueOnce(unavailable())
+    .mockImplementationOnce(() => installed.promise);
   const fetch = globalThis.fetch;
   using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href);
     if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
-    if (url.pathname === "/api/voice/models")
-      return Promise.resolve(readModels(url.searchParams.has("benchmarks")));
+    if (url.pathname === "/api/voice/models") return readModels(url.searchParams.has("benchmarks"));
     return fetch(input, init);
   });
   using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
@@ -576,6 +577,10 @@ it("recovers from a failed download progress poll without notifying, but reports
         </SettingsScopeProvider>
       );
       await using screen = await render(panel("first"));
+      const progress = screen.getByRole("progressbar", { name: "Tiny download progress" });
+      await expect.element(progress).toHaveAttribute("aria-valuenow", "99");
+      expect(progress.element().querySelector("div")?.style.width).toBe("99%");
+      installed.resolve(Response.json({ models: [{ ...model, state: "installed" }] }));
       await expect.element(screen.getByRole("button", { name: "Use model" })).toBeVisible();
       expect(readModels.mock.calls.map(([withBenchmarks]) => withBenchmarks)).toEqual([
         true,
@@ -589,6 +594,66 @@ it("recovers from a failed download progress poll without notifying, but reports
           expect.objectContaining({ title: "Could not load transcription models" }),
         ),
       );
+    },
+  );
+});
+
+it("holds the Language row while the model status loads, and drops it if loading fails", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-language-loading"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: "tiny",
+    model: "Tiny",
+    size: 100,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: true,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  };
+  const pending = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+  let requests = 0;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return pending[requests++]!.promise;
+    if (url.pathname === "/api/voice/models") return Promise.resolve(Response.json({ models: [] }));
+    return fetch(input, init);
+  });
+  using _notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
+    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    async () => {
+      const panel = (key: string) => (
+        <SettingsScopeProvider search={{}} onChange={() => {}}>
+          <VoiceSettingsPanel key={key} />
+        </SettingsScopeProvider>
+      );
+      await using screen = await render(panel("first"));
+      const checking = screen.getByText("Checking which languages the model supports…");
+      await expect.element(checking).toBeVisible();
+      pending[0]!.resolve(Response.json(status));
+      await expect
+        .element(screen.getByRole("combobox", { name: "Transcription language" }))
+        .toBeVisible();
+      await expect.element(checking).not.toBeInTheDocument();
+
+      await screen.rerender(panel("reopened"));
+      await expect.element(checking).toBeVisible();
+      pending[1]!.resolve(new Response(null, { status: 503 }));
+      await expect.element(checking).not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Transcription language" }))
+        .not.toBeInTheDocument();
     },
   );
 });
@@ -887,4 +952,38 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps a newer microphone list when an older refresh finishes last", async () => {
+  const previous = getClientSettings();
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, voiceMicrophone: "usb", voiceMicrophones: [] });
+  const input = (deviceId: string, label: string) =>
+    ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
+  const usb = input("usb", "USB microphone");
+  const internal = input("internal", "Internal microphone");
+  using devices = vi
+    .spyOn(navigator.mediaDevices, "enumerateDevices")
+    .mockResolvedValue([usb, internal]);
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const row = screen
+    .getByRole("list", { name: "Microphones, preferred first" })
+    .getByRole("listitem")
+    .nth(0);
+  await expect.element(row).toHaveTextContent("1USB microphoneIn use");
+
+  const olderScan = Promise.withResolvers<MediaDeviceInfo[]>();
+  devices.mockReturnValueOnce(olderScan.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
+  devices.mockResolvedValue([internal]);
+  navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+  await expect.element(row).toHaveTextContent("1USB microphoneNot connected");
+
+  await act(async () => olderScan.resolve([usb, internal]));
+  expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
 });

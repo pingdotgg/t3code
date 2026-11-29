@@ -277,11 +277,18 @@ export function DevicePreviewScreen({
             title={preview?.name ?? gt("Devices", { $context: "screen title" })}
             actions={[
               {
+                accessibilityLabel: gt("Home", { $context: "device home button" }),
+                icon: "house",
+                disabled: !inputConnected,
+                onPress: pressHome,
+              },
+              {
                 accessibilityLabel: gt("Maximize device"),
                 icon: "arrow.up.left.and.arrow.down.right",
                 onPress: () => onMaximize(preview?.key ?? null),
               },
             ]}
+            menus={[{ title: gt("Device options"), icon: "ellipsis", items: menuItems }]}
           />
           <View style={{ height: barOverlap }} />
         </>
@@ -310,20 +317,7 @@ export function DevicePreviewScreen({
           ) : null}
         </View>
       )}
-      {embedded ? (
-        <View
-          className="flex-row items-center justify-center gap-2 px-3 py-2"
-          style={{ paddingBottom: Math.max(insets.bottom, 8) }}
-        >
-          <ControlPill
-            accessibilityLabel={gt("Home", { $context: "device home button" })}
-            icon="house"
-            disabled={!inputConnected}
-            onPress={pressHome}
-          />
-          <DeviceOptionsMenu items={menuItems} />
-        </View>
-      ) : controlsVisible ? (
+      {embedded ? null : controlsVisible ? (
         <Animated.View
           entering={OVERLAY_ENTERING}
           exiting={OVERLAY_EXITING}
