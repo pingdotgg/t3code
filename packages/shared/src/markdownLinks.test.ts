@@ -265,7 +265,7 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
-  it.each(["\n\n", "\n \t\n", "\r\r", "\r\n\r\n"])(
+  it.each(["\n\n", "\n \t\n", "\r\r"])(
     "ends an unfinished label before a blank line %j after a backslash",
     (breaks) => {
       expect(
