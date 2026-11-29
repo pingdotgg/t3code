@@ -39,9 +39,8 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
-import { primaryServerConfigAtom } from "../../state/server";
+import { homeEnvironmentIdAtom } from "../../state/home";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import {
@@ -147,11 +146,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
-  // Only a desktop app's own server can run Home.
-  const canRunHome = useAtomValue(
-    primaryServerConfigAtom,
-    (config) => isElectron && config?.homeWorkspaceRoot != null,
-  );
+  const canRunHome = useAtomValue(homeEnvironmentIdAtom) !== null;
   const isNavPathVisible = (to: SettingsPath) => to !== "/settings/home" || canRunHome;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");

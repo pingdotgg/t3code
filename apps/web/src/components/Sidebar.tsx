@@ -155,11 +155,8 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import {
-  primaryServerConfigAtom,
-  primaryServerKeybindingsAtom,
-  primaryServerSettingsAtom,
-} from "../state/server";
+import { homeEnvironmentIdAtom, homeThreadIdAtom, homeWorkspaceRootAtom } from "../state/home";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -870,11 +867,8 @@ function useSidebarLookups() {
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const homeWorkspaceRoot = useAtomValue(
-    primaryServerConfigAtom,
-    (config) => config?.homeWorkspaceRoot ?? null,
-  );
+  const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
+  const homeWorkspaceRoot = useAtomValue(homeWorkspaceRootAtom);
   const projectGroups = useSidebarProjectGroups();
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -902,7 +896,7 @@ function useSidebarLookups() {
           homeWorkspaceRoot === null ||
           !project.memberProjects.some(
             (member) =>
-              member.environmentId === primaryEnvironmentId &&
+              member.environmentId === homeEnvironmentId &&
               isHomeProject(member, homeWorkspaceRoot),
           ),
       )
@@ -1067,15 +1061,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const homeThreadId = useAtomValue(
-    primaryServerSettingsAtom,
-    (settings) => settings.home.threadId,
-  );
-  // The current Home thread lives on the primary environment and gets its own
-  // fixed row; older Home threads stay in the normal lists.
+  const homeEnvironmentId = useAtomValue(homeEnvironmentIdAtom);
+  const homeThreadId = useAtomValue(homeThreadIdAtom);
+  // The current Home thread gets its own fixed row; older Home threads stay in the normal lists.
   const homeThreadRef =
-    primaryEnvironmentId !== null && homeThreadId !== null
-      ? scopeThreadRef(primaryEnvironmentId, homeThreadId)
+    homeEnvironmentId !== null && homeThreadId !== null
+      ? scopeThreadRef(homeEnvironmentId, homeThreadId)
       : null;
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);

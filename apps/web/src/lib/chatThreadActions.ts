@@ -85,7 +85,7 @@ export function defaultNewThreadProjectRef(
     readonly workspaceRoot: string;
   }>,
   home: {
-    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly homeEnvironmentId: EnvironmentId | null;
     readonly homeWorkspaceRoot: string | null;
   },
 ): ScopedProjectRef | null {
@@ -96,7 +96,7 @@ export function defaultNewThreadProjectRef(
   const project = projects.find(
     (candidate) =>
       homeRoot.length === 0 ||
-      candidate.environmentId !== home.primaryEnvironmentId ||
+      candidate.environmentId !== home.homeEnvironmentId ||
       normalizeProjectPathForComparison(candidate.workspaceRoot) !== homeRoot,
   );
   return project ? scopeProjectRef(project.environmentId, project.id) : null;

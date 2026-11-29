@@ -11,8 +11,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useOpenInPreferredEditor } from "../../editorPreferences";
-import { isElectron } from "../../env";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import {
   getCustomModelOptionsByInstance,
@@ -20,9 +19,13 @@ import {
 } from "../../modelSelection";
 import { deriveProviderInstanceEntries, providerInstanceEntriesFor } from "../../providerInstances";
 import { useThreadShell } from "../../state/entities";
-import { usePrimaryEnvironmentId } from "../../state/environments";
-import { homeEnvironment } from "../../state/home";
-import { primaryServerConfigAtom, primaryServerProvidersAtom } from "../../state/server";
+import {
+  homeEnvironment,
+  homeEnvironmentIdAtom,
+  homeThreadIdAtom,
+  homeWorkspaceRootAtom,
+} from "../../state/home";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -41,23 +44,22 @@ const HOME_DESCRIPTION = msg(
   "An agent that can act across all your projects and connected machines. It can answer questions and approve requests for you.",
 );
 
-/** Settings page for Home. Only a desktop app's own server can run it. */
+/** Settings page for Home. Only a server that offers Home can run it. */
 export function HomeSettings() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const environmentId = usePrimaryEnvironmentId();
-  const homeWorkspaceRoot = useAtomValue(
-    primaryServerConfigAtom,
-    (config) => config?.homeWorkspaceRoot ?? null,
-  );
-  const homeThreadId = usePrimarySettings((settings) => settings.home.threadId);
+  const environmentId = useAtomValue(homeEnvironmentIdAtom);
+  const homeWorkspaceRoot = useAtomValue(homeWorkspaceRootAtom);
+  const homeThreadId = useAtomValue(homeThreadIdAtom);
   return (
     <SettingsPageContainer>
       <SettingsSection title={gt("Home")}>
-        {!isElectron || environmentId === null || homeWorkspaceRoot === null ? (
+        {environmentId === null || homeWorkspaceRoot === null ? (
           <SettingsRow
             {...searchableSetting("home")}
-            description={gt("Home runs in the desktop app.")}
+            description={gt(
+              "Home runs in the desktop app, or on a server started with Home turned on.",
+            )}
           />
         ) : homeThreadId === null ? (
           <HomeOffRows environmentId={environmentId} />
@@ -93,8 +95,9 @@ function useNavigateToThread() {
 function HomeOffRows({ environmentId }: { environmentId: EnvironmentId }) {
   const messages = useMessages();
   const searchableSetting = useSearchableSetting();
-  const settings = usePrimarySettings();
-  const providers = useAtomValue(primaryServerProvidersAtom);
+  const settings = useEnvironmentSettings(environmentId);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const enable = useAtomCommand(homeEnvironment.enable, { reportFailure: false });
   const navigateToThread = useNavigateToThread();
   const [picked, setPicked] = useState<ModelSelection | null>(null);
@@ -178,9 +181,10 @@ function HomeOnRows(props: {
   const messages = useMessages();
   const searchableSetting = useSearchableSetting();
   const thread = useThreadShell(scopeThreadRef(environmentId, threadId));
-  const providers = useAtomValue(primaryServerProvidersAtom);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
   const availableEditors = useAtomValue(
-    primaryServerConfigAtom,
+    serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors ?? [],
   );
   const startFresh = useAtomCommand(homeEnvironment.startFresh, { reportFailure: false });

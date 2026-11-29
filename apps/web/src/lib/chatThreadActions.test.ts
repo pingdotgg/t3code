@@ -65,7 +65,7 @@ describe("chatThreadActions", () => {
       id: FALLBACK_PROJECT_ID,
       workspaceRoot: "/code/app",
     };
-    const options = { primaryEnvironmentId: ENVIRONMENT_ID, homeWorkspaceRoot: "/data/home" };
+    const options = { homeEnvironmentId: ENVIRONMENT_ID, homeWorkspaceRoot: "/data/home" };
     expect(defaultNewThreadProjectRef([home, app], options)).toEqual(
       scopeProjectRef(ENVIRONMENT_ID, FALLBACK_PROJECT_ID),
     );
