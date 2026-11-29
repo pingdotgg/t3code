@@ -5624,7 +5624,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   allowNonZeroExit: true,
                 },
               )).exitCode !== 0;
-          if (!hasStagedChanges) {
+          if (!hasStagedChanges && !options?.amend) {
             // Like git commit, a merge resolved to HEAD's tree still records its merge commit.
             const mergeHeadPath = yield* runGitStdout("GitVcsDriver.commit.mergeHead", cwd, [
               "rev-parse",
@@ -5666,6 +5666,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "-m",
             subject,
           ];
+          if (options?.amend) args.push("--amend");
           const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);

@@ -1,3 +1,4 @@
+import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   parsePullRequestAnchor,
@@ -35,6 +36,9 @@ import {
 } from "@t3tools/contracts";
 import {
   ArrowLeftIcon,
+  ArrowDownUpIcon,
+  GitCommitHorizontalIcon,
+  MessageSquareIcon,
   CircleDotIcon,
   FileDiffIcon,
   FileTextIcon,
@@ -145,6 +149,8 @@ import { getReviewPositionAnchor } from "./PullRequestReviewAnnotation";
 import type { PendingReviewComment } from "./pullRequestReviewStore";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
+  latestPullRequestReviewOutcomes,
+  buildExplainPullRequestHandoff,
   buildAddSelectionToAgentHandoff,
   buildAskAboutGuideStopHandoff,
   buildAskAboutPullRequestHandoff,
@@ -186,6 +192,7 @@ import {
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
+  pullRequestReviewOutcomeToneClassName,
   PullRequestActorLabel,
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
@@ -294,7 +301,7 @@ const actionFailureHints = (
   ),
 });
 
-const AUTO_MERGE_LABELS: Record<PullRequestMergeMethod, string> = {
+const AUTO_MERGE_LABELS: Record<PullRequestMergeMethod, string | Msg> = {
   merge: msg`Auto-merge (merge)`,
   squash: msg`Auto-merge (squash and merge)`,
   rebase: msg`Auto-merge (rebase and merge)`,
@@ -546,6 +553,7 @@ export function PullRequestDetailPanel({
     else setTab(next);
     onTabChange?.(next);
   };
+  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
@@ -1112,6 +1120,16 @@ export function PullRequestDetailPanel({
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
 
+  const guideWriter = useReviewGuideWriter({
+    environmentId,
+    reference,
+    title: detail?.title ?? null,
+  });
+  const writeGuide = () => {
+    void guideWriter.write();
+    if (guideWriter.data?.guide == null) selectTab("guide");
+  };
+
   const openThreadWithTask = async (
     projectRef: ReturnType<typeof scopeProjectRef>,
     task: ThreadTask | null,
@@ -1379,6 +1397,21 @@ export function PullRequestDetailPanel({
     if (!detail) return;
     void startAsk("ask", {
       ...buildAskAboutPullRequestHandoff({
+        number: detail.number,
+        title: detail.title,
+        url: detail.url,
+        headBranch: detail.headBranch,
+        baseBranch: detail.baseBranch,
+        state: detail.state,
+        isDraft: detail.isDraft,
+      }),
+    });
+  };
+
+  const explainPullRequest = () => {
+    if (!detail) return;
+    void startAsk("explain", {
+      ...buildExplainPullRequestHandoff({
         number: detail.number,
         title: detail.title,
         url: detail.url,
@@ -2003,15 +2036,21 @@ export function PullRequestDetailPanel({
                 handoff={handoff}
                 attachesToComposer={attachTarget !== null}
                 askAboutPullRequest={askAboutPullRequest}
+                explainPullRequest={explainPullRequest}
                 canFixFindings={canFixFindings}
                 startFixFindings={startFixFindings}
                 handoffLabels={handoffLabels}
+                canWriteGuide={reviewGuidesEnabled && guideWriter.canWrite}
+                guideRunning={guideWriter.running}
+                guideWritten={guideWriter.data?.guide != null}
+                writeGuide={writeGuide}
                 pickableEnvironments={pickableEnvironments}
                 actingEnvironmentId={actingEnvironmentId}
                 onActingEnvironmentChange={selectActingEnvironment}
                 can={can}
                 autoMergeArmed={autoMergeArmed}
                 showsDraftToggle={showsDraftToggle}
+                showsMergeNow={showsMergeNow}
                 showsAutoMerge={showsAutoMerge}
                 showsMergeMethods={showsMergeMethods}
                 allowedMergeMethods={allowedMergeMethods}
@@ -2566,9 +2605,7 @@ export function PullRequestDetailPanel({
                   onTourShown={onGuideShown}
                   renderFallback={(status) => (
                     <Suspense
-                      fallback={
-                        <DiffPanelLoadingState label={gt`Loading pull request diff...`} />
-                      }
+                      fallback={<DiffPanelLoadingState label={gt`Loading pull request diff...`} />}
                     >
                       <PullRequestCodeTab
                         guideFallback
@@ -2613,7 +2650,7 @@ export function PullRequestDetailPanel({
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
-                    order="newest"
+                    order={timelineOrder}
                     onOpenCommit={openCommit}
                     {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
                     onRefresh={refreshDetail}

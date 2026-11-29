@@ -54,18 +54,18 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { type M, mSource, msg, select } from "gt-react";
+import { type M, mSource, msg, select, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 
-export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string> = {
-  merge: msg("Merge"),
-  squash: msg("Squash and merge"),
-  rebase: msg("Rebase and merge"),
-  "fast-forward": msg("Fast-forward merge"),
+export const PULL_REQUEST_MERGE_METHOD_LABELS: Record<PullRequestMergeMethod, string | Msg> = {
+  merge: msg`Merge`,
+  squash: msg`Squash and merge`,
+  rebase: msg`Rebase and merge`,
+  "fast-forward": msg`Fast-forward merge`,
 };
 
 export function allowsSinglePullRequestMerge(input: {
@@ -259,13 +259,13 @@ export function pullRequestHandoffLabels(
   return inThisThread
     ? {
         fixFinding: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
-        fixCheck: resolve(msg("Fix in this thread")),
-        fixFindings: resolve(msg("Fix findings in this thread")),
+        fixCheck: resolve(msg`Fix in this thread`),
+        fixFindings: resolve(msg`Fix findings in this thread`),
       }
     : {
-        fixFinding: resolve(msg("Fix in a thread")),
+        fixFinding: resolve(msg`Fix in a thread`),
         fixCheck: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
-        fixFindings: resolve(msg("Fix findings in a thread")),
+        fixFindings: resolve(msg`Fix findings in a thread`),
       };
 }
 
@@ -340,7 +340,7 @@ export function describePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
 ): string {
-  if (checks.length === 0) return resolve(msg("No checks reported"));
+  if (checks.length === 0) return resolve(msg`No checks reported`);
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",
   ).length;
@@ -362,7 +362,7 @@ export function describePullRequestChecks(
   }
   if (parts.length === 0) {
     return passed === total
-      ? resolve(msg("All checks passed"))
+      ? resolve(msg`All checks passed`)
       : resolve(msg`${{ passed }} of ${{ total }} passing`);
   }
   return parts.join(" · ");
@@ -995,8 +995,8 @@ export function buildPullRequestTimeline(
         kind: "thread" as const,
         reviewThread: thread,
         title: thread.isResolved
-          ? resolve(msg("resolved discussion"))
-          : resolve(msg("open discussion")),
+          ? resolve(msg`resolved discussion`)
+          : resolve(msg`open discussion`),
         body: null,
         markdown: false,
         url: first?.url ?? null,
@@ -1768,7 +1768,7 @@ export function checkoutFailureDescription(failure: unknown, m: M): string {
     : failure;
   return readableFailure(
     description,
-    m(msg("Check that the branch still exists and is not checked out elsewhere, then try again.")),
+    m(msg`Check that the branch still exists and is not checked out elsewhere, then try again.`),
   );
 }
 

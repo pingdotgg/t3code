@@ -20,10 +20,10 @@ export function PullRequestComposerNotice(props: { readonly bottomInset?: number
       pointerEvents="box-none"
     >
       <Toast
-        message={gt("Added to composer")}
+        message={gt`Added to composer`}
         tone="success"
         action={{
-          label: gt("Open", { $context: "verb, opens the thread composer" }),
+          label: gt({ context: "verb, opens the thread composer" })`Open`,
           onPress: () => {
             dismissComposerInsertNotice();
             selectDetail({

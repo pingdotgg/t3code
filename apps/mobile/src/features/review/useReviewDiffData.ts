@@ -88,18 +88,16 @@ function getCachedReviewFile(
     ...(patch?._tag === "Success"
       ? patch.value.source.truncated
         ? {
-            notice: resolve(
-              msg("File preview exceeds the size limit. Counts include all changes."),
-            ),
+            notice: resolve(msg`File preview exceeds the size limit. Counts include all changes.`),
           }
         : loaded
           ? {}
-          : { notice: resolve(msg("Could not display file preview.")) }
+          : { notice: resolve(msg`Could not display file preview.`) }
       : {
           notice:
             patch?._tag === "Failure"
-              ? resolve(msg("Could not load diff. Select the file to retry."))
-              : resolve(msg("Loading diff…")),
+              ? resolve(msg`Could not load diff. Select the file to retry.`)
+              : resolve(msg`Loading diff…`),
         }),
   };
   if (patch) normalizedFiles.set(patch, { stat, diffHash, locale, file });

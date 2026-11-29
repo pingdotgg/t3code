@@ -27,6 +27,7 @@ vi.mock(import("@t3tools/client-runtime/state/thread-checkpoints"), async (impor
   deriveThreadCheckpointSummaries: () => state.checkpoints,
 }));
 vi.mock("@effect/atom-react", () => ({
+  RegistryContext: {},
   useAtomValue: (atom: unknown) =>
     atom === state.gitAtom
       ? state.gitSections
@@ -36,14 +37,17 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/reviewTurnDiffs", () => ({ lastReviewTurnDiffsAtom: () => state.turnAtom }));
 vi.mock("gt-react-native", async () => {
-  const { mFallback, msg } = await import("gt-i18n");
-  return { msg, useMessages: () => mFallback };
+  const gt = await import("gt-react-native/testing");
+  return { ...gt, useMessages: () => gt.mFallback };
 });
-vi.mock("react", () => ({
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useContext: () => ({}),
   useCallback: <A>(callback: A) => callback,
   useEffect: (effect: () => void) => state.effects.push(effect),
   useMemo: <A>(factory: () => A) => factory(),
 }));
+vi.mock("../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));

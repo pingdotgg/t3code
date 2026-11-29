@@ -72,7 +72,7 @@ function watchInteraction(resume: () => void): () => void {
 
 export function useLiveRefresh(
   /** Returns `false` when it skipped the read, so the skip starts no cooldown. */
-  refresh: (() => boolean | void) | null,
+  refresh: ((now: number) => boolean | void) | null,
   options: {
     readonly enabled?: boolean;
     readonly key?: string;
@@ -93,7 +93,7 @@ export function useLiveRefresh(
     refreshOnShow = false,
   } = options;
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
-    if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
+    if (refresh !== null && refresh(now) !== false) lastRefreshedAtByView.set(viewId, now);
   });
   const fallbackViewId = useId();
   const viewId = key ?? fallbackViewId;

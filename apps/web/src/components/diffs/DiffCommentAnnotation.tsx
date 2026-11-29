@@ -137,8 +137,6 @@ export function DiffCommentAnnotation({
     else finish(displayedText);
   };
 
-  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
-
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   const renderDraft = (speech?: TextFieldSpeech) => (
     <div

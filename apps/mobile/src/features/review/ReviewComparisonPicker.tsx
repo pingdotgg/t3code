@@ -25,24 +25,24 @@ export function ReviewComparisonPicker({
   });
   const title =
     selected?.kind === "working-tree"
-      ? gt("Uncommitted changes")
+      ? gt`Uncommitted changes`
       : selected?.kind === "branch-range"
-        ? gt("Branch changes")
-        : (selected?.title ?? gt("Select comparison"));
+        ? gt`Branch changes`
+        : (selected?.title ?? gt`Select comparison`);
   return (
     <View className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle bg-sheet px-3">
       <View className="min-w-0 flex-1">
         <Menu
-          title={gt("Compare changes")}
+          title={gt`Compare changes`}
           actions={[
-            action(menu.workingTree, gt("Uncommitted changes")),
-            action(menu.branchChanges, gt("Branch changes")),
-            action(menu.latestTurn, gt("Latest turn")),
+            action(menu.workingTree, gt`Uncommitted changes`),
+            action(menu.branchChanges, gt`Branch changes`),
+            action(menu.latestTurn, gt`Latest turn`),
             ...(menu.turns.length
               ? [
                   {
                     id: "turns",
-                    title: gt("Earlier turns"),
+                    title: gt`Earlier turns`,
                     subactions: menu.turns.map((section) => action(section, section.title)),
                   },
                 ]
@@ -55,7 +55,7 @@ export function ReviewComparisonPicker({
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Compare changes: {title}", { title })}
+            accessibilityLabel={gt`Compare changes: ${{ title }}`}
             className="min-h-11 flex-row items-center gap-2"
           >
             <Text numberOfLines={1} className="min-w-0 shrink text-sm font-t3-medium">

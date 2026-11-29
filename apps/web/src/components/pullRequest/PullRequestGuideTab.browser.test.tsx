@@ -4,20 +4,38 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuide,
 } from "@t3tools/contracts";
-import type { FileDiffMetadata } from "@pierre/diffs";
+import { createRef } from "react";
+import { getRenderablePatch } from "~/lib/diffRendering";
+import { GuideStop, type GuideStopHandle } from "./guide/GuideStop";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
+const identity = vi.hoisted(() => ({ viewer: "alice", ready: true }));
+vi.mock(import("./usePullRequestReviewKey"), async () => {
+  const { pullRequestReviewKey } = await import("./pullRequestReviewStore");
+  const key = (environmentId: EnvironmentId, reference: PullRequestRef) =>
+    pullRequestReviewKey(reference, { environmentId, viewer: identity.viewer });
+  return {
+    usePullRequestReviewKey: key,
+    usePullRequestReviewScope: (environmentId: EnvironmentId, reference: PullRequestRef) => ({
+      key: key(environmentId, reference),
+      ready: identity.ready,
+    }),
+  };
+});
+vi.mock(import("./guide/useGuideDiffFiles"), () => ({ useGuideDiffFiles: vi.fn() }));
+import { useGuideDiffFiles } from "./guide/useGuideDiffFiles";
+
+function setup() {
+  identity.viewer = "alice";
+  identity.ready = true;
+  vi.mocked(useReviewGuideWriter).mockReset();
+  vi.mocked(useGuideDiffFiles)
+    .mockReset()
+    .mockReturnValue({ files: new Map(), loading: false, error: null, retry: () => {} });
+}
+
 vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
-vi.mock(import("./guide/useGuideDiffFiles"), () => ({
-  useGuideDiffFiles: () => ({
-    files: guideDiffFiles,
-    loading: false,
-    error: null,
-    retry: () => {},
-  }),
-}));
 import { render } from "../../../test/render";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
@@ -247,6 +265,7 @@ function ChatBeside({
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
+  setup();
   vi.mocked(useReviewGuideWriter).mockReturnValue({
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },

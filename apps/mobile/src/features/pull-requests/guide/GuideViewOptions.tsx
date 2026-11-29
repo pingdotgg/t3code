@@ -24,13 +24,13 @@ export function GuideViewOptions({
       options={[
         {
           id: "word-wrap",
-          label: gt("Word wrap"),
+          label: gt`Word wrap`,
           checked: appearance.codeWordBreak,
           onChange: setCodeWordBreak,
         },
         {
           id: "hide-whitespace",
-          label: gt("Hide whitespace changes"),
+          label: gt`Hide whitespace changes`,
           checked: ignoreWhitespace,
           onChange: setIgnoreWhitespace,
         },
@@ -46,7 +46,7 @@ export function GuideViewOptionsButton() {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("View options")}
+        accessibilityLabel={gt`View options`}
         onPress={() => setOpen(true)}
         className="h-11 w-11 items-center justify-center rounded-lg active:bg-grouped-card"
       >

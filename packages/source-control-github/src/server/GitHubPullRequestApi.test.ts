@@ -22,6 +22,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -4629,9 +4630,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(varsAt(2)["_0_pullRequestId"]).toEqual("PR_25");
     }),
   );
-});
-
-it.effect("uploads local media against the selected repository and reads its hosted URL", () =>
+  it.effect("uploads local media against the selected repository and reads its hosted URL", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
@@ -4669,7 +4668,7 @@ it.effect("uploads local media against the selected repository and reads its hos
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-it.effect("refuses a hosted attachment URL on an unrelated host", () =>
+  it.effect("refuses a hosted attachment URL on an unrelated host", () =>
     Effect.gen(function* () {
       mockedExecute
         .mockReturnValueOnce(Effect.succeed(output('{"id":42}')))
@@ -4690,7 +4689,7 @@ it.effect("refuses a hosted attachment URL on an unrelated host", () =>
     }),
   );
 
-it.effect.each([true, false, undefined])(
+  it.effect.each([true, false, undefined])(
     "provider respects the merge queue unless adminOverride is true (%s)",
     (adminOverride) =>
       Effect.gen(function* () {
@@ -4723,7 +4722,7 @@ it.effect.each([true, false, undefined])(
       }),
   );
 
-it.effect.each([
+  it.effect.each([
     [undefined, "unconfirmed"],
     ["previous-head", "changed"],
   ] as const)("rejects admin merge with unconfirmed head %s", ([expectedHeadSha, reason]) =>
@@ -4743,7 +4742,7 @@ it.effect.each([
     }),
   );
 
-it.effect("an auto-merge request cannot become an immediate bypass merge", () =>
+  it.effect("an auto-merge request cannot become an immediate bypass merge", () =>
     Effect.gen(function* () {
       route([
         "query PullRequestActionState",
@@ -4765,7 +4764,7 @@ it.effect("an auto-merge request cannot become an immediate bypass merge", () =>
     }),
   );
 
-it.effect("compares the first selected commit's parent against the last selected commit", () =>
+  it.effect("compares the first selected commit's parent against the last selected commit", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output(JSON.stringify({ sha: "aaaa1111", parents: [{ sha: "cccc3333" }] }))),
@@ -4788,7 +4787,7 @@ it.effect("compares the first selected commit's parent against the last selected
     }),
   );
 
-it.effect("rejects a commit range cut off in the middle of a file", () =>
+  it.effect("rejects a commit range cut off in the middle of a file", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output(JSON.stringify({ sha: "aaaa1111", parents: [{ sha: "cccc3333" }] }))),
@@ -4814,7 +4813,7 @@ it.effect("rejects a commit range cut off in the middle of a file", () =>
     }),
   );
 
-it.effect("reads viewed marks for all 833 files in a large pull request", () =>
+  it.effect("reads viewed marks for all 833 files in a large pull request", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation((input) => {
         const after = input.kind === "graphql" ? input.variables?.["after"] : undefined;
@@ -4854,7 +4853,7 @@ it.effect("reads viewed marks for all 833 files in a large pull request", () =>
     }),
   );
 
-it.effect("bounds viewed-file pagination even when every cursor is new", () =>
+  it.effect("bounds viewed-file pagination even when every cursor is new", () =>
     Effect.gen(function* () {
       let page = 0;
       mockedExecute.mockImplementation(() =>
@@ -4887,7 +4886,7 @@ it.effect("bounds viewed-file pagination even when every cursor is new", () =>
     }),
   );
 
-it.effect("saves a 79-file chapter in smaller ordered mutation batches", () =>
+  it.effect("saves a 79-file chapter in smaller ordered mutation batches", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation((input) =>
         Effect.succeed(
@@ -4926,3 +4925,4 @@ it.effect("saves a 79-file chapter in smaller ordered mutation batches", () =>
       expect(batches.flat()).toEqual(files);
     }),
   );
+});

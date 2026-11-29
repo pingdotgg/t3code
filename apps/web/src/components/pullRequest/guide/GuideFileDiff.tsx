@@ -1,4 +1,5 @@
 import { useMessages } from "gt-react";
+import { useClientSettings } from "~/hooks/useSettings";
 import {
   cloneFileDiffMetadata,
   type DiffLineAnnotation,

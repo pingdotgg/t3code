@@ -14,7 +14,7 @@ import {
   MessageSquareIcon,
   PlayIcon,
 } from "lucide-react";
-import { Branch, useMessages, msg, Select, T, useGT } from "gt-react";
+import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";

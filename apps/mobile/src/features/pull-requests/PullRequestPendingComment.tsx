@@ -9,7 +9,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ControlPill } from "../../components/ui/ControlPill";
-import type { PendingReviewComment } from "./pullRequestReviewDrafts";
+import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import { usePendingReviewCommentActions } from "./usePendingReviewCommentActions";
 
@@ -40,37 +40,37 @@ export function PullRequestPendingCommentActions({
   const markdown = `**Pending comment on ${comment.path}**\n\n${comment.body}`;
   return (
     <Menu
-      title={gt("Comment actions")}
+      title={gt`Comment actions`}
       actions={[
         ...(onEdit
-          ? [{ id: "edit", title: gt("Edit comment"), attributes: { disabled: actions.busy } }]
+          ? [{ id: "edit", title: gt`Edit comment`, attributes: { disabled: actions.busy } }]
           : []),
         {
           id: "copy-menu",
-          title: gt("Copy", { $context: "verb, copies a comment" }),
+          title: gt({ context: "verb, copies a comment" })`Copy`,
           subactions: [
             ...(comment.hostedComment || actions.canSave
               ? [
                   {
                     id: "copy-link",
-                    title: gt("Link to comment"),
+                    title: gt`Link to comment`,
                     attributes: { disabled: actions.busy },
                   },
                 ]
               : []),
-            { id: "copy", title: gt("Copy as Markdown") },
+            { id: "copy", title: gt`Copy as Markdown` },
           ],
         },
         {
           id: "composer",
-          title: gt("Add to composer"),
+          title: gt`Add to composer`,
           attributes: { disabled: !agent.canAsk || agent.busy },
         },
         ...(!comment.hostedComment || actions.canDiscard
           ? [
               {
                 id: "discard",
-                title: gt("Discard comment"),
+                title: gt`Discard comment`,
                 attributes: { destructive: true, disabled: actions.busy },
               },
             ]
@@ -93,10 +93,10 @@ export function PullRequestPendingCommentActions({
             );
         } else if (nativeEvent.event === "copy-link") void actions.copyLink(comment);
         else if (nativeEvent.event === "discard")
-          Alert.alert(gt("Discard this comment?"), gt("Your other review comments will be kept."), [
-            { text: gt("Cancel"), style: "cancel" },
+          Alert.alert(gt`Discard this comment?`, gt`Your other review comments will be kept.`, [
+            { text: gt`Cancel`, style: "cancel" },
             {
-              text: gt("Discard"),
+              text: gt`Discard`,
               style: "destructive",
               onPress: () => void actions.discard(comment),
             },
@@ -105,7 +105,7 @@ export function PullRequestPendingCommentActions({
     >
       <ControlPill
         icon="ellipsis"
-        accessibilityLabel={gt("Comment actions")}
+        accessibilityLabel={gt`Comment actions`}
         disabled={actions.busy}
       />
     </Menu>

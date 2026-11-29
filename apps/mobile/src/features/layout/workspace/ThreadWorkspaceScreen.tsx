@@ -129,7 +129,7 @@ function ThreadWorkspaceScreen(props: Props & { readonly defaultPane?: Workspace
         options={[
           {
             value: "git" as const,
-            label: gt("Changes"),
+            label: gt`Changes`,
             trailing:
               workingTree && (workingTree.insertions > 0 || workingTree.deletions > 0) ? (
                 <PullRequestDiffStats
@@ -139,7 +139,7 @@ function ThreadWorkspaceScreen(props: Props & { readonly defaultPane?: Workspace
                 />
               ) : undefined,
           },
-          { value: "files" as const, label: gt("Files") },
+          { value: "files" as const, label: gt`Files` },
         ]}
         selected={selectedTab ?? "files"}
         onSelect={selectTab}
@@ -178,7 +178,7 @@ function ThreadWorkspaceScreen(props: Props & { readonly defaultPane?: Workspace
         {workspaceHeader}
         {tabs}
         <View className="flex-1 items-center justify-center">
-          <AppActivityIndicator accessibilityLabel={gt("Loading workspace")} />
+          <AppActivityIndicator accessibilityLabel={gt`Loading workspace`} />
         </View>
       </View>
     );

@@ -135,7 +135,6 @@ import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "../DiffWorkerPoolProvider";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { DiffFileTree } from "../diffs/DiffFileTree";
-import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { ReviewChapterRail, ReviewChapterFileLink } from "./ReviewChapterRail";
 import { GuideChapterPanel } from "./guide/GuideChapterPanel";
@@ -1157,8 +1156,8 @@ function PullRequestCodeTab({
     chapterIndex.complete && (!filesViewedEnabled || (filesViewed.ready && !filesViewed.truncated));
   const chapterCountsPending =
     filesViewed.error || filesViewed.truncated || diffQuery.error
-      ? gt("File counts unavailable")
-      : gt("Loading file counts…");
+      ? gt`File counts unavailable`
+      : gt`Loading file counts…`;
   const items = ((): CodeViewDiffItem<ReviewAnnotationGroup>[] =>
     (chapter?.visibleFiles ?? filteredFiles).map(
       ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
@@ -1331,10 +1330,7 @@ function PullRequestCodeTab({
         index !== chapterPosition ? (
           <span>
             {chapterReviewComplete
-              ? gt(
-                  "{total, plural, one {{reviewed} of {total} files reviewed} other {{reviewed} of {total} files reviewed}}",
-                  { reviewed: reviewedCount, total: members.length },
-                )
+              ? gt`${plural({ total: members.length }, { one: part`${{ reviewed: reviewedCount }} of ${{ total: members.length }} files reviewed`, other: part`${{ reviewed: reviewedCount }} of ${{ total: members.length }} files reviewed` })}`
               : chapterCountsPending}
           </span>
         ) : null,
@@ -1824,10 +1820,8 @@ function PullRequestCodeTab({
   const scopeLabel = selectedCommit
     ? selectedCommit.messageHeadline
     : commit === null
-      ? gt("All commits")
-      : gt("{count, plural, one {{count} commit} other {{count} commits}}", {
-          count: selectedOids.length,
-        });
+      ? gt`All commits`
+      : gt`${plural({ count: selectedOids.length }, { one: part`${{ count: selectedOids.length }} commit`, other: part`${{ count: selectedOids.length }} commits` })}`;
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
   const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
   const fileCount = Math.max(scopeFileCount, files.length);
@@ -1873,7 +1867,7 @@ function PullRequestCodeTab({
           ? []
           : [
               {
-                label: gt("Hide reviewed"),
+                label: gt`Hide reviewed`,
                 checked: hideReviewed,
                 disabled: !filesViewed.enabled,
                 onCheckedChange: (checked) =>
@@ -1885,7 +1879,7 @@ function PullRequestCodeTab({
                   }),
               },
               {
-                label: gt("Hide without unresolved comments"),
+                label: gt`Hide without unresolved comments`,
                 checked: commentsOnly,
                 onCheckedChange: (checked) =>
                   updateClientSettings({
@@ -1896,7 +1890,7 @@ function PullRequestCodeTab({
                   }),
               },
               {
-                label: gt("Group by file type"),
+                label: gt`Group by file type`,
                 checked: groupByType,
                 onCheckedChange: (checked) =>
                   updateClientSettings({
@@ -2164,7 +2158,7 @@ function PullRequestCodeTab({
                   type="button"
                   size="xs"
                   variant="ghost"
-                  aria-label={allFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
+                  aria-label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
                   onClick={toggleAllFiles}
                 />
               }
@@ -2173,10 +2167,10 @@ function PullRequestCodeTab({
                 className="size-3.5"
                 icon={allFilesCollapsed ? ChevronsUpDown : ChevronsDownUp}
               />
-              {allFilesCollapsed ? gt("Expand all") : gt("Collapse all")}
+              {allFilesCollapsed ? gt`Expand all` : gt`Collapse all`}
             </TooltipTrigger>
             <TooltipPopup side="top">
-              {allFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
+              {allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
             </TooltipPopup>
           </Tooltip>
         ) : null}
@@ -2357,13 +2351,10 @@ function PullRequestCodeTab({
     return withToolbar(
       <p className="px-4 py-5 text-sm text-muted-foreground">
         {files.length > 0
-          ? gt("No files match the viewing options.")
+          ? gt`No files match the viewing options.`
           : commit === null
-            ? gt(
-                "This {term, select, mr {merge request} cr {change request} other {pull request}} has no file changes.",
-                { term },
-              )
-            : gt("This commit has no file changes.")}
+            ? gt`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} has no file changes.`
+            : gt`This commit has no file changes.`}
       </p>,
     );
   }
@@ -2409,7 +2400,7 @@ function PullRequestCodeTab({
   };
   const chapterRail = chapter ? (
     <ReviewChapterRail
-      ariaLabel={gt("Code review chapters")}
+      ariaLabel={gt`Code review chapters`}
       chapters={chapterSummaries.map((summary, index) => {
         const members = chapters[index]?.files ?? [];
         const reviewedCount = members.filter(isFileViewed).length;
@@ -2530,28 +2521,10 @@ function PullRequestCodeTab({
                           {thread.line === null ? null : (
                             <p className="px-3 text-xs text-muted-foreground">
                               {thread.startLine === undefined
-                                ? gt("{side, select, left {Old line} other {Line}} {line}", {
-                                    side: thread.side,
-                                    line: thread.line,
-                                  })
+                                ? gt`${select({ side: thread.side }, { left: "Old line", other: "Line" })} ${{ line: thread.line }}`
                                 : (thread.startSide ?? thread.side) === thread.side
-                                  ? gt(
-                                      "{side, select, left {Old lines} other {Lines}} {start}–{end}",
-                                      {
-                                        side: thread.side,
-                                        start: thread.startLine,
-                                        end: thread.line,
-                                      },
-                                    )
-                                  : gt(
-                                      "{startSide, select, left {Old line} other {Line}} {start} → {side, select, left {old line} other {line}} {end}",
-                                      {
-                                        startSide: thread.startSide,
-                                        side: thread.side,
-                                        start: thread.startLine,
-                                        end: thread.line,
-                                      },
-                                    )}
+                                  ? gt`${select({ side: thread.side }, { left: "Old lines", other: "Lines" })} ${{ start: thread.startLine }}–${{ end: thread.line }}`
+                                  : gt`${select({ startSide: thread.startSide ?? thread.side }, { left: "Old line", other: "Line" })} ${{ start: thread.startLine }} → ${select({ side: thread.side }, { left: "old line", other: "line" })} ${{ end: thread.line }}`}
                             </p>
                           )}
                           {renderThreadCard(thread)}
@@ -2628,7 +2601,8 @@ function PullRequestCodeTab({
                   node?.setAttribute("data-workspace-focus-default", "");
                   setScroller(node);
                 }}
-                viewerRef={codeViewReveal.attach}
+                viewerRef={attachCodeView}
+                onScroll={codeViewScroll.onScroll}
                 items={items}
                 selectedLines={selectedLines}
                 onSelectedLinesChange={setSelectedLines}

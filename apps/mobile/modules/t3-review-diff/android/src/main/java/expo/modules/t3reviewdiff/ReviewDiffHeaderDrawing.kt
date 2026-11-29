@@ -123,7 +123,7 @@ private fun ReviewDiffCanvasDrawing.drawRenameChevronIcon(canvas: Canvas, rect: 
 internal fun ReviewDiffCanvasDrawing.fileHeaderChevronRect(
   top: Int,
   bottom: Int,
-  style: DiffStyle,
+  style: DiffStyle
 ): RectF {
   val centerY = (top + bottom) / 2f
   val left = style.fileHeaderHorizontalPaddingPx
@@ -133,7 +133,7 @@ internal fun ReviewDiffCanvasDrawing.fileHeaderChevronRect(
 internal fun ReviewDiffCanvasDrawing.fileHeaderIconRect(
   top: Int,
   bottom: Int,
-  style: DiffStyle,
+  style: DiffStyle
 ): RectF {
   val chevron = fileHeaderChevronRect(top, bottom, style)
   return RectF(
@@ -148,7 +148,7 @@ internal fun ReviewDiffCanvasDrawing.fileHeaderCheckboxRect(
   top: Int,
   bottom: Int,
   width: Int,
-  style: DiffStyle,
+  style: DiffStyle
 ): RectF {
   val centerY = (top + bottom) / 2f
   val right = width - style.fileHeaderHorizontalPaddingPx
@@ -164,7 +164,7 @@ internal fun ReviewDiffCanvasDrawing.fileHeaderCheckboxHitRect(
   top: Int,
   bottom: Int,
   width: Int,
-  style: DiffStyle,
+  style: DiffStyle
 ): RectF {
   val checkbox = fileHeaderCheckboxRect(top, bottom, width, style)
   return RectF(checkbox.left - 14f * density, top.toFloat(), width.toFloat(), bottom.toFloat())
@@ -288,7 +288,7 @@ private fun ReviewDiffCanvasDrawing.drawRenamePath(
 private fun ReviewDiffCanvasDrawing.drawFileHeaderAction(
   canvas: Canvas,
   row: DiffRow,
-  rect: RectF,
+  rect: RectF
 ) {
   val top = rect.top.toInt()
   val bottom = rect.bottom.toInt()
@@ -383,7 +383,7 @@ internal fun ReviewDiffCanvasDrawing.drawFileHeaderPathScrollFades(
 private fun ReviewDiffCanvasDrawing.drawHorizontalFade(
   canvas: Canvas,
   rect: RectF,
-  fadesToRight: Boolean,
+  fadesToRight: Boolean
 ) {
   val opaque = theme.headerBackground
   val transparent = Color.argb(0, Color.red(opaque), Color.green(opaque), Color.blue(opaque))

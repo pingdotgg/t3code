@@ -196,7 +196,7 @@ export function PullRequestGuideTab({
             : failure === null
               ? (query.error ??
                 gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
-              : resolve(FAILURE_HINT)}
+              : gt`Check the review guide model in Settings → Source control & issues.`}
         </p>
         {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}

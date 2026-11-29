@@ -1,3 +1,4 @@
+import { part, plural } from "gt-react-native";
 import { T, Var, useGT } from "gt-react-native";
 import type { PullRequestCommit } from "@t3tools/contracts";
 import {
@@ -57,7 +58,7 @@ export function PullRequestCommitPicker({
       <View className="flex-1 items-center justify-center px-4">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Close commit picker")}
+          accessibilityLabel={gt`Close commit picker`}
           className="absolute inset-0 bg-backdrop"
           onPress={onClose}
         />
@@ -71,18 +72,15 @@ export function PullRequestCommitPicker({
             </Text>
             <ControlPill
               icon="xmark"
-              accessibilityLabel={gt("Close commit picker")}
+              accessibilityLabel={gt`Close commit picker`}
               onPress={onClose}
             />
           </View>
           <View className="gap-1 border-b border-border-subtle px-4 pb-3">
             <Text className="text-xs text-foreground-muted">
               {scope === null
-                ? gt("All")
-                : gt(
-                    "{count, plural, one {{count} commit selected} other {{count} commits selected}}",
-                    { count: selected.length },
-                  )}
+                ? gt`All`
+                : gt`${plural({ count: selected.length }, { one: part`${{ count: selected.length }} commit selected`, other: part`${{ count: selected.length }} commits selected` })}`}
             </Text>
             {scope !== null && first ? (
               <Text className="font-mono text-xs">
@@ -152,7 +150,7 @@ export function PullRequestCommitPicker({
                   </View>
                   <View className="min-w-0 flex-1 gap-0.5">
                     <Text numberOfLines={1} ellipsizeMode="tail" className="text-sm">
-                      {entry.messageHeadline || gt("Untitled commit")}
+                      {entry.messageHeadline || gt`Untitled commit`}
                     </Text>
                     <Text
                       numberOfLines={1}

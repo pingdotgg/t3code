@@ -94,7 +94,7 @@ export function ReviewFileTree({
                   ? [
                       {
                         id: "mark-reviewed",
-                        title: reviewActionLabels?.mark ?? gt("Mark as reviewed"),
+                        title: reviewActionLabels?.mark ?? gt`Mark as reviewed`,
                       },
                     ]
                   : []),
@@ -102,11 +102,11 @@ export function ReviewFileTree({
                   ? [
                       {
                         id: "mark-unreviewed",
-                        title: reviewActionLabels?.unmark ?? gt("Mark as unreviewed"),
+                        title: reviewActionLabels?.unmark ?? gt`Mark as unreviewed`,
                       },
                     ]
                   : []),
-                { id: "copy", title: gt("Copy folder path") },
+                { id: "copy", title: gt`Copy folder path` },
               ]}
               onPressAction={({ nativeEvent }) => {
                 if (
@@ -122,10 +122,7 @@ export function ReviewFileTree({
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("{path}, {count} unresolved comments", {
-                  path: item.path,
-                  count: count?.unresolved ?? 0,
-                })}
+                accessibilityLabel={gt`${{ path: item.path }}, ${{ count: count?.unresolved ?? 0 }} unresolved comments`}
                 accessibilityState={{ expanded: !collapsed.has(item.path) }}
                 className="min-h-[42px] flex-row items-center gap-2 rounded-xl pr-3"
                 style={{ paddingLeft: 12 + Math.min(item.depth * 16, Math.max(0, width - 220)) }}
@@ -175,23 +172,23 @@ export function ReviewFileTree({
             title={file.path}
             shouldOpenOnLongPress
             actions={[
-              { id: "open", title: gt("View diff") },
+              { id: "open", title: gt`View diff` },
               ...(onSetViewed
                 ? [
                     {
                       id: "review",
                       title: file.reviewed
-                        ? (reviewActionLabels?.unmark ?? gt("Mark as unreviewed"))
-                        : (reviewActionLabels?.mark ?? gt("Mark as reviewed")),
+                        ? (reviewActionLabels?.unmark ?? gt`Mark as unreviewed`)
+                        : (reviewActionLabels?.mark ?? gt`Mark as reviewed`),
                     },
                   ]
                 : []),
-              { id: "copy", title: gt("Copy full path") },
+              { id: "copy", title: gt`Copy full path` },
               ...(renamed
                 ? [
                     {
                       id: "copy-old",
-                      title: gt("Copy old path: {path}", { path: file.previousPath }),
+                      title: gt`Copy old path: ${{ path: file.previousPath }}`,
                     },
                   ]
                 : []),
@@ -210,15 +207,8 @@ export function ReviewFileTree({
                 accessibilityRole="button"
                 accessibilityLabel={
                   renamed
-                    ? gt("{path}, renamed from {previousPath}, {count} unresolved comments", {
-                        path: file.path,
-                        previousPath: file.previousPath,
-                        count: file.unresolved ?? 0,
-                      })
-                    : gt("{path}, {count} unresolved comments", {
-                        path: file.path,
-                        count: file.unresolved ?? 0,
-                      })
+                    ? gt`${{ path: file.path }}, renamed from ${{ previousPath: file.previousPath }}, ${{ count: file.unresolved ?? 0 }} unresolved comments`
+                    : gt`${{ path: file.path }}, ${{ count: file.unresolved ?? 0 }} unresolved comments`
                 }
                 className="min-h-[42px] min-w-0 flex-1 flex-row items-center gap-2 rounded-xl pr-3"
                 style={{ paddingLeft: 28 + Math.min(item.depth * 16, Math.max(0, width - 220)) }}
@@ -260,8 +250,8 @@ export function ReviewFileTree({
                   accessibilityRole="checkbox"
                   accessibilityLabel={
                     file.reviewed
-                      ? gt("Mark {path} as unviewed", { path: file.path })
-                      : gt("Mark {path} as viewed", { path: file.path })
+                      ? gt`Mark ${{ path: file.path }} as unviewed`
+                      : gt`Mark ${{ path: file.path }} as viewed`
                   }
                   accessibilityState={{ checked: file.reviewed === true, disabled: !onSetViewed }}
                   disabled={!onSetViewed}

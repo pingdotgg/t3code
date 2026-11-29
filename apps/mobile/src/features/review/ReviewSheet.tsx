@@ -12,13 +12,15 @@ import {
 } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
-import { T, GT, useGT, Var, plural, part as gtPart } from "gt-react-native";
+import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
   type Ref,
   type ReactElement,
+  type ReactNode,
+  useCallback,
   useEffect,
-  useImperativeHandle,
   useMemo,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
@@ -871,11 +873,7 @@ export function ReviewSheet(
     .join(" · ");
   const headerTitleText =
     props.openedFile?.path?.split("/").at(-1) ??
-    (props.openedFile?.scope === "staged"
-      ? gt`Staged`
-      : props.openedFile
-        ? gt`Unstaged`
-        : gt`Git`);
+    (props.openedFile?.scope === "staged" ? gt`Staged` : props.openedFile ? gt`Unstaged` : gt`Git`);
 
   return (
     <>

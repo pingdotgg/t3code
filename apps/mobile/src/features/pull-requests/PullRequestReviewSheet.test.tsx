@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: () => null },
-  useNavigation: () => ({ goBack: mocks.goBack }),
+  useNavigation: () => ({ goBack: mocks.goBack, isFocused: () => true }),
   useFocusEffect: () => {},
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomRefresh: () => () => {} }));

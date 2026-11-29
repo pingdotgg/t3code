@@ -30,7 +30,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     [params, write],
   );
   const onError = useCallback(
-    () => setError(messages(msg("Could not update viewed files."))),
+    () => setError(messages(msg`Could not update viewed files.`)),
     [messages],
   );
   const scopeKey = pullRequestReviewKey(params);

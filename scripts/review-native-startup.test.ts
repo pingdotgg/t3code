@@ -31,6 +31,15 @@ describe("native diff startup", () => {
             "--eval",
             `
           import assert from 'node:assert/strict';
+          import { registerHooks } from 'node:module';
+          registerHooks({
+            resolve(specifier, context, nextResolve) {
+              return nextResolve(
+                specifier === 'gt-react-native' ? 'gt-react-native/testing' : specifier,
+                context,
+              );
+            },
+          });
           for (const name of ['window', 'document', 'HTMLElement', 'customElements']) {
             assert.equal(name in globalThis, false);
           }

@@ -1,3 +1,4 @@
+import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { T } from "gt-react-native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -8,7 +9,7 @@ import { GuideViewOptionsButton } from "./GuideViewOptions";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { GuideOutline } from "./GuideOutline";
 import { GuideGeneratingFiles } from "./GuideGeneratingFiles";
-import { reviewGuideState, shouldAutoGenerateGuide } from "./reviewGuideState";
+import { shouldAutoGenerateGuide } from "./reviewGuideState";
 import { GuideNotice } from "./GuideNotice";
 import Animated from "react-native-reanimated";
 import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
@@ -20,7 +21,7 @@ import {
   type PullRequestParams,
 } from "../usePullRequestDiff";
 import type { GuideFileMetadata } from "./GuideFiles";
-import { stepTourPosition, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
+import { stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { usePullRequestFilesViewed } from "../usePullRequestFilesViewed";
 import { useReviewGuide } from "./useReviewGuide";
 

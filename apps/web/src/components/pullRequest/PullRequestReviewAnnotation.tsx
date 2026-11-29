@@ -33,7 +33,7 @@ import {
   CircleIcon,
 } from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
@@ -216,15 +216,6 @@ export function PendingReviewCommentCard({
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          className="ml-auto"
-          aria-label={gt`Discard this comment`}
-          onClick={onRemove}
-        >
-          <Trash2Icon className="size-3.5" />
-        </Button>
       </div>
       <p
         className="mt-2 whitespace-pre-wrap leading-relaxed"
@@ -378,10 +369,25 @@ export function ReviewThreadCard({
     if (revealRequest !== undefined) setExpanded(true);
   }
   const [uploading, setUploading] = useState(false);
-  const [replying, setReplying] = useState(false);
-  const [reply, setReply] = useState("");
   const [lastResolved, setLastResolved] = useState(thread.isResolved);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const replyKey = JSON.stringify([
+    environmentId,
+    reference.projectId,
+    reference.host ?? null,
+    reference.repository,
+    reference.number,
+    thread.id,
+  ]);
+  const {
+    text: reply,
+    open: replying,
+    edit,
+  } = useSyncExternalStore(subscribeUnsentReplies, () => unsentReplies.get(replyKey) ?? NO_REPLY);
+  const setReply = (text: string) => keepUnsentReply(replyKey, { text });
+  const setReplying = (open: boolean) => keepUnsentReply(replyKey, { open });
+  const editingId = edit?.id ?? null;
+  const setEdit = (next: { id: string; text: string } | null) =>
+    keepUnsentReply(replyKey, { edit: next });
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
@@ -621,7 +627,11 @@ export function ReviewThreadCard({
                     <PullRequestCommentActions
                       body={comment.body}
                       url={comment.url ?? null}
-                      onEdit={canEditComment(comment) ? () => setEditingId(comment.id) : undefined}
+                      onEdit={
+                        canEditComment(comment)
+                          ? () => setEdit({ id: comment.id, text: comment.body })
+                          : undefined
+                      }
                       onAddToComposer={onAddToComposer ? () => onAddToComposer(comment) : undefined}
                       resolution={
                         canResolve && !thread.comments.some((entry) => entry.pendingReviewId)
@@ -652,12 +662,6 @@ export function ReviewThreadCard({
                       cwd={workspaceRoot}
                       environmentId={environmentId}
                     />
-                    {canEditComment(comment) ? (
-                      <PullRequestEditButton
-                        aria-label={gt`Edit comment`}
-                        onClick={() => setEdit({ id: comment.id, text: comment.body })}
-                      />
-                    ) : null}
                   </div>
                 )}
               </article>

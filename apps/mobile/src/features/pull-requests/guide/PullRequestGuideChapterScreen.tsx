@@ -12,7 +12,7 @@ import { Toolbar } from "../../../components/ui/Toolbar";
 import { PullRequestDiffContent } from "../PullRequestRouteScreen";
 import { GuideViewOptions } from "./GuideViewOptions";
 import { GuideChapterNavigation } from "./GuideChapterNavigation";
-import { reviewGuideState } from "./reviewGuideState";
+import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { useEnvironmentQuery } from "../../../state/query";
 import { composerPullRequests } from "../../../state/pull-requests";
 import { pullRequestTarget } from "../usePullRequestDiff";
@@ -39,10 +39,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
     guide !== null &&
     (guide.headSha !== params.guideHeadSha || guide.generatedAt !== params.guideGeneratedAt);
   const progress = stop ? reviewGuideStopProgress(stop, viewed.isViewed) : null;
-  const title = gt("Chapter {position} of {count}", {
-    position: position + 1,
-    count: guide?.stops.length ?? "…",
-  });
+  const title = gt`Chapter ${{ position: position + 1 }} of ${{ count: guide?.stops.length ?? "…" }}`;
   const selectChapter = (nextPosition: number) => {
     navigation.setParams({ position: nextPosition });
     setExpanded(false);
@@ -65,12 +62,12 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
       <Toolbar placement="right">
         <Toolbar.Button
           icon="slider.horizontal.3"
-          accessibilityLabel={gt("View options")}
+          accessibilityLabel={gt`View options`}
           onPress={() => setOptionsOpen(true)}
         />
         <Toolbar.Button
           icon="text.bubble"
-          accessibilityLabel={gt("Comments")}
+          accessibilityLabel={gt`Comments`}
           onPress={() => setCommentsOpen(true)}
         />
       </Toolbar>
@@ -81,12 +78,12 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
           actions={[
             {
               icon: "slider.horizontal.3",
-              accessibilityLabel: gt("View options"),
+              accessibilityLabel: gt`View options`,
               onPress: () => setOptionsOpen(true),
             },
             {
               icon: "text.bubble",
-              accessibilityLabel: gt("Comments"),
+              accessibilityLabel: gt`Comments`,
               onPress: () => setCommentsOpen(true),
             },
           ]}
@@ -96,10 +93,10 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
         <View className="p-4">
           <Text>
             {changedGuide
-              ? gt("This guide was rewritten. Go back to open the new chapters.")
+              ? gt`This guide was rewritten. Go back to open the new chapters.`
               : stale
-                ? gt("The branch changed. Rewrite the guide before reviewing its chapters.")
-                : (state.error ?? gt("Loading chapter…"))}
+                ? gt`The branch changed. Rewrite the guide before reviewing its chapters.`
+                : (state.error ?? gt`Loading chapter…`)}
           </Text>
         </View>
       ) : (
@@ -121,7 +118,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={
-                  expanded ? gt("Collapse chapter description") : gt("Expand chapter description")
+                  expanded ? gt`Collapse chapter description` : gt`Expand chapter description`
                 }
                 onPress={() => setExpanded(!expanded)}
               >

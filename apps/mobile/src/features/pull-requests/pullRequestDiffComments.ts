@@ -64,8 +64,7 @@ function reviewLineRangeLabel(
   },
   resolve: MessageResolver,
 ) {
-  if (input.line === null)
-    return resolve(msg({ context: "review comment on a whole file" })`File`);
+  if (input.line === null) return resolve(msg({ context: "review comment on a whole file" })`File`);
   const line = input.line;
   if (input.startLine === undefined)
     return input.side === "left"

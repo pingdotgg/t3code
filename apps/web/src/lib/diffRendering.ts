@@ -2,7 +2,6 @@ import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import {
   getResolvedOrResolveTheme,
   hasResolvedThemes,
-  parseDiffFromFile,
   registerCustomTheme,
   resolveTheme,
 } from "@pierre/diffs";
@@ -307,13 +306,13 @@ export function getRenderablePatch(
     return {
       kind: "raw",
       text: patch,
-      reason: resolve(msg("Unsupported diff format. Showing raw patch.")),
+      reason: resolve(msg`Unsupported diff format. Showing raw patch.`),
     };
   } catch {
     return {
       kind: "raw",
       text: patch,
-      reason: resolve(msg("Failed to parse patch. Showing raw patch.")),
+      reason: resolve(msg`Failed to parse patch. Showing raw patch.`),
     };
   }
 }

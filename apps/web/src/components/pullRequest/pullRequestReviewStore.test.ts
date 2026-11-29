@@ -1,6 +1,13 @@
+import type { PullRequestReviewThread } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  mergePendingReviewComments,
+  pendingReviewDiscardTargets,
+  savePendingReviewComment,
+  type PendingReviewComment,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
 
 function comment(id: string, body = id): PendingReviewComment {

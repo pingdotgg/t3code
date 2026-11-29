@@ -97,7 +97,7 @@ export function PullRequestCommentsPopover({
       <PopoverTrigger
         ref={setTrigger}
         render={<Button size="xs" variant="ghost-muted" />}
-        aria-label={gt("Comments, {count} open", { count: openCount })}
+        aria-label={gt`Comments, ${{ count: openCount }} open`}
       >
         <MessageSquareIcon className="size-3.5" />
         <T>Comments</T>
@@ -124,7 +124,7 @@ export function PullRequestCommentsPopover({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Close comments")}
+                aria-label={gt`Close comments`}
                 onClick={() => setOpen(false)}
               >
                 <XIcon className="size-3.5" />
@@ -135,7 +135,7 @@ export function PullRequestCommentsPopover({
             <ToggleGroup
               variant="segmented"
               className="w-full *:flex-1"
-              aria-label={gt("Comment status")}
+              aria-label={gt`Comment status`}
               value={[status]}
               onValueChange={(values) => {
                 const next = values[0];
@@ -240,10 +240,10 @@ export function PullRequestCommentsPopover({
                 {visibleThreads.length === 0 && (status !== "pending" || pending.length === 0) ? (
                   <p className="px-4 py-5 text-sm text-muted-foreground">
                     {status === "resolved"
-                      ? gt("No resolved comments.")
+                      ? gt`No resolved comments.`
                       : status === "unresolved"
-                        ? gt("No unresolved comments.")
-                        : gt("No pending comments.")}
+                        ? gt`No unresolved comments.`
+                        : gt`No pending comments.`}
                   </p>
                 ) : null}
               </>

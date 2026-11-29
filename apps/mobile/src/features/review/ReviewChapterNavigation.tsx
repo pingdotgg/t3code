@@ -34,7 +34,7 @@ export function ReviewChapterNavigation({
         </View>
         <View className="min-w-0 flex-1">
           <Menu
-            title={gt("Chapters")}
+            title={gt`Chapters`}
             actions={chapters.map((item, index) => ({
               id: String(index),
               title: `${index + 1}. ${item.title}`,
@@ -44,11 +44,7 @@ export function ReviewChapterNavigation({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Chapter {position} of {count}: {title}", {
-                position: position + 1,
-                count: chapters.length,
-                title: chapter.title,
-              })}
+              accessibilityLabel={gt`Chapter ${{ position: position + 1 }} of ${{ count: chapters.length }}: ${{ title: chapter.title }}`}
               className="min-h-11 min-w-0 flex-row items-center gap-2"
             >
               <Text numberOfLines={1} className="min-w-0 shrink text-sm font-t3-semibold">
@@ -64,8 +60,8 @@ export function ReviewChapterNavigation({
             accessibilityState={{ checked: reviewed, disabled: reviewedDisabled }}
             accessibilityLabel={
               reviewed
-                ? gt("Mark chapter {position} unreviewed", { position: position + 1 })
-                : gt("Mark chapter {position} reviewed", { position: position + 1 })
+                ? gt`Mark chapter ${{ position: position + 1 }} unreviewed`
+                : gt`Mark chapter ${{ position: position + 1 }} reviewed`
             }
             disabled={reviewedDisabled}
             className="min-h-11 min-w-11 items-center justify-center disabled:opacity-40"
@@ -84,7 +80,7 @@ export function ReviewChapterNavigation({
             <Pressable
               key={delta}
               accessibilityRole="button"
-              accessibilityLabel={delta < 0 ? gt("Previous chapter") : gt("Next chapter")}
+              accessibilityLabel={delta < 0 ? gt`Previous chapter` : gt`Next chapter`}
               accessibilityState={{ disabled }}
               disabled={disabled}
               className="min-h-11 min-w-11 items-center justify-center disabled:opacity-40"
@@ -101,16 +97,8 @@ export function ReviewChapterNavigation({
       </View>
       <Text className="pb-2 text-xs text-foreground-muted">
         {fileCount === null
-          ? gt("Chapter {position} of {count} · Loading review counts…", {
-              position: position + 1,
-              count: chapters.length,
-            })
-          : gt("Chapter {position} of {count} · {reviewedCount} of {fileCount} files reviewed", {
-              position: position + 1,
-              count: chapters.length,
-              reviewedCount,
-              fileCount,
-            })}
+          ? gt`Chapter ${{ position: position + 1 }} of ${{ count: chapters.length }} · Loading review counts…`
+          : gt`Chapter ${{ position: position + 1 }} of ${{ count: chapters.length }} · ${{ reviewedCount }} of ${{ fileCount }} files reviewed`}
       </Text>
     </View>
   );

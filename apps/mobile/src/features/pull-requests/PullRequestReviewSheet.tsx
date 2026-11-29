@@ -215,7 +215,7 @@ export function PullRequestReviewSheet({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Review verdict: ${{ verdict: verdict ? m(verdict.title) : gt("Comment", { $context: "review verdict" }) }}`}
+          accessibilityLabel={gt`Review verdict: ${{ verdict: verdict ? m(verdict.title) : gt({ context: "review verdict" })`Comment` }}`}
           disabled={submission.busy}
           className="h-11 flex-row items-center gap-1.5 rounded-full border border-border-subtle px-3.5 active:opacity-70"
         >
@@ -337,10 +337,7 @@ export function PullRequestReviewSheet({
       {reviewing && store.comments.length ? (
         <View className="gap-2">
           <Text className="text-xs text-foreground-muted">
-            {gt(
-              "{count, plural, one {{count} pending line comment will post with this review} other {{count} pending line comments will post with this review}}",
-              { count: store.comments.length },
-            )}
+            {gt`${plural({ count: store.comments.length }, { one: part`${{ count: store.comments.length }} pending line comment will post with this review`, other: part`${{ count: store.comments.length }} pending line comments will post with this review` })}`}
           </Text>
           {store.comments.map((draft) => (
             <View key={draft.id} className="gap-1 rounded-[20px] bg-grouped-card p-4">

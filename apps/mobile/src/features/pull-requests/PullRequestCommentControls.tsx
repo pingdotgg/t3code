@@ -107,7 +107,7 @@ export function PullRequestCommentControls({
     });
     setSaving(false);
     if (result._tag === "Failure") {
-      Alert.alert(gt("Could not edit the comment"), gt("Your draft has been kept. Try again."));
+      Alert.alert(gt`Could not edit the comment`, gt`Your draft has been kept. Try again.`);
       return;
     }
     setEditing(false);
@@ -138,7 +138,7 @@ export function PullRequestCommentControls({
     setBusy(false);
     if (result._tag === "Failure") {
       setState({ signature, overlay: new Map() });
-      Alert.alert(gt("Could not save the reaction"));
+      Alert.alert(gt`Could not save the reaction`);
     } else activity.refresh();
   };
   const reactionChips = shown.map((reaction) => (
@@ -158,7 +158,7 @@ export function PullRequestCommentControls({
   ));
   const reactionPicker = canReact ? (
     <Menu
-      title={gt("Add reaction")}
+      title={gt`Add reaction`}
       actions={PULL_REQUEST_REACTION_ORDER.map((content) => ({
         id: content,
         title: `${pullRequestReactionEmoji(content)} ${pullRequestReactionName(content)}`,
@@ -176,7 +176,7 @@ export function PullRequestCommentControls({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Add reaction")}
+        accessibilityLabel={gt`Add reaction`}
         disabled={busy || disabled}
         className="min-h-11 min-w-11 items-center justify-center"
       >
@@ -186,13 +186,13 @@ export function PullRequestCommentControls({
   ) : null;
   const commentMenu = (
     <Menu
-      title={gt("Comment actions")}
+      title={gt`Comment actions`}
       actions={[
         ...(onResolve
           ? [
               {
                 id: "resolve",
-                title: gt("Resolve thread"),
+                title: gt`Resolve thread`,
                 attributes: { disabled: Boolean(disabled) },
               },
             ]
@@ -201,40 +201,39 @@ export function PullRequestCommentControls({
           ? [
               {
                 id: "unresolve",
-                title: gt("Unresolve thread"),
+                title: gt`Unresolve thread`,
                 attributes: { disabled: Boolean(disabled) },
               },
             ]
           : []),
-        ...(onEdit || canEdit ? [{ id: "edit", title: gt("Edit comment") }] : []),
+        ...(onEdit || canEdit ? [{ id: "edit", title: gt`Edit comment` }] : []),
         ...(onDiscard
           ? [
               {
                 id: "discard",
-                title: gt("Discard comment"),
+                title: gt`Discard comment`,
                 attributes: { destructive: true, disabled: Boolean(disabled) },
               },
             ]
           : []),
         {
           id: "copy-menu",
-          title: gt("Copy", { $context: "verb, copies a comment" }),
+          title: gt({ context: "verb, copies a comment" })`Copy`,
           subactions: [
-            ...(comment.url ? [{ id: "copy-link", title: gt("Link to comment") }] : []),
-            { id: "copy", title: gt("Copy as Markdown") },
+            ...(comment.url ? [{ id: "copy-link", title: gt`Link to comment` }] : []),
+            { id: "copy", title: gt`Copy as Markdown` },
           ],
         },
         {
           id: "composer",
-          title: gt("Add to composer"),
+          title: gt`Add to composer`,
           attributes: { disabled: !agent.canAsk || agent.busy },
         },
         ...(comment.url
           ? [
               {
                 id: "open",
-                title:
-                  detail.data?.provider === "github" ? gt("Open in GitHub") : gt("Open on host"),
+                title: detail.data?.provider === "github" ? gt`Open in GitHub` : gt`Open on host`,
               },
             ]
           : []),
@@ -260,7 +259,7 @@ export function PullRequestCommentControls({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Comment actions")}
+        accessibilityLabel={gt`Comment actions`}
         className="min-h-11 min-w-11 items-center justify-center"
       >
         <SymbolView name="ellipsis" size={16} tintColorClassName="accent-icon-muted" />
@@ -299,7 +298,7 @@ export function PullRequestCommentControls({
         <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1 justify-end">
           <Pressable
             className="absolute inset-0 bg-black/40"
-            accessibilityLabel={gt("Close comment editor")}
+            accessibilityLabel={gt`Close comment editor`}
             onPress={() => {
               if (!saving && !uploading) setEditing(false);
             }}
@@ -314,22 +313,22 @@ export function PullRequestCommentControls({
               </Text>
               <ControlPill
                 icon="xmark"
-                accessibilityLabel={gt("Cancel editing")}
+                accessibilityLabel={gt`Cancel editing`}
                 disabled={saving || uploading}
                 onPress={() => setEditing(false)}
               />
             </View>
             <PullRequestCommentComposer
               params={params}
-              label={gt("Edit comment body")}
-              placeholder={gt("Edit your comment…")}
+              label={gt`Edit comment body`}
+              placeholder={gt`Edit your comment…`}
               value={draft}
               onChangeText={setDraft}
               editable={!saving && canEdit}
               busy={saving}
               canSubmit={canEdit && !saving && !uploading && Boolean(draft.trim())}
               submitLabel={
-                saving ? gt("Saving…") : gt("Save", { $context: "verb, saves comment edits" })
+                saving ? gt`Saving…` : gt({ context: "verb, saves comment edits" })`Save`
               }
               showSubmitLabel
               onSubmit={() => void save()}

@@ -339,10 +339,10 @@ function NativeReviewDiffView(props: NativeReviewDiffViewProps) {
         ],
       },
       createElement(EmptyState, {
-        title: messages(msg("Could not display diff")),
-        detail: messages(msg("Try loading the diff view again.")),
+        title: messages(msg`Could not display diff`),
+        detail: messages(msg`Try loading the diff view again.`),
         variant: "plain",
-        actionLabel: messages(msg("Retry diff")),
+        actionLabel: messages(msg`Retry diff`),
         onAction: () => {
           props.onDebug?.({
             nativeEvent: { message: "surface-retry" },
