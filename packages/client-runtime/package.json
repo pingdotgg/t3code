@@ -459,6 +459,10 @@
       "types": "./src/state/threadOrderHold.ts",
       "default": "./src/state/threadOrderHold.ts"
     },
+    "./state/thread-provider-instance": {
+      "types": "./src/state/threadProviderInstance.ts",
+      "default": "./src/state/threadProviderInstance.ts"
+    },
     "./state/thread-order": {
       "types": "./src/state/threadOrder.ts",
       "default": "./src/state/threadOrder.ts"

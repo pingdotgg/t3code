@@ -22,6 +22,10 @@ import {
   type ThreadListV2ThreadListItem,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
+import {
+  providerInstanceNameLabel,
+  type ThreadRowProviderInstance,
+} from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -50,7 +54,7 @@ import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 
@@ -65,6 +69,8 @@ export interface ThreadRowContext {
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
+  /** The thread's provider instance, with its custom name and accent; null when unknown. */
+  readonly providerInstance: ThreadRowProviderInstance | null;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
@@ -283,6 +289,21 @@ export function ThreadListRow(props: {
 
   const pr = threadPrBadge(thread);
   const providerDrivers = resolveThreadListV2ProviderDrivers(thread, context.providers);
+  const { providerInstance } = context;
+  const providerIconUrl = context.providers?.find(
+    (provider) =>
+      provider.instanceId ===
+      (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
+  )?.iconUrl;
+  const providerNameLabel =
+    providerInstance === null
+      ? null
+      : providerInstanceNameLabel({
+          provider: providerInstance.driverKind,
+          iconUrl: providerIconUrl,
+          displayName: providerInstance.displayName,
+          showBadge: providerInstance.showBadge,
+        });
 
   const open = () => props.onOpen(thread);
 
@@ -555,7 +576,7 @@ export function ThreadListRow(props: {
                 </Text>
               </Pressable>
             )}
-            {providerDrivers.length === 0 ? null : (
+            {providerInstance === null ? null : (
               <View layout={{ flexDirection: "row", alignItems: "center" }}>
                 {providerDrivers.slice(0, -1).map((driver, index) => (
                   <View
@@ -568,7 +589,25 @@ export function ThreadListRow(props: {
                     <ProviderIcon driver={driver} size={12} />
                   </View>
                 ))}
-                <ProviderIcon driver={providerDrivers.at(-1)!} size={14} />
+                <ProviderInstanceIcon
+                  driver={providerInstance.driverKind}
+                  size={14}
+                  iconUrl={providerIconUrl}
+                  displayName={providerInstance.displayName}
+                  accentColor={providerInstance.accentColor}
+                  showBadge={providerInstance.showBadge}
+                />
+                {providerNameLabel === null ? null : (
+                  <Text
+                    fontSize={12}
+                    color={theme.tertiary}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    layout={{ marginLeft: 6, maxWidth: 140 }}
+                  >
+                    {providerNameLabel}
+                  </Text>
+                )}
               </View>
             )}
           </View>

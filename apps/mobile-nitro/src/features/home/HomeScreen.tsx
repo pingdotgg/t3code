@@ -29,6 +29,7 @@ import {
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -401,6 +402,12 @@ export function HomeScreen() {
       title: thread.title,
       subtitle: projectTitleOf.get(`${thread.environmentId}:${thread.projectId}`) ?? "",
     });
+  const providersByEnvironmentId = listEnvironments.providersByEnvironmentId;
+  // One resolver per provider list, so rows keep equal contexts until the providers change.
+  const resolveProviderInstance = useMemo(
+    () => createThreadRowProviderInstanceResolver(providersByEnvironmentId),
+    [providersByEnvironmentId],
+  );
   const contextFor = (item: ThreadListV2ThreadListItem): ThreadRowContext => {
     const { thread, pinned } = item.item;
     const environmentId = thread.environmentId;
@@ -411,6 +418,7 @@ export function HomeScreen() {
         environments.length > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
       machine: listEnvironments.machineByEnvironmentId.get(environmentId),
       providers: listEnvironments.providersByEnvironmentId.get(environmentId),
+      providerInstance: resolveProviderInstance(thread),
       settlementSupported: settlementEnvironmentIds.has(environmentId),
       snoozeSupported: snoozeEnvironmentIds.has(environmentId),
       snoozePresets: listEnvironments.snoozePresetsByEnvironmentId.get(environmentId),
