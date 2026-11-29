@@ -3489,7 +3489,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       // The session's rules are only ever in its first block: a goal must not use it up.
       assert.deepEqual(yield* offer(ordinary), [
         openingBlock,
-        { type: "text", text: ordinary.message.content },
+        { type: "text", text: "Original T3 prompt." },
       ]);
       assert.deepEqual(yield* offer(ordinary), ordinary.message.content);
     }).pipe(Effect.scoped),

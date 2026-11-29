@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { provideDeterministicTestRuntime } from "../../orchestration-v2/testkit/DeterministicRuntime.ts";
+import { cacheSessionsOf } from "../host/cacheSessions.ts";
 import { KinWorkspace } from "../gendocs/workspace.ts";
 import {
   harnessWith,
@@ -635,6 +636,38 @@ it.effect.each([true, false])(
         assert.includeMembers(toolNames, ["numbers_read", "number_record", "numbers_watch"]);
         for (const name of ["schedule_task", "t3_thread_launch", "create_threads"])
           assert.notInclude(toolNames, name);
+        const cache = cacheSessionsOf(kin)!;
+        const kinSessions = Context.get(services, KinAgentSessions);
+        const scope = yield* kinSessions.resolveAgent(
+          issued.config.authorizationHeader.replace(/^Bearer /, ""),
+        );
+        assert.isDefined(scope);
+        const sha = kinSessions.lastToolList(threadId);
+        assert.isString(sha);
+        const cacheToken = yield* Effect.gen(function* () {
+          const lease = yield* cache.lease({ scope: scope!, sha: sha! });
+          const credential = `Bearer ${lease.token}`;
+          const init = yield* request("/kin/mcp", credential, "initialize", initialize);
+          assert.equal(init.status, 200);
+          const session = init.headers["mcp-session-id"];
+          const listed = yield* request("/kin/mcp", credential, "tools/list", {}, session);
+          assert.equal(listed.status, 200);
+          assert.isTrue(yield* Deferred.await(lease.ready));
+          const attempted = yield* request(
+            "/kin/mcp",
+            credential,
+            "tools/call",
+            { name: "kin_chat_read", arguments: {} },
+            session,
+          );
+          assert.equal(attempted.status, 403);
+          assert.equal((yield* request("/mcp", credential, "initialize", initialize)).status, 401);
+          return credential;
+        }).pipe(Effect.scoped);
+        assert.equal(
+          (yield* request("/kin/mcp", cacheToken, "initialize", initialize)).status,
+          401,
+        );
         // Nothing a lead asks for goes to another machine, where Kin's checks don't follow it.
         const leadCall = (name: string, args: unknown) =>
           request(

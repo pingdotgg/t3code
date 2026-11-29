@@ -1,0 +1,299 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- short synchronous hashes for the provider/MCP seam.
+import * as NodeCrypto from "node:crypto";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  KinAgentId,
+  KinOrgId,
+  KinWakeupId,
+  ServerSettings,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
+import type {
+  ClaudeAgentSdkQueryOpenInput,
+  ClaudeAgentSdkQueryOptions,
+  ClaudeAgentSdkQuerySession,
+} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { KinServer } from "../KinServer.ts";
+import { instructionVersion } from "../lead/instructions.ts";
+import { recordUse, type CachePart, type CacheUsage } from "./cacheParts.ts";
+
+export const CACHE_LIFETIME_MS = 60 * 60_000;
+const hash = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const hashJson = (value: unknown) => hash(JSON.stringify(value));
+
+export type LeadingBlock = NonNullable<ClaudeAgentSdkQueryOpenInput["leadingCacheBlock"]>;
+
+interface ObservedList {
+  readonly scope: McpThreadInvocationScope;
+  readonly sha: string;
+}
+
+interface Observation {
+  readonly startedAt: number;
+  readonly usage: CacheUsage | undefined;
+}
+
+interface Prepared {
+  readonly options: ClaudeAgentSdkQueryOptions;
+  readonly block: LeadingBlock;
+  readonly seat: CachePart["seat"];
+  readonly threadId: ThreadId;
+  readonly authHash: string;
+  readonly configHash: string;
+  readonly expiresAt: number;
+  observed: Observation | undefined;
+  offeredAt: number | undefined;
+  fresh: boolean;
+}
+
+interface Lease extends ObservedList {
+  readonly ready: Deferred.Deferred<boolean>;
+}
+
+interface WarmSession extends ObservedList {
+  readonly part: CachePart;
+  readonly options: ClaudeAgentSdkQueryOptions;
+  readonly block: LeadingBlock;
+  readonly modelsJson: string;
+  readonly configHash: string;
+  readonly expiresAt: number;
+}
+
+const configHash = (settings: ServerSettings) => hash(JSON.stringify(settings.providerInstances));
+
+const slot = ({ orgId, agentId, seat }: Pick<CachePart, "orgId" | "agentId" | "seat">) =>
+  JSON.stringify([orgId, agentId, seat]);
+
+const measure = (message: SDKMessage) => {
+  if (
+    message.type !== "stream_event" ||
+    message.parent_tool_use_id !== null ||
+    message.event.type !== "message_start"
+  )
+    return undefined;
+  const { usage } = message.event.message;
+  return {
+    read: usage.cache_read_input_tokens ?? 0,
+    written: usage.cache_creation_input_tokens ?? 0,
+    input: usage.input_tokens,
+  };
+};
+
+const make = () => {
+  const prepared = new Map<ThreadId, Prepared>();
+  const lists = new Map<ThreadId, ObservedList & { authHash: string; expiresAt: number }>();
+  const sessions = new Map<string, WarmSession>();
+  const leases = new Map<string, Lease>();
+
+  const prune = (now: number) => {
+    const expire = <K>(map: Map<K, { expiresAt: number }>) => {
+      for (const [key, value] of map) if (now >= value.expiresAt) map.delete(key);
+    };
+    expire(prepared);
+    expire(lists);
+    expire(sessions);
+  };
+
+  return {
+    prune,
+    observeQuery: Effect.fn("KinCacheSessions.observeQuery")(function* (
+      input: Omit<
+        Prepared,
+        "authHash" | "configHash" | "expiresAt" | "observed" | "offeredAt" | "fresh"
+      >,
+      settings: ServerSettings,
+      query: ClaudeAgentSdkQuerySession,
+    ) {
+      const servers = Object.entries(input.options.mcpServers ?? {});
+      const server = servers[0]?.[1];
+      const auth = server?.type === "http" ? server.headers?.Authorization : undefined;
+      if (
+        servers.length !== 1 ||
+        servers[0]?.[0] !== "t3-code" ||
+        server?.type !== "http" ||
+        auth === undefined
+      )
+        return query;
+      const now = yield* Clock.currentTimeMillis;
+      prune(now);
+      const entry: Prepared = {
+        ...input,
+        options: { ...input.options, mcpServers: { "t3-code": { ...server, headers: {} } } },
+        authHash: hash(auth),
+        configHash: configHash(settings),
+        expiresAt: now + CACHE_LIFETIME_MS,
+        observed: undefined,
+        offeredAt: undefined,
+        fresh: input.options.resume === undefined,
+      };
+      prepared.set(input.threadId, entry);
+      return {
+        ...query,
+        offer: (message) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.tap((at) =>
+              Effect.sync(() => {
+                entry.offeredAt = at;
+                entry.observed = undefined;
+                prepared.set(input.threadId, entry);
+              }),
+            ),
+            Effect.andThen(query.offer(message)),
+          ),
+        messages: query.messages.pipe(
+          Stream.tap((message) =>
+            Effect.sync(() => {
+              if (entry.offeredAt === undefined || entry.observed !== undefined) return;
+              const usage = measure(message);
+              if (usage === undefined) return;
+              entry.observed = {
+                startedAt: entry.offeredAt,
+                usage: entry.fresh ? usage : undefined,
+              };
+              entry.fresh = false;
+            }),
+          ),
+        ),
+      } satisfies ClaudeAgentSdkQuerySession;
+    }),
+    observeList: (scope: McpThreadInvocationScope, auth: string, sha: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          prune(now);
+          lists.set(scope.thread.threadId, {
+            scope,
+            sha,
+            authHash: hash(auth),
+            expiresAt: now + CACHE_LIFETIME_MS,
+          });
+        }),
+      ),
+    recordTurn: Effect.fn("KinCacheSessions.recordTurn")(function* (row: {
+      readonly orgId: KinOrgId;
+      readonly agentId: KinAgentId;
+      readonly wakeupId: KinWakeupId;
+      readonly threadId: ThreadId;
+      readonly lastRequestAt: number | null;
+    }) {
+      const entry = prepared.get(row.threadId);
+      const roster = lists.get(row.threadId);
+      if (
+        row.lastRequestAt === null ||
+        entry === undefined ||
+        entry.observed === undefined ||
+        roster?.authHash !== entry.authHash
+      )
+        return;
+      const observation = entry.observed;
+      entry.observed = undefined;
+      const sql = yield* SqlClient.SqlClient;
+      const [lead] = yield* sql<{ modelsJson: string }>`SELECT models_json AS "modelsJson"
+        FROM kin_leads WHERE org_id = ${row.orgId} AND agent_id = ${row.agentId}`;
+      if (lead === undefined) return;
+      const part = {
+        orgId: row.orgId,
+        agentId: row.agentId,
+        seat: entry.seat,
+        model: entry.options.model,
+        fingerprint: hashJson([
+          row.orgId,
+          row.agentId,
+          entry.seat,
+          roster.sha,
+          instructionVersion,
+          entry.options.model,
+          "leadingBlock",
+          entry.block,
+        ]),
+      } satisfies CachePart;
+      yield* recordUse(part, {
+        wakeupId: row.wakeupId,
+        startedAt: observation.startedAt,
+        lastRequestAt: row.lastRequestAt,
+        ...(observation.usage === undefined ? {} : { freshUsage: observation.usage }),
+      });
+      sessions.set(slot(part), {
+        part,
+        scope: roster.scope,
+        sha: roster.sha,
+        options: entry.options,
+        block: entry.block,
+        modelsJson: lead.modelsJson,
+        configHash: entry.configHash,
+        expiresAt: row.lastRequestAt + CACHE_LIFETIME_MS,
+      });
+    }),
+    current: (part: CachePart, modelsJson: string, settings: ServerSettings) => {
+      const current = sessions.get(slot(part));
+      return current?.modelsJson === modelsJson && current.configHash === configHash(settings)
+        ? current
+        : undefined;
+    },
+    keep: (session: WarmSession, at: number) => {
+      const key = slot(session.part);
+      if (sessions.get(key) === session)
+        sessions.set(key, { ...session, expiresAt: at + CACHE_LIFETIME_MS });
+    },
+    lease: (session: ObservedList) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const token = NodeCrypto.randomBytes(32).toString("hex");
+          const lease = {
+            scope: session.scope,
+            sha: session.sha,
+            ready: Deferred.makeUnsafe<boolean>(),
+          };
+          leases.set(token, lease);
+          return { token, ...lease };
+        }),
+        ({ token }) =>
+          Effect.sync(() => {
+            leases.delete(token);
+          }),
+      ),
+    lookup: (token: string) => leases.get(token),
+  };
+};
+
+export class KinCacheSessions extends Context.Service<KinCacheSessions, ReturnType<typeof make>>()(
+  "t3/kin/host/cacheSessions/KinCacheSessions",
+) {
+  static readonly layer = Layer.sync(KinCacheSessions, make);
+}
+
+export const isCacheListRequest = (method: string, body: unknown) =>
+  method === "POST" &&
+  Predicate.isReadonlyObject(body) &&
+  (body.method === "initialize" ||
+    body.method === "notifications/initialized" ||
+    body.method === "tools/list");
+
+export const cacheSessionsOf = (kin: KinServer["Service"] | undefined) =>
+  Option.getOrUndefined(
+    Option.flatMap(kin?.services ?? Option.none(), (services) =>
+      Context.getOption(services, KinCacheSessions),
+    ),
+  );
+
+export const recordTurn = Effect.fn("KinSessionUpkeep.recordTurn")(
+  function* (
+    row: { readonly orgId: KinOrgId; readonly agentId: KinAgentId; readonly wakeupId: KinWakeupId },
+    threadId: ThreadId,
+    lastRequestAt: number | null,
+  ) {
+    const service = Option.getOrUndefined(yield* Effect.serviceOption(KinCacheSessions));
+    if (service !== undefined) yield* service.recordTurn({ ...row, threadId, lastRequestAt });
+  },
+  Effect.catch(() => Effect.logWarning("Kin could not record cache-part use")),
+);

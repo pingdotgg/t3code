@@ -12,6 +12,8 @@ import {
   sessionEnvironment,
   withConfinementHook,
 } from "../../../claudeConfinement.ts";
+import { cacheSessionsOf } from "../../../host/cacheSessions.ts";
+import { KinServer } from "../../../KinServer.ts";
 import { type KinSessionPlan, KinSessions } from "../session.ts";
 import * as SessionContext from "../sessionContext.ts";
 import type { KinProvider } from "./provider.ts";
@@ -352,6 +354,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
         yield* Effect.serviceOption(SessionContext.KinSessionContext),
       );
       const settings = yield* Effect.serviceOption(ServerSettingsService);
+      const cache = cacheSessionsOf(Option.getOrUndefined(yield* Effect.serviceOption(KinServer)));
       let reportedMissingContext = false;
       const runHook = Effect.runPromiseWith(yield* Effect.context<never>());
       return ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
@@ -402,22 +405,44 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
               ),
           });
           const ttl = options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL;
-          return yield* runner.open({
+          const block =
+            leadingInstructions === undefined
+              ? undefined
+              : {
+                  type: "text" as const,
+                  text: leadingInstructions,
+                  cache_control: {
+                    type: "ephemeral" as const,
+                    ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
+                  },
+                };
+          const query = yield* runner.open({
             ...input,
             options,
-            ...(leadingInstructions === undefined || input.refresh || options.resume !== undefined
+            ...(block === undefined || input.refresh || options.resume !== undefined
               ? {}
-              : {
-                  leadingCacheBlock: {
-                    type: "text",
-                    text: leadingInstructions,
-                    cache_control: {
-                      type: "ephemeral",
-                      ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
-                    },
-                  },
-                }),
+              : { leadingCacheBlock: block }),
           });
+          if (
+            cache === undefined ||
+            input.refresh ||
+            block === undefined ||
+            (plan.seat !== "owner" && plan.seat !== "confined") ||
+            Option.isNone(settings)
+          )
+            return query;
+          const host = yield* settings.value.getSettings.pipe(Effect.option);
+          if (Option.isNone(host)) return query;
+          return yield* cache.observeQuery(
+            {
+              options,
+              block,
+              threadId: plan.thread,
+              seat: plan.seat,
+            },
+            host.value,
+            query,
+          );
         }),
       });
     }),
