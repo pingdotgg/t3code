@@ -353,7 +353,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
               options.instanceId,
               normalizeAcpRegistryCommands(commands, isVibe),
             ),
-          // Vibe loads a skill only from `/name`, so the composer's `$name` is lowered on the way out.
+          // Vibe loads a skill only from `/name`, so the composer's `$name` is lowered on the way
+          // out. A leading mention then reads as a native command, which skips T3's own turn
+          // instructions and app context for that turn, exactly as `/name` typed by hand does.
           ...(isVibe
             ? {
                 rewriteUserText: (text) =>

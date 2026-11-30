@@ -32,6 +32,13 @@ const advertisedCommandNames = (process.env.T3_ACP_AVAILABLE_COMMANDS ?? "")
   .filter((name) => name.length > 0);
 // Agents that load their commands from disk advertise them after session/new answers.
 const advertisedCommandsDelayMs = Number(process.env.T3_ACP_AVAILABLE_COMMANDS_DELAY_MS ?? "");
+// Bare names the mock advertises as skills, the way Vibe tags its skill commands.
+const advertisedSkillNames = new Set(
+  (process.env.T3_ACP_SKILL_COMMANDS ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0),
+);
 const loadedCommandNames = process.env.T3_ACP_LOADED_COMMANDS?.split(",").filter(Boolean);
 // omp advertises a loaded session's commands only after it answers session/load.
 const loadedCommandsDelayMs = Number(process.env.T3_ACP_LOADED_COMMANDS_DELAY_MS ?? "");
@@ -680,6 +687,9 @@ const program = Effect.gen(function* () {
             availableCommands: advertisedCommandNames.map((name) => ({
               name,
               description: `${name} command`,
+              ...(advertisedSkillNames.has(name)
+                ? { input: { type: "text" as const, hint: "instructions for the skill" } }
+                : {}),
             })),
           },
         });

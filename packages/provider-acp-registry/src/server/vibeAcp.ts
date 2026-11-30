@@ -27,14 +27,19 @@ export function isMistralVibeAgent(
 /**
  * Vibe resolves skill names from `/name`, as a leading command or a mention outside code
  * (`vibe/app_server/_skill_invocation.py`), and has no `$` syntax. Every `$name` the composer
- * inserts for a Vibe skill has to reach it as `/name` or the skill never loads.
+ * inserts for a Vibe skill has to reach it as `/name` or the skill never loads. Other spellings
+ * of the chip rule are prose, so only `$` is rewritten.
  */
 export function rewriteVibeSkillMentions(text: string, skillNames: ReadonlyArray<string>): string {
-  const names = new Set(skillNames.map((name) => name.toLowerCase()));
+  const names = new Map(skillNames.map((name) => [name.toLowerCase(), name]));
   if (names.size === 0) return text;
   return text.replace(
     new RegExp(SKILL_MENTION_PATTERN.source, "gu"),
-    (match: string, prefix: string, name: string) =>
-      names.has(name.toLowerCase()) ? `${prefix}/${name}` : match,
+    (match: string, prefix: string, name: string) => {
+      const symbol = match.slice(prefix.length, match.length - name.length);
+      // Vibe matches the advertised spelling, so emit the skill's name rather than the user's.
+      const skillName = symbol === "$" ? names.get(name.toLowerCase()) : undefined;
+      return skillName === undefined ? match : `${prefix}/${skillName}`;
+    },
   );
 }

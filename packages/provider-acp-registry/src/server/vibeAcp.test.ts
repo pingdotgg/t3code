@@ -1,60 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { normalizeAcpRegistryCommands } from "./probe.ts";
 import { isMistralVibeAgent, isVibeSkillCommand, rewriteVibeSkillMentions } from "./vibeAcp.ts";
 
-// Trimmed from `vibe-acp` 3.1.4's available_commands_update: skills carry the fixed skill hint,
-// built-in commands carry their own hint or none.
-const vibeCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand> = [
-  {
-    name: "file-pr",
-    description: "Use when the user asks to file, open, or create a PR or Pull Request.",
-    input: { type: "text", hint: "instructions for the skill" },
-  },
-  {
-    name: "compact",
-    description: "Compact conversation history by summarizing.",
-    input: { type: "text", hint: "Optional instructions to guide the compaction summary" },
-  },
-  { name: "log", description: "Show path to current session log directory" },
-];
-
 describe("Vibe skills", () => {
-  it("files Vibe's bare-named skill commands under skills instead of commands", () => {
-    const { skills, slashCommands } = normalizeAcpRegistryCommands(vibeCommands, true);
-
-    assert.deepStrictEqual(
-      skills.map((skill) => skill.name),
-      ["file-pr"],
-    );
-    assert.deepStrictEqual(
-      slashCommands.map((command) => command.name),
-      ["compact", "log"],
-    );
-  });
-
-  it("leaves the bare names of every other ACP agent as commands", () => {
-    const { skills, slashCommands } = normalizeAcpRegistryCommands(vibeCommands);
-
-    assert.deepStrictEqual(skills, []);
-    assert.deepStrictEqual(
-      slashCommands.map((command) => command.name),
-      ["file-pr", "compact", "log"],
-    );
-  });
-
-  it("still strips the $ prefix agents like Copilot advertise", () => {
-    const { skills } = normalizeAcpRegistryCommands([
-      { name: "$review", description: "Review the diff", input: null },
-    ]);
-
-    assert.deepStrictEqual(
-      skills.map((skill) => skill.name),
-      ["review"],
-    );
-  });
-
   it("lowers $skill mentions to the /name Vibe resolves", () => {
     assert.strictEqual(
       rewriteVibeSkillMentions("$file-pr review this diff", ["file-pr"]),
@@ -75,8 +23,15 @@ describe("Vibe skills", () => {
     assert.strictEqual(rewriteVibeSkillMentions("$file-pr go", []), "$file-pr go");
   });
 
-  it("matches a skill name the user typed in another case", () => {
-    assert.strictEqual(rewriteVibeSkillMentions("$File-PR go", ["file-pr"]), "/File-PR go");
+  it("rewrites to the skill's advertised spelling", () => {
+    assert.strictEqual(rewriteVibeSkillMentions("$File-PR go", ["file-pr"]), "/file-pr go");
+  });
+
+  it("leaves other currency signs alone", () => {
+    assert.strictEqual(
+      rewriteVibeSkillMentions("€tdd is not a skill", ["tdd"]),
+      "€tdd is not a skill",
+    );
   });
 
   it("recognizes Vibe by registry id and by local executable", () => {

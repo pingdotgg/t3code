@@ -360,6 +360,42 @@ describe("ACP Registry probe", () => {
     });
   });
 
+  it("routes a Vibe agent's bare-named skill commands to the provider skill menu", () => {
+    // `vibe-acp` 3.1.4 tags each skill command with this hint and gives built-ins their own or none.
+    const commands = normalizeAcpRegistryCommands(
+      [
+        {
+          name: "file-pr",
+          description: "File a pull request",
+          input: { type: "text", hint: "instructions for the skill" },
+        },
+        {
+          name: "compact",
+          description: "Compact the conversation",
+          input: { type: "text", hint: "Optional instructions to guide the compaction summary" },
+        },
+        { name: "log", description: "Show the session log path" },
+      ],
+      true,
+    );
+
+    expect(commands.skills.map((skill) => skill.name)).toEqual(["file-pr"]);
+    expect(commands.slashCommands.map((command) => command.name)).toEqual(["compact", "log"]);
+  });
+
+  it("keeps a bare-named skill command in / for every other agent", () => {
+    const commands = normalizeAcpRegistryCommands([
+      {
+        name: "file-pr",
+        description: "File a pull request",
+        input: { type: "text", hint: "instructions for the skill" },
+      },
+    ]);
+
+    expect(commands.skills).toEqual([]);
+    expect(commands.slashCommands.map((command) => command.name)).toEqual(["file-pr"]);
+  });
+
   it.effect("lists native sessions and logs out through generic ACP lifecycle methods", () => {
     const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
       search: () => Effect.die("unused search"),
@@ -506,6 +542,42 @@ describe("ACP Registry probe", () => {
 
       expect(result.slashCommands).toEqual([{ name: "review", description: "review command" }]);
       expect(result.skills.map((skill) => skill.name)).toEqual(["triage"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("files the skills a Vibe agent advertises by bare name", () =>
+    Effect.gen(function* () {
+      const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+        search: () => Effect.die("unused search"),
+        prepare: () => Effect.die("unused prepare"),
+        refreshIndex: () => Effect.succeed(false),
+        invalidateIndex: () => Effect.void,
+        inspect: () => Effect.die("unused inspect"),
+        uninstallManagedBinary: () => Effect.die("unused uninstall"),
+        resolve: () =>
+          Effect.succeed({
+            distribution: "local" as const,
+            spawn: {
+              command: "node",
+              args: [mockAgentPath],
+              env: {
+                ...process.env,
+                T3_ACP_AVAILABLE_COMMANDS: "file-pr,tdd,compact",
+                T3_ACP_SKILL_COMMANDS: "file-pr,tdd",
+              },
+            },
+          }),
+      });
+
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({ agentId: "mistral-vibe" }),
+        cwd: process.cwd(),
+        environment: process.env,
+      }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
+      expect(result.skills.map((skill) => skill.name)).toEqual(["file-pr", "tdd"]);
+      expect(result.slashCommands.map((command) => command.name)).toEqual(["compact"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
