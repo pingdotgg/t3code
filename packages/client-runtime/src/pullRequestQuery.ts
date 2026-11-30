@@ -15,7 +15,8 @@ const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
   failure: "failing",
   failing: "failing",
 };
-// Unsupported GitHub PR qualifiers to ignore (issue-only category, has, reason stay labels).
+// GitHub's own PR search qualifiers the list cannot apply: dropped, not read as namespaced
+// labels, so a pasted GitHub query keeps its results. `label:team:x` still reaches such labels.
 const IGNORED_QUALIFIERS = new Set(
   `archived assignee base closed commenter comments created head in interactions involves
   language linked mentions merged milestone no org project reactions repo review-involves
