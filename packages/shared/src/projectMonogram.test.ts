@@ -30,6 +30,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("v\u0301elo")).toBe("V\u0301O");
     expect(projectMonogram("สวัสดี")).toBe("สดี");
     expect(projectMonogram("ǰava")).toBe("J\u030CA");
+    expect(projectMonogram("क्षेत्र योजना")).toBe("क्षेयो");
+    expect(projectMonogram("क्\u200Dषेत्र योजना")).toBe("क्\u200Dषेयो");
+    expect(projectMonogram("वाक्X")).toBe("वाX");
+    expect(projectMonogram("वाक्\u200DAPI2")).toBe("वाA");
   });
 
   it("normalizes width and keeps supplementary ideographs whole", () => {
