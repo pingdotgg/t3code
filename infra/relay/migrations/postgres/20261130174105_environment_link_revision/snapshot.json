@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "dc2002eb-8298-4204-b58e-27b85272bf1a",
+  "prevIds": ["c739638b-0ff1-4658-aa47-54302b661268"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "link_revision"],
+      "writes": [
+        "s|col|public.relay_environment_links.link_revision",
+        "n|col|public.relay_environment_links.link_revision",
+        "e|col|public.relay_environment_links.link_revision"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "cleanup_recorded"],
+      "writes": [
+        "s|col|public.relay_environment_links.cleanup_recorded",
+        "n|col|public.relay_environment_links.cleanup_recorded",
+        "e|col|public.relay_environment_links.cleanup_recorded"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "link_revision",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "cleanup_recorded",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

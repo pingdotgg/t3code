@@ -1,5 +1,5 @@
 import type { RelayManagedEndpoint, RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
-import { and, eq, exists, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -86,6 +86,7 @@ interface ManagedEndpointAllocationKey {
   readonly userId: string;
   readonly environmentId: string;
   readonly allocationId?: string;
+  readonly provisionedBeforeRevocation?: string;
 }
 
 interface ReserveManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
@@ -201,6 +202,12 @@ const whereAllocation = (input: ManagedEndpointAllocationKey) =>
     input.allocationId === undefined
       ? undefined
       : eq(relayManagedEndpointAllocations.allocationId, input.allocationId),
+    input.provisionedBeforeRevocation === undefined
+      ? undefined
+      : and(
+          lt(relayManagedEndpointAllocations.createdAt, input.provisionedBeforeRevocation),
+          lte(relayManagedEndpointAllocations.updatedAt, input.provisionedBeforeRevocation),
+        ),
   );
 
 const make = Effect.gen(function* () {

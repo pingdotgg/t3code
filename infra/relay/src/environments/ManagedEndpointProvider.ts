@@ -179,6 +179,7 @@ export class ManagedEndpointProvider extends Context.Service<
     readonly prepareDeprovision: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly provisionedBeforeRevocation?: string;
     }) => Effect.Effect<
       ManagedEndpointDeprovisionTarget | null,
       ManagedEndpointDeprovisioningFailed
@@ -728,7 +729,7 @@ const make = Effect.gen(function* () {
   });
 
   const prepareDeprovision = Effect.fn("relay.managed_endpoint_provider.prepare_deprovision")(
-    function* (input: { readonly userId: string; readonly environmentId: string }) {
+    function* (input: Parameters<ManagedEndpointProvider["Service"]["prepareDeprovision"]>[0]) {
       return yield* allocations.get(input).pipe(
         Effect.mapError(
           (cause) =>

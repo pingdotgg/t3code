@@ -322,6 +322,7 @@ describe("EnvironmentLinker", () => {
       },
       environmentPublicKey,
       linkedAt: "2026-01-01T00:00:00.000Z",
+      linkRevision: "link-revision",
     });
     let linkedKey = "another-environment-key";
     return Effect.gen(function* () {

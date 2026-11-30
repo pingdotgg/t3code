@@ -184,6 +184,7 @@ function harness() {
                 label: "Desktop",
                 environmentPublicKey: "key",
                 linkedAt: state.updatedAt,
+                linkRevision: "link-revision",
                 endpoint: {
                   httpBaseUrl: "https://env.test",
                   wsBaseUrl: "wss://env.test",

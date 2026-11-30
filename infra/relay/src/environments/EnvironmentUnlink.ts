@@ -63,6 +63,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             Effect.gen(function* () {
               const revoked = yield* links.revokeForUser({
                 ...key,
+                linkRevision: link.linkRevision,
                 allocationId: target?.allocationId ?? null,
                 inboxKey,
               });
@@ -75,15 +76,27 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
               return revoked;
             }),
           );
+          if (!unlinked) return false;
         }
 
         const cleanup = yield* links.getRevokedCleanup(key);
         yield* finishRevokedInboxCleanup(key, cleanup);
         // Only account deletion may remove an allocation that has no recorded revocation.
-        const allocationId = input.forceDisconnect ? target?.allocationId : cleanup?.allocationId;
+        const legacyTarget =
+          cleanup?.legacy && !input.forceDisconnect
+            ? yield* provider.prepareDeprovision({
+                ...key,
+                provisionedBeforeRevocation: cleanup.revokedAt,
+              })
+            : null;
+        const allocationId = input.forceDisconnect
+          ? target?.allocationId
+          : (cleanup?.allocationId ?? legacyTarget?.allocationId);
         if (allocationId == null) return unlinked;
         const cleanupTarget =
-          link !== null || input.forceDisconnect ? target : yield* provider.prepareDeprovision(key);
+          link !== null || input.forceDisconnect
+            ? target
+            : (legacyTarget ?? (yield* provider.prepareDeprovision(key)));
         if (cleanupTarget?.allocationId !== allocationId) return unlinked;
 
         // A revoked host can still be connected, which prevents Cloudflare from deleting its tunnel.
@@ -91,7 +104,11 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
         const teardown = { ...key, forceDisconnect, requireNoActiveLink: true };
         if (yield* provider.deprovision({ ...teardown, target: cleanupTarget })) return unlinked;
 
-        const retryTarget = yield* provider.prepareDeprovision(key);
+        const retryTarget = yield* provider.prepareDeprovision(
+          legacyTarget && cleanup
+            ? { ...key, provisionedBeforeRevocation: cleanup.revokedAt }
+            : key,
+        );
         if ((yield* links.getForUser(key)) !== null) {
           if (input.cleanupOnly) return yield* new EnvironmentCleanupConflict();
           return unlinked;

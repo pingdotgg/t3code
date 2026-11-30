@@ -80,6 +80,8 @@ export const relayEnvironmentLinks = pgTable(
     holdWebhooksWhileOffline: boolean("hold_webhooks_while_offline").notNull().default(false),
     createdByDeviceId: varchar("created_by_device_id", { length: 191 }),
     revokedAt: varchar("revoked_at", { length: 64 }),
+    linkRevision: uuid("link_revision").notNull().defaultRandom(),
+    cleanupRecorded: boolean("cleanup_recorded").notNull().default(false),
     cleanupAllocationId: uuid("cleanup_allocation_id"),
     cleanupInboxKey: text("cleanup_inbox_key"),
     createdAt: varchar("created_at", { length: 64 }).notNull(),

@@ -596,6 +596,7 @@ const linkedEnvironmentRecord = {
   },
   environmentPublicKey: "public-key",
   linkedAt: "2026-07-28T00:00:00.000Z",
+  linkRevision: "link-revision",
 } as const;
 
 describe("relay managed tunnel recovery", () => {
@@ -1465,6 +1466,29 @@ describe("relay environment unlink", () => {
       ),
     );
   });
+
+  it.effect("leaves credentials and tunnel alone if revocation loses its link revision", () =>
+    Effect.gen(function* () {
+      const revoked = yield* unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+      });
+      expect(revoked).toBe(false);
+    }).pipe(
+      Effect.provide(
+        layerRelayUnlinkTest({
+          getForUser: () => Effect.succeed(linkedEnvironmentRecord),
+          revokeForUser: ({ linkRevision }) =>
+            Effect.sync(() => {
+              expect(linkRevision).toBe(linkedEnvironmentRecord.linkRevision);
+              return false;
+            }),
+          revokeCredential: () => Effect.die("must spare the replacement's credentials"),
+          deprovision: () => Effect.die("must spare the replacement's tunnel"),
+        }),
+      ),
+    ),
+  );
 
   it.effect(
     "reports cleanup complete only after a claim succeeds or the allocation is gone",
