@@ -4,8 +4,9 @@
 //! - `44px` transparent header with the sidebar toggle at `x = 90px` from the
 //!   window edge (`36px` inside the sidebar column, right of macOS traffic lights).
 //! - Inset panel card:
-//!   - Fixed top `SidebarGroup` (`p-2` = `8px`): `"Search"` (`h-8`, `text-sm font-medium`)
-//!     + trailing `28x28` icon buttons (`ListFilter`, `SquarePen`).
+//!   - Fixed top `SidebarGroup` (`p-2` = `8px`): a fully rounded `"Search"` field (`h-8`,
+//!     `text-sm font-medium`) + a fully rounded group of `24x24` icon buttons (`ListFilter`,
+//!     `SquarePen`), boxed like the browser toolbar (Nick, 2026-11-30).
 //!   - Scrollable `SidebarGroup` (`px-2 pb-2`, `gap-px`): pinned cards, a subtle divider, then
 //!     active cards (`SidebarThreadRow.tsx` `variant="card"`, two lines, `rounded-md`:
 //!     line 1 favicon + status dot + title + pin + hover icon-only settle; line 2 provider ·
@@ -73,6 +74,10 @@ pub(crate) const SIDEBAR_LAST_LINE_BOTTOM_INSET_PX: f32 =
 const SEARCH_RADIUS_PX: f32 = 6.0;
 /// `size-7` (`28px`) for `SidebarHeaderIconButton` and `SidebarTrigger`.
 const HEADER_ICON_BTN_PX: f32 = 28.0;
+/// A button inside the top row's rounded group, sized like the browser's nav buttons.
+const HEADER_GROUP_BTN_PX: f32 = 24.0;
+/// Inner padding of the top row's rounded button group (`TOOLBAR_INNER_PADDING_PX`).
+const HEADER_GROUP_PADDING_PX: f32 = 3.0;
 /// `size-4` (`16px`) for `ProjectFavicon` / `ProjectMonogram` in thread rows.
 const ROW_FAVICON_PX: f32 = 16.0;
 /// Gap between the favicon and the title. Conn web uses `gap-1.5` (`6px`); we add `2px` (#278).
@@ -255,8 +260,23 @@ pub(crate) fn render_thread_sidebar(
                 .child(icons::chrome(IconName::PanelLeftClose, muted)),
         );
 
-    // Top row (`SidebarThreadHeader.tsx`): "Search" soft field + trailing icon buttons.
-    let mut header_actions = div().flex().flex_row().items_center().flex_shrink_0();
+    // Top row, boxed like the browser toolbar: the search is its own rounded field and the
+    // filter and new-thread buttons share one fully rounded group (`render_nav_toolbar_group`).
+    let field_bg = hsla(tokens.shell_field);
+    let control_bg = hsla(tokens.shell_control);
+    let control_border = hsla(tokens.shell_divider_header);
+    let mut header_actions = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .h(px(geometry.toolbar_height_px))
+        .px(px(HEADER_GROUP_PADDING_PX))
+        .gap(px(2.0))
+        .rounded_full()
+        .bg(control_bg)
+        .border_1()
+        .border_color(control_border);
     // The button shows the project it filters to (`ProjectFavicon`, `size-4`), else the filter
     // glyph.
     let filter_icon = active_workspace
@@ -325,8 +345,14 @@ pub(crate) fn render_thread_sidebar(
         .flex_1()
         .min_w_0()
         .h(px(geometry.toolbar_height_px))
-        .px(px(8.0))
-        .rounded(px(SEARCH_RADIUS_PX))
+        // The icon sits over the row favicons and the placeholder starts where thread titles
+        // do: inset + border + this padding = `ROW_HORIZONTAL_INSET_PX`.
+        .pl(px(ROW_HORIZONTAL_INSET_PX - 1.0))
+        .pr(px(10.0))
+        .rounded_full()
+        .bg(field_bg)
+        .border_1()
+        .border_color(control_border)
         .cursor_text()
         .text_size(px(TITLE_FONT_SIZE_PX))
         .line_height(px(TITLE_LINE_HEIGHT_PX))
@@ -349,6 +375,7 @@ pub(crate) fn render_thread_sidebar(
             div().flex_1().min_w_0().child(
                 Input::new(search_input)
                     .appearance(false)
+                    .px_0()
                     .text_size(px(TITLE_FONT_SIZE_PX)),
             ),
         );
@@ -378,7 +405,7 @@ pub(crate) fn render_thread_sidebar(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(8.0))
         .w_full()
         .flex_shrink_0()
         .p(px(SIDEBAR_CONTENT_INSET_PX))
@@ -818,16 +845,16 @@ fn sidebar_header_icon_btn(
     tokens: &Tokens,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let hover_bg = hsla(tokens.sidebar_row_hover);
+    let hover_bg = hsla(tokens.shell_highlight);
 
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .size(px(HEADER_ICON_BTN_PX))
+        .size(px(HEADER_GROUP_BTN_PX))
         .flex_shrink_0()
-        .rounded(px(ROW_RADIUS_PX))
+        .rounded_full()
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .on_click(on_click)
