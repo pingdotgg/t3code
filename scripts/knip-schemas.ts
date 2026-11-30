@@ -82,16 +82,34 @@ function findSchemas({ cwd, configPath, files }: Project) {
   const checker = program.getTypeChecker();
   const configFiles = configPath ? [configPath, ...extendedConfigs.keys()] : [];
   // Packages are covered by the lockfile in the cache salt.
-  const imports = (source: ts.SourceFile, seen: Set<string>) => {
-    for (const statement of source.statements) {
+  // Every module specifier counts, including `import("./x.ts").T` types and
+  // dynamic imports, since any of them can carry the type of an export.
+  const directImports = new Map<ts.SourceFile, Array<ts.SourceFile>>();
+  const importsOf = (source: ts.SourceFile) => {
+    const known = directImports.get(source);
+    if (known) return known;
+    const found: Array<ts.SourceFile> = [];
+    const visit = (node: ts.Node): void => {
       const specifier =
-        ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
-          ? statement.moduleSpecifier
-          : undefined;
+        ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+          ? node.moduleSpecifier
+          : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
+            ? node.argument.literal
+            : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+              ? node.arguments[0]
+              : undefined;
       const imported = specifier
         ? checker.getSymbolAtLocation(specifier)?.declarations?.[0]?.getSourceFile()
         : undefined;
-      if (!imported || imported.fileName.includes("/node_modules/")) continue;
+      if (imported && !imported.fileName.includes("/node_modules/")) found.push(imported);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    directImports.set(source, found);
+    return found;
+  };
+  const imports = (source: ts.SourceFile, seen: Set<string>) => {
+    for (const imported of importsOf(source)) {
       if (seen.has(imported.fileName)) continue;
       seen.add(imported.fileName);
       imports(imported, seen);

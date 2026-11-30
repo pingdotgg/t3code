@@ -68,6 +68,7 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
       import * as ns from "./namespace.ts";
       console.log(ns);
       export { Remote as Reexported } from "./remote.ts";
+      export const Typed = null as unknown as import("./typed.ts").Typed;
       export const Text = S.String;
       export const Alias = Text;
       const Internal = S.Boolean;
@@ -92,6 +93,9 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
     `,
       );
     remote("S.Struct({ id: S.Number })");
+    const typed = (type: string) =>
+      write("typed.ts", `import * as S from "effect/Schema"; export type Typed = ${type};`);
+    typed("typeof S.String");
     write(
       "namespace.ts",
       `
@@ -106,12 +110,18 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
     const allowed = run(true);
     expect(allowed.status, allowed.stderr + allowed.stdout).toBe(0);
     expect(JSON.parse(allowed.stdout).issues).toEqual([]);
-    // entry.ts is unchanged, but its cached verdict for Reexported must not outlive remote.ts.
-    remote("{ id: 1 }");
-    const stale = run(true);
-    expect(stale.status, stale.stderr).toBe(1);
-    expect(stale.stdout).toContain('"Reexported"');
-    remote("S.Struct({ id: S.Number })");
+    // entry.ts is unchanged, but its cached verdicts must not outlive the files it imports.
+    for (const [edit, restore, name] of [
+      [() => remote("{ id: 1 }"), () => remote("S.Struct({ id: S.Number })"), "Reexported"],
+      [() => typed("{ id: number }"), () => typed("typeof S.String"), "Typed"],
+    ] as const) {
+      edit();
+      const stale = run(true);
+      expect(stale.status, stale.stderr).toBe(1);
+      expect(stale.stdout).toContain(`"${name}"`);
+      restore();
+      expect(run(true).status).toBe(0);
+    }
 
     NodeFS.appendFileSync(
       NodePath.join(cwd, "entry.ts"),
