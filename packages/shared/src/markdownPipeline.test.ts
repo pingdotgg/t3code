@@ -1029,7 +1029,7 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
     "img",
   ]);
   expect(images(tree).map((image) => image.properties)).toEqual([
-    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp" },
+    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp", dataStandalone: true },
     { src: "docs/dark.webp", dataStandalone: true },
     {
       dataLocalSrc: String.raw`C:\shots\light.png`,
@@ -1073,10 +1073,16 @@ it("marks a <picture> image standalone exactly where a bare <img> would be", () 
   ]) {
     expect(standalone(wrap(picture))).toEqual(standalone(wrap(image)));
   }
-  // A raw-HTML block between other blocks, as an agent's README-style reply writes it.
-  expect(standalone(`# Heading\n\n<picture>\n${image}\n</picture>\n\nParagraph`)).toEqual(
-    standalone(`# Heading\n\n${image}\n\nParagraph`),
-  );
+  // Raw-HTML blocks between other blocks, as an agent's README-style reply writes them.
+  const multilinePicture = `<picture>\n${image}\n</picture>`;
+  for (const [block, expected] of [
+    [multilinePicture, [true]],
+    [image, [true]],
+    [`${multilinePicture} caption`, [false]],
+    [`${multilinePicture}${multilinePicture}`, [false, false]],
+  ] as const) {
+    expect(standalone(`# Heading\n\n${block}\n\nParagraph`)).toEqual(expected);
+  }
   expect(standalone(`<p align="center">${picture}</p>`)).toEqual([true]);
   expect(standalone(`Inline ${picture} icon`)).toEqual([false]);
 });
