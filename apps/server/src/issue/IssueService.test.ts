@@ -24,6 +24,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
@@ -160,6 +161,7 @@ function makeService(input: {
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly resolvedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
   readonly refreshedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
+  readonly discovered?: Array<string>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
@@ -192,6 +194,13 @@ function makeService(input: {
                 Effect.succeed(
                   Option.fromNullishOr(input.projects.find((p) => p.id === projectId)),
                 ),
+            }),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => undefined,
+              discover: Effect.sync(() => {
+                input.discovered?.push("discover");
+                return [];
+              }),
             }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
               resolve: (_, options) =>
@@ -277,8 +286,10 @@ describe("IssueService", () => {
           remoteUrl: "ssh://git@forge-ssh:2222/acme/web.git",
         },
       };
+      const discovered: string[] = [];
       const service = yield* makeService({
         projects: [{ ...shell, repositoryIdentity: stale }],
+        discovered,
         resolvedIdentity: stale,
         refreshedIdentity: {
           ...stale,
@@ -289,6 +300,7 @@ describe("IssueService", () => {
       });
       const listed = yield* service.list({ state: "open" });
       expect(listed.trackers).toEqual([expect.objectContaining({ host: "192.0.2.10:3000" })]);
+      expect(discovered).toEqual(["discover"]);
     }),
   );
 

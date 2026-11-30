@@ -58,6 +58,7 @@ import { parseUrl } from "@t3tools/shared/url";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -281,6 +282,7 @@ const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
@@ -313,7 +315,7 @@ const make = Effect.gen(function* () {
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
-    refreshUnresolved: boolean,
+    rediscover: Effect.Effect<unknown> | undefined,
   ) => {
     const identity = project.repositoryIdentity;
     const read = (refresh: boolean) =>
@@ -323,10 +325,12 @@ const make = Effect.gen(function* () {
     return (
       identity == null || needsWebOrigin(identity)
         ? read(false).pipe(
-            // The cached read can predate a Forgejo login; a fresh listing reads it again.
+            // The cached read can predate a Forgejo login. Discovery forgets the host's verdict
+            // once a sign-in changed, so a fresh listing reads it again.
             Effect.filterOrElse(
-              (resolved) => !refreshUnresolved || resolved === null || !needsWebOrigin(resolved),
-              () => read(true),
+              (resolved) =>
+                rediscover === undefined || resolved === null || !needsWebOrigin(resolved),
+              () => rediscover!.pipe(Effect.andThen(read(true))),
             ),
           )
         : Effect.succeed(identity)
@@ -376,14 +380,13 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
+          const rediscover = filter.refreshUnresolved
+            ? yield* Effect.cached(sourceControl.discover)
+            : undefined;
           return yield* Effect.forEach(
             shells,
             (project) =>
-              resolveProjectTracker(
-                project,
-                bound.get(project.id),
-                filter.refreshUnresolved === true,
-              ).pipe(
+              resolveProjectTracker(project, bound.get(project.id), rediscover).pipe(
                 Effect.map((candidates) =>
                   candidates.map((candidate) => ({ project, ...candidate })),
                 ),

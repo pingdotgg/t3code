@@ -436,13 +436,15 @@ it.effect("asks again after a check that could not answer", () =>
   }),
 );
 
-it.effect("asks Forgejo again about an SSH remote once gt signs in", () => {
+it.effect("asks Forgejo about an SSH remote again once discovery sees a gt sign-in", () => {
   const remoteUrl = "ssh://git@localhost:32222/acme/web.git";
   let signedIn = false;
+  let gtAsked = 0;
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
     const output = TestSourceControlHost.processOutput;
     if (input.command === "git") return Effect.succeed(output(`origin\t${remoteUrl} (fetch)\n`));
-    if (input.command === "gt" && input.args[0] === "auth")
+    if (input.command === "gt" && input.args[0] === "auth") {
+      gtAsked += 1;
       return Effect.succeed(
         output(
           JSON.stringify(
@@ -450,9 +452,13 @@ it.effect("asks Forgejo again about an SSH remote once gt signs in", () => {
           ),
         ),
       );
+    }
     if (input.command === "gt" && input.args[0] === "config")
       return Effect.succeed(output("localhost\n"));
-    return Effect.die(`Unexpected ${input.command} ${input.args.join(" ")}`);
+    if (input.command === "gt" && input.args[0] === "version")
+      return Effect.succeed(output("gt version 2.0.0\n"));
+    if (input.command === "fj") return Effect.fail(notFound(input.command, input.cwd));
+    return Effect.succeed(output(""));
   };
   return Effect.gen(function* () {
     const instance = yield* forgejo.make;
@@ -465,8 +471,17 @@ it.effect("asks Forgejo again about an SSH remote once gt signs in", () => {
         remoteUrl,
       },
     });
-    assert.strictEqual((yield* resolve).context?.provider.kind, "unknown");
+    yield* registry.discover;
+    for (let read = 0; read < 3; read += 1) {
+      assert.strictEqual((yield* resolve).context?.provider.kind, "unknown");
+    }
+    const askedWhileSignedOut = gtAsked;
+    yield* resolve;
+    assert.strictEqual(gtAsked, askedWhileSignedOut);
+
     signedIn = true;
+    assert.strictEqual((yield* resolve).context?.provider.kind, "unknown");
+    yield* registry.discover;
     const provider = (yield* resolve).context?.provider;
     assert.strictEqual(provider?.kind, "forgejo");
     assert.strictEqual(provider?.baseUrl, "http://127.0.0.1:33000");
@@ -484,6 +499,9 @@ it.effect("asks Forgejo again about an SSH remote once gt signs in", () => {
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make(() => Effect.die("Discovery must not send a Forgejo API request")),
+    ),
+    Effect.provideService(SpawnExecutableResolution, (command) =>
+      command === "fj" ? undefined : onPath(command),
     ),
   );
 });
