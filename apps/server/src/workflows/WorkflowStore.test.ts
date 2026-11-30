@@ -810,6 +810,38 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   ),
 );
 
+it.effect("pruning keeps opened run keys when the poll cursor did not record the run", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const keys = [
+        'trigger:intake/["issues","app",[],""]:https://tracker.example/issues/1',
+        'trigger:intake/["pullRequests","app",[],""]:https://forge.example/pull/1',
+        "trigger:intake/every:60000:1970-01-01T00:01:00.000Z",
+        "hook:intake/push:first",
+      ];
+      // The listing did not advance either cursor before the run ended and the engine stopped.
+      yield* store.triggerSet('intake/["issues","app",[],""]', "1970-01-01T00:00:00.000Z");
+      yield* store.triggerSet('intake/["pullRequests","app",[],""]', "1970-01-01T00:01:00.000Z");
+      for (const key of keys) {
+        yield* started(store, key);
+        yield* store.runEnded(key, "skipped", "only a ping", null);
+        yield* store.enginePruned(key);
+      }
+
+      // The restarted poll still omits the items, so pruning runs before either is seen again.
+      const restarted = yield* WorkflowStore.make;
+      assert.equal(yield* restarted.pruneSkipped(0, 100), keys.length);
+      assert.deepStrictEqual(yield* restarted.runs(undefined), []);
+      assert.deepStrictEqual(
+        yield* Effect.forEach(keys, (key) => restarted.openedRunSeen("intake", key)),
+        [true, true, false, false],
+      );
+      assert.isFalse(yield* restarted.openedRunSeen("intake", keys[0]!.replace("/1", "/2")));
+    }),
+  ),
+);
+
 it.effect("tells watchers of the deletions that committed when a later workflow's fails", () =>
   withStore(
     Effect.gen(function* () {
