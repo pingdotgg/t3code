@@ -51,7 +51,6 @@ const emitMcpToolApprovalElicitation =
   process.env.T3_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION === "1";
 const emitElicitation = process.env.T3_ACP_EMIT_ELICITATION === "1";
 const elicitationSchema = process.env.T3_ACP_ELICITATION_SCHEMA;
-const elicitationMessage = process.env.T3_ACP_ELICITATION_MESSAGE ?? "Approve this request?";
 const decodeElicitationSchema = Schema.decodeUnknownSync(
   Schema.fromJsonString(AcpSchema.ElicitationSchema),
 );
@@ -1897,7 +1896,7 @@ const program = Effect.gen(function* () {
       if (emitElicitation || emitMcpToolApprovalElicitation) {
         const response = yield* agent.client.elicit({
           sessionId: requestedSessionId,
-          message: elicitationMessage,
+          message: "Approve this request?",
           mode: "form",
           requestedSchema: elicitationSchema
             ? decodeElicitationSchema(elicitationSchema)
