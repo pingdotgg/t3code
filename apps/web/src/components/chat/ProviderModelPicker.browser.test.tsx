@@ -112,6 +112,57 @@ it.each([false, true])(
   },
 );
 
+it("shows a JCode route's provider and API method in full", async () => {
+  const instanceId = ProviderInstanceId.make("jcode");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "JCode",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const name = "claude-opus-5 (Claude Code (claude-otter), claude-code:claude-otter)";
+  const options = new Map([
+    [
+      instanceId,
+      [
+        { slug: "jcode-route:otter", name },
+        {
+          slug: "jcode-route:panda",
+          name: "claude-opus-5 (Claude Code (claude-panda), claude-code:claude-panda)",
+        },
+      ],
+    ],
+  ]);
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="jcode-route:otter"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("option", { name: /claude-opus-5.*Choose provider/ }).click();
+  const row = page.getByRole("option", { name: /Claude Code \(claude-panda\)/ });
+  await expect.element(row.getByText("claude-code:claude-panda")).toBeVisible();
+  for (const text of row.element().querySelectorAll(".truncate")) {
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
+  }
+});
+
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",
