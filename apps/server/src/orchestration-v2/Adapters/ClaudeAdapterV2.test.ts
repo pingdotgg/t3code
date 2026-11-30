@@ -7035,12 +7035,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       assert.deepEqual(
         harness.events.flatMap((event) =>
-          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+          event.type === "steer.updated"
+            ? [[event.messageId, event.status, event.atPromptStart ?? false]]
+            : [],
         ),
         [
-          ["message-steer-started", "pending"],
-          ["message-steer-dropped", "pending"],
-          ["message-steer-started", "completed"],
+          ["message-steer-started", "pending", false],
+          ["message-steer-dropped", "pending", false],
+          ["message-steer-started", "completed", true],
         ],
       );
     }).pipe(
