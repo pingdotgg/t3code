@@ -1,6 +1,8 @@
+import { gtFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveWebLocaleSelection } from "./locales";
+import ru from "./translations/ru.json";
 
 describe("resolveWebLocaleSelection", () => {
   it.each([
@@ -14,5 +16,13 @@ describe("resolveWebLocaleSelection", () => {
       catalogLocale: catalog,
       formattingLocale: formatting,
     });
+  });
+});
+
+describe("Russian remove-project warning", () => {
+  it.each([21, 31, 101])("covers the threads of all %i checkouts", (count) => {
+    const text = gtFallback(ru.e3332e8a849ddce3, { count, $locale: "ru" });
+    expect(text).toContain(String(count));
+    expect(text).toContain("их треды");
   });
 });
