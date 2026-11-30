@@ -155,6 +155,42 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("in a task's turn, asking Rhea leaves Meera's separate ask open", () =>
+  Effect.gen(function* () {
+    const { chat, sql, direct, records } = yield* seed();
+    const lead = yield* askTurn("Plan the Juniper move", direct.chatId, rhea);
+    const { row: task } = yield* records.create(
+      orgId,
+      { actor: { _tag: "person", personId: rhea.personId }, via: "owner", askedBy: rhea.personId },
+      {
+        title: "Plan the Juniper move",
+        originKey: "probe-task",
+        owner: { _tag: "agent", agentId: KinAgentId.make(agentId) },
+      },
+    );
+    // The turn touched its own task, as a task's turn does.
+    yield* sql`INSERT INTO kin_events (event_id, org_id, agent_id, tag, priority, json,
+        received_at, queued_at, state, wakeup_id)
+      VALUES ('probe-changed', ${orgId}, ${agentId}, 'record.changed', 'P2',
+        ${JSON.stringify({ recordId: task.recordId, reason: "updated" })},
+        ${started}, ${started}, 'claimed', ${lead.wakeupId})`;
+    const call = (input: Parameters<typeof askQuestion>[2]) =>
+      inAskTurn(lead, "kin_ask", input, (turn, chatId) => askQuestion(turn, chatId, input));
+    const toMeera = yield* call({
+      to: "Meera",
+      question: "Which day can the Juniper van load?",
+      answers: [{ label: "Monday" }, { label: "Tuesday" }],
+    });
+    yield* call({
+      to: "Rhea",
+      question: "Is the cold room free on Monday?",
+      answers: [{ label: "Yes" }, { label: "No" }],
+    });
+    const meeraCard = decode((yield* chat.readAsk([meera], toMeera.askId)).widget.state);
+    assert.isUndefined(meeraCard.outcome, JSON.stringify(meeraCard.outcome));
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "posts in Zoya's own chat, only references it in the asking chat and refuses other members",
   () =>
