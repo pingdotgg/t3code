@@ -32,8 +32,9 @@ jobs:
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
+      test_mobile: ${{ steps.detect.outputs.test_mobile }}
       test_server: ${{ steps.detect.outputs.test_server }}
-      server_shards: ${{ github.repository == 'pingdotgg/t3code' && '[1,2,3,4,5,6,7,8]' || '[1,2,3,4]' }}
+      server_shards: ${{ github.repository == 'pingdotgg/t3code' && '[1,2,3,4,5,6,7,8]' || '[1,2,3,4,5,6]' }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
@@ -92,20 +93,38 @@ jobs:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
-
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
+      # Run independent read-only checks in parallel and collect every exit code.
+      - name: Check unused code, generated GraphQL operations, and i18n catalogs
+        run: |
+          set -uo pipefail
+          checks=(
+            "knip|vp run knip:check"
+            "gen-github|vp run --filter @t3tools/source-control-github generate --check"
+            "gen-expo|vp run --filter t3 generate --check"
+            "gen-linear|vp run --filter @t3tools/issue-tracker-linear generate --check"
+            "i18n|vp run i18n:check"
+          )
+          pids=()
+          names=()
+          for entry in "${checks[@]}"; do
+            name="${entry%%|*}"
+            cmd="${entry#*|}"
+            names+=("$name")
+            ( eval "$cmd" ) > "$RUNNER_TEMP/lint-${name}.log" 2>&1 < /dev/null &
+            pids+=("$!")
+          done
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            printf '::group::%s (exit %d)\n' "${names[$i]}" "$status"
+            cat "$RUNNER_TEMP/lint-${names[$i]}.log"
+            printf '::endgroup::\n'
+            if [[ "$status" -ne 0 ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Check
         run: vp check
@@ -277,7 +296,7 @@ jobs:
             packages/*/.vite-plus
           key: vite-plus-tasks-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
-  # Everything except `t3` (apps/server) and the web app, which has its own job
+  # Everything except `t3` (apps/server), web, and mobile, which each have their own job
   # below. `--parallel` drops the package dependency ordering that `vp run`
   # applies by default: these `test` tasks declare no `dependsOn` and resolve
   # workspace deps from source, so ordering only bought us idle runners between
@@ -342,7 +361,7 @@ jobs:
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test release checks
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
+        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/ci-changes.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
 
       - name: Finish installing browser secret helper build libraries
         timeout-minutes: 5
@@ -357,7 +376,7 @@ jobs:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
+          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
@@ -427,14 +446,73 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      - name: Restore Vitest module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: vitest-modules-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Save Vitest module cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-web-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+
+  test_mobile:
+    permissions:
+      contents: read
+      id-token: write
+    name: Test Mobile ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_mobile != 'false' }}
+    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Restore Vitest module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-mobile-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: vitest-modules-mobile-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Test
+        run: vp run --filter @t3tools/mobile test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Save Vitest module cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-mobile-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
   # separate workers, so no two server test files ever share a machine and the
   # isolation that flag buys is preserved exactly. Gating on `changes` avoids
-  # spinning up 8 runners on non-server PRs; forks use 4 shards to halve
+  # spinning up 8 runners on non-server PRs; forks use 6 shards to cut
   # runner setup overhead and stay within GitHub-hosted concurrency limits.
   test_server:
     permissions:
@@ -663,6 +741,7 @@ jobs:
         build,
         test,
         test_web,
+        test_mobile,
         test_server,
         rust,
         mobile_native_static_analysis,

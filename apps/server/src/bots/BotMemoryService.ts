@@ -269,6 +269,33 @@ const make = Effect.gen(function* () {
     string,
     { readonly identityHash: string; readonly drift: boolean }
   >();
+  const MAX_READ_CACHE_ENTRIES = 512;
+  const readFileCache = new Map<
+    string,
+    { readonly mtimeMs: number; readonly size: number; readonly file: BotMemoryFile }
+  >();
+
+  const cacheReadFile = (
+    resolvedPath: string,
+    mtimeMs: number,
+    size: number,
+    file: BotMemoryFile,
+  ): void => {
+    if (!readFileCache.has(resolvedPath) && readFileCache.size >= MAX_READ_CACHE_ENTRIES) {
+      const oldest = readFileCache.keys().next().value;
+      if (oldest !== undefined) readFileCache.delete(oldest);
+    }
+    readFileCache.set(resolvedPath, { mtimeMs, size, file });
+  };
+
+  const invalidateBotReadCache = (memoryRoot: string): void => {
+    const prefix = `${memoryRoot}${path.sep}`;
+    for (const key of readFileCache.keys()) {
+      if (key === memoryRoot || key.startsWith(prefix)) {
+        readFileCache.delete(key);
+      }
+    }
+  };
 
   const sha256Hex = (content: string) =>
     digester.digest(Digest.sha256, textEncoder.encode(content)).pipe(Effect.map(Hex.encode));
@@ -329,9 +356,9 @@ const make = Effect.gen(function* () {
             yield* fileSystem
               .makeDirectory(memoryRoot, { recursive: true })
               .pipe(Effect.mapError(ioError("makeDirectory", relativePath)));
-          }
-          if (yield* isPathSymlink(memoryRoot)) {
-            return yield* new BotMemoryPathError({ relativePath });
+            if (yield* isPathSymlink(memoryRoot)) {
+              return yield* new BotMemoryPathError({ relativePath });
+            }
           }
           const rootExists = yield* fileSystem
             .exists(memoryRoot)
@@ -351,9 +378,9 @@ const make = Effect.gen(function* () {
         yield* fileSystem
           .makeDirectory(memoryRoot, { recursive: true })
           .pipe(Effect.mapError(ioError("makeDirectory", relativePath)));
-      }
-      if (yield* isPathSymlink(memoryRoot)) {
-        return yield* new BotMemoryPathError({ relativePath });
+        if (yield* isPathSymlink(memoryRoot)) {
+          return yield* new BotMemoryPathError({ relativePath });
+        }
       }
       const rootExists = yield* fileSystem
         .exists(memoryRoot)
@@ -366,20 +393,22 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Ensures `<memoryRoot>` exists, validates the relative path against the strict
-   * allowlist, and verifies via `realPath` that neither `<memoryRoot>`, parent dirs,
-   * nor the target file symlink outside `<memoryRoot>`.
+   * Validates the relative path against the strict allowlist and verifies via `realPath`
+   * that neither `<memoryRoot>`, parent dirs, nor the target file symlink outside `<memoryRoot>`.
+   * When `createIfMissing` is false and `<memoryRoot>` does not yet exist, returns `null`.
    */
   const resolveContainedPath = Effect.fn("BotMemoryService.resolveContainedPath")(function* (
     memoryRoot: string,
     relativePath: string,
+    createIfMissing = true,
   ) {
     if (!validateMemoryRelativePath(relativePath)) {
       return yield* new BotMemoryPathError({ relativePath });
     }
 
-    const realRoot = yield* resolveVerifiedMemoryRoot(memoryRoot, relativePath, true);
+    const realRoot = yield* resolveVerifiedMemoryRoot(memoryRoot, relativePath, createIfMissing);
     if (realRoot === null) {
+      if (!createIfMissing) return null;
       return yield* new BotMemoryPathError({ relativePath });
     }
 
@@ -447,6 +476,79 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const readVerifiedLeafUnlocked = Effect.fn("BotMemoryService.readVerifiedLeafUnlocked")(
+    function* (realRoot: string, relativePath: string, kind: BotMemoryFileKind, fullPath: string) {
+      if (yield* isPathSymlink(fullPath)) {
+        return yield* new BotMemoryPathError({ relativePath });
+      }
+      const stat = yield* Effect.option(fileSystem.stat(fullPath));
+      if (Option.isNone(stat)) return null;
+      if (stat.value.type !== "File") {
+        return yield* new BotMemoryPathError({ relativePath });
+      }
+      const resolved = yield* fileSystem
+        .realPath(fullPath)
+        .pipe(Effect.mapError(ioError("realPathLeaf", relativePath)));
+      if (!isWithinRoot(resolved, realRoot)) {
+        return yield* new BotMemoryPathError({ relativePath });
+      }
+      if (Number(stat.value.size) > BOT_MEMORY_MAX_FILE_BYTES) {
+        return yield* new BotMemoryLimitError({
+          reason: "file_too_large",
+          relativePath,
+          limit: BOT_MEMORY_MAX_FILE_BYTES,
+        });
+      }
+
+      const mtimeMs = Option.match(stat.value.mtime, {
+        onNone: () => -1,
+        onSome: (date) => date.getTime(),
+      });
+      const statSize = Number(stat.value.size);
+      if (mtimeMs >= 0) {
+        const cached = readFileCache.get(resolved);
+        if (
+          cached !== undefined &&
+          cached.mtimeMs === mtimeMs &&
+          cached.size === statSize &&
+          cached.file.relativePath === relativePath &&
+          cached.file.kind === kind
+        ) {
+          return cached.file;
+        }
+      }
+
+      const content = yield* fileSystem
+        .readFileString(resolved)
+        .pipe(Effect.mapError(ioError("readFile", relativePath)));
+      const byteLength = textEncoder.encode(content).byteLength;
+      if (byteLength > BOT_MEMORY_MAX_FILE_BYTES) {
+        return yield* new BotMemoryLimitError({
+          reason: "file_too_large",
+          relativePath,
+          limit: BOT_MEMORY_MAX_FILE_BYTES,
+        });
+      }
+      const sha256 = yield* sha256Hex(content);
+      const updatedAt = Option.match(stat.value.mtime, {
+        onNone: () => DateTime.formatIso(DateTime.makeUnsafe(0)),
+        onSome: (date) => date.toISOString(),
+      });
+      const file: BotMemoryFile = {
+        relativePath,
+        kind,
+        content,
+        sha256,
+        byteLength,
+        updatedAt,
+      };
+      if (mtimeMs >= 0) {
+        cacheReadFile(resolved, mtimeMs, statSize, file);
+      }
+      return file;
+    },
+  );
+
   const readFileUnlocked = Effect.fn("BotMemoryService.readFileUnlocked")(function* (
     bot: MemoryBot,
     relativePath: string,
@@ -455,50 +557,14 @@ const make = Effect.gen(function* () {
     if (kind === null) {
       return yield* new BotMemoryPathError({ relativePath });
     }
-    const { fullPath } = yield* resolveContainedPath(bot.memoryRoot, relativePath);
-    const exists = yield* fileSystem
-      .exists(fullPath)
-      .pipe(Effect.mapError(ioError("exists", relativePath)));
-    if (!exists) return null;
-
-    const stat = yield* fileSystem
-      .stat(fullPath)
-      .pipe(Effect.mapError(ioError("stat", relativePath)));
-    if (stat.type !== "File") {
-      return yield* new BotMemoryPathError({ relativePath });
-    }
-    if (Number(stat.size) > BOT_MEMORY_MAX_FILE_BYTES) {
-      return yield* new BotMemoryLimitError({
-        reason: "file_too_large",
-        relativePath,
-        limit: BOT_MEMORY_MAX_FILE_BYTES,
-      });
-    }
-
-    const content = yield* fileSystem
-      .readFileString(fullPath)
-      .pipe(Effect.mapError(ioError("readFile", relativePath)));
-    const byteLength = textEncoder.encode(content).byteLength;
-    if (byteLength > BOT_MEMORY_MAX_FILE_BYTES) {
-      return yield* new BotMemoryLimitError({
-        reason: "file_too_large",
-        relativePath,
-        limit: BOT_MEMORY_MAX_FILE_BYTES,
-      });
-    }
-    const sha256 = yield* sha256Hex(content);
-    const updatedAt = Option.match(stat.mtime, {
-      onNone: () => DateTime.formatIso(DateTime.makeUnsafe(0)),
-      onSome: (date) => date.toISOString(),
-    });
-    return {
+    const resolvedPath = yield* resolveContainedPath(bot.memoryRoot, relativePath, false);
+    if (resolvedPath === null) return null;
+    return yield* readVerifiedLeafUnlocked(
+      resolvedPath.realRoot,
       relativePath,
       kind,
-      content,
-      sha256,
-      byteLength,
-      updatedAt,
-    } satisfies BotMemoryFile;
+      resolvedPath.fullPath,
+    );
   });
 
   const writeFileUnlocked = Effect.fn("BotMemoryService.writeFileUnlocked")(function* (
@@ -521,19 +587,31 @@ const make = Effect.gen(function* () {
         limit: BOT_MEMORY_MAX_FILE_BYTES,
       });
     }
-    const { realRoot, fullPath } = yield* resolveContainedPath(bot.memoryRoot, input.relativePath);
-    const current = yield* readFileUnlocked(bot, input.relativePath);
-    const actualSha256 = current?.sha256 ?? null;
+    const resolvedPath = yield* resolveContainedPath(bot.memoryRoot, input.relativePath, true);
+    if (resolvedPath === null) {
+      return yield* new BotMemoryPathError({ relativePath: input.relativePath });
+    }
+    const { realRoot, fullPath } = resolvedPath;
 
-    if (input.expectedSha256 !== undefined && input.expectedSha256 !== actualSha256) {
-      return yield* new BotMemoryConflictError({
-        relativePath: input.relativePath,
-        expectedSha256: input.expectedSha256,
-        actualSha256,
-      });
+    let fileExists: boolean;
+    if (input.expectedSha256 !== undefined) {
+      const current = yield* readVerifiedLeafUnlocked(realRoot, input.relativePath, kind, fullPath);
+      const actualSha256 = current?.sha256 ?? null;
+      if (input.expectedSha256 !== actualSha256) {
+        return yield* new BotMemoryConflictError({
+          relativePath: input.relativePath,
+          expectedSha256: input.expectedSha256,
+          actualSha256,
+        });
+      }
+      fileExists = current !== null;
+    } else {
+      fileExists = yield* fileSystem
+        .exists(fullPath)
+        .pipe(Effect.mapError(ioError("exists", input.relativePath)));
     }
 
-    if (current === null) {
+    if (!fileExists) {
       const existingCount = yield* countBotMemoryFilesUnlocked(realRoot);
       if (existingCount >= BOT_MEMORY_MAX_FILES_PER_BOT) {
         return yield* new BotMemoryLimitError({
@@ -545,12 +623,18 @@ const make = Effect.gen(function* () {
     }
 
     const parentDir = path.dirname(fullPath);
-    yield* fileSystem
-      .makeDirectory(parentDir, { recursive: true })
-      .pipe(Effect.mapError(ioError("makeParentDir", input.relativePath)));
-
-    // Re-verify parent containment after creation in case of race.
-    yield* resolveContainedPath(bot.memoryRoot, input.relativePath);
+    if (parentDir !== realRoot) {
+      const parentExists = yield* fileSystem
+        .exists(parentDir)
+        .pipe(Effect.mapError(ioError("existsParentDir", input.relativePath)));
+      if (!parentExists) {
+        yield* fileSystem
+          .makeDirectory(parentDir, { recursive: true })
+          .pipe(Effect.mapError(ioError("makeParentDir", input.relativePath)));
+        // Re-verify parent containment after creation in case of race.
+        yield* resolveContainedPath(bot.memoryRoot, input.relativePath, true);
+      }
+    }
 
     yield* writeFileStringAtomically({
       filePath: fullPath,
@@ -561,6 +645,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(ioError("atomicWrite", input.relativePath)),
     );
 
+    readFileCache.delete(fullPath);
     if (input.relativePath === "IDENTITY.md") {
       identityDriftCache.delete(bot.id);
     }
@@ -594,12 +679,15 @@ const make = Effect.gen(function* () {
   )(function* (bot, relativePath) {
     return yield* lockForBot(bot.id).withPermits(1)(
       Effect.gen(function* () {
-        const { fullPath } = yield* resolveContainedPath(bot.memoryRoot, relativePath);
+        const resolvedPath = yield* resolveContainedPath(bot.memoryRoot, relativePath, false);
+        if (resolvedPath === null) return false;
+        const { fullPath } = resolvedPath;
         const exists = yield* fileSystem
           .exists(fullPath)
           .pipe(Effect.mapError(ioError("exists", relativePath)));
         if (!exists) return false;
         yield* fileSystem.remove(fullPath).pipe(Effect.mapError(ioError("remove", relativePath)));
+        readFileCache.delete(fullPath);
         if (relativePath === "IDENTITY.md") {
           identityDriftCache.delete(bot.id);
         }
@@ -608,43 +696,94 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const listVerifiedSubdirFiles = Effect.fn("BotMemoryService.listVerifiedSubdirFiles")(function* (
+    realRoot: string,
+    subdir: "topics" | "playbooks",
+    kind: BotMemoryFileKind,
+    maxRemaining: number,
+  ) {
+    const dirPath = path.join(realRoot, subdir);
+    if (yield* isPathSymlink(dirPath)) {
+      return [] as Array<BotMemoryFile>;
+    }
+    const dirStat = yield* Effect.option(fileSystem.stat(dirPath));
+    if (Option.isNone(dirStat) || dirStat.value.type !== "Directory") {
+      return [] as Array<BotMemoryFile>;
+    }
+    const resolvedDir = yield* fileSystem
+      .realPath(dirPath)
+      .pipe(Effect.mapError(ioError("realPathSubdir", subdir)));
+    if (!isWithinRoot(resolvedDir, realRoot)) {
+      return [] as Array<BotMemoryFile>;
+    }
+    const entries = yield* fileSystem
+      .readDirectory(resolvedDir)
+      .pipe(Effect.mapError(ioError("readDirectory", subdir)));
+    const validRelPaths: Array<string> = [];
+    for (const entry of entries.toSorted()) {
+      const rel = `${subdir}/${entry}`;
+      if (validateMemoryRelativePath(rel)) {
+        validRelPaths.push(rel);
+        if (validRelPaths.length >= maxRemaining) break;
+      }
+    }
+    const results = yield* Effect.forEach(
+      validRelPaths,
+      (rel) =>
+        readVerifiedLeafUnlocked(realRoot, rel, kind, path.join(realRoot, rel)).pipe(
+          Effect.catchTags({
+            BotMemoryPathError: () => Effect.succeed(null),
+            BotMemoryLimitError: () => Effect.succeed(null),
+          }),
+        ),
+      { concurrency: 8 },
+    );
+    return results.filter((file): file is BotMemoryFile => file !== null);
+  });
+
   const listFiles: BotMemoryService["Service"]["listFiles"] = Effect.fn(
     "BotMemoryService.listFiles",
   )(function* (bot) {
     return yield* lockForBot(bot.id).withPermits(1)(
       Effect.gen(function* () {
-        const rootExists = yield* fileSystem
-          .exists(bot.memoryRoot)
-          .pipe(Effect.mapError(ioError("existsRoot")));
-        if (!rootExists) return [];
+        const realRoot = yield* resolveVerifiedMemoryRoot(bot.memoryRoot, "IDENTITY.md", false);
+        if (realRoot === null) return [];
 
-        const candidates: Array<string> = ["IDENTITY.md", "MEMORY.md"];
-        for (const subdir of ["topics", "playbooks"] as const) {
-          const dirPath = path.join(bot.memoryRoot, subdir);
-          const dirExists = yield* fileSystem
-            .exists(dirPath)
-            .pipe(Effect.mapError(ioError("existsSubdir", subdir)));
-          if (!dirExists) continue;
-          const entries = yield* fileSystem
-            .readDirectory(dirPath)
-            .pipe(Effect.mapError(ioError("readDirectory", subdir)));
-          for (const entry of entries.toSorted()) {
-            const rel = `${subdir}/${entry}`;
-            if (validateMemoryRelativePath(rel)) {
-              candidates.push(rel);
-            }
-          }
-        }
+        const rootCandidates = [
+          ["IDENTITY.md", "identity"] as const,
+          ["MEMORY.md", "memory"] as const,
+        ];
+        const rootResults = yield* Effect.forEach(
+          rootCandidates,
+          ([rel, kind]) =>
+            readVerifiedLeafUnlocked(realRoot, rel, kind, path.join(realRoot, rel)).pipe(
+              Effect.catchTags({
+                BotMemoryPathError: () => Effect.succeed(null),
+                BotMemoryLimitError: () => Effect.succeed(null),
+              }),
+            ),
+          { concurrency: 2 },
+        );
+        const files: Array<BotMemoryFile> = rootResults.filter(
+          (file): file is BotMemoryFile => file !== null,
+        );
 
-        const files: Array<BotMemoryFile> = [];
-        for (const rel of candidates.slice(0, BOT_MEMORY_MAX_FILES_PER_BOT)) {
-          const file = yield* readFileUnlocked(bot, rel).pipe(
-            Effect.catchTags({
-              BotMemoryPathError: () => Effect.succeed(null),
-              BotMemoryLimitError: () => Effect.succeed(null),
-            }),
+        const remainingForTopics = Math.max(0, BOT_MEMORY_MAX_FILES_PER_BOT - files.length);
+        if (remainingForTopics > 0) {
+          files.push(
+            ...(yield* listVerifiedSubdirFiles(realRoot, "topics", "topic", remainingForTopics)),
           );
-          if (file !== null) files.push(file);
+        }
+        const remainingForPlaybooks = Math.max(0, BOT_MEMORY_MAX_FILES_PER_BOT - files.length);
+        if (remainingForPlaybooks > 0) {
+          files.push(
+            ...(yield* listVerifiedSubdirFiles(
+              realRoot,
+              "playbooks",
+              "playbook",
+              remainingForPlaybooks,
+            )),
+          );
         }
         return files;
       }),
@@ -676,23 +815,32 @@ const make = Effect.gen(function* () {
   const listPlaybooks: BotMemoryService["Service"]["listPlaybooks"] = Effect.fn(
     "BotMemoryService.listPlaybooks",
   )(function* (bot) {
-    const files = yield* listFiles(bot);
-    return files
-      .filter((file) => file.kind === "playbook")
-      .map((file) => {
-        const slug = file.relativePath.replace(/^playbooks\//, "").replace(/\.md$/, "");
-        const meta = parsePlaybookMeta(slug, file.content);
-        return {
-          id: BotPlaybookId.make(`${bot.id}:${slug}`),
-          slug,
-          relativePath: file.relativePath,
-          title: meta.title,
-          description: meta.description,
-          content: file.content,
-          sha256: file.sha256,
-          updatedAt: file.updatedAt,
-        } satisfies BotPlaybook;
-      });
+    const files = yield* lockForBot(bot.id).withPermits(1)(
+      Effect.gen(function* () {
+        const realRoot = yield* resolveVerifiedMemoryRoot(bot.memoryRoot, "playbooks/a.md", false);
+        if (realRoot === null) return [] as Array<BotMemoryFile>;
+        return yield* listVerifiedSubdirFiles(
+          realRoot,
+          "playbooks",
+          "playbook",
+          BOT_MEMORY_MAX_FILES_PER_BOT,
+        );
+      }),
+    );
+    return files.map((file) => {
+      const slug = file.relativePath.replace(/^playbooks\//, "").replace(/\.md$/, "");
+      const meta = parsePlaybookMeta(slug, file.content);
+      return {
+        id: BotPlaybookId.make(`${bot.id}:${slug}`),
+        slug,
+        relativePath: file.relativePath,
+        title: meta.title,
+        description: meta.description,
+        content: file.content,
+        sha256: file.sha256,
+        updatedAt: file.updatedAt,
+      } satisfies BotPlaybook;
+    });
   });
 
   const savePlaybook: BotMemoryService["Service"]["savePlaybook"] = Effect.fn(
@@ -901,6 +1049,7 @@ const make = Effect.gen(function* () {
             .remove(realRoot, { recursive: true })
             .pipe(Effect.mapError(ioError("removeBotMemory")));
         }
+        invalidateBotReadCache(bot.memoryRoot);
         identityDriftCache.delete(bot.id);
       }),
     );

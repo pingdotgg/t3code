@@ -7,7 +7,16 @@ import org.junit.Test
 class LoopbackNameTest {
   @Test
   fun localhostNamesAndLoopbackLiteralsAreLoopback() {
-    for (name in listOf("localhost", "LOCALHOST.", "app.localhost", "127.0.0.1", "127.8.9.10", "::1", "[::1]")) {
+    val names = listOf(
+      "localhost",
+      "LOCALHOST.",
+      "app.localhost",
+      "127.0.0.1",
+      "127.8.9.10",
+      "::1",
+      "[::1]"
+    )
+    for (name in names) {
       assertTrue(name, isLoopbackName(name))
     }
   }

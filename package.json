@@ -50,6 +50,7 @@
     "test": "vp run -r test",
     "test:cached": "node scripts/test-cached.ts",
     "test:resource-monitor": "cargo test --locked --manifest-path native/resource-monitor/Cargo.toml",
+    "verify:tla": "node scripts/verify-tla.ts",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
     "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",

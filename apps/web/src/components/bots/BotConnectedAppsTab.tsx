@@ -81,7 +81,8 @@ export function BotConnectedAppsTab({
   const handleSaveConfig = async (app: BotConnectedAppCatalogEntry, clearSecret = false) => {
     if (!canConfigure || savingAppId !== null) return;
     setSavingAppId(app.id);
-    const mcpUrlDraft = mcpUrlByAppId[app.id] ?? app.mcpUrl ?? "";
+    const hasEditedUrl = mcpUrlByAppId[app.id] !== undefined;
+    const mcpUrlDraft = mcpUrlByAppId[app.id] ?? "";
     const scopeDraft = scopeByAppId[app.id] ?? app.defaultScope;
     const secretDraft = (secretByAppId[app.id] ?? "").trim();
 
@@ -89,7 +90,9 @@ export function BotConnectedAppsTab({
       environmentId,
       input: {
         appId: app.id,
-        mcpUrl: mcpUrlDraft.trim().length > 0 ? mcpUrlDraft.trim() : null,
+        ...(hasEditedUrl
+          ? { mcpUrl: mcpUrlDraft.trim().length > 0 ? mcpUrlDraft.trim() : null }
+          : {}),
         scope: scopeDraft,
         ...(clearSecret
           ? { clearSecret: true }

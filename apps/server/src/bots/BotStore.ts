@@ -177,6 +177,16 @@ export class BotStore extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pubsub = yield* PubSub.sliding<void>(64);
+  const MAX_THREAD_LINK_CACHE = 2_048;
+  const threadLinkCache = new Map<ThreadId, BotManagedThreadLink | null>();
+
+  const cacheThreadLink = (threadId: ThreadId, link: BotManagedThreadLink | null): void => {
+    if (!threadLinkCache.has(threadId) && threadLinkCache.size >= MAX_THREAD_LINK_CACHE) {
+      const oldest = threadLinkCache.keys().next().value;
+      if (oldest !== undefined) threadLinkCache.delete(oldest);
+    }
+    threadLinkCache.set(threadId, link);
+  };
 
   const notifyChanged = () => PubSub.publish(pubsub, undefined).pipe(Effect.asVoid);
 
@@ -248,6 +258,7 @@ const make = Effect.gen(function* () {
       yield* sql`DELETE FROM bots WHERE id = ${botId}`.pipe(
         Effect.mapError(storeError("deleteBot")),
       );
+      threadLinkCache.clear();
       yield* notifyChanged();
       return true;
     },
@@ -263,6 +274,7 @@ const make = Effect.gen(function* () {
           kind = excluded.kind,
           parent_thread_id = excluded.parent_thread_id
       `.pipe(Effect.mapError(storeError("linkThread")));
+      cacheThreadLink(link.threadId, link);
       yield* notifyChanged();
     },
   );
@@ -272,12 +284,16 @@ const make = Effect.gen(function* () {
       yield* sql`DELETE FROM bot_thread_links WHERE thread_id = ${threadId}`.pipe(
         Effect.mapError(storeError("unlinkThread")),
       );
+      cacheThreadLink(threadId, null);
       yield* notifyChanged();
     },
   );
 
   const getThreadLink: BotStore["Service"]["getThreadLink"] = Effect.fn("BotStore.getThreadLink")(
     function* (threadId) {
+      if (threadLinkCache.has(threadId)) {
+        return threadLinkCache.get(threadId) ?? null;
+      }
       const rows = yield* sql<{
         readonly thread_id: ThreadId;
         readonly bot_id: BotId;
@@ -290,14 +306,19 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${threadId}
       `.pipe(Effect.mapError(storeError("getThreadLink")));
       const row = rows[0];
-      if (row === undefined) return null;
-      return {
+      if (row === undefined) {
+        cacheThreadLink(threadId, null);
+        return null;
+      }
+      const link: BotManagedThreadLink = {
         threadId: row.thread_id,
         botId: row.bot_id,
         kind: row.kind,
         parentThreadId: row.parent_thread_id,
         createdAt: row.created_at,
       };
+      cacheThreadLink(threadId, link);
+      return link;
     },
   );
 
@@ -412,10 +433,11 @@ const make = Effect.gen(function* () {
       }>`
         SELECT
           bot_id,
-          SUM(CASE WHEN status = 'pending' AND kind = 'permission_approval' THEN 1 ELSE 0 END) AS pending_approvals,
-          SUM(CASE WHEN status = 'pending' AND kind = 'user_question' THEN 1 ELSE 0 END) AS pending_questions,
-          SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS unread_count
+          SUM(CASE WHEN kind = 'permission_approval' THEN 1 ELSE 0 END) AS pending_approvals,
+          SUM(CASE WHEN kind = 'user_question' THEN 1 ELSE 0 END) AS pending_questions,
+          COUNT(*) AS unread_count
         FROM bot_inbox_items
+        WHERE status = 'pending'
         GROUP BY bot_id
       `.pipe(Effect.mapError(storeError("listBotLiveStats.inbox"))),
       sql<{
@@ -423,16 +445,19 @@ const make = Effect.gen(function* () {
         readonly kind: string;
         readonly status: string;
       }>`
-        SELECT bot_id, kind, status FROM (
-          SELECT
-            bot_id,
-            kind,
-            status,
-            ROW_NUMBER() OVER (PARTITION BY bot_id ORDER BY created_at DESC, updated_at DESC) AS rn
-          FROM bot_inbox_items
-          WHERE kind IN ('run_completed', 'run_failed')
+        SELECT i.bot_id, i.kind, i.status
+        FROM bot_inbox_items i
+        WHERE i.id IN (
+          SELECT (
+            SELECT i2.id
+            FROM bot_inbox_items i2
+            WHERE i2.bot_id = b.id
+              AND i2.kind IN ('run_completed', 'run_failed')
+            ORDER BY i2.created_at DESC, i2.updated_at DESC
+            LIMIT 1
+          )
+          FROM bots b
         )
-        WHERE rn = 1
       `.pipe(Effect.mapError(storeError("listBotLiveStats.latestRun"))),
       sql<{ readonly bot_id: BotId }>`
         SELECT DISTINCT to_bot_id AS bot_id

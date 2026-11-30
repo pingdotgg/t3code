@@ -51,8 +51,11 @@ internal fun isLoopbackName(name: String): Boolean {
     return true
   }
   val octets = host.split('.')
-  return octets.size == 4 && octets[0] == "127" &&
-    octets.all { octet -> octet.length in 1..3 && octet.all { it in '0'..'9' } && octet.toInt() <= 255 }
+  return octets.size == 4 &&
+    octets[0] == "127" &&
+    octets.all { octet ->
+      octet.length in 1..3 && octet.all { it in '0'..'9' } && octet.toInt() <= 255
+    }
 }
 
 /**
