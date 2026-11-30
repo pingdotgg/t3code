@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
   return {
     write: vi.fn<(file: unknown, contents: string) => Promise<void>>(),
     goBack: vi.fn(),
+    isFocused: vi.fn(() => true),
     button: null as ButtonProps | null,
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
@@ -48,7 +49,7 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@react-navigation/native", () => ({
-  useNavigation: () => ({ goBack: mocks.goBack }),
+  useNavigation: () => ({ goBack: mocks.goBack, isFocused: mocks.isFocused }),
   useFocusEffect: () => {},
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
@@ -94,11 +95,10 @@ vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () =>
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
-it("keeps a new comment open after a failed save and saves it once on retry", async () => {
+function renderScreen() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
   const params = {
     environmentId: "environment",
     projectId: "project",
@@ -116,6 +116,12 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
       </RegistryContext.Provider>,
     ),
   );
+  return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
+}
+
+it("keeps a new comment open after a failed save and saves it once on retry", async () => {
+  using screen = renderScreen();
+  const { container } = screen;
   await act(() => mocks.loaded);
   act(() => mocks.changeText("Rename this"));
   const failure = Promise.withResolvers<void>();
@@ -141,4 +147,20 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
+});
+
+it("does not go back again when the editor was dismissed before its save finished", async () => {
+  using _screen = renderScreen();
+  await act(() => mocks.loaded);
+  mocks.goBack.mockClear();
+  act(() => mocks.changeText("Rename this"));
+  const write = Promise.withResolvers<void>();
+  mocks.write.mockImplementationOnce(() => write.promise);
+  act(() => mocks.button?.onPress());
+  mocks.isFocused.mockReturnValue(false);
+  await act(async () => {
+    write.resolve();
+    await mocks.saving;
+  });
+  expect(mocks.goBack).not.toHaveBeenCalled();
 });
