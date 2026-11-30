@@ -1692,7 +1692,6 @@
   "df71edf7466b9728": "该消息已开始处理。你的编辑已放回输入框。",
   "1a1eb59d8e74bebe": "该消息已开始处理，因此编辑已被丢弃。",
   "c2a1084328b592e8": "无法应用所选模型",
-  "33df56f281313305": "此模型选择未保存。{detail}",
   "830b6f7255a7ca18": "这个服务器不支持文件附件。",
   "d4476e22ca960e75": "{term, select, mr {#{number} MR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}} cr {#{number} change request，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}} other {#{number} PR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}",
   "6019aca7f699cdf5": "{term, select, mr {{count, plural, other {堆叠中有 {count} 个 MR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}} cr {{count, plural, other {堆叠中有 {count} 个 change request，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}} other {{count, plural, other {堆叠中有 {count} 个 PR，{state, select, pending {状态待定} draft {草稿} open {开放} merged {已合并} other {已关闭}}}}}}",

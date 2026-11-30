@@ -54,6 +54,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     modelSelection: ModelSelection,
+    awaitAcknowledgement: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-thread-title"),

@@ -249,6 +249,7 @@ export const layerExecutor: Layer.Layer<
                 providerSessionId: effect.request.providerSessionId,
                 providerThreadId: effect.request.providerThreadId,
                 modelSelection: effect.request.modelSelection,
+                ...(effect.request.awaitAcknowledgement ? { awaitAcknowledgement: true } : {}),
               })
               .pipe(
                 Effect.mapError(
@@ -1022,8 +1023,10 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : (effect.request.type === "provider-session.apply-model-selection" &&
+                  effect.request.awaitAcknowledgement) ||
+                (effect.attemptCount >= maxAttempts &&
+                  (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

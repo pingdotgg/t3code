@@ -14254,27 +14254,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
 
-        // Runs while a wake may be in flight; a failed or unanswered apply must not cost it.
-        // The cleared identity makes the next turn retry.
-        const applySelectionBeforeWake = (
+        const applySelectionWithTimeout = (
           live: ClaudeLiveQueryContext,
           selection: CompiledClaudeModelSelection,
           options?: { readonly onlyIfPending: true },
         ) =>
           applySelectionLive(live, selection, options).pipe(
-            Effect.timeoutOrElse({
-              duration: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
-              orElse: () =>
-                Effect.sync(() => {
-                  live.selection = { ...live.selection, queryIdentity: "" };
-                }).pipe(
-                  Effect.andThen(
-                    Effect.logWarning("orchestration-v2.claude-live-selection-timeout", {
-                      nativeThreadId: live.nativeThreadId,
-                      timeoutMs: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
-                    }),
-                  ),
-                ),
+            Effect.timeout(CLAUDE_LIVE_SELECTION_TIMEOUT_MS),
+            Effect.tapErrorTag("TimeoutError", () =>
+              Effect.sync(() => {
+                live.selection = { ...live.selection, queryIdentity: "" };
+              }),
+            ),
+          );
+
+        // Runs while a wake may be in flight; a failed or unanswered apply must not cost it.
+        const applySelectionBeforeWake = (
+          live: ClaudeLiveQueryContext,
+          selection: CompiledClaudeModelSelection,
+          options?: { readonly onlyIfPending: true },
+        ) =>
+          applySelectionWithTimeout(live, selection, options).pipe(
+            Effect.catchTags({
+              TimeoutError: () =>
+                Effect.logWarning("orchestration-v2.claude-live-selection-timeout", {
+                  nativeThreadId: live.nativeThreadId,
+                  timeoutMs: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
+                }),
             }),
             Effect.catch((cause) =>
               Effect.logWarning("orchestration-v2.claude-live-selection-failed", { cause }),
@@ -15950,6 +15956,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           applyModelSelection: Effect.fn("ClaudeAdapterV2.applyModelSelection")(function* ({
             providerThread,
             modelSelection,
+            awaitAcknowledgement,
           }) {
             yield* awaitSelectionApply;
             const live = yield* Ref.get(queryContext);
@@ -15964,17 +15971,41 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               modelSelection,
               yield* routedCatalogFor(live),
             );
-            if (
-              live.selection.queryIdentity === selection.queryIdentity ||
-              !canApplyClaudeSelectionLive(live.selection, selection)
-            ) {
+            if (live.selection.queryIdentity === selection.queryIdentity) {
               live.pendingSelection = undefined;
               return;
             }
             const modelChanged = live.selection.apiModelId !== selection.apiModelId;
-            if (modelChanged && live.openedPermissionMode !== live.queryPolicy.permissionMode) {
+            if (
+              !canApplyClaudeSelectionLive(live.selection, selection) ||
+              (modelChanged && live.openedPermissionMode !== live.queryPolicy.permissionMode)
+            ) {
               live.pendingSelection = undefined;
+              if (awaitAcknowledgement) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "The live Claude session cannot apply this model selection",
+                });
+              }
               return;
+            }
+            if (awaitAcknowledgement) {
+              if (modelChanged && Ref.getUnsafe(activeTurn) !== null) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "Claude started another reply before the model change was applied",
+                });
+              }
+              return yield* applySelectionWithTimeout(live, selection).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CLAUDE_PROVIDER,
+                      detail: "Claude did not acknowledge the live model selection",
+                      cause,
+                    }),
+                ),
+              );
             }
             // Keep an active turn on one model. An idle query can wake on its own.
             if (Ref.getUnsafe(activeTurn) === null) {

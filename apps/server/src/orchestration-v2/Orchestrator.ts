@@ -5904,6 +5904,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 modelSelection: command.modelSelection,
+                ...(running.providerTurn === undefined ? { awaitAcknowledgement: true } : {}),
               },
             } satisfies PendingOrchestrationEffectV2,
           ]);
@@ -18016,7 +18017,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fn("OrchestratorV2.dispatch")((command: OrchestrationV2ServerCommand) =>
+      dispatchWithReceipt(command).pipe(
+        Effect.tap(
+          Effect.fnUntraced(function* () {
+            if (command.type !== "thread.model-selection.set") return;
+            const effectId = `effect:${command.commandId}:provider-session.apply-model-selection`;
+            const initial = yield* effectOutbox.get(effectId).pipe(mapDispatchError(command));
+            if (
+              Option.isNone(initial) ||
+              initial.value.request.type !== "provider-session.apply-model-selection" ||
+              !initial.value.request.awaitAcknowledgement
+            ) {
+              return;
+            }
+            // The worker and provider events must be able to take the thread lock while we wait.
+            const confirmed = yield* effectOutbox.awaitSettled(effectId).pipe(
+              Effect.andThen(effectOutbox.get(effectId)),
+              Effect.map((effect) => Option.exists(effect, (row) => row.status === "succeeded")),
+              Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed(false) }),
+              mapDispatchError(command),
+            );
+            if (!confirmed) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause:
+                  "Claude did not confirm the live model change. Select the model again to retry.",
+              });
+            }
+          }),
+        ),
+      ),
+    ),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

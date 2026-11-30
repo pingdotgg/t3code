@@ -80,6 +80,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly providerThreadId: ProviderThreadId;
     readonly modelSelection: ModelSelection;
+    readonly awaitAcknowledgement?: true;
   }) => Effect.Effect<
     void,
     | ProjectionStore.ProjectionStoreV2Error
@@ -274,6 +275,7 @@ export const layer: Layer.Layer<
           yield* session.value.applyModelSelection({
             providerThread,
             modelSelection: input.modelSelection,
+            ...(input.awaitAcknowledgement ? { awaitAcknowledgement: true } : {}),
           });
         },
       ),

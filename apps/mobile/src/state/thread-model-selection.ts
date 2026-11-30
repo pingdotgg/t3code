@@ -62,11 +62,7 @@ export function selectThreadModel(
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not apply model selection")),
-        m(
-          msg("This model pick was not saved. {detail}", {
-            detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")),
-          }),
-        ),
+        errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
     }
   });

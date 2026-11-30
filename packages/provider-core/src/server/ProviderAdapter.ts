@@ -839,6 +839,7 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly applyModelSelection?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
+    readonly awaitAcknowledgement?: true;
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
   /** The live process can start its own turns using the selection made while idle. */
   readonly applyModelSelectionWhileIdle?: true;
