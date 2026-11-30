@@ -5620,6 +5620,16 @@ describe("AcpAdapterV2", () => {
         input: { file_path: "/workspace/mockup.png", start_line: 0, end_line: 799 },
         viewedImagePath: "/workspace/mockup.png",
       });
+      assert.deepEqual(readItem("structured-padded-read"), {
+        title: "Read /workspace/report.txt",
+        input: { file_path: "/workspace/report.txt " },
+        viewedImagePath: undefined,
+      });
+      assert.deepEqual(readItem("structured-padded-location-read"), {
+        title: "Read /workspace/report.txt",
+        input: { path: "/workspace/report.txt " },
+        viewedImagePath: undefined,
+      });
       const search = items.find((item) => item.type === "file_search");
       assert.deepEqual(
         search?.type === "file_search" ? { title: search.title, pattern: search.pattern } : null,

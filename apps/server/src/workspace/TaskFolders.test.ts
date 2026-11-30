@@ -1060,7 +1060,10 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "is not a worktree of");
+      assert.equal(
+        refused.message,
+        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+      );
     }),
   ),
 );
@@ -1147,6 +1150,25 @@ it.live("takes back a checkout whose hook failed and restores the repository's l
       assert.equal(yield* fileSystem.readLink(path.join(root, "tools", "web")), web);
       assert.equal(yield* worktreeCount(web), 1);
       assert.notInclude(yield* run(web, "branch", "--list", "feature"), "feature");
+    }),
+  ),
+);
+
+it.live("takes back a checkout whose hook failed when creating a task folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      // Git keeps a worktree whose post-checkout hook failed.
+      const hook = path.join(api, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+      yield* fileSystem.chmod(hook, 0o755);
+
+      yield* create("feature", [{ path: api }]).pipe(Effect.flip);
+      assert.equal(yield* worktreeCount(api), 1);
+      assert.notInclude(yield* run(api, "branch", "--list", "feature"), "feature");
     }),
   ),
 );
@@ -1273,7 +1295,7 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
 
       // Tracked by hand, the clone is still not the thread's worktree.
       state.trackedFolders = tracked(dependency);
-      assert.include((yield* Effect.flip(restore)).detail, "is not a worktree of");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
 
       state.trackedFolders = [];
       yield* restore;

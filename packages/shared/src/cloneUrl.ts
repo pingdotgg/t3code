@@ -91,6 +91,20 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   }
 }
 
+/**
+ * Git sends SCP paths verbatim. For folder suggestions, a `?key=` after a slash, after the
+ * first `.git` leaf, or as the first repository-page key (`ref`, `branch`, or `view`) starts
+ * a pasted query, whose value may itself end in `.git`.
+ */
+export function withoutScpQuery(path: string): string {
+  const withoutSeparatedQuery = path.replace(/(?<=\/)\?[^/?=]+=.*$/, "");
+  if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
+
+  const query =
+    /^(.*?\.git\/*)\?[^/?=]+=/i.exec(path) ?? /^(.*?[^/?])\?(?:ref|branch|view)=/.exec(path);
+  return query ? query[1]! : path.replace(/\?[^/]*\/*$/, "");
+}
+
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
@@ -102,7 +116,7 @@ const WINDOWS_DEVICE_NAME =
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = parsed.path.split(parsed.scp ? "?" : /[?#]/, 1)[0]!;
+  let repositoryPath = parsed.scp ? withoutScpQuery(parsed.path) : parsed.path.split(/[?#]/, 1)[0]!;
   try {
     if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
   } catch {

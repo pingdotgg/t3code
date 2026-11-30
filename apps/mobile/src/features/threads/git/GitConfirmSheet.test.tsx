@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   intro: null as IntroProps | null,
   actions: [] as ActionProps[],
   ran: [] as object[],
+  refreshedBranches: [] as { name: string }[],
 }));
 
 vi.mock("react-native", () => ({
@@ -41,9 +42,6 @@ vi.mock("../../../state/use-thread-selection", () => ({
 vi.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
-vi.mock("../../../state/use-selected-thread-git-state", () => ({
-  useSelectedThreadGitState: () => ({ selectedThreadBranches: [] }),
-}));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
@@ -51,6 +49,11 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     onRunSelectedThreadGitAction: (input: object) => {
       state.ran.push(input);
       return Promise.resolve(null);
+    },
+    refreshSelectedThreadBranches: () => Promise.resolve(state.refreshedBranches),
+    onCreateSelectedThreadBranch: (refName: string) => {
+      state.ran.push({ create: refName });
+      return Promise.resolve(refName);
     },
   }),
 }));
@@ -121,4 +124,11 @@ it.each([
   await act(async () => screen.continueButton.onPress());
   await act(async () => screen.featureBranchButton.onPress());
   expect(state.ran).toEqual([]);
+});
+
+it("names the feature branch from freshly read refs, not a cached first page", async () => {
+  state.refreshedBranches = [{ name: "main" }, { name: "feature/update" }];
+  using screen = setup("main", { confirmAction: "push" });
+  await act(async () => screen.featureBranchButton.onPress());
+  expect(state.ran).toEqual([{ create: "feature/update-2" }, { action: "push" }]);
 });
