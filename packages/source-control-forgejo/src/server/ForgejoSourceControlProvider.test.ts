@@ -2615,6 +2615,12 @@ describe("a project whose identity still names its SSH alias host", () => {
       error: "could not read",
     },
     {
+      name: "ignores the alias when the checkout has a web remote on the requested host",
+      remotes: `origin\thttps://alias.example/owner/repo.git (fetch)\nssh\tssh://git@alias.example:2222/owner/repo.git (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      commands: ["git", "gt"],
+    },
+    {
       name: "keeps the install error when neither fj nor gt is installed",
       remotes: `${origin} (fetch)`,
       aliases: { "alias.example:2222": "forge.example.com" },
