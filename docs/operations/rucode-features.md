@@ -1,6 +1,6 @@
 # RuCode feature register
 
-Each row is a RuCode feature or a piece of fork plumbing: why it exists, the paths that carry it, what upstream has that overlaps, and what a sync does with it. The [upstream-sync skill](../../.agents/skills/upstream-sync/SKILL.md) triages a merge by these rows, and `register.ts check` fails when a path the fork changed matches no row's Paths.
+Each row is a RuCode feature or a piece of fork plumbing: why it exists, the paths that carry it, what upstream has that overlaps, and what a sync does with it. The [upstream-sync skill](../../.agents/skills/upstream-sync/SKILL.md) triages a merge by these rows, and `register.ts check` fails when a path the fork changed matches no row's Paths, or matches rows that disagree with none keeping ours (put it under a `keep ours` row or make the rows agree).
 
 Decisions:
 

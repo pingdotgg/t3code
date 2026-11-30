@@ -43,8 +43,9 @@ Then check that the register covers every file RuCode changed:
 node .agents/skills/upstream-sync/scripts/register.ts check --upstream <pin>
 ```
 
-Exit 3 lists the paths in no row. Add each to the row it belongs to, or to a new row, and run
-`check` again. Do not go on until it exits 0. Commit the register change before step 3.
+Exit 3 lists the paths in no row and the paths whose rows disagree with none keeping ours. Add the
+first to the row it belongs to, or to a new row; put the second under a `keep ours` row or make
+its rows agree. Then run `check` again. Do not go on until it exits 0. Commit the register change before step 3.
 
 ## 2. Draft the ledger
 

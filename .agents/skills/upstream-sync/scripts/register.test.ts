@@ -542,6 +542,10 @@ describe("register.ts triage", () => {
   it.each([
     ["after", [WEB, SERVER, MOBILE, TOOLBAR_ROW]],
     ["before", [TOOLBAR_ROW, WEB, SERVER, MOBILE]],
+    [
+      "around, with a second adopt theirs row",
+      [TOOLBAR_ROW, WEB, SERVER, MOBILE, row("Also toolbar", ["web/*.txt"], "adopt theirs")],
+    ],
   ])(
     "groups conflicts by row, an adopt theirs row listed %s the keep ours row that owns the path loses it, then lists rename-only and unregistered ones",
     (_name, rows) => {

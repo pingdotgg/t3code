@@ -30,11 +30,12 @@ A row's Decision is one of three:
 - `adopt theirs, rebuild ours`: the same at merge time, because upstream's version is the base to
   build on. RuCode's feature is rebuilt on top of it afterwards, as follow-up work.
 
-`register.ts check` fails when a path RuCode changed matches no row. Without it a file nobody
-described would surface as a conflict in the middle of a merge with no recorded decision. Files
-that differ from upstream only by the RuCode rename are exempt, because the rebrand script
-re-applies that rename after every merge; counting them would force a catch-all row that defeats
-the check.
+`register.ts check` fails when a path RuCode changed matches no row, or matches rows that disagree
+with none keeping ours; put such a path under a `keep ours` row or make the rows agree. Without it
+a file nobody described would surface as a conflict in the middle of a merge with no recorded
+decision. Files that differ from upstream only by the RuCode rename are exempt, because the rebrand
+script re-applies that rename after every merge; counting them would force a catch-all row that
+defeats the check.
 
 ## Why one pinned commit
 

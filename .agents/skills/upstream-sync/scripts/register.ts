@@ -243,6 +243,13 @@ function owningRow(rows: ReadonlyArray<RegisterRow>, path: string): RegisterRow 
   return matching.find((row) => row.decision === "keep ours") ?? matching[0];
 }
 
+function owners(
+  rows: ReadonlyArray<RegisterRow>,
+  paths: ReadonlyArray<string>,
+): ReadonlyMap<string, RegisterRow | undefined> {
+  return new Map(paths.map((path) => [path, owningRow(rows, path)]));
+}
+
 function undecidedPaths(
   rows: ReadonlyArray<RegisterRow>,
   paths: ReadonlyArray<string>,
@@ -387,7 +394,8 @@ function runTriage(args: ReadonlyArray<string>): number {
   const upstreamSha = resolveCommit(cwd, upstream);
   const { mergeBase, changed, renameOnly } = diffAgainstUpstream({ cwd, upstream: upstreamSha });
   const conflicts = trialMergeConflicts(cwd, upstreamSha);
-  const covered = rows.map((row) => changed.filter((path) => owningRow(rows, path) === row));
+  const owner = owners(rows, [...new Set([...changed, ...conflicts])]);
+  const covered = rows.map((row) => changed.filter((path) => owner.get(path) === row));
   const touching = upstreamCommitsTouching({
     cwd,
     range: `${mergeBase}..${upstreamSha}`,
@@ -396,7 +404,7 @@ function runTriage(args: ReadonlyArray<string>): number {
 
   console.log(`Trial merge of ${upstreamSha} into HEAD: ${conflicts.length} conflicted path(s)`);
   rows.forEach((row, index) => {
-    const own = conflicts.filter((path) => owningRow(rows, path) === row);
+    const own = conflicts.filter((path) => owner.get(path) === row);
     console.log(`\n## ${row.feature} (${row.decision})`);
     console.log(`fork-changed paths covered: ${covered[index]!.length}`);
     console.log(`upstream commits touching them: ${touching[index]}`);
@@ -409,9 +417,7 @@ function runTriage(args: ReadonlyArray<string>): number {
   if (mechanical.length === 0) console.log("none");
   for (const path of mechanical) console.log(`  ${path}`);
 
-  const stray = conflicts.filter(
-    (path) => !renameOnly.has(path) && owningRow(rows, path) === undefined,
-  );
+  const stray = conflicts.filter((path) => !renameOnly.has(path) && owner.get(path) === undefined);
   console.log("\n## Conflicts in no register row");
   if (stray.length === 0) console.log("none");
   for (const path of stray) console.log(`  ${path}`);
