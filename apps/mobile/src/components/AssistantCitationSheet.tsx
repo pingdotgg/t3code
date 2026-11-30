@@ -64,16 +64,15 @@ export function AssistantCitationSheet(props: {
       onDidAppear={editable ? () => commentInput.current?.focus() : undefined}
       dismissDisabled={commentTooLong}
     >
+      {/* The sheet itself rides above the keyboard, so the scroll view must not inset for it too. */}
       <ScrollView
-        contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
-        automaticallyAdjustKeyboardInsets
-        // Android sizes this sheet to its content; iOS keeps the half-height sheet.
-        className={Platform.OS === "android" ? "shrink grow-0" : "flex-1"}
+        className="shrink grow-0"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
           gap: 16,
-          paddingBottom: Math.max(20, insets.bottom),
+          // An editable sheet sits on the iOS keyboard, which covers the home indicator.
+          paddingBottom: Platform.OS === "ios" && editable ? 20 : Math.max(20, insets.bottom),
         }}
       >
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">

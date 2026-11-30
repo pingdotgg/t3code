@@ -6,7 +6,7 @@ export interface SheetProps {
   readonly onClose: () => void;
   /** Replaces the close icon with a text button, such as "Done" when closing saves. */
   readonly closeLabel?: string;
-  /** Android only: sizes the sheet to its content instead of half the screen. */
+  /** Sizes the sheet to its content instead of half the screen. */
   readonly fitToContents?: boolean;
   /** Called once the open transition ends, when an input can take focus. */
   readonly onDidAppear?: () => void;
