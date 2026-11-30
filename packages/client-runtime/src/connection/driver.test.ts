@@ -6,11 +6,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -316,6 +318,7 @@ describe("ConnectionDriver", () => {
       { check: "answered", failure: transport, expected: transport },
       { check: "answered", failure: refused, expected: refused },
       { check: "silent", failure: transport, expected: outdated },
+      { check: "unchecked", failure: transport, expected: outdated },
       { check: "answered", failure: outdated, expected: outdated },
     ] as const)(
       "diagnoses $failure.reason from a $check preferred route",
@@ -332,6 +335,84 @@ describe("ConnectionDriver", () => {
 
           expect(error).toBe(expected);
         }),
+    );
+
+    it.effect("keeps retrying when a silent route prepares and its session fails to start", () =>
+      Effect.gen(function* () {
+        const { environmentId, label } = ENTRY.target;
+        const connectionId = "preferred";
+        const httpBaseUrl = "https://preferred.example.test";
+        const wsBaseUrl = "wss://preferred.example.test";
+        const target = new BearerConnectionTarget({ environmentId, label, connectionId });
+        const profile = Option.some(
+          new BearerConnectionProfile({
+            environmentId,
+            label,
+            connectionId,
+            httpBaseUrl,
+            wsBaseUrl,
+          }),
+        );
+        const driver = yield* ConnectionDriver.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ConnectionResolver.ConnectionResolver)({
+                prepare: (entry) =>
+                  entry.target === target
+                    ? Effect.succeed({
+                        environmentId,
+                        label,
+                        target,
+                        httpBaseUrl,
+                        socketUrl: `${wsBaseUrl}/ws`,
+                        httpAuthorization: null,
+                      })
+                    : Effect.fail(outdated),
+              }),
+              Layer.mock(RpcSession.RpcSessionFactory)({
+                connect: () =>
+                  Effect.succeed({ ready: Effect.fail(transport) } as RpcSession.RpcSession),
+              }),
+              Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                rememberCheckedDescriptor: () => Effect.void,
+              }),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const error = yield* driver
+          .connect({ target, profile, enabled: true, alternateRoutes: [ENTRY] }, () => Effect.void)
+          .pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toBe(transport);
+      }),
+    );
+
+    it.effect("returns an answered route's retryable failure without trying a silent route", () =>
+      Effect.gen(function* () {
+        const silent = { target: sshTarget("silent"), profile: Option.none() };
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          { ...ENTRY, alternateRoutes: [...ENTRY.alternateRoutes!, silent] },
+          (route) =>
+            Effect.succeed<ConnectionDriver.RouteCheck>(
+              route.target === silent.target ? "silent" : "answered",
+            ),
+          (route) => {
+            if (route.target === silent.target)
+              return Effect.die("Unexpected silent route attempt");
+            return Effect.fail(route.target === ENTRY.target ? transport : outdated);
+          },
+        ).pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toBe(transport);
+      }),
     );
   });
 
