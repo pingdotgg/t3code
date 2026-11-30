@@ -89,6 +89,7 @@ const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
+const SCOPED_WALK_SETTLE_MS = 2_000;
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -207,6 +208,14 @@ export const make = Effect.gen(function* () {
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
 
   const fileCache: ScanCache = new Map();
+  let lastWalk:
+    | {
+        startedAtMs: number;
+        windowStartMs: number;
+        dirsKey: string;
+        done: Deferred.Deferred<void>;
+      }
+    | undefined;
   // Reads from concurrent windows can still hold the original record after it is corrected.
   const resolvedRecords = new WeakMap<UsageRecord, UsageRecord>();
   const correctedRecord = (record: UsageRecord) => resolvedRecords.get(record) ?? record;
@@ -782,7 +791,7 @@ export const make = Effect.gen(function* () {
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
     source: TranscriptSource,
     windowStartMs: number,
-    fromMemory: boolean,
+    skipWalk: boolean,
   ) {
     const { provider, format, dir, sourceDir, volumeId, physicalSourceId, fileName } = source;
     const identity = {
@@ -796,11 +805,10 @@ export const make = Effect.gen(function* () {
       .exists(dir)
       .pipe(Effect.catchCause(() => Effect.succeed(false)));
     if (!exists) {
-      cover(source, windowStartMs);
+      if (!skipWalk) cover(source, windowStartMs);
       return { ...identity, files: null } satisfies ScannedDir;
     }
-    // scanSummary aggregates the saved files, as it does for a deleted directory.
-    if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
+    if (skipWalk) return { ...identity, files: [] } satisfies ScannedDir;
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(dir, windowStartMs, fileName === undefined ? undefined : { fileName }),
     );
@@ -864,7 +872,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
-    fromMemory: boolean,
+    skipWalk: boolean,
   ) {
     const scans = Effect.forEach(
       scanReaders,
@@ -900,7 +908,7 @@ export const make = Effect.gen(function* () {
 
     // Scan independent sources together, directories sequentially to bound open files; keep order, since the first copy decides a duplicate's bucket.
     const [transcripts, scanDirs] = yield* Effect.all(
-      [Effect.forEach(dirs, (dir) => scanTranscriptDir(dir, windowStartMs, fromMemory)), scans],
+      [Effect.forEach(dirs, (dir) => scanTranscriptDir(dir, windowStartMs, skipWalk)), scans],
       { concurrency: "unbounded" },
     );
     const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...scanDirs.flat()];
@@ -912,6 +920,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     provisional: boolean,
     sessions: UsageSessions | undefined,
+    settledAtMs: number | null | undefined,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -989,47 +998,6 @@ export const make = Effect.gen(function* () {
       hourlyWindow?.untilTimeMs ??
       Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 + MTIME_SLACK_MS;
 
-    const awaitRefresh = input.awaitRefresh === true;
-    const collect = Effect.gen(function* () {
-      const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
-        Effect.provideContext(readerContext),
-      );
-      // A window no complete scan has read would show partial totals, so every directory must cover it.
-      // Saved files are keyed by path, so two providers reading one directory keep only one parse.
-      const fromMemory =
-        provisional &&
-        resolved.dirs.length > 0 &&
-        new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length &&
-        resolved.dirs.every(
-          (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
-        );
-      const [, scanned] = yield* Effect.all(
-        [
-          fromMemory ? loadSavedRates : provisional ? ensureRates(false) : Effect.void,
-          collectDirs(
-            resolved,
-            windowStartMs,
-            settings,
-            retentionCutoffMs,
-            awaitRefresh,
-            fromMemory,
-          ),
-        ],
-        { concurrency: 2 },
-      );
-      return { scannedDirs: scanned, fromMemory };
-    });
-    const [{ scannedDirs, fromMemory }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
-      { concurrency: 2 },
-    );
-
-    const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
-    const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const sources: UsageSource[] = [];
-
-    // Deleted transcripts' saved usage still aggregates and deduplicates normally.
-    const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
     // Saved paths are files below a scanned root, so their folder decides; folders repeat thousands of times.
     const withinDir = (dir: string) => {
       const foldersWithin = new Map<string, boolean>();
@@ -1043,6 +1011,125 @@ export const make = Effect.gen(function* () {
         return within;
       };
     };
+    // Usage two transcripts share counts in the first one, so saved files take the order an exact
+    // scan reads them in: walked files in walk order, then the directory's deleted files.
+    const orderWalkedFiles = (scannedDirs: readonly ScannedDir[]) => {
+      for (const { provider, dir, walked } of scannedDirs) {
+        if (walked === undefined) continue;
+        const within = withinDir(dir);
+        const saved = [...fileCache.keys()];
+        const members = new Set(
+          saved.filter(
+            (filePath) => fileCache.get(filePath)!.provider === provider && within(filePath),
+          ),
+        );
+        if (members.size < 2) continue;
+        const listed = new Set(walked);
+        const target = [
+          ...walked.filter((filePath) => members.has(filePath)),
+          ...saved.filter((filePath) => members.has(filePath) && !listed.has(filePath)),
+        ];
+        let next = 0;
+        const ordered = saved.map((filePath) =>
+          members.has(filePath) ? target[next++]! : filePath,
+        );
+        if (ordered.every((filePath, index) => filePath === saved[index])) continue;
+        const entries = new Map(fileCache);
+        fileCache.clear();
+        for (const filePath of ordered) fileCache.set(filePath, entries.get(filePath)!);
+        cacheDirty = true;
+      }
+    };
+
+    const awaitRefresh = input.awaitRefresh === true;
+    const collect = Effect.gen(function* () {
+      const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
+        Effect.provideContext(readerContext),
+      );
+      // A window no complete scan has read would show partial totals, so every directory must cover it.
+      // Saved files are keyed by path, so two providers reading one directory keep only one parse.
+      const distinctRoots =
+        new Set(resolved.dirs.map((source) => source.dir)).size === resolved.dirs.length;
+      const coversWindow = () =>
+        resolved.dirs.every(
+          (source) => (coveredSince.get(coverageKey(source)) ?? Infinity) <= windowStartMs,
+        );
+      const fromMemory = provisional && resolved.dirs.length > 0 && distinctRoots && coversWindow();
+      const dirsKey = JSON.stringify(
+        resolved.dirs.map(({ provider, dir, fileName }) => [provider, dir, fileName ?? null]),
+      );
+      const scanDirs = Effect.gen(function* () {
+        let skipWalk = fromMemory;
+        const candidate = lastWalk;
+        if (
+          sessions !== undefined &&
+          settledAtMs != null &&
+          !fromMemory &&
+          distinctRoots &&
+          resolved.pending.length === 0 &&
+          candidate?.dirsKey === dirsKey &&
+          candidate.windowStartMs <= windowStartMs &&
+          candidate.startedAtMs >= settledAtMs + SCOPED_WALK_SETTLE_MS
+        ) {
+          yield* Deferred.await(candidate.done);
+          skipWalk = lastWalk === candidate && coversWindow();
+        }
+        const scan = collectDirs(
+          resolved,
+          windowStartMs,
+          settings,
+          retentionCutoffMs,
+          awaitRefresh,
+          skipWalk,
+        );
+        if (skipWalk) return yield* scan;
+
+        return yield* Effect.acquireUseRelease(
+          Effect.map(Clock.currentTimeMillis, (startedAtMs) => {
+            const walk = {
+              startedAtMs,
+              windowStartMs,
+              dirsKey,
+              done: Deferred.makeUnsafe<void>(),
+            };
+            lastWalk = walk;
+            return walk;
+          }),
+          () =>
+            scan.pipe(
+              Effect.tap((scannedDirs) => Effect.sync(() => orderWalkedFiles(scannedDirs))),
+            ),
+          (walk, exit) =>
+            Effect.sync(() => {
+              if (
+                lastWalk === walk &&
+                (Exit.isFailure(exit) ||
+                  exit.value.some(
+                    ({ walked, status }) => walked !== undefined && status === "partial",
+                  ))
+              ) {
+                lastWalk = undefined;
+              }
+            }).pipe(Effect.andThen(Deferred.succeed(walk.done, undefined))),
+        );
+      });
+      const [, scannedDirs] = yield* Effect.all(
+        [fromMemory ? loadSavedRates : provisional ? ensureRates(false) : Effect.void, scanDirs],
+        { concurrency: 2 },
+      );
+      return { scannedDirs, fromMemory };
+    });
+    const [{ scannedDirs, fromMemory }] = yield* Effect.all(
+      [collect, provisional ? Effect.void : ensureRates(false)],
+      { concurrency: 2 },
+    );
+
+    const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+    const modelAliases = resolveModelAliases(settings.usageModelAliases);
+    const sources: UsageSource[] = [];
+
+    // Deleted transcripts' saved usage still aggregates and deduplicates normally.
+    const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
     const filesByDir = scannedDirs.map(({ provider, dir, files }) => {
       const retainedFiles = [...(files ?? [])];
       const livePaths = new Set(retainedFiles.map((file) => file.path));
@@ -1075,31 +1162,6 @@ export const make = Effect.gen(function* () {
           : [{ ...file, records, malformedRecords }];
       });
     });
-    // Usage two transcripts share counts in the first one, so saved files take the order an exact
-    // scan reads them in: walked files in walk order, then the directory's deleted files.
-    for (const { provider, dir, walked } of fromMemory ? [] : scannedDirs) {
-      if (walked === undefined) continue;
-      const within = withinDir(dir);
-      const saved = [...fileCache.keys()];
-      const members = new Set(
-        saved.filter(
-          (filePath) => fileCache.get(filePath)!.provider === provider && within(filePath),
-        ),
-      );
-      if (members.size < 2) continue;
-      const listed = new Set(walked);
-      const target = [
-        ...walked.filter((filePath) => members.has(filePath)),
-        ...saved.filter((filePath) => members.has(filePath) && !listed.has(filePath)),
-      ];
-      let next = 0;
-      const ordered = saved.map((filePath) => (members.has(filePath) ? target[next++]! : filePath));
-      if (ordered.every((filePath, index) => filePath === saved[index])) continue;
-      const entries = new Map(fileCache);
-      fileCache.clear();
-      for (const filePath of ordered) fileCache.set(filePath, entries.get(filePath)!);
-      cacheDirty = true;
-    }
 
     // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
     const rateModels = new Set<string>();
@@ -1323,11 +1385,18 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     provisional: boolean,
     sessions: UsageSessions | undefined,
+    settledAtMs: number | null | undefined,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional, sessions);
+    const { summary, fromMemory } = yield* scanSummary(
+      input,
+      settings,
+      provisional,
+      sessions,
+      settledAtMs,
+    );
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false, sessions)).summary
+      ? (yield* scanSummary(input, settings, false, sessions, settledAtMs)).summary
       : summary;
   });
 
@@ -1420,7 +1489,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional, sessions).pipe(
+        yield* readWindow(input, settings, provisional, sessions, threadScope?.settledAtMs).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),

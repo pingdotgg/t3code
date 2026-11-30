@@ -3625,6 +3625,78 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("reuses a transcript walk only while the thread scope stays settled", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const threadId = ThreadId.make("usage-settled-scope");
+      const start = DateTime.makeUnsafe("2026-08-01T09:00:00Z");
+      const firstWalkMs = Date.parse("2026-08-01T10:01:00Z");
+      yield* TestClock.setTime(firstWalkMs);
+      const makeRun = (id: string, completedAt: DateTime.Utc | null) => ({
+        id: RunId.make(id),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        startedAt: start,
+        completedAt,
+      });
+      const runs = [makeRun("first-run", DateTime.makeUnsafe("2026-08-01T10:00:30Z"))];
+      const getThreadRecords = (() =>
+        Effect.succeed({
+          thread: { createdAt: start },
+          runs,
+          providerThreads: [{ appThreadId: threadId, nativeThreadRef: { nativeId: "session-1" } }],
+          subagents: [],
+          attempts: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+      const dir = yield* Effect.promise(() => NodeFSP.realpath(NodePath.dirname(transcript)));
+      const writeUsage = (name: string, id: number, outputTokens: number) =>
+        Effect.promise(async () => {
+          const file = NodePath.join(dir, name);
+          await NodeFSP.writeFile(file, claudeLine(id, outputTokens));
+          await NodeFSP.utimes(file, BEFORE_NARROW_WINDOW, BEFORE_NARROW_WINDOW);
+        });
+      yield* writeUsage(NodePath.basename(transcript), 1, 5);
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const read = service.readSummary({ ...WINDOW, threadId });
+        const walkCount = () =>
+          vi.mocked(NodeFSP.readdir).mock.calls.filter(([p]) => p === dir).length;
+
+        assert.strictEqual(totalOutputTokens(yield* read), 5);
+        assert.strictEqual(walkCount(), 1);
+
+        yield* writeUsage("sidechain.jsonl", 2, 7);
+        yield* TestClock.adjust(Duration.seconds(5));
+        const reused = yield* read;
+        assert.strictEqual(walkCount(), 1);
+        assert.strictEqual(totalOutputTokens(reused), 5);
+        assert.isUndefined(
+          reused.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
+        );
+
+        runs.push(makeRun("completed-after-walk", DateTime.makeUnsafe(firstWalkMs + 1_000)));
+        assert.strictEqual(totalOutputTokens(yield* read), 12);
+        assert.strictEqual(walkCount(), 2);
+
+        runs.push(makeRun("running", null));
+        yield* writeUsage("running.jsonl", 3, 11);
+        assert.strictEqual(totalOutputTokens(yield* read), 23);
+        assert.strictEqual(walkCount(), 3);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-settled-scope",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("includes delegated usage only during the delegated run's window", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

@@ -3240,7 +3240,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3252,7 +3255,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13299,5 +13305,7 @@
   "5de5440d96f34598": "Les tâches exécutées dans des environnements liés ne sont pas incluses",
   "0b99ac3d71fb5d12": "Certaines anciennes tâches ne sont comptées qu’à partir de leur première exécution",
   "128b9a2c28c302c6": "Inclut {count, plural, one {{count} fil} other {{count} fils}}",
-  "8820d2390363bab6": "Coût par modèle"
+  "8820d2390363bab6": "Coût par modèle",
+  "bb59b87267c87343": "Usage for this thread can't be read",
+  "60917972b9408c6e": "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}"
 }

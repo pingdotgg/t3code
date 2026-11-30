@@ -3241,7 +3241,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3253,7 +3256,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -13299,5 +13305,7 @@
   "5de5440d96f34598": "Aufgaben in verknüpften Umgebungen sind nicht enthalten",
   "0b99ac3d71fb5d12": "Einige ältere Aufgaben werden erst ab ihrem ersten Lauf gezählt",
   "128b9a2c28c302c6": "Enthält {count, plural, one {{count} Thread} other {{count} Threads}}",
-  "8820d2390363bab6": "Kosten pro Modell"
+  "8820d2390363bab6": "Kosten pro Modell",
+  "bb59b87267c87343": "Usage for this thread can't be read",
+  "60917972b9408c6e": "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}"
 }

@@ -3239,7 +3239,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3251,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -13307,5 +13313,7 @@
   "5de5440d96f34598": "Zadania uruchomione w połączonych środowiskach nie są uwzględniane",
   "0b99ac3d71fb5d12": "Niektóre starsze zadania są liczone dopiero od pierwszego uruchomienia",
   "128b9a2c28c302c6": "Obejmuje {count, plural, one {{count} wątek} few {{count} wątki} many {{count} wątków} other {{count} wątku}}",
-  "8820d2390363bab6": "Koszt według modelu"
+  "8820d2390363bab6": "Koszt według modelu",
+  "bb59b87267c87343": "Usage for this thread can't be read",
+  "60917972b9408c6e": "{count, plural, one {# thread's usage can't be read} other {# threads' usage can't be read}}"
 }
