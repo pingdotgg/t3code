@@ -337,6 +337,8 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
+  /** Stages files only when this composer belongs to `threadRef`; returns whether it does. */
+  attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => boolean;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -3462,6 +3464,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           if (!inserted) focusComposer();
         });
       },
+      attachFilesToThread: (threadRef, files) => {
+        if (threadRef.environmentId !== environmentId || threadRef.threadId !== activeThreadId) {
+          return false;
+        }
+        void addComposerAttachments(files).then((inserted) => {
+          if (!inserted) focusComposer();
+        });
+        return true;
+      },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
@@ -3683,6 +3694,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }),
     [
       activeThread,
+      activeThreadId,
       addComposerAttachments,
       addComposerFoldersStable,
       canInsertComposerText,

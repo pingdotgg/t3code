@@ -41,6 +41,9 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  captureScreenshot: vi.fn(),
+  stopBrowserRecording: vi.fn(),
+  readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -58,6 +61,10 @@ vi.mock(import("./previewBridge"), async (original) => ({
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
+    captureScreenshot: mocks.captureScreenshot,
+    readArtifact: mocks.readArtifact,
+    revealArtifact: vi.fn(async () => undefined),
+    copyArtifactToClipboard: vi.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
@@ -157,6 +164,7 @@ vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
+  stopBrowserRecording: mocks.stopBrowserRecording,
 }));
 vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
   ...(await original()),
@@ -165,6 +173,15 @@ vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
+}));
+
+// Capture toasts belong to the capture's thread and only render while it is open.
+vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
+  ...(await original()),
+  useThreadRouteTarget: () => ({
+    kind: "server" as const,
+    threadRef: { environmentId: "environment-1", threadId: "thread-1" } as never,
+  }),
 }));
 
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -194,6 +211,8 @@ import {
 import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
 
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -271,6 +290,55 @@ describe("PreviewView", () => {
       await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
     },
   );
+
+  it.each([
+    {
+      kind: "screenshot",
+      capture: "Capture screenshot",
+      saved: "Screenshot saved",
+      path: "/artifacts/shot.png",
+      mimeType: "image/png",
+    },
+    {
+      kind: "recording",
+      capture: "Stop recording",
+      saved: "Recording saved",
+      path: "/artifacts/clip.webm",
+      mimeType: "video/webm",
+    },
+  ])("stages a saved $kind in its chat from Attach to chat", async (capture) => {
+    setup();
+    if (capture.kind === "recording") {
+      mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
+      mocks.stopBrowserRecording.mockResolvedValue({
+        path: capture.path,
+        mimeType: capture.mimeType,
+      });
+    } else {
+      mocks.captureScreenshot.mockResolvedValue({ path: capture.path, mimeType: capture.mimeType });
+    }
+    const attachFilesToThread = vi.fn((_threadRef: unknown, _files: File[]) => true);
+    const composerRef = { current: { attachFilesToThread } as unknown as ChatComposerHandle };
+    await using _screen = await render(
+      <ComposerHandleContext value={composerRef}>
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </ComposerHandleContext>,
+    );
+    await userEvent.click(page.getByRole("button", { name: capture.capture }));
+    await expect.element(page.getByText(capture.saved)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
+    expect(mocks.readArtifact).toHaveBeenCalledWith(capture.path);
+    const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
+    expect(threadRef).toBe(TEST_THREAD_REF);
+    expect(file).toMatchObject({ name: capture.path.slice(11), type: capture.mimeType, size: 3 });
+
+    attachFilesToThread.mockReturnValue(false);
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+  });
 
   it("floats in one click while the panel shows a tab that was floated before", async () => {
     setup();
