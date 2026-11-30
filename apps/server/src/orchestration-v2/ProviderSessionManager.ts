@@ -2434,14 +2434,9 @@ export const layerWithOptions = (
                 const idleThreadUnloads = new Map(latest.idleThreadUnloads);
                 idleThreadUnloads.delete(input.providerThreadId);
                 const updated = { ...latest, idleThreadUnloads };
-                if (
-                  latestPending.invalidatedLoad !== true ||
-                  latest.loadedProviderThreadKeyByThread.has(input.threadId)
-                ) {
+                if (latest.loadedProviderThreadKeyByThread.has(input.threadId)) {
                   return [false, new Map(current).set(key, updated)] as const;
                 }
-                const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
-                linkedEnvironmentsByThread.delete(input.threadId);
                 // Session updates go to every attached thread, so a shared process that kept
                 // its finished threads attached wrote each update once per thread ever run.
                 const detach =
@@ -2449,6 +2444,10 @@ export const layerWithOptions = (
                   ![...idleThreadUnloads.values()].some(
                     (other) => other.threadId === input.threadId,
                   );
+                const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
+                if (detach || latestPending.invalidatedLoad === true) {
+                  linkedEnvironmentsByThread.delete(input.threadId);
+                }
                 const attachedThreadIds = new Set(latest.attachedThreadIds);
                 if (detach) attachedThreadIds.delete(input.threadId);
                 return [
