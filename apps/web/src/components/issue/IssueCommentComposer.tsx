@@ -62,7 +62,7 @@ export function IssueCommentComposer({
     text: richText ? "" : body,
     textareaRef,
     focusTargetRef: richText ? formRef : undefined,
-    onTextChange: richText ? (text) => richEditor.current?.insert(text) : setBody,
+    onTextChange: richText ? (text) => richEditor.current?.insertTranscript(text) : setBody,
     disabled: locked,
   });
 

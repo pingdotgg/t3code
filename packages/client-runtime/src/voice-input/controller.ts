@@ -134,6 +134,30 @@ type TranscriptCommitResult =
 
 const WORD_SPACELESS_LANGUAGES = new Set(["ja", "zh", "cmn", "yue", "th", "lo", "km", "my"]);
 
+export function spaceVoiceTranscript(
+  replacement: string,
+  left: string,
+  right: string,
+  locale: string,
+): string {
+  const language = locale.split(/[-_]/)[0]!.toLowerCase();
+  if (WORD_SPACELESS_LANGUAGES.has(language)) return replacement;
+  const auto = language === "auto";
+  const leftEdge = auto
+    ? /(?:[\p{Script=Latin}0-9]\p{M}*|[.!?,:;)\]}'"])$/u
+    : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
+  const rightEdge = auto ? /^[\p{Script=Latin}0-9([{'"]/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
+  const leftNeedsBoundary =
+    (!auto || /^[\p{Script=Latin}\p{N}]/u.test(replacement)) &&
+    leftEdge.test(left) &&
+    (!right || /^\s/.test(right));
+  const rightNeedsBoundary =
+    (!auto || /[\p{Script=Latin}\p{N}]\p{M}*$/u.test(replacement)) &&
+    rightEdge.test(right) &&
+    (!left || /\s$/.test(left));
+  return `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
+}
+
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
@@ -184,29 +208,17 @@ export function resolveTranscriptCommit(
         mapPosition(captured.text, text, captured.selection.end, true),
       );
   const start = unchanged ? captured.selection.start : end;
-  const isEmptySelection = start === end;
-  const language = locale.split(/[-_]/)[0]!.toLowerCase();
-  let insertion = replacement;
-  if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
-    const auto = language === "auto";
-    let leftBase = start;
-    while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 2), start);
-    const right = text.slice(start, start + 2);
-    const leftEdge = auto
-      ? /(?:[\p{Script=Latin}0-9]\p{M}*|[.!?,:;)\]}'"])$/u
-      : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
-    const rightEdge = auto ? /^[\p{Script=Latin}0-9([{'"]/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
-    const leftNeedsBoundary =
-      (!auto || /^[\p{Script=Latin}\p{N}]/u.test(replacement)) &&
-      leftEdge.test(left) &&
-      (!right || /^\s/.test(right));
-    const rightNeedsBoundary =
-      (!auto || /[\p{Script=Latin}\p{N}]\p{M}*$/u.test(replacement)) &&
-      rightEdge.test(right) &&
-      (!left || /\s$/.test(left));
-    insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
-  }
+  let leftBase = start;
+  while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
+  const insertion =
+    start === end
+      ? spaceVoiceTranscript(
+          replacement,
+          text.slice(Math.max(0, leftBase - 2), start),
+          text.slice(start, start + 2),
+          locale,
+        )
+      : replacement;
 
   const result = replaceTextRange(text, start, end, insertion);
   return {

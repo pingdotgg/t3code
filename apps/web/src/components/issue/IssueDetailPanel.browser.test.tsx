@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -63,6 +64,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("~/speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -369,5 +371,33 @@ describe("IssueDetailPanel", () => {
     const summary = (await field.element()).querySelector("details summary");
     expect(summary?.textContent).toBe("Details");
     expect(summary?.hasAttribute("contenteditable")).toBe(false);
+  });
+
+  it("spaces dictation at the saved Jira caret and preserves its formatting", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
+      />,
+    );
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    await field.click();
+    await page.getByRole("button", { name: "Bold" }).click();
+    await userEvent.keyboard("Hello");
+    await act(async () => {
+      const audience = await page.getByRole("button", { name: "Internal note" }).element();
+      if (audience instanceof HTMLElement) audience.focus();
+    });
+
+    const speech = vi
+      .mocked(useEnvironmentSpeechInput)
+      .mock.calls.findLast(([input]) => input.ownerKey.startsWith('["issue-comment"'))?.[0];
+    expect(speech).toBeDefined();
+    await act(() => speech!.commitDraft("world", { start: 5, end: 5 }));
+    expect((await field.element()).querySelector("b, strong")?.textContent).toBe("Hello world");
+
+    await userEvent.fill(field, "你好");
+    await act(() => speech!.commitDraft("世界", { start: 2, end: 2 }));
+    await expect.element(field).toHaveTextContent("你好世界");
   });
 });
