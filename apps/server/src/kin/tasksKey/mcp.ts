@@ -749,7 +749,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("read_numbers", {
     ...shared,
     description:
-      "The numbers the company watches that the person can see: without number, each with its key, latest value and whether it is late; with a number's key, its values between from and to. A number Kin works out from its own records (computed) is listed by name only, and read in Kin.",
+      "The numbers the company watches that the person can see: without number, each with its key, latest value and whether it is late; with a number's key, its values between from and to. A number Kin works out from its own records (computed) is listed by name only.",
     parameters: Schema.Struct({
       number: Schema.optional(KinRecordKey.annotate({ description: "A number's key." })),
       from: Schema.optional(Day),
@@ -784,7 +784,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("record_number", {
     ...shared,
     description:
-      "Record a watched number's value for a day as the person, as their Numbers screen does, where read_numbers says canRecord. The same value again records nothing new.",
+      "Record a watched number's value for a day as the person, where read_numbers says canRecord. The same value again records nothing new.",
     parameters: Schema.Struct({
       number: KinRecordKey.annotate({ description: "The number's key." }),
       value: KinNumberDecimal.annotate({ description: "The value, such as 42 or 3.5." }),
