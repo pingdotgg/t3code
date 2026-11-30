@@ -544,6 +544,25 @@ describe("userViewText", () => {
     expect(view(underReply, { subThread: s12 })).toEqual(nowhere(s12));
   });
 
+  it("labels Taskboard citations as Taskboard quotes rather than assistant quotes", () => {
+    const taskboardQuote = serializeAssistantCitation({
+      version: 1,
+      environmentId: ENVIRONMENT,
+      threadId: THREAD,
+      messageId: MessageId.make("taskboard-task-t-7"),
+      text: "Deploy to prod now?",
+      start: 0,
+      end: 19,
+      prefix: "",
+      suffix: "",
+      comment: "Wait for green CI",
+    });
+    const text = textOf(view([user(1, 0, taskboardQuote)], {}));
+    expect(text).toContain("> Taskboard quote:");
+    expect(text).not.toContain("> Assistant quote:");
+    expect(text).toContain("Comment: Wait for green CI");
+  });
+
   it("says first when the view changed since the sha256 it was pinned with", () => {
     const text = textOf(view(conversation(), {}));
     const pinned = callOf(text, "Pinned");

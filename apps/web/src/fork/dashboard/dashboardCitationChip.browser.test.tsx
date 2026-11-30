@@ -24,6 +24,7 @@ const quote = (messageId: string) => ({
 const cases = [
   { source: "a message", messageId: "message-1", navigable: true },
   { source: "a Dashboard slot", messageId: "dashboard-slot-decide", navigable: false },
+  { source: "a Taskboard task", messageId: "taskboard-task-t-1", navigable: false },
 ];
 
 describe("a quote chip", () => {
@@ -37,6 +38,9 @@ describe("a quote chip", () => {
 
       expect(card.hasAttribute("href")).toBe(navigable);
       expect(card.getAttribute("aria-disabled") === "true").toBe(!navigable);
+      expect(card.getAttribute("aria-label")?.startsWith("Go to quoted response:") ?? false).toBe(
+        navigable,
+      );
     },
   );
 

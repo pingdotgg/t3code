@@ -1,5 +1,6 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isTaskboardCitation } from "@t3tools/shared/taskboardCitations";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
@@ -101,16 +102,18 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt("Go to message")}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
+          {isTaskboardCitation(citation) ? null : (
+            <ListActionRow
+              icon="arrow.up.right"
+              label={gt("Go to message")}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+                openLinkedThread(citation);
+              }}
+            />
+          )}
           <ListActionRow
             icon="doc.on.doc"
             label={gt("Copy quote")}

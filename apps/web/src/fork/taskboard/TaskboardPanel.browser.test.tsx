@@ -4,10 +4,12 @@ import {
   type AnytaskSummary,
   type AnytaskTaskReadResult,
   EnvironmentId,
+  MessageId,
   ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -80,7 +82,10 @@ vi.mock(import("../../state/query"), async (importOriginal) => {
   };
 });
 
+import { observeAssistantCitationCommentSource } from "../../components/chat/AssistantCitationSource";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
+import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useTaskboardUiStore } from "./anytaskState";
 import { TaskboardPanel } from "./TaskboardPanel";
 
@@ -116,6 +121,7 @@ function resetMockState() {
     expandedTaskIdsByEnv: {},
     sectionOpenByEnv: {},
   });
+  useRightPanelStore.setState({ byThreadKey: {} });
   mockState.boardSnapshot = {
     status: "ready",
     tasks: [
@@ -272,5 +278,127 @@ describe("TaskboardPanel", () => {
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
     await expect.element(screen.getByText("Tasks unavailable")).toBeVisible();
     expect(mockState.boardQueryCalls).toBe(0);
+  });
+
+  it("exposes citation source attributes and notifies comment observers when TaskboardPanel unmounts", async () => {
+    resetMockState();
+    const onCite = vi.fn();
+    const onUnavailable = vi.fn();
+    let disposeObserver: (() => void) | undefined;
+    try {
+      {
+        await using screen = await render(
+          <TaskboardPanel threadRef={threadRef} onCiteAssistantText={onCite} />,
+        );
+        await screen.getByRole("button", { name: "Approve rollout" }).click();
+
+        const viewport = screen.container.querySelector<HTMLElement>(
+          '[data-assistant-citation-viewport="true"]',
+        );
+        const source = screen.container.querySelector<HTMLElement>(
+          '[data-assistant-citation-source="taskboard-task-t-1"]',
+        );
+        expect(viewport).not.toBeNull();
+        expect(source).not.toBeNull();
+        expect(source?.getAttribute("data-assistant-citation-environment")).toBe(
+          threadRef.environmentId,
+        );
+        expect(source?.getAttribute("data-assistant-citation-thread")).toBe(threadRef.threadId);
+
+        const citation = {
+          version: 1 as const,
+          ...threadRef,
+          messageId: MessageId.make("taskboard-task-t-1"),
+          text: "Deploy to prod now?",
+          start: 0,
+          end: 19,
+          prefix: "",
+          suffix: "",
+        };
+        const range = resolveAssistantCitationRange(source!, citation);
+        expect(range).not.toBeNull();
+
+        disposeObserver = observeAssistantCitationCommentSource({
+          anchor: { source: source!, range: range!, viewport: viewport! },
+          citation,
+          onUnavailable,
+        });
+        expect(onUnavailable).not.toHaveBeenCalled();
+      }
+
+      // Unmounting TaskboardPanel runs releaseTaskboardCitationViewport, notifying the observer.
+      await vi.waitFor(() => {
+        expect(onUnavailable).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      disposeObserver?.();
+    }
+  });
+
+  it("shows Cite side-by-side, clears it on thread switch, and omits Cite in modal dialogs or when maximized", async () => {
+    resetMockState();
+    const onCite = vi.fn(() => true);
+
+    // Side-by-side docked layout: Cite toolbar appears on selection and clears on thread switch.
+    {
+      await using screen = await render(
+        <div style={{ width: 360, height: 480 }}>
+          <TaskboardPanel threadRef={threadRef} onCiteAssistantText={onCite} />
+        </div>,
+      );
+      await screen.getByRole("button", { name: "Approve rollout" }).click();
+      await userEvent.tripleClick(screen.getByText("Deploy to prod now?"));
+
+      const citeLocator = page.getByRole("button", { name: "Cite selection in composer" });
+      await expect.element(citeLocator).toBeVisible();
+
+      const nextThreadRef = {
+        environmentId: threadRef.environmentId,
+        threadId: ThreadId.make("thread-2"),
+      };
+      await screen.rerender(
+        <div style={{ width: 360, height: 480 }}>
+          <TaskboardPanel threadRef={nextThreadRef} onCiteAssistantText={onCite} />
+        </div>,
+      );
+      expect(
+        document.body.querySelector('button[aria-label="Cite selection in composer"]'),
+      ).toBeNull();
+      window.getSelection()?.removeAllRanges();
+    }
+
+    // Narrow-screen modal sheet ([role="dialog"]): Cite toolbar is omitted so modal focus stays intact.
+    {
+      resetMockState();
+      await using dialogScreen = await render(
+        <div role="dialog" aria-modal="true" style={{ width: 360, height: 480 }}>
+          <TaskboardPanel threadRef={threadRef} onCiteAssistantText={onCite} />
+        </div>,
+      );
+      await dialogScreen.getByRole("button", { name: "Approve rollout" }).click();
+      await userEvent.tripleClick(dialogScreen.getByText("Deploy to prod now?"));
+      expect(
+        document.body.querySelector('button[aria-label="Cite selection in composer"]'),
+      ).toBeNull();
+      window.getSelection()?.removeAllRanges();
+    }
+
+    // Maximized right panel: Cite toolbar is omitted while the main composer is obscured/inert.
+    {
+      resetMockState();
+      useRightPanelStore.getState().open(threadRef, "taskboard");
+      useRightPanelStore.getState().setMaximized(threadRef, true);
+      await using maxScreen = await render(
+        <div style={{ width: 360, height: 480 }}>
+          <TaskboardPanel threadRef={threadRef} onCiteAssistantText={onCite} />
+        </div>,
+      );
+      await maxScreen.getByRole("button", { name: "Approve rollout" }).click();
+      await userEvent.tripleClick(maxScreen.getByText("Deploy to prod now?"));
+      expect(
+        document.body.querySelector('button[aria-label="Cite selection in composer"]'),
+      ).toBeNull();
+      window.getSelection()?.removeAllRanges();
+    }
   });
 });

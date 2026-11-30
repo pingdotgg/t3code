@@ -11,6 +11,7 @@ import {
   foldCores,
   type VisibleCore,
 } from "@t3tools/shared/displayModes";
+import { taskboardCitationTextHeading } from "@t3tools/shared/taskboardCitations";
 import * as DateTime from "effect/DateTime";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -95,8 +96,9 @@ function quotedCitations(text: string): string {
   for (const { citation, start, end } of collectAssistantCitations(text)) {
     result += text.slice(cursor, start);
     if (result !== "" && !result.endsWith("\n")) result += "\n";
+    const heading = taskboardCitationTextHeading(citation) ?? "Assistant quote";
     result += [
-      "> Assistant quote:",
+      `> ${heading}:`,
       ...citation.text.split("\n").map((line) => `> ${line}`),
       // A comment's later lines stay indented under it, so none reads as typed text.
       ...(citation.comment === undefined

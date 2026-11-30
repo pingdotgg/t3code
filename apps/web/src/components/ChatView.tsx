@@ -3512,6 +3512,7 @@ export default function ChatView(props: ChatViewProps) {
         getShortcutContext={getShortcutContextStable}
         onSendAnnotation={sendPreviewAnnotationStable}
         onCloseSurface={closeRightPanelSurface}
+        onCiteAssistantText={citeAssistantTextStable}
         sideChatParentPanel={sideChatParentPanel}
         terminal={{
           launchContext: activeTerminalLaunchContext ?? null,

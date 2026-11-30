@@ -1,7 +1,11 @@
 import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isDashboardCitation, timelineCitation } from "./dashboardCitation";
+import {
+  isDashboardCitation,
+  taskboardCitationSourceProps,
+  timelineCitation,
+} from "./dashboardCitation";
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -20,10 +24,17 @@ const quote = (messageId: string): AssistantCitation => ({
   comment: "A, please",
 });
 
-describe("a historical Dashboard quote", () => {
-  it("keeps every id in the reserved namespace out of the timeline", () => {
+describe("Dashboard and Taskboard quotes", () => {
+  it("keeps every id in the reserved namespaces out of the timeline", () => {
     expect(isDashboardCitation(quote("dashboard-slot-decide"))).toBe(true);
     expect(timelineCitation(quote("dashboard-slot-x"))).toBeNull();
+    expect(isDashboardCitation(quote("taskboard-task-t-42"))).toBe(true);
+    expect(timelineCitation(quote("taskboard-task-t-42"))).toBeNull();
+    expect(taskboardCitationSourceProps(threadRef, "t-42")).toEqual({
+      "data-assistant-citation-source": "taskboard-task-t-42",
+      "data-assistant-citation-environment": "environment",
+      "data-assistant-citation-thread": "thread",
+    });
   });
 
   it.each([

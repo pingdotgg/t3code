@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
   type AnytaskState,
@@ -5,8 +6,9 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { ChevronRightIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
-import { use } from "react";
+import { use, useState } from "react";
 
+import { AssistantSelectionToolbar } from "../../components/chat/AssistantSelectionToolbar";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -28,6 +30,7 @@ import {
   TooltipTrigger,
 } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -41,6 +44,11 @@ import {
   useTaskboardUiStore,
   type AnytaskSectionGroup,
 } from "./anytaskState";
+import {
+  type CiteAssistantText,
+  releaseTaskboardCitationViewport,
+  taskboardCitationSourceProps,
+} from "../dashboard/dashboardCitation";
 import { TaskboardMarkdown } from "./taskboardMarkdown";
 
 const EMPTY_RECORD: Readonly<Record<string, true>> = {};
@@ -215,7 +223,10 @@ function TaskRow(props: {
         )}
       </Tooltip>
       {expanded ? (
-        <div className="flex flex-col gap-2 px-3 pt-1.5 pb-2.5 text-xs">
+        <div
+          className="flex flex-col gap-2 px-3 pt-1.5 pb-2.5 text-xs"
+          {...taskboardCitationSourceProps(threadRef, task.id)}
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge size="sm" variant="outline">
               {task.id}
@@ -327,11 +338,31 @@ function TaskSection(props: {
 export function TaskboardPanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible?: boolean;
+  readonly onCiteAssistantText?: CiteAssistantText;
 }) {
-  const { threadRef, visible = true } = props;
+  const { threadRef, visible = true, onCiteAssistantText } = props;
   const threadHidden = use(HiddenThreadContext);
   const panelVisible = visible && !threadHidden;
+  const rightPanelMaximized = useRightPanelStore(
+    (state) => state.byThreadKey[scopedThreadKey(threadRef)]?.maximized === true,
+  );
   const canReadFilesystem = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
+  const [viewportState, setViewportState] = useState<{
+    readonly element: HTMLDivElement | null;
+    readonly inDialog: boolean;
+  }>({ element: null, inDialog: false });
+  const attachViewport = (element: HTMLDivElement) => {
+    setViewportState({ element, inDialog: element.closest('[role="dialog"]') !== null });
+    return () => {
+      setViewportState({ element: null, inDialog: false });
+      releaseTaskboardCitationViewport(element);
+    };
+  };
+  const canCite =
+    onCiteAssistantText !== undefined &&
+    panelVisible &&
+    !viewportState.inDialog &&
+    !rightPanelMaximized;
   const boardQuery = useEnvironmentQuery(
     canReadFilesystem && panelVisible
       ? anytaskBoardAtom({
@@ -498,7 +529,11 @@ export function TaskboardPanel(props: {
           </div>
         ) : null}
 
-        <TooltipScrollDismissArea className="min-h-0 flex-1 overflow-y-auto">
+        <TooltipScrollDismissArea
+          ref={attachViewport}
+          data-assistant-citation-viewport="true"
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
           {snapshot === null && boardQuery.isPending ? (
             <div className="flex h-full items-center justify-center">
               <Spinner />
@@ -609,6 +644,15 @@ export function TaskboardPanel(props: {
             </div>
           )}
         </TooltipScrollDismissArea>
+
+        {canCite ? (
+          <AssistantSelectionToolbar
+            key={`${threadRef.environmentId}:${threadRef.threadId}`}
+            viewport={viewportState.element}
+            threadRef={threadRef}
+            onCite={onCiteAssistantText}
+          />
+        ) : null}
       </div>
     </TooltipProvider>
   );

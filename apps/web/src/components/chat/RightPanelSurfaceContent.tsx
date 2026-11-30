@@ -14,6 +14,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
 import { SubThreadsPanel } from "../../fork/subThreads/SubThreadsPanel";
 import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
@@ -84,6 +85,7 @@ export function RightPanelSurfaceContent(props: {
     image: ComposerImageAttachment | null,
   ) => void;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
+  readonly onCiteAssistantText: CiteAssistantText;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
@@ -245,7 +247,13 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "taskboard":
-      return <TaskboardPanel threadRef={threadRef} visible={visible} />;
+      return (
+        <TaskboardPanel
+          threadRef={threadRef}
+          visible={visible}
+          onCiteAssistantText={props.onCiteAssistantText}
+        />
+      );
     case "whiteboard":
       return <WhiteboardPanel threadRef={threadRef} />;
     case "thread":
