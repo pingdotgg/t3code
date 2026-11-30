@@ -1,6 +1,6 @@
 import { kinNow } from "@t3tools/client-runtime/kin/kinNow";
+import { KIN_WORK_COPY } from "@t3tools/client-runtime/kin/kinWorkChanges";
 import {
-  KIN_WORK_ASSIGN,
   KIN_WORK_NEW_COPY,
   KIN_WORK_NOTES_MAX,
   createKinWorkActions,
@@ -9,6 +9,7 @@ import {
   kinSameRepeat,
   kinWorkAssignees,
   kinWorkDayOf,
+  kinWorkDueLabel,
   kinWorkDraftCheck,
   kinWorkDraftHint,
   kinWorkDraftHolder,
@@ -16,15 +17,17 @@ import {
   kinWorkPrincipalKey,
   kinWorkTitleCount,
   kinWorkTitleTooLong,
-  type KinWorkAssignee,
   type KinWorkDraft,
 } from "@t3tools/client-runtime/kin/kinWork";
 import { useAtomValue } from "@effect/atom-react";
 import { kinAccessMeAtom } from "@t3tools/client-runtime/kin/kinAccess";
 import {
+  KIN_SHORT_FORMS,
   kinNewTaskChoices,
+  kinShortFormFold,
   kinTaskProjectsAllowed,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
+import { KIN_PEOPLE_PICKER } from "@t3tools/client-runtime/kin/kinWorkList";
 import {
   KIN_TASK_WITH,
   kinTaskWith,
@@ -32,7 +35,7 @@ import {
   kinTaskWithout,
 } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import { KIN_WORK_ALSO_ON_MAX, type KinRecordKey } from "@t3tools/contracts";
-import { PlusIcon, XIcon } from "lucide-react";
+import { CalendarIcon, ChevronsUpDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -47,23 +50,16 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import {
-  Menu,
-  MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuPopup,
-  MenuTrigger,
-} from "../components/ui/menu";
+import { Menu, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import {
   Select,
-  SelectGroup,
-  SelectGroupLabel,
   SelectItem,
   SelectPopup,
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
+import { Calendar } from "../components/ui/calendar";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { randomUUID } from "../lib/utils";
@@ -71,7 +67,9 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { useAtomCommand } from "../state/use-atom-command";
 import { KinAvatar } from "./KinAvatar";
 import { kinClient } from "./kinClient";
+import { KinPeoplePickerMenu } from "./KinPeoplePicker";
 import { KinPlaceCombobox } from "./KinPlaceCombobox";
+import { KinWorkSection } from "./KinWorkParts";
 import { type KinWorkChoices, type KinWorkDirectory, type KinWorkTarget } from "./useKinWork";
 
 const NONE = "none";
@@ -103,6 +101,7 @@ export function KinWorkNewDialog(
   // One id for the form's life: trying again after a dropped answer never adds a second task.
   const [requestId] = useState(randomUUID);
   const [today] = useState(() => kinWorkDayOf(kinNow()));
+  const [dueOpen, setDueOpen] = useState(false);
   const [draft, setDraft] = useState<KinWorkDraft>(props.start);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -130,6 +129,22 @@ export function KinWorkNewDialog(
   const titleCount = kinWorkTitleCount(draft.title);
   const me = useAtomValue(kinAccessMeAtom(connectionAtomRuntime, environmentId));
   const choices = props.choices === null ? null : kinNewTaskChoices(props.choices, me);
+  // Repeats, with, client, project and notes wait under More; it opens on what the form started with.
+  const fold = kinShortFormFold("task", {
+    absent: [
+      ...(choices === null || (choices.clients.length === 0 && draft.party === null)
+        ? (["client"] as const)
+        : []),
+      ...(choices === null || (choices.projects.length === 0 && draft.project === null)
+        ? (["project"] as const)
+        : []),
+    ],
+  });
+  const [moreOpen, setMoreOpen] = useState(
+    props.start.party !== null ||
+      props.start.project !== null ||
+      (props.start.alsoOn ?? []).length > 0,
+  );
 
   const save = async () => {
     if (busy) return;
@@ -189,203 +204,219 @@ export function KinWorkNewDialog(
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
                   <Label>{KIN_WORK_NEW_COPY.ownerLabel}</Label>
-                  <Select
-                    value={ownerKey}
-                    onValueChange={(value) => {
-                      const picked = everyone.find((row) => row.key === value);
-                      if (picked === undefined) return;
-                      setDraft(
-                        kinWorkDraftHolder(
-                          draft,
-                          picked.key === mine ? null : picked.principal,
-                          names.me,
-                        ),
-                      );
-                    }}
-                  >
-                    <SelectTrigger
-                      className="w-full min-w-0"
-                      aria-label={KIN_WORK_NEW_COPY.ownerLabel}
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          aria-label={`${KIN_WORK_NEW_COPY.ownerLabel}: ${holder?.name ?? "You"}`}
+                        />
+                      }
                     >
-                      <SelectValue>
-                        {holder === undefined ? (
-                          "You"
-                        ) : (
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <KinAvatar avatar={holder.avatar} size="xs" />
-                            <span className="truncate">{holder.name}</span>
-                          </span>
-                        )}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup alignItemWithTrigger={false}>
-                      {assignees.people.length === 0 ? null : (
-                        <SelectGroup>
-                          <SelectGroupLabel>{KIN_WORK_ASSIGN.people}</SelectGroupLabel>
-                          {assignees.people.map((row) => (
-                            <SelectItem key={row.key} value={row.key} disabled={row.invited}>
-                              <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <KinAvatar avatar={row.avatar} size="xs" />
-                                {row.invited ? `${row.name}, invited` : row.name}
-                              </span>
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )}
-                      {assignees.leads.length === 0 ? null : (
-                        <SelectGroup>
-                          <SelectGroupLabel>{KIN_WORK_ASSIGN.leads}</SelectGroupLabel>
-                          {assignees.leads.map((row) => (
-                            <SelectItem key={row.key} value={row.key}>
-                              <span className="inline-flex min-w-0 items-center gap-1.5">
-                                <KinAvatar avatar={row.avatar} size="xs" />
-                                {row.name}
-                              </span>
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )}
-                    </SelectPopup>
-                  </Select>
+                      {holder === undefined ? null : <KinAvatar avatar={holder.avatar} size="xs" />}
+                      <span className="min-w-0 flex-1 truncate text-start">
+                        {holder?.name ?? "You"}
+                      </span>
+                      <ChevronsUpDownIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="start">
+                      <KinPeoplePickerMenu
+                        choices={assignees}
+                        me={names.me}
+                        agentLine={KIN_PEOPLE_PICKER.agentStarts}
+                        onPick={(picked) =>
+                          setDraft(
+                            kinWorkDraftHolder(
+                              draft,
+                              picked.key === mine ? null : picked.principal,
+                              names.me,
+                            ),
+                          )
+                        }
+                      />
+                    </MenuPopup>
+                  </Menu>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={dueId}>{KIN_WORK_NEW_COPY.dueLabel}</Label>
-                  <Input
-                    id={dueId}
-                    type="date"
-                    min={today}
-                    value={draft.due ?? ""}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        due: event.target.value === "" ? null : event.target.value,
-                      })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label>{KIN_WORK_REPEAT.label}</Label>
-                  <Select
-                    value={
-                      KIN_WORK_REPEAT.choices.find((choice) =>
-                        kinSameRepeat(choice.rule, draft.repeat),
-                      )?.label ?? NONE
-                    }
-                    onValueChange={(value) =>
-                      setDraft({
-                        ...draft,
-                        repeat:
-                          KIN_WORK_REPEAT.choices.find((choice) => choice.label === value)?.rule ??
-                          null,
-                      })
-                    }
-                  >
-                    <SelectTrigger className="w-full min-w-0" aria-label={KIN_WORK_REPEAT.label}>
-                      <SelectValue>
-                        {draft.repeat === null
-                          ? KIN_WORK_REPEAT.never
-                          : kinRepeatText(draft.repeat)}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup alignItemWithTrigger={false}>
-                      <SelectItem value={NONE}>{KIN_WORK_REPEAT.never}</SelectItem>
-                      {KIN_WORK_REPEAT.choices.map((choice) => (
-                        <SelectItem key={choice.label} value={choice.label}>
-                          {choice.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
+                  <Label id={dueId}>{KIN_WORK_NEW_COPY.dueLabel}</Label>
+                  <Popover open={dueOpen} onOpenChange={setDueOpen}>
+                    <PopoverTrigger
+                      render={<Button type="button" variant="outline" aria-labelledby={dueId} />}
+                    >
+                      <CalendarIcon aria-hidden />
+                      {draft.due === null
+                        ? KIN_WORK_COPY.pickDate
+                        : kinWorkDueLabel(draft.due, kinNow())}
+                    </PopoverTrigger>
+                    <PopoverPopup align="start">
+                      <Calendar
+                        mode="single"
+                        selected={
+                          draft.due === null ? undefined : new Date(`${draft.due}T00:00:00`)
+                        }
+                        defaultMonth={
+                          draft.due === null
+                            ? new Date(`${today}T00:00:00`)
+                            : new Date(`${draft.due}T00:00:00`)
+                        }
+                        disabled={{ before: new Date(`${today}T00:00:00`) }}
+                        onSelect={(date) => {
+                          setDueOpen(false);
+                          setDraft({
+                            ...draft,
+                            due: date === undefined ? null : kinWorkDayOf(date),
+                          });
+                        }}
+                      />
+                      {draft.due === null ? null : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setDueOpen(false);
+                            setDraft({ ...draft, due: null });
+                          }}
+                        >
+                          {KIN_WORK_COPY.noDate}
+                        </Button>
+                      )}
+                    </PopoverPopup>
+                  </Popover>
                 </div>
               </div>
-              <KinWorkNewWith
-                draft={draft}
-                choices={kinTaskWithChoices(assignees, {
-                  owner: holder?.principal ?? draft.owner,
-                })}
-                names={names}
-                onChange={setDraft}
-              />
-              {draft.repeat === null || problem !== null ? null : (
-                <p className="text-xs text-muted-foreground">
-                  {draft.due === null ? KIN_WORK_REPEAT.needsDue : KIN_WORK_REPEAT.note}
-                </p>
-              )}
               {hint === null ? null : <p className="text-xs text-muted-foreground">{hint}</p>}
-              {choices === null ? null : (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  {choices.clients.length === 0 && draft.party === null ? null : (
-                    <KinPlaceCombobox
-                      target={{ environmentId, orgId }}
-                      noun="client"
-                      label={KIN_WORK_NEW_COPY.clientLabel}
-                      value={draft.party}
-                      choices={choices.clients}
-                      // A deal belongs to its client: another client leaves it.
-                      onChange={(party) => setDraft({ ...draft, party, deal: null })}
-                    />
-                  )}
-                  {choices.projects.length === 0 && draft.project === null ? null : (
-                    <KinPlaceCombobox
-                      target={{ environmentId, orgId }}
-                      noun="project"
-                      label={KIN_WORK_NEW_COPY.projectLabel}
-                      value={draft.project}
-                      choices={choices.projects}
-                      only={kinTaskProjectsAllowed(me)}
-                      onChange={(project) => setDraft({ ...draft, project })}
-                    />
-                  )}
-                </div>
-              )}
-              {choices === null || draft.party === null ? null : (
-                <div className="flex flex-col gap-1.5">
-                  <Label>{KIN_WORK_NEW_COPY.sideLabel}</Label>
-                  <ToggleGroup
-                    aria-label={KIN_WORK_NEW_COPY.sideLabel}
-                    value={draft.side === null ? [] : [draft.side]}
-                    onValueChange={(value) => {
-                      // Neither pressed is a plain task about the client, not an obligation.
-                      const side = value[0];
-                      setDraft({
-                        ...draft,
-                        side: side === "ours" || side === "theirs" ? side : null,
-                      });
-                    }}
-                  >
-                    <Toggle value="ours">{KIN_WORK_NEW_COPY.sideOurs}</Toggle>
-                    <Toggle value="theirs">{KIN_WORK_NEW_COPY.sideTheirs}</Toggle>
-                  </ToggleGroup>
-                </div>
-              )}
-              {draft.deal == null || draft.party === null ? null : (
-                <p className="text-sm text-muted-foreground">
-                  {KIN_WORK_NEW_COPY.dealLabel}: {draft.deal.title}
-                </p>
-              )}
-              {draft.party === null || draft.side === null ? null : (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={fromId}>{KIN_WORK_NEW_COPY.fromLabel}</Label>
-                  <Input
-                    id={fromId}
-                    value={draft.from ?? ""}
-                    maxLength={280}
-                    placeholder={KIN_WORK_NEW_COPY.fromPlaceholder}
-                    onChange={(event) => setDraft({ ...draft, from: event.target.value })}
+              <KinWorkSection
+                title={KIN_SHORT_FORMS.more}
+                fold={{ summary: fold.moreLine, open: moreOpen, onOpenChange: setMoreOpen }}
+              >
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <Label>{KIN_WORK_REPEAT.label}</Label>
+                    <Select
+                      value={
+                        KIN_WORK_REPEAT.choices.find((choice) =>
+                          kinSameRepeat(choice.rule, draft.repeat),
+                        )?.label ?? NONE
+                      }
+                      onValueChange={(value) =>
+                        setDraft({
+                          ...draft,
+                          repeat:
+                            KIN_WORK_REPEAT.choices.find((choice) => choice.label === value)
+                              ?.rule ?? null,
+                        })
+                      }
+                    >
+                      <SelectTrigger className="w-full min-w-0" aria-label={KIN_WORK_REPEAT.label}>
+                        <SelectValue>
+                          {draft.repeat === null
+                            ? KIN_WORK_REPEAT.never
+                            : kinRepeatText(draft.repeat)}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value={NONE}>{KIN_WORK_REPEAT.never}</SelectItem>
+                        {KIN_WORK_REPEAT.choices.map((choice) => (
+                          <SelectItem key={choice.label} value={choice.label}>
+                            {choice.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                  <KinWorkNewWith
+                    draft={draft}
+                    choices={kinTaskWithChoices(assignees, {
+                      owner: holder?.principal ?? draft.owner,
+                      alsoOn: draft.alsoOn,
+                    })}
+                    names={names}
+                    me={names.me}
+                    onChange={setDraft}
                   />
+                  {draft.repeat === null || problem !== null ? null : (
+                    <p className="text-xs text-muted-foreground">
+                      {draft.due === null ? KIN_WORK_REPEAT.needsDue : KIN_WORK_REPEAT.note}
+                    </p>
+                  )}
+                  {choices === null ? null : (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {choices.clients.length === 0 && draft.party === null ? null : (
+                        <KinPlaceCombobox
+                          target={{ environmentId, orgId }}
+                          noun="client"
+                          label={KIN_WORK_NEW_COPY.clientLabel}
+                          value={draft.party}
+                          choices={choices.clients}
+                          // A deal belongs to its client: another client leaves it.
+                          onChange={(party) => setDraft({ ...draft, party, deal: null })}
+                        />
+                      )}
+                      {choices.projects.length === 0 && draft.project === null ? null : (
+                        <KinPlaceCombobox
+                          target={{ environmentId, orgId }}
+                          noun="project"
+                          label={KIN_WORK_NEW_COPY.projectLabel}
+                          value={draft.project}
+                          choices={choices.projects}
+                          only={kinTaskProjectsAllowed(me)}
+                          onChange={(project) => setDraft({ ...draft, project })}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {choices === null || draft.party === null ? null : (
+                    <div className="flex flex-col gap-1.5">
+                      <Label>{KIN_WORK_NEW_COPY.sideLabel}</Label>
+                      <ToggleGroup
+                        aria-label={KIN_WORK_NEW_COPY.sideLabel}
+                        value={draft.side === null ? [] : [draft.side]}
+                        onValueChange={(value) => {
+                          // Neither pressed is a plain task about the client, not an obligation.
+                          const side = value[0];
+                          setDraft({
+                            ...draft,
+                            side: side === "ours" || side === "theirs" ? side : null,
+                          });
+                        }}
+                      >
+                        <Toggle value="ours">{KIN_WORK_NEW_COPY.sideOurs}</Toggle>
+                        <Toggle value="theirs">{KIN_WORK_NEW_COPY.sideTheirs}</Toggle>
+                      </ToggleGroup>
+                    </div>
+                  )}
+                  {draft.deal == null || draft.party === null ? null : (
+                    <p className="text-sm text-muted-foreground">
+                      {KIN_WORK_NEW_COPY.dealLabel}: {draft.deal.title}
+                    </p>
+                  )}
+                  {draft.party === null || draft.side === null ? null : (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor={fromId}>{KIN_WORK_NEW_COPY.fromLabel}</Label>
+                      <Input
+                        id={fromId}
+                        value={draft.from ?? ""}
+                        maxLength={280}
+                        placeholder={KIN_WORK_NEW_COPY.fromPlaceholder}
+                        onChange={(event) => setDraft({ ...draft, from: event.target.value })}
+                      />
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={notesId}>{KIN_WORK_NEW_COPY.notesLabel}</Label>
+                    <Textarea
+                      id={notesId}
+                      rows={3}
+                      value={draft.notes}
+                      maxLength={KIN_WORK_NOTES_MAX}
+                      placeholder={KIN_WORK_NEW_COPY.notesPlaceholder}
+                      onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                    />
+                  </div>
                 </div>
-              )}
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={notesId}>{KIN_WORK_NEW_COPY.notesLabel}</Label>
-                <Textarea
-                  id={notesId}
-                  rows={3}
-                  value={draft.notes}
-                  maxLength={KIN_WORK_NOTES_MAX}
-                  placeholder={KIN_WORK_NEW_COPY.notesPlaceholder}
-                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
-                />
-              </div>
+              </KinWorkSection>
               {problem === null ? null : (
                 <Alert variant="error">
                   <AlertDescription>{problem}</AlertDescription>
@@ -412,41 +443,13 @@ function KinWorkNewWith(props: {
   readonly draft: KinWorkDraft;
   readonly choices: ReturnType<typeof kinTaskWithChoices>;
   readonly names: KinWorkDirectory["names"];
+  readonly me: KinWorkDirectory["names"]["me"];
   readonly onChange: (draft: KinWorkDraft) => void;
 }) {
   const { draft, choices } = props;
   const alsoOn = draft.alsoOn ?? [];
   const shown = kinTaskWith({ item: { alsoOn }, names: props.names, edit: true, change: true });
   const full = alsoOn.length >= KIN_WORK_ALSO_ON_MAX;
-  const group = (title: string, rows: ReadonlyArray<KinWorkAssignee>) =>
-    rows.length === 0 ? null : (
-      <MenuGroup>
-        <MenuGroupLabel>{title}</MenuGroupLabel>
-        {rows.map((row) => {
-          const on = alsoOn.some((who) => kinWorkPrincipalKey(who) === row.key);
-          return (
-            <MenuCheckboxItem
-              key={row.key}
-              checked={on}
-              disabled={row.invited === true || (full && !on)}
-              onCheckedChange={(checked) =>
-                props.onChange({
-                  ...draft,
-                  alsoOn: checked
-                    ? [...alsoOn, row.principal]
-                    : kinTaskWithout({ alsoOn }, row.principal),
-                })
-              }
-            >
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <KinAvatar avatar={row.avatar} size="xs" />
-                <span className="truncate">{row.invited ? `${row.name}, invited` : row.name}</span>
-              </span>
-            </MenuCheckboxItem>
-          );
-        })}
-      </MenuGroup>
-    );
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
       {shown.people.map((who) => (
@@ -472,13 +475,20 @@ function KinWorkNewWith(props: {
           {KIN_TASK_WITH.label}
         </MenuTrigger>
         <MenuPopup align="start">
-          {group(KIN_WORK_ASSIGN.people, choices.people)}
-          {group(KIN_WORK_ASSIGN.leads, choices.leads)}
           {full ? (
-            <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">
+            <p className="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">
               {KIN_TASK_WITH.full}
             </p>
-          ) : null}
+          ) : (
+            <KinPeoplePickerMenu
+              choices={choices}
+              me={props.me}
+              agentLine={null}
+              onPick={(picked) =>
+                props.onChange({ ...draft, alsoOn: [...alsoOn, picked.principal] })
+              }
+            />
+          )}
         </MenuPopup>
       </Menu>
     </div>

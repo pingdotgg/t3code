@@ -117,6 +117,7 @@ describe("New task on the web", () => {
     setup();
     await using _screen = await render(<NewTask />);
     await userEvent.fill(page.getByLabelText("What needs doing"), "Send the revised quote");
+    await userEvent.click(page.getByRole("button", { name: /^More/ }));
     await userEvent.click(page.getByRole("combobox", { name: "Client" }));
     await userEvent.keyboard("kestr");
     await expect.element(page.getByRole("option", { name: "Kestrel Freight" })).toBeVisible();
@@ -142,6 +143,7 @@ describe("New task on the web", () => {
     setup();
     await using _screen = await render(<NewTask />);
     await userEvent.fill(page.getByLabelText("What needs doing"), "Book the kitchen audit");
+    await userEvent.click(page.getByRole("button", { name: /^More/ }));
     await userEvent.click(page.getByRole("combobox", { name: "Client" }));
     await userEvent.keyboard("zephyr");
     await userEvent.click(page.getByRole("option", { name: "Zephyr Kitchens" }));
@@ -158,6 +160,7 @@ describe("New task on the web", () => {
   it("says plainly when the host knows no client by that name", async () => {
     setup();
     await using _screen = await render(<NewTask />);
+    await userEvent.click(page.getByRole("button", { name: /^More/ }));
     await userEvent.click(page.getByRole("combobox", { name: "Client" }));
     await userEvent.keyboard("nobody");
     await expect.element(page.getByText("No client named “nobody”")).toBeVisible();
