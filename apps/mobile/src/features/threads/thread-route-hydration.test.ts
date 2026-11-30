@@ -4,9 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   threadDetailErrorIsCurrent,
   threadRouteIsHydrating,
-  threadRouteConnectionWait,
   threadRouteOpensDraft,
-  threadUnavailableReason,
 } from "./thread-route-hydration";
 
 const settled = {
@@ -137,48 +135,5 @@ describe("threadDetailErrorIsCurrent", () => {
         errorBeforeConnected: oldError,
       }),
     ).toBe(true);
-  });
-});
-
-describe("threadRouteConnectionWait", () => {
-  const input = { environmentActive: true, detailStatus: "empty" as const };
-
-  it("waits while an attempt runs and shows unreachable once one fails", () => {
-    expect(threadRouteConnectionWait({ ...input, connectionState: "connecting" })).toBe(
-      "connecting",
-    );
-    expect(threadRouteConnectionWait({ ...input, connectionState: "error" })).toBe("unreachable");
-    expect(threadRouteConnectionWait({ ...input, connectionState: "reconnecting" })).toBe(
-      "unreachable",
-    );
-  });
-
-  it("stops waiting when retrying cannot bring the thread", () => {
-    expect(threadRouteConnectionWait({ ...input, connectionState: "unsupported" })).toBeNull();
-    expect(
-      threadRouteConnectionWait({ ...input, environmentActive: false, connectionState: "error" }),
-    ).toBeNull();
-    expect(
-      threadRouteConnectionWait({ ...input, detailStatus: "deleted", connectionState: "error" }),
-    ).toBeNull();
-  });
-});
-
-describe("threadUnavailableReason", () => {
-  const input = {
-    environmentRegistered: true,
-    environmentEnabled: true,
-    connectionState: "connected" as const,
-  };
-
-  it("says why the thread can't open", () => {
-    expect(threadUnavailableReason(input)).toBe("missing");
-    expect(threadUnavailableReason({ ...input, environmentRegistered: false })).toBe(
-      "unknown-environment",
-    );
-    expect(threadUnavailableReason({ ...input, environmentEnabled: false })).toBe("switched-off");
-    expect(threadUnavailableReason({ ...input, connectionState: "unsupported" })).toBe(
-      "unsupported",
-    );
   });
 });
