@@ -172,9 +172,11 @@ const replayHttpClient = (
           request.method === "GET" &&
           url.pathname.startsWith("/api/shell/") &&
           url.pathname.endsWith("/output") &&
-          Number(query.cursor) === shellLog.start
+          Number(query.cursor) >= shellLog.start &&
+          (Number(query.cursor) - shellLog.start) % 65536 === 0
         ) {
-          const { start, bytes } = shellLog;
+          const { bytes } = shellLog;
+          const start = Number(query.cursor);
           const cursor = Math.min(bytes.length, start + Number(query.limit));
           return new Response(
             encodeJson({

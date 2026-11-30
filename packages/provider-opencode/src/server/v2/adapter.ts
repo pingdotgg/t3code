@@ -1966,62 +1966,93 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           cursor,
           limit,
         });
-      const { cursor, output, boundary } = yield* Effect.gen(function* () {
+      const { cursor, output, boundaries, discarded } = yield* Effect.gen(function* () {
         let { cursor, output } = snapshot;
         let jumpedToTail = false;
-        let boundary: { start: number; end: number; pageOutput: string } | undefined;
+        let discarded = 0;
+        const boundaries: Array<{
+          start: number;
+          end: number;
+          text: string;
+          index: number;
+          join: boolean;
+        }> = [];
         // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
         for (let page = 0; page < (settled ? 5 : 4); page++) {
           const { data } = yield* readPage(cursor, 65536);
-          if (jumpedToTail && data.output.startsWith("\uFFFD")) {
-            boundary = { start: cursor, end: data.cursor, pageOutput: data.output };
+          const join = output.endsWith("\uFFFD");
+          if ((jumpedToTail || join) && data.output.startsWith("\uFFFD")) {
+            boundaries.push({
+              start: cursor,
+              end: data.cursor,
+              text: data.output,
+              index: discarded + output.length,
+              join,
+            });
           }
           jumpedToTail = false;
           output += data.output;
           const start = Math.max(0, output.length - 262144);
-          output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
+          const cut = splitsSurrogatePair(output, start) ? start + 1 : start;
+          discarded += cut;
+          output = output.slice(cut);
           const previous = cursor;
           cursor = data.cursor;
           if (data.cursor >= data.size || data.cursor <= previous) break;
           if (settled && data.size - data.cursor > 262144) {
             cursor = data.size - 262144;
             output = "";
+            discarded = 0;
             jumpedToTail = true;
-            boundary = undefined;
+            boundaries.length = 0;
           }
         }
-        return { cursor, output, boundary };
+        return { cursor, output, boundaries, discarded };
       }).pipe(Effect.timeout(INVENTORY_TIMEOUT));
 
-      if (boundary === undefined) return { cursor, output };
-      const { start, end, pageOutput } = boundary;
-      // Repair is optional once the full tail is available. Its deadline cannot discard the refresh.
-      const contextStart = Math.max(0, start - 3);
-      const context = yield* Effect.all([
-        readPage(contextStart, start - contextStart),
-        readPage(contextStart, end - contextStart),
-      ]).pipe(Effect.timeout("1 second"), Effect.option);
-      if (Option.isNone(context)) return { cursor, output };
-
-      // Decode the same prefix alone to locate the cut in the overlapping text.
-      const [{ data: prefix }, { data: overlap }] = context.value;
-      const cut = prefix.output.length;
-      const aligned = overlap.output.slice(
-        splitsSurrogatePair(overlap.output, cut) ? cut + 1 : cut,
+      // Each candidate uses the same byte range with and without its preceding context.
+      // The optional reads have their own deadline after the required pages are available.
+      const repairs = yield* Effect.forEach(
+        boundaries.filter(({ index }) => index + 3 > discarded),
+        ({ start, end, text, index, join }) =>
+          Effect.gen(function* () {
+            const contextStart = Math.max(0, start - 3);
+            const [{ data: prefix }, { data: overlap }] = yield* Effect.all([
+              readPage(contextStart, start - contextStart),
+              readPage(contextStart, end - contextStart),
+            ]);
+            const cut = prefix.output.length;
+            const alignedStart = splitsSurrogatePair(overlap.output, cut) ? cut + 1 : cut;
+            const aligned = overlap.output.slice(alignedStart);
+            const removed = text.length - aligned.length;
+            if (
+              prefix.cursor !== start ||
+              overlap.cursor !== end ||
+              !prefix.output.endsWith("\uFFFD") ||
+              removed <= 0 ||
+              removed > 3 ||
+              !text.startsWith("\uFFFD".repeat(removed)) ||
+              text.slice(removed) !== aligned
+            ) {
+              return undefined;
+            }
+            const restore = join && index > discarded;
+            return {
+              from: Math.max(0, index - discarded - Number(restore)),
+              to: index + removed - discarded,
+              text: restore ? overlap.output.slice(cut - 1, alignedStart) : "",
+            };
+          }).pipe(Effect.timeout("1 second"), Effect.option),
+        { concurrency: "unbounded" },
       );
-      const removed = pageOutput.length - aligned.length;
-      return {
-        cursor,
-        output:
-          prefix.cursor === start &&
-          overlap.cursor === end &&
-          removed > 0 &&
-          removed <= 3 &&
-          pageOutput.startsWith("\uFFFD".repeat(removed)) &&
-          pageOutput.slice(removed) === aligned
-            ? output.slice(removed)
-            : output,
-      };
+
+      let repaired = output;
+      for (const repair of repairs.reverse()) {
+        if (Option.isNone(repair) || repair.value === undefined) continue;
+        const { from, to, text } = repair.value;
+        if (to > from) repaired = repaired.slice(0, from) + text + repaired.slice(to);
+      }
+      return { cursor, output: repaired };
     });
 
     const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
