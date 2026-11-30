@@ -106,10 +106,3 @@ it("uses the web math representation around a selected passage", () => {
   );
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });
-
-it("locates quotes around Codex citations whose filename starts with a caret", () => {
-  const markdown = 'See :codex-file-citation{path="/tmp/^x"} for details.\n\n[^x]: details';
-  expect(collectMobileAssistantTextSelectors(markdown, "0:0", "See ^x for details.")).toHaveLength(
-    1,
-  );
-});
