@@ -49,7 +49,11 @@ import {
 import { ArrowLeftIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
@@ -567,13 +571,15 @@ export function KinPlaceView({
       ? (party: KinWorkRef | null) => setAdding({ type: "deal", party })
       : null;
   const opening = record !== null || taskPage;
+  // Money's lists and places open as their own full-width page, never squeezed beside Money.
+  const moneyPage = place === "money" && record !== null && !taskPage;
   // The map stands in for the list only with nothing open over it; a record opens from the list.
   const mapShown = place === "docs" && view === "map" && !opening;
 
   const header = (
     <WorkspacePageHeader electron={hasDesktopWindowChrome}>
       {/* A place is reached from the sidebar, so only a record has a Back. */}
-      {(record === null && !taskPage) || wide ? null : (
+      {(record === null && !taskPage) || (wide && !moneyPage) ? null : (
         <Button
           size="icon-sm"
           variant="ghost"
@@ -584,15 +590,28 @@ export function KinPlaceView({
         </Button>
       )}
       <WorkspaceBreadcrumb ariaLabel={title}>
+        {!moneyPage || !wide ? null : (
+          <>
+            <WorkspaceBreadcrumbItem>
+              <Button size="xs" variant="ghost" onClick={() => open(null)}>
+                {title}
+              </Button>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator />
+          </>
+        )}
         <WorkspaceBreadcrumbItem current>
           <h1 className="truncate">
-            {record !== null && !wide && !taskPage && "dates" in record
+            {record !== null && (!wide || moneyPage) && !taskPage && "dates" in record
               ? KIN_DATES.title
-              : record !== null && !wide && !taskPage && "subscriptions" in record
+              : record !== null && (!wide || moneyPage) && !taskPage && "subscriptions" in record
                 ? KIN_SUBSCRIPTIONS.title
-                : record !== null && !wide && !taskPage && "bills" in record
+                : record !== null && (!wide || moneyPage) && !taskPage && "bills" in record
                   ? KIN_BILLS.added
-                  : title}
+                  : moneyPage && record !== null && "list" in record
+                    ? (kinListsOf(moneyLists).find((one) => one.list === record.list)?.name ??
+                      title)
+                    : title}
           </h1>
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
@@ -1065,7 +1084,7 @@ export function KinPlaceView({
       ) : (
         <div className="flex min-h-0 flex-1">
           {/* A record under a place taken away says for itself that it isn't theirs; no list beside it. */}
-          {opening && (!wide || placeRefused || sectionOff !== null) ? null : (
+          {opening && (!wide || placeRefused || sectionOff !== null || moneyPage) ? null : (
             <div
               className={
                 !opening
