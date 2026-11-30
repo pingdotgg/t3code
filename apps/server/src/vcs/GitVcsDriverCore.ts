@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - the index swap holds Git's lock, so it runs synchronously
+import * as NodeFS from "node:fs";
+
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -11,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -51,7 +55,7 @@ import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEm
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
-import { removeLinkedWorktree } from "./worktreeRemoval.ts";
+import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -80,7 +84,6 @@ const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // the last fetch; on busy repositories that alone outlasts the 30s default.
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
-const WORKTREE_REMOVE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
@@ -1098,6 +1101,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
+  // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
+  const indexRefreshes = yield* FiberMap.make<string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   type StatusFetchState = {
     phase: "queued" | "running" | "claimed";
@@ -1951,6 +1956,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
           options(sealedObjects),
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              // A fetch may have moved some refs before returning an error.
+              bumpListRefsGeneration(gitCommonDir);
+            }),
+          ),
         );
       }),
       (privateObjects) =>
@@ -2337,10 +2349,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
   });
 
-  const readLocalStatusRefSnapshot = Effect.fn("GitVcsDriver.readLocalStatusRefSnapshot")(
+  const readBranchPickerRefs = Effect.fn("GitVcsDriver.readBranchPickerRefs")(
     function* (cwd: string) {
       const result = yield* executeGit(
-        "GitVcsDriver.readLocalStatusRefSnapshot",
+        "GitVcsDriver.readBranchPickerRefs",
         cwd,
         ["show-ref", "--head"],
         {
@@ -2348,9 +2360,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
         },
       );
-      if (result.exitCode !== 0) return null;
+      if (result.exitCode !== 0 || result.stdoutTruncated) return null;
       const symbolicHead = yield* executeGit(
-        "GitVcsDriver.readLocalStatusRefSnapshot",
+        "GitVcsDriver.readBranchPickerRefs",
         cwd,
         ["symbolic-ref", "--quiet", "HEAD"],
         { allowNonZeroExit: true },
@@ -2372,7 +2384,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.readRefSnapshot",
   )(
     function* (cwd, refs) {
-      const localRefs = refs ?? (yield* readLocalStatusRefSnapshot(cwd));
+      const localRefs = refs ?? (yield* readBranchPickerRefs(cwd));
       if (localRefs === null) return null;
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
@@ -3123,6 +3135,333 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const encodeStatusInputs = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+  const readStatusInputs = Effect.fn("GitVcsDriver.readStatusInputs")(
+    function* (cwd: string, branch: string | null) {
+      const operation = "GitVcsDriver.readStatusInputs";
+      const env = yield* HostProcess.Environment;
+      if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
+      const [layout, config, remoteNames] = yield* Effect.all(
+        [
+          executeGit(operation, cwd, [
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--git-path",
+            "shallow",
+            "--git-path",
+            "info/grafts",
+            ...(branch === null ? ["HEAD"] : []),
+          ]),
+          executeGit(operation, cwd, ["config", "--list", "-z"]),
+          listRemoteNames(cwd),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const oid = /^(?:[\da-f]{40}|[\da-f]{64})$/;
+      const fields = layout.stdout.replace(/\n$/, "").split("\n");
+      const [gitDir, commonDir, root, shallowPath, graftsPath, detachedOid] = fields;
+      if (
+        gitDir === undefined ||
+        commonDir === undefined ||
+        root === undefined ||
+        shallowPath === undefined ||
+        graftsPath === undefined ||
+        layout.stdoutTruncated ||
+        fields.length !== (branch === null ? 6 : 5) ||
+        !fields.slice(0, 5).every(path.isAbsolute) ||
+        (branch === null && !oid.test(detachedOid ?? "")) ||
+        config.stdoutTruncated ||
+        config.stdout.includes("\ufffd")
+      )
+        return null;
+      const gitCommonDir = yield* fileSystem
+        .realPath(commonDir)
+        .pipe(Effect.orElseSucceed(() => path.normalize(commonDir)));
+      const refsGeneration = currentListRefsGeneration(gitCommonDir);
+
+      const branchPrefix = `branch.${branch}.`;
+      const isCurrentBranchKey = (key: string) =>
+        branch !== null && key.slice(0, key.lastIndexOf(".") + 1) === branchPrefix;
+      const configRows = config.stdout.split("\0").map((row) => {
+        const separator = row.indexOf("\n");
+        return separator < 0
+          ? ([row, ""] as const)
+          : ([row.slice(0, separator), row.slice(separator + 1)] as const);
+      });
+      const branchConfig = new Map(configRows.filter(([key]) => isCurrentBranchKey(key)));
+      const configValue = (key: string) => trimAsciiWhitespace(branchConfig.get(key) ?? "");
+      const configuredBaseRef = configValue(`${branchPrefix}t3-merge-base-ref`);
+      const configuredBase =
+        configValue(branchBaseConfigKey(branch ?? "")) ||
+        configValue(legacyBranchBaseConfigKey(branch ?? ""));
+      const explicitBase = configuredBaseRef || configuredBase || null;
+      const isBranchRef = (ref: string) =>
+        /^refs\/(?:heads|remotes)\/[^\s*?[\\\ufffd]+$/u.test(ref);
+      // A same-named local branch changes the label for an explicitly recorded remote base.
+      const explicitBaseAlias = configuredBaseRef?.startsWith("refs/remotes/")
+        ? configuredBaseRef.replace(/^refs\/remotes\//, "refs/heads/")
+        : null;
+      const headRef = branch === null ? null : `refs/heads/${branch}`;
+      const primaryRemote = remoteNames.includes("origin") ? "origin" : (remoteNames[0] ?? null);
+      const primaryHead = primaryRemote === null ? null : `refs/remotes/${primaryRemote}/HEAD`;
+      const upstreamRemote = branchConfig.get(`${branchPrefix}remote`);
+      const mergeRef = branchConfig.get(`${branchPrefix}merge`);
+      const expectedUpstream =
+        upstreamRemote === "."
+          ? mergeRef
+          : upstreamRemote && mergeRef?.startsWith("refs/heads/")
+            ? `refs/remotes/${upstreamRemote}/${mergeRef.slice("refs/heads/".length)}`
+            : undefined;
+      const candidates = DEFAULT_BASE_BRANCH_CANDIDATES.flatMap((name) => [
+        `refs/heads/${name}`,
+        ...(primaryRemote === null ? [] : [`refs/remotes/${primaryRemote}/${name}`]),
+      ]);
+      const refsRequested = new Set(
+        [
+          headRef,
+          primaryHead,
+          "refs/remotes/origin/HEAD",
+          expectedUpstream,
+          explicitBase,
+          explicitBaseAlias,
+          ...candidates,
+        ].filter((ref): ref is string => ref != null && isBranchRef(ref)),
+      );
+      if (headRef !== null && !refsRequested.has(headRef)) return null;
+      if (primaryHead !== null && !refsRequested.has(primaryHead)) return null;
+
+      const readGraphFile = (file: string) =>
+        fileSystem
+          .readFileString(file)
+          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const [refs, shallow, grafts] = yield* Effect.all(
+        [
+          executeGit(
+            operation,
+            cwd,
+            [
+              "for-each-ref",
+              "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00%(upstream:track,nobracket)",
+              "--",
+              ...refsRequested,
+              "refs/replace",
+            ],
+            { env: { LC_ALL: "C" }, maxOutputBytes: 64 * 1024 },
+          ),
+          readGraphFile(shallowPath),
+          readGraphFile(graftsPath),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (refs.stdoutTruncated || refs.stderr.length > 0 || refs.stdout.includes("\ufffd"))
+        return null;
+      const byName = new Map(
+        refs.stdout.split("\n").flatMap((row) => {
+          const [name, commit, symref, upstream, tracking] = row.split("\0");
+          return name &&
+            commit &&
+            symref !== undefined &&
+            upstream !== undefined &&
+            tracking !== undefined
+            ? [[name, { commit, symref, upstream, tracking }] as const]
+            : [];
+        }),
+      );
+      if ([...byName.keys()].some((name) => name.startsWith("refs/replace/"))) return null;
+      const exactOids = new Map<string, string | null>();
+      const readRefOid = Effect.fnUntraced(function* (ref: string) {
+        const listed = byName.get(ref);
+        if (listed) return listed.commit;
+        const previous = exactOids.get(ref);
+        if (previous !== undefined) return previous;
+        // Ref filters compare names literally. A loose ref can resolve under another
+        // spelling on a case-insensitive filesystem.
+        const result = yield* executeGit(operation, cwd, ["show-ref", "--verify", "--hash", ref], {
+          allowNonZeroExit: true,
+        });
+        const output = trimAsciiWhitespace(result.stdout);
+        const commit = result.exitCode === 0 && oid.test(output) ? output : null;
+        exactOids.set(ref, commit);
+        return commit;
+      });
+
+      const head = headRef === null ? undefined : byName.get(headRef);
+      const headOid = detachedOid ?? head?.commit ?? null;
+      if (head?.symref || (headRef && !head && (yield* readRefOid(headRef)))) return null;
+
+      const readDefault = Effect.fnUntraced(function* (remote: string) {
+        const row = byName.get(`refs/remotes/${remote}/HEAD`);
+        return row
+          ? parseDefaultBranchFromRemoteHeadRef(row.symref, remote)
+          : yield* resolveDefaultBranchName(cwd, remote);
+      });
+      const primaryDefault = primaryRemote === null ? null : yield* readDefault(primaryRemote);
+      if (
+        primaryDefault?.startsWith("origin/") ||
+        (primaryRemote !== null && primaryDefault?.startsWith(`${primaryRemote}/`))
+      )
+        return null;
+      const defaultBranch =
+        primaryRemote === null || primaryRemote === "origin"
+          ? primaryDefault
+          : ((yield* readDefault("origin")) ?? primaryDefault);
+      const isDefaultBranch =
+        branch !== null &&
+        (branch === defaultBranch ||
+          (defaultBranch === null &&
+            DEFAULT_BASE_BRANCH_CANDIDATES.some((name) => name === branch)));
+      if (head?.upstream && head.upstream !== expectedUpstream) return null;
+
+      const upstreamName = head?.upstream ?? "";
+      const upstream = head?.tracking === "gone" || !upstreamName ? null : byName.get(upstreamName);
+      if (upstream === undefined) return null;
+      // The full read resolves aliases and unusual refspec layouts with rev-parse.
+      if (upstream?.symref) return null;
+      const upstreamRef =
+        upstream === null ? null : upstreamName.replace(/^refs\/(?:heads|remotes)\//, "");
+      const tracking = head?.tracking ?? "";
+      const counts = /^(?:ahead (\d+))?(?:, )?(?:behind (\d+))?$/.exec(tracking);
+      if (upstreamRef !== null && counts === null) return null;
+      const needsRemoteBase = upstreamRef === null || !isDefaultBranch;
+      const baseFor = Effect.fnUntraced(function* (allowCurrent: boolean) {
+        if (branch === null || headOid === null) return null;
+        for (const name of [primaryDefault, ...DEFAULT_BASE_BRANCH_CANDIDATES]) {
+          if (name === null || (name === branch && !allowCurrent)) continue;
+          if (
+            name === branch &&
+            head?.upstream.startsWith("refs/remotes/") &&
+            head.tracking !== "gone"
+          ) {
+            const commit = yield* readRefOid(head.upstream);
+            if (commit !== null) return [head.upstream, commit] as const;
+          }
+          if (primaryRemote !== null) {
+            const remote = `refs/remotes/${primaryRemote}/${name}`;
+            const remoteHead =
+              name === primaryDefault
+                ? byName.get(`refs/remotes/${primaryRemote}/HEAD`)
+                : undefined;
+            const commit = remoteHead?.commit ?? (yield* readRefOid(remote));
+            if (commit !== null) return [remote, commit] as const;
+          }
+          if (name !== branch) {
+            const local = `refs/heads/${name}`;
+            const commit = yield* readRefOid(local);
+            if (commit !== null) return [local, commit] as const;
+          }
+        }
+        return null;
+      });
+
+      let localBase: readonly [ref: string, commit: string, label?: string] | null;
+      let remoteBase: string | null;
+      const explicitOid =
+        explicitBase !== null && isBranchRef(explicitBase) ? yield* readRefOid(explicitBase) : null;
+      if (explicitBase !== null && explicitOid !== null) {
+        localBase = [explicitBase, explicitOid];
+        remoteBase = needsRemoteBase ? explicitBase : null;
+      } else if (branch !== null && headOid !== null && explicitBase !== null) {
+        // Short bases (including ones written by createWorktree) can resolve through
+        // another branch's upstream before the default candidates are considered.
+        const trace = { dependsOnRemoteOfCurrent: false, degraded: false };
+        const selected = yield* findBaseBranchForNoUpstream(
+          cwd,
+          branch,
+          { allowRemoteOfCurrent: true },
+          trace,
+        );
+        const remote =
+          needsRemoteBase && trace.dependsOnRemoteOfCurrent
+            ? yield* findBaseBranchForNoUpstream(cwd, branch, undefined, trace)
+            : selected;
+        const selectedOid = selected === null ? null : yield* readRefOid(selected.comparisonRef);
+        if (trace.degraded || (selected !== null && selectedOid === null)) return null;
+        localBase =
+          selected && selectedOid ? [selected.comparisonRef, selectedOid, selected.baseRef] : null;
+        remoteBase = needsRemoteBase ? (remote?.comparisonRef ?? null) : null;
+      } else {
+        localBase = yield* baseFor(true);
+        remoteBase = needsRemoteBase ? ((yield* baseFor(false))?.[0] ?? null) : null;
+      }
+      const stamp = yield* encodeStatusInputs([
+        gitDir,
+        root,
+        branch,
+        headOid,
+        shallow,
+        grafts,
+        remoteNames,
+        defaultBranch,
+        localBase,
+        explicitBaseAlias !== null && (yield* readRefOid(explicitBaseAlias)) !== null,
+        configRows.filter(([key]) => !key.startsWith("branch.") || isCurrentBranchKey(key)),
+      ]).pipe(Effect.flatMap(sha256Hex));
+      return {
+        stamp,
+        remoteBase,
+        gitCommonDir,
+        refsGeneration,
+        details: {
+          isRepo: true,
+          branch,
+          hasPrimaryRemote: primaryRemote !== null,
+          defaultBranch,
+          isDefaultBranch,
+          upstreamRef,
+          hasUpstream: upstreamRef !== null,
+          aheadCount: upstreamRef === null ? 0 : Number(counts?.[1] ?? 0),
+          behindCount: upstreamRef === null ? 0 : Number(counts?.[2] ?? 0),
+          aheadOfDefaultCount: 0,
+        } satisfies GitVcsDriver.GitRemoteStatusDetails,
+      };
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
+  const readStatusPoll: GitVcsDriver.GitVcsDriver["Service"]["readStatusPoll"] = Effect.fn(
+    "GitVcsDriver.readStatusPoll",
+  )(
+    function* (cwd, branch, refreshUpstream) {
+      if (refreshUpstream) {
+        yield* refreshStatusUpstreamIfStale(
+          cwd,
+          branch === null ? "" : `refs/heads/${branch}`,
+        ).pipe(Effect.ignoreCause({ log: true }));
+      }
+      const inputs = yield* readStatusInputs(cwd, branch);
+      if (inputs === null) return null;
+      const { details, remoteBase } = inputs;
+      const needsBaseCount =
+        remoteBase !== null && (!details.hasUpstream || !details.isDefaultBranch);
+      const baseAheadCount = needsBaseCount
+        ? yield* executeGit(
+            "GitVcsDriver.computeAheadCountAgainstBase",
+            cwd,
+            ["rev-list", "--count", "--end-of-options", `${remoteBase}..HEAD`],
+            { allowNonZeroExit: true },
+          ).pipe(Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)))
+        : 0;
+      return {
+        inputStamp: inputs.stamp,
+        inputStampAfterLookup: Effect.gen(function* () {
+          if (currentListRefsGeneration(inputs.gitCommonDir) === inputs.refsGeneration) {
+            return inputs.stamp;
+          }
+          return (yield* readStatusInputs(cwd, branch))?.stamp ?? null;
+        }),
+        details: {
+          ...details,
+          aheadCount: details.hasUpstream ? details.aheadCount : baseAheadCount,
+          aheadOfDefaultCount: details.isDefaultBranch ? 0 : baseAheadCount,
+        },
+      };
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -3558,6 +3897,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...inProgressHeads.flatMap(({ head }) => ["--git-path", head]),
         ]);
         const resolvedHeadPaths = headPaths.trim().split("\n");
+        // Git's relative paths use the physical cwd, even when the project uses a symlink.
+        const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
         // Reftable keeps CHERRY_PICK_HEAD and REVERT_HEAD as refs with no file under .git. A
         // same-named branch resolves to its full name; an ambiguity warning would blank stdout.
         const operationRefs = new Set<string>(["CHERRY_PICK_HEAD", "REVERT_HEAD"]);
@@ -3577,7 +3918,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             true,
           ).pipe(Effect.map((ref) => ref.trim() === head));
         const inProgress = yield* Effect.findFirst(inProgressHeads, ({ head }, index) =>
-          fileSystem.exists(path.resolve(cwd, resolvedHeadPaths[index] ?? "")).pipe(
+          fileSystem.exists(path.resolve(physicalCwd, resolvedHeadPaths[index] ?? "")).pipe(
             Effect.filterOrElse(
               (exists) => exists || !operationRefs.has(head),
               () => isOperationRef(head),
@@ -5014,7 +5355,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.readReviewCommitMessage",
       cwd,
-      ["show", "-s", "--no-notes", "--no-show-signature", "--format=%B", sha],
+      ["show", "-s", "--no-notes", "--no-show-signature", "--format=%s", sha],
       { maxOutputBytes: 8_192, appendTruncationMarker: true },
     );
     const endOfSubject = result.stdout.indexOf("\n");
@@ -6072,9 +6413,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         };
       });
       const localBranches = [...unlistedCurrentBranch, ...listedBranches];
+      const localNames = new Set(localBranches.map((ref) => ref.name));
+      // A mixed list follows checkout's precedence for ambiguous short names.
+      const remoteBranches =
+        input.includeMatchingRemoteRefs || input.refKind === "remote"
+          ? snapshot.remoteBranches
+          : snapshot.remoteBranches.filter((ref) => !localNames.has(ref.name));
       const combinedBranches = input.includeMatchingRemoteRefs
-        ? [...localBranches, ...snapshot.remoteBranches]
-        : dedupeRemoteBranchesWithLocalMatches([...localBranches, ...snapshot.remoteBranches]);
+        ? [...localBranches, ...remoteBranches]
+        : dedupeRemoteBranchesWithLocalMatches([...localBranches, ...remoteBranches]);
       const allBranches = combinedBranches.toSorted((left, right) => {
         const leftPriority = left.current ? 0 : left.isDefault ? 1 : 2;
         const rightPriority = right.current ? 0 : right.isDefault ? 1 : 2;
@@ -6151,6 +6498,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // T3's own git calls never rewrite a worktree's index, so refresh it once.
   const refreshNewWorktreeIndex = Effect.fn("refreshNewWorktreeIndex")(function* (
     worktreePath: string,
+    beforeReturning: boolean,
   ) {
     const indexPath = path.resolve(
       worktreePath,
@@ -6191,39 +6539,53 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
     if (delay >= 2_000) return;
     if (delay <= 0) return yield* refresh();
+    if (beforeReturning) {
+      yield* Effect.sleep(Duration.millis(delay));
+      return yield* refresh();
+    }
     // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
     // index lock while its setup script and agent run Git. So refresh a copy in the background and
     // take the lock only to swap it in, unless Git holds it or the index changed since the copy.
     const copyPath = `${indexPath}.t3-refresh`;
     const lockPath = `${indexPath}.lock`;
-    const stamp = (info: FileSystem.File.Info) =>
-      `${info.size}:${Option.getOrUndefined(info.ino)}:${Option.getOrUndefined(info.mtime)?.getTime()}`;
+    const stamp = () => {
+      const info = NodeFS.statSync(indexPath);
+      return `${info.size}:${info.ino}:${info.mtimeMs}`;
+    };
+    const swapFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.createWorktree.swapRefreshedIndex",
+        command: "swap refreshed index",
+        cwd: worktreePath,
+        detail: "Failed to swap the refreshed worktree index.",
+        cause,
+      });
     yield* Effect.gen(function* () {
       yield* Effect.sleep(Duration.millis(delay));
-      const copied = stamp(yield* fileSystem.stat(indexPath));
+      const copied = yield* Effect.try({ try: stamp, catch: swapFailed });
       yield* fileSystem.copyFile(indexPath, copyPath);
       // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
       yield* refresh({ GIT_INDEX_FILE: copyPath });
-      yield* Effect.uninterruptible(
-        // link fails when the lock exists; once it is ours, release it on any failure.
-        fileSystem.link(copyPath, lockPath).pipe(
-          Effect.andThen(
-            fileSystem.stat(indexPath).pipe(
-              Effect.flatMap((current) =>
-                stamp(current) === copied
-                  ? fileSystem.rename(lockPath, indexPath)
-                  : fileSystem.remove(lockPath),
-              ),
-              Effect.tapError(() => fileSystem.remove(lockPath).pipe(Effect.ignore)),
-            ),
-          ),
-        ),
-      );
+      // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+      // link fails when the lock exists; once it is ours, release it on any failure.
+      yield* Effect.try({
+        try: () => {
+          NodeFS.linkSync(copyPath, lockPath);
+          try {
+            if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
+            else NodeFS.rmSync(lockPath);
+          } catch (cause) {
+            NodeFS.rmSync(lockPath, { force: true });
+            throw cause;
+          }
+        },
+        catch: swapFailed,
+      });
     }).pipe(
       Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
-      Effect.forkIn(serviceScope),
+      FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
     );
   });
 
@@ -6266,6 +6628,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (input, options) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
+    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+    const prefix = yield* executeGit(
+      "GitVcsDriver.createWorktree.checkRoot",
+      input.cwd,
+      ["rev-parse", "--show-prefix"],
+      { timeoutMs: 5_000 },
+    );
+    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+    if (
+      prefix.stdout.trim() !== "" &&
+      (yield* executeGit(
+        "GitVcsDriver.createWorktree.checkTracked",
+        input.cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD:./"],
+        { timeoutMs: 5_000, allowNonZeroExit: true },
+      )).exitCode !== 0
+    ) {
+      const repositoryRoot = yield* readWorktreeRoot(input.cwd);
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd: input.cwd,
+        detail: `Cannot create a worktree from "${input.cwd}" because it is not tracked by the Git repository at "${repositoryRoot ?? "an ancestor folder"}" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository.`,
+      });
+    }
     const targetBranch = input.newRefName ?? input.refName;
     // Resolve sub/.. before taking the basename.
     const repoName = path.basename(path.resolve(input.cwd));
@@ -6625,7 +7012,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // Before the worktree is returned: a refresh holds index.lock, so running it in the
     // background would race the setup script's and the agent's own git commands.
-    yield* refreshNewWorktreeIndex(worktreePath).pipe(
+    yield* refreshNewWorktreeIndex(
+      worktreePath,
+      options?.refreshIndexBeforeReturning === true,
+    ).pipe(
       Effect.catch((cause) =>
         Effect.logWarning(
           "worktree index refresh failed; Git keeps re-reading its files until the index is rewritten",
@@ -7063,17 +7453,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "removeWorktree",
   )(function* (input) {
     // Git also matches a worktree by its short name, which can name a different
-    // folder than this path. Resolving it once keeps Git, the Windows deletion
+    // folder than this path. Resolving it once keeps Git, the folder deletion
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
+    yield* FiberMap.remove(indexRefreshes, target);
     const result = yield* removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
       worktreePath: target,
       force: input.force === true,
       execute,
-      run: (args) =>
-        executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", input.cwd, args, {
+      run: (args, cwd) =>
+        executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
           timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
           allowNonZeroExit: true,
         }).pipe(Effect.map((result) => ({ ...result, args }))),
@@ -7471,10 +7862,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   return GitVcsDriver.GitVcsDriver.of({
     execute,
     status,
+    readCurrentBranch: Effect.fnUntraced(function* (cwd) {
+      return yield* readCurrentBranch("GitVcsDriver.readCurrentBranch", cwd);
+    }),
     statusDetails,
     statusDetailsLocal,
     statusDetailsRemote,
-    readLocalStatusRefSnapshot,
+    readStatusPoll,
+    readStatusRefreshRefs: readBranchPickerRefs,
     readRefSnapshot,
     prepareCommitContext,
     commit: Effect.fnUntraced(function* (cwd, subject, body, options) {
