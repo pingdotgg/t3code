@@ -2341,8 +2341,17 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     let frame: number | null = null;
+    // A browser page's guest is its own frame, so leaving it refocuses this window: not an activation.
+    let leftBrowserPage = false;
+    const onWindowBlur = () => {
+      leftBrowserPage = document.activeElement?.tagName === "WEBVIEW";
+    };
     const onWindowFocus = () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
+      if (leftBrowserPage) {
+        leftBrowserPage = false;
+        return;
+      }
       // Wait an extra frame after window focus so the composer treats focus as an expansion request.
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
@@ -2357,8 +2366,10 @@ export default function ChatView(props: ChatViewProps) {
         });
       });
     };
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     return () => {
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };

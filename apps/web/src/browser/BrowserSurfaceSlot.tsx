@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { focusBrowserPage } from "./browserPageFocus";
 import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { observeResize } from "../lib/observeResize";
 
@@ -107,7 +108,13 @@ export function BrowserSurfaceSlot(props: {
 
   return (
     <>
-      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId} />
+      <div
+        ref={attachSurface}
+        className={className}
+        data-browser-surface-slot={tabId}
+        tabIndex={visible ? 0 : undefined}
+        onFocus={() => focusBrowserPage(tabId)}
+      />
       {lifted === null
         ? children
         : liftedRect && visible

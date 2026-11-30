@@ -28,6 +28,7 @@ import {
 } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
+import { handleBrowserPageGuardFocus } from "./browserPageFocus";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
@@ -403,8 +404,17 @@ export function HostedBrowserWebview(props: {
             transformStyle: viewportTransform && fullDetail ? "preserve-3d" : undefined,
           }}
         >
+          {/* Tabbing past either end of the page lands on these, the stops beside the webview. */}
+          <span
+            tabIndex={active ? 0 : -1}
+            onFocus={(event) =>
+              handleBrowserPageGuardFocus(runtimeTabId, "previous", event.relatedTarget)
+            }
+            data-browser-page-guard
+          />
           <webview
             ref={setWebviewRef}
+            tabIndex={-1}
             // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
             {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
             src={webviewGeneration === 0 ? initialSrc : recoverySrc}
@@ -440,6 +450,13 @@ export function HostedBrowserWebview(props: {
               transform: viewportTransform,
               transformOrigin: "top left",
             }}
+          />
+          <span
+            tabIndex={active ? 0 : -1}
+            onFocus={(event) =>
+              handleBrowserPageGuardFocus(runtimeTabId, "next", event.relatedTarget)
+            }
+            data-browser-page-guard
           />
         </div>
         {active && effectiveViewport._tag !== "fill" && !fittedSourceViewport ? (

@@ -1,10 +1,11 @@
 import "~/index.css";
 
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
+import { handleBrowserPageGuardFocus } from "./browserPageFocus";
 import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 
@@ -49,4 +50,28 @@ it("keeps overlays in place for an inline slot", async () => {
   await expect.element(find).toBeVisible();
   expect(find.element().closest('[data-testid="panel"]')).not.toBeNull();
   expect(useBrowserSurfaceStore.getState().byTabId["inline-tab"]?.zIndex).toBe(30);
+});
+
+it("puts the page in the sheet's tab order at its slot, and leaves it from there", async () => {
+  await using _screen = await render(
+    <>
+      <RightPanelSheet open animationDurationMs={0} onClose={() => {}}>
+        <button type="button">Preview menu</button>
+        <BrowserSurfaceSlot tabId="focus-tab" visible className="h-40 w-40" />
+        <button type="button">After page</button>
+      </RightPanelSheet>
+      {/* The hosted webview lives in a layer after the app, outside the sheet. */}
+      <webview tabIndex={-1} data-preview-tab="focus-tab" />
+    </>,
+  );
+  const webview = document.querySelector("webview")!;
+
+  page.getByRole("button", { name: "Preview menu" }).element().focus();
+  await userEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(webview);
+
+  handleBrowserPageGuardFocus("focus-tab", "next", null);
+  expect(document.activeElement?.textContent).toBe("After page");
+  handleBrowserPageGuardFocus("focus-tab", "previous", null);
+  expect(document.activeElement?.textContent).toBe("Preview menu");
 });
