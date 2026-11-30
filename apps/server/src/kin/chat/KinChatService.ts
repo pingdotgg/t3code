@@ -2138,11 +2138,13 @@ const make = Effect.gen(function* () {
     if (request.actionId === KIN_CHOICE_UNDO_ACTION)
       return yield* undoChoice(identity, member, widget, request);
     const input =
-      request.actionId === KIN_CHOICE_CARD_ACTION && typeof request.value === "string"
-        ? { button: request.value }
-        : request.actionId === KIN_ASK_SUBMIT_ACTION
-          ? yield* decodeAskSubmit(request.value).pipe(Effect.mapError(() => invalidState))
-          : undefined;
+      request.actionId === KIN_CHOICE_DISMISS_ACTION
+        ? { button: KIN_CHOICE_DISMISS_ACTION, dismiss: true as const }
+        : request.actionId === KIN_CHOICE_CARD_ACTION && typeof request.value === "string"
+          ? { button: request.value }
+          : request.actionId === KIN_ASK_SUBMIT_ACTION
+            ? yield* decodeAskSubmit(request.value).pipe(Effect.mapError(() => invalidState))
+            : undefined;
     if (input === undefined) return yield* invalidState;
     const handler = onChoice;
     const tapAt = yield* Clock.currentTimeMillis;

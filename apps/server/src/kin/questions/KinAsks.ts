@@ -1,5 +1,6 @@
 import {
   KIN_ASK_BLOCKS_VERSION,
+  KIN_CHOICE_DISMISS_ACTION,
   KinAskBlocks,
   type KinAskId,
   KinChatError,
@@ -73,6 +74,7 @@ type Answer = KinAskSubmit & {
     | {
         readonly via: "tap";
         readonly revision: number;
+        readonly dismiss?: true;
         readonly run: (plan: CardPlan) => Effect.Effect<KinChoiceOutcome, ServiceError>;
       }
     | { readonly via: "words"; readonly agentId: KinAgentId; readonly words: string }
@@ -131,6 +133,7 @@ const encodeStrings = Schema.encodeEffect(StringList);
 const StoredAnswer = Schema.Struct({
   name: Schema.String,
   button: Schema.String,
+  dismissed: Schema.optionalKey(Schema.Literal(true)),
   words: Schema.optionalKey(Schema.String),
   values: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   attachmentId: Schema.optionalKey(Schema.String),
@@ -308,13 +311,14 @@ const make = Effect.gen(function* () {
       JOIN kin_chats c ON c.org_id = m.org_id AND c.chat_id = m.chat_id AND c.archived_at IS NULL
       WHERE l.org_id = ${orgId} AND l.agent_id = ${agentId} AND l.thread_id IS NOT NULL`;
     if (agent === undefined) return yield* notFound;
+    const notAPerson =
+      "That's a question for the group: write it in the chat. A card asks one person.";
+    if (typeof input.to !== "string" && input.to?.level !== "owner")
+      return yield* invalid(notAPerson);
     const owner = typeof input.to !== "string";
     const personId = owner ? agent.ownerPersonId : input.to;
     const name = yield* personName(orgId, personId);
-    if (name === undefined)
-      return yield* invalid(
-        "That's a question for the group: write it in the chat. A card asks one person.",
-      );
+    if (name === undefined) return yield* invalid(notAPerson);
     const person = { _tag: "person", orgId, personId } as const;
     const plans = input.plans ?? [];
     const protectedAsk = plans.some(
@@ -340,6 +344,19 @@ const make = Effect.gen(function* () {
     const recipient = owner ? "owner_level" : "person";
     const personNameForCard = owner ? "the owners" : name;
     const about = [...new Set(input.about.map((key) => key.trim().toUpperCase()).filter(Boolean))];
+    const now = yield* Clock.currentTimeMillis;
+    if (about.length > 0) {
+      const [dismissed] = yield* sql<{ until: number }>`SELECT ended_at + ${7 * DAY_MS} AS until
+        FROM kin_asks WHERE org_id = ${orgId} AND recipient = ${recipient} AND person_id = ${personId}
+          AND ending = 'answered' AND json_extract(answer_json, '$.dismissed') = 1
+          AND ended_at > ${now - 7 * DAY_MS}
+          AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
+        ORDER BY ended_at DESC LIMIT 1`;
+      if (dismissed !== undefined)
+        return yield* invalid(
+          `This ask was dismissed. Ask again on or after ${day(dismissed.until)}.`,
+        );
+    }
     const existing = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
         AND person_id = ${personId} AND ending IS NULL ORDER BY serial`;
@@ -363,7 +380,6 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
-    const now = yield* Clock.currentTimeMillis;
     const { zone, work } = yield* personClock(orgId, personId);
     const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
@@ -412,7 +428,7 @@ const make = Effect.gen(function* () {
                 ...(protectedAsk ? { protected: true } : {}),
               }),
         })) ??
-        state.options.slice(0, 4).map(({ optionId, label }) => ({
+        state.options.slice(0, input.options.length).map(({ optionId, label }) => ({
           id: optionId,
           label,
           does: "answer" as const,
@@ -557,9 +573,11 @@ const make = Effect.gen(function* () {
     if (card.askId !== row.askId || card.answer !== null) return yield* changed;
     const blocks = yield* decodeBlocks(card.blocks);
     const index = blocks.buttons.findIndex((button) => button.id === input.button);
-    const option =
-      (index < 0 ? undefined : card.options[index]) ??
-      card.options.find((candidate) => candidate.optionId === input.button);
+    const dismissed = input.via === "tap" && input.dismiss === true;
+    const option = dismissed
+      ? { optionId: KIN_CHOICE_DISMISS_ACTION, label: "Dismissed" }
+      : ((index < 0 ? undefined : card.options[index]) ??
+        card.options.find((candidate) => candidate.optionId === input.button));
     if (option === undefined) return yield* invalid("Unknown option.");
     const sealed = yield* planFor({ ...row, optionId: option.optionId });
     if (input.via === "words") {
@@ -608,6 +626,7 @@ const make = Effect.gen(function* () {
     const saved = {
       name,
       button: option.label,
+      ...(dismissed ? { dismissed: true as const } : {}),
       ...(input.words === undefined ? {} : { words: input.words }),
       ...(input.values === undefined ? {} : { values: input.values }),
       ...(input.attachmentId === undefined ? {} : { attachmentId: input.attachmentId }),

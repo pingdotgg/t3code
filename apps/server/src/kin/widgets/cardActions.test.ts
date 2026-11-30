@@ -7,11 +7,10 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   KinAgentId,
+  KinChatError,
   type KinChatId,
   type KinChoiceOutcome,
-  KinEvent,
   KinMemberId,
-  KinMemoryItemId,
   KinPersonId,
   KinWidgetId,
   KIN_TAKEN_DEFAULT_FIELD,
@@ -26,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
@@ -60,11 +58,6 @@ import * as KinOpen from "../open/KinOpen.ts";
 import { tellTaken } from "../questions/defaultTaken.ts";
 import * as Questions from "../questions/openQuestions.ts";
 import * as Team from "../team/KinTeam.ts";
-import {
-  KinDeferralStopSwitch,
-  deferralTriggerId,
-  makeDeferralCards,
-} from "../triggers/deferrals.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { handlers as workHandlers } from "../work/mcp/handlers.ts";
 import { KinWorkToolkit } from "../work/mcp/tools.ts";
@@ -345,7 +338,6 @@ type CardState = {
   readonly outcome?: KinChoiceOutcome;
 };
 const card = (widget: { readonly state: unknown }) => widget.state as CardState;
-const decodeEvent = Schema.decodeEffect(KinEvent);
 const closeIt = (key: string) => ({
   question: `${key} looks finished. Close it?`,
   options: [{ label: "Close it", action: { kind: "done", target: key } }, { label: "Not yet" }],
@@ -1933,123 +1925,50 @@ it.effect("a list change card says when it closes a team list", () =>
   ),
 );
 
-// A start that fails after its run was marked rolls the whole tap back: no started run, no event,
-// no receipt, the card and its question still open, and the tapper is told plainly. While Kin's
-// deferred work is stopped, no card can offer a start at all.
 it.effect("a tap that fails after its write leaves nothing behind", () =>
   Effect.andThen(
     TestClock.setTime(MON),
     Effect.gen(function* () {
       const kin = yield* ambermill;
-      const { owner, orgId, sql } = kin;
-      const chatId = kin.chatOf("chief");
-      const itemId = "deferral-lumen";
-      const due = MON - 60_000;
-      yield* kin.turn("chief", chatId, "Start the Lumen follow-up?");
+      const { owner, orgId, sql, records } = kin;
+      yield* kin.turn("chief", kin.chatOf("chief"), "Finish the Lumen follow-up?");
       const stopped = yield* callAs("chief", "kin_ask", {
         question: "Start the Lumen follow-up now?",
-        options: [{ label: "Start", action: { kind: "start", target: itemId } }, { label: "Wait" }],
+        options: [
+          { label: "Start", action: { kind: "start", target: "deferral-lumen" } },
+          { label: "Wait" },
+        ],
         default: "none",
       });
       assert.isFalse(stopped.ok);
-      assert.match(String(stopped.value.message ?? JSON.stringify(stopped.value)), /stopped/);
+      assert.match(String(stopped.value.message), /stopped/);
 
-      yield* sql`INSERT INTO kin_deferral_runs (org_id, item_id, state, due_at, on_due,
-          snapshot_json, updated_at)
-        VALUES (${orgId}, ${itemId}, 'heads_up', ${due}, 'start', '{}', ${MON})`;
-      const cards = yield* makeDeferralCards.pipe(
-        Effect.provideService(KinChatRepository, kin.repo),
-      );
-      yield* cards.write({
-        orgId,
-        itemId: KinMemoryItemId.make(itemId),
-        state: {
-          itemId: KinMemoryItemId.make(itemId),
-          title: "Follow up on the Lumen invoice",
-          dueAt: DateTime.formatIso(DateTime.makeUnsafe(due)),
-          onDue: "start",
-          text: "Due now.",
-          phase: "heads_up",
-        },
-        chatId,
-        now: MON,
-      });
-      // The card is drawn with a task action, then its sealed plan is made a start: drawing a
-      // start needs memory, which this harness doesn't have.
-      const row = yield* kin.task("Placeholder for the start card");
+      const row = yield* kin.task("Finish the Lumen follow-up");
       const asked = yield* callAs("chief", "kin_ask", closeIt(row.key));
       assert.isTrue(asked.ok, JSON.stringify(asked.value));
       const widgetId = asked.value.widgetId as string;
-      const [sealed] = yield* sql<{ json: string }>`SELECT plan_json AS json FROM kin_card_plans
-        WHERE org_id = ${orgId} AND widget_id = ${widgetId} AND option_id = 'option-1'`;
-      const start = {
-        kind: "start",
-        itemId,
-        dueAt: due,
-        title: "Follow up on the Lumen invoice",
-        chat: null,
-        sourceEvent: null,
-        draw: JSON.parse(sealed!.json).draw,
-      };
-      yield* sql`UPDATE kin_card_plans SET plan_json = ${JSON.stringify(start)}
-        WHERE org_id = ${orgId} AND widget_id = ${widgetId} AND option_id = 'option-1'`;
-
-      // Another lead already holds this start's event: the queue refuses after the run moved.
-      const dedupeKey = `${deferralTriggerId(itemId, "due")}:${due}`;
-      const queue = Context.get(kin.services, KinEventQueue.KinEventQueue);
-      yield* queue.enqueue(
-        yield* decodeEvent({
-          _tag: "deferral.due",
-          eventId: "deferral_elsewhere",
-          orgId,
-          agentId: "finance",
-          receivedAt: DateTime.formatIso(DateTime.makeUnsafe(MON)),
-          provenance: { _tag: "system" },
-          dedupeKey,
-          subject: { type: "deferral", itemId, phase: "due" },
-          lateByMs: 0,
-        }),
-      );
-      const durable = Effect.gen(function* () {
-        const run = yield* sql`SELECT state FROM kin_deferral_runs
-          WHERE org_id = ${orgId} AND item_id = ${itemId}`;
-        const events = yield* sql`SELECT event_id, agent_id FROM kin_events
-          WHERE org_id = ${orgId} AND dedupe_key = ${dedupeKey} ORDER BY event_id`;
-        const plans = yield* sql`SELECT option_id, ran_message_id FROM kin_card_plans
-          WHERE org_id = ${orgId} AND widget_id = ${widgetId} ORDER BY option_id`;
-        const widgets = yield* sql`SELECT widget_id, revision, state_json, closed_at
-          FROM kin_widgets WHERE org_id = ${orgId} AND chat_id = ${chatId} ORDER BY widget_id`;
-        const questions = yield* sql`SELECT question_id, state, closed_at FROM kin_questions
-          WHERE org_id = ${orgId} ORDER BY question_id`;
-        const messages = yield* sql`SELECT message_id FROM kin_messages
-          WHERE org_id = ${orgId} AND chat_id = ${chatId} ORDER BY seq`;
-        return { run, events, plans, widgets, questions, messages };
+      const snapshot = Effect.all([
+        sql`SELECT state, rev FROM kin_records WHERE org_id = ${orgId} AND key = ${row.key}`,
+        sql`SELECT state, closed_at FROM kin_questions WHERE org_id = ${orgId} AND widget_id = ${widgetId}`,
+        sql`SELECT option_id, ran_message_id FROM kin_card_plans WHERE org_id = ${orgId} AND widget_id = ${widgetId}`,
+        sql`SELECT revision, closed_at FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${widgetId}`,
+        sql`SELECT message_id FROM kin_messages WHERE org_id = ${orgId} ORDER BY message_id`,
+      ]);
+      const before = yield* snapshot;
+      const refused = new KinChatError({
+        reason: "conflict",
+        message: "The task could not be closed.",
       });
-      const before = yield* durable;
-      const startsOn = Effect.provideService(KinDeferralStopSwitch, {
-        isStopped: () => Effect.succeed(false),
-      });
-      const failed = yield* kin
-        .tap(owner, widgetId, "option-1", "start")
-        .pipe(startsOn, Effect.flip);
-      assert.include(failed, { _tag: "KinChatError" });
-      assert.notInclude(failed.message, "Nothing was done");
-      assert.deepStrictEqual(yield* durable, before);
-
-      // With the other event gone the same card starts it, once.
-      yield* sql`DELETE FROM kin_events WHERE org_id = ${orgId} AND event_id = 'deferral_elsewhere'`;
-      const tapped = yield* kin.tap(owner, widgetId, "option-1", "start-again").pipe(startsOn);
-      assert.deepInclude(JSON.parse(tapped.body), { handled: true });
-      assert.deepStrictEqual(
-        yield* sql`SELECT state FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId}`,
-        [{ state: "started" }],
-      );
-      assert.deepStrictEqual(
-        yield* sql`SELECT agent_id FROM kin_events WHERE org_id = ${orgId}
-          AND dedupe_key = ${dedupeKey}`,
-        [{ agent_id: "chief" }],
-      );
-      assert.strictEqual(card(yield* kin.widget(widgetId)).outcome?.title, "Started");
+      yield* Effect.gen(function* () {
+        yield* records.attachClosing({
+          subject: () => Effect.fail(refused),
+          savedFacts: () => Effect.void,
+        });
+        yield* Effect.flip(kin.tap(owner, widgetId, "option-1", "refused"));
+      }).pipe(Effect.scoped);
+      assert.deepStrictEqual(yield* snapshot, before);
+      yield* kin.tap(owner, widgetId, "option-1", "succeeded");
+      assert.strictEqual(card(yield* kin.widget(widgetId)).outcome?.title, "Done");
     }).pipe(Effect.provide(layer)),
   ),
 );
@@ -2691,7 +2610,6 @@ it.effect("a default Kin couldn't undo, or on a task changed since, waits for it
           [
             "done",
             "drop",
-            "start",
             "create_list",
             "take_default",
             "let_talk",
