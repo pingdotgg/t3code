@@ -7,7 +7,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as HostPlacement from "../peer/HostPlacement.ts";
-import { hostMocks, load } from "../peer/HostPlacement.testkit.ts";
+import { hostMocks, load, type PeerCall } from "../peer/HostPlacement.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ScheduledTaskPlacement from "./ScheduledTaskPlacement.ts";
 
@@ -59,9 +59,7 @@ const place = Effect.gen(function* () {
 
 it.effect("starts the chat on the least busy linked machine with the task's repository", () =>
   Effect.gen(function* () {
-    const calls = yield* Ref.make<
-      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
-    >([]);
+    const calls = yield* Ref.make<ReadonlyArray<PeerCall>>([]);
     const placed = yield* place.pipe(
       Effect.provide(
         placement({
@@ -99,6 +97,8 @@ it.effect("starts the chat on the least busy linked machine with the task's repo
           message: "Find dead code.",
           clientRequestId: "scheduled-task:auto-dead-code:1:scheduled",
         },
+        // The thread there lists as an automation.
+        scheduledTaskId: task.id,
       },
     ]);
   }),
@@ -107,9 +107,7 @@ it.effect("starts the chat on the least busy linked machine with the task's repo
 /** Fires one after another through one service, as a task schedule would. */
 it.effect("runs here when the machine there refuses, and when linked environments are off", () =>
   Effect.gen(function* () {
-    const calls = yield* Ref.make<
-      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
-    >([]);
+    const calls = yield* Ref.make<ReadonlyArray<PeerCall>>([]);
     const refused = yield* place.pipe(
       Effect.provide(
         placement({
@@ -140,9 +138,7 @@ it.effect("runs here when the machine there refuses, and when linked environment
 
 it.effect("fails the fire rather than run it twice when the launch there may have started", () =>
   Effect.gen(function* () {
-    const calls = yield* Ref.make<
-      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
-    >([]);
+    const calls = yield* Ref.make<ReadonlyArray<PeerCall>>([]);
     const failure = yield* place.pipe(
       Effect.provide(
         placement({
@@ -277,9 +273,7 @@ const peerThread = {
 
 it.effect("runs a fire that needs a worktree on this machine here without asking anyone", () =>
   Effect.gen(function* () {
-    const calls = yield* Ref.make<
-      ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
-    >([]);
+    const calls = yield* Ref.make<ReadonlyArray<PeerCall>>([]);
     const { launchElsewhere } = yield* ScheduledTaskPlacement.ScheduledTaskPlacement;
     const placed = yield* launchElsewhere({
       task: {

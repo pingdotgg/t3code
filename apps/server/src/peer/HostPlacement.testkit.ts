@@ -17,6 +17,14 @@ import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolve
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 
+/** One call to a peer's tool; a scheduled task's launch also names the task. */
+export type PeerCall = {
+  readonly environmentId: string;
+  readonly tool: string;
+  readonly args: unknown;
+  readonly scheduledTaskId?: string;
+};
+
 /** Linked machines as the shared placement sees them: each answers the probes and launches itself. */
 export const REPOSITORY = "github.com/acme/app";
 const GiB = 1024 ** 3;
@@ -59,7 +67,7 @@ const project = (id: string, canonicalKey: string) => ({
 export const hostMocks = (input: {
   readonly here: HostResourcesSnapshot;
   readonly peers: ReadonlyArray<Peer>;
-  readonly calls: Ref.Ref<ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>>;
+  readonly calls: Ref.Ref<ReadonlyArray<PeerCall>>;
   readonly enabled?: boolean;
   /** Counts each read of the link list, which pings every link. */
   readonly listings?: Ref.Ref<number>;
@@ -92,9 +100,17 @@ export const hostMocks = (input: {
       ),
     }),
     Layer.mock(PeerMcpClient.PeerMcpClient)({
-      call: ({ environmentId, tool, arguments: args, success }) =>
+      call: ({ environmentId, tool, arguments: args, scheduledTaskId, success }) =>
         Effect.gen(function* () {
-          yield* Ref.update(input.calls, (calls) => [...calls, { environmentId, tool, args }]);
+          yield* Ref.update(input.calls, (calls) => [
+            ...calls,
+            {
+              environmentId,
+              tool,
+              args,
+              ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+            },
+          ]);
           const peer = byId.get(environmentId)!;
           const result = (() => {
             switch (tool) {

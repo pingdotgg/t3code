@@ -15,6 +15,7 @@ import {
   type LocalApi,
   ProjectId,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -628,6 +629,66 @@ describe("sidebar selection menu", () => {
     const settleItem = show.mock.lastCall?.[0].find((item: { id: string }) => item.id === "settle");
     expect(settleItem?.label).toBe("Settle (1)");
     selection.clearSelection();
+  });
+});
+
+describe("sidebar automations shelf", () => {
+  it("keeps automation threads in their own shelf until they settle", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const ordinary = threadShell(activeProject.id, 0);
+    const automation = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("thread-automation"),
+      title: "Nightly triage",
+      scheduledTaskId: ScheduledTaskId.make("task-triage"),
+    });
+    const settledAutomation = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("thread-automation-settled"),
+      title: "Last week's triage",
+      scheduledTaskId: ScheduledTaskId.make("task-triage"),
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    const routeRef = { environmentId: activeProject.environmentId, threadId: ordinary.id };
+    stack.defer(() => {
+      localStorage.removeItem("t3code:sidebar:automations-expanded");
+      localStorage.removeItem("t3code:sidebar:settled-expanded");
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([ordinary, automation, settledAutomation]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: routeRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+    const toggle = screen.getByTestId("sidebar-automations-shelf-toggle");
+    await expect.element(toggle).toHaveTextContent("Automations1");
+    expect(screen.getByText("Nightly triage").elements()).toHaveLength(0);
+
+    await userEvent.click(toggle);
+    await expect.element(screen.getByText("Nightly triage").first()).toBeInTheDocument();
+    expect(screen.getByText("Last week's triage").elements()).toHaveLength(0);
+
+    await userEvent.click(screen.getByTestId("sidebar-settled-shelf-toggle"));
+    await expect.element(screen.getByText("Last week's triage").first()).toBeInTheDocument();
   });
 });
 

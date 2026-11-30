@@ -15,6 +15,8 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const automationsShelfExpanded =
+    loaded && preferencesResult.value.threadListAutomationsShelfExpanded === true;
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -41,13 +43,23 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+  const toggleAutomationsShelf = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        threadListAutomationsShelfExpanded: current.threadListAutomationsShelfExpanded !== true,
+      }),
+    });
+  };
 
   return {
     loaded,
+    automationsShelfExpanded,
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    toggleAutomationsShelf,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,

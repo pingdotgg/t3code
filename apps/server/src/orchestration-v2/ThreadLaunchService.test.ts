@@ -700,6 +700,58 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("marks a thread a scheduled task starts, here or for a linked machine's task", () => {
+  const harness = makeHarness();
+  const layerScheduledTasks = ScheduledTasks.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        harness.layer,
+        NodeCrypto.layer,
+        Scheduler.layer,
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        ManagedPolicy.layerTest(),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const tasks = yield* ScheduledTasks.ScheduledTaskService;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { task } = yield* tasks.upsert({
+      title: "Nightly triage",
+      prompt: "Triage new issues.",
+      enabled: false,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId,
+      workspaceStrategy: { type: "root" },
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      threadMode: "new_thread",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const fired = yield* tasks.runNow({ id: task.id });
+    assert.isNotNull(fired.threadId);
+    const firedShell = yield* threads.getThreadShell(fired.threadId!);
+    assert.equal(firedShell?.scheduledTaskId, task.id);
+
+    const remoteTaskId = ScheduledTaskId.make("scheduled-task:on-box-1");
+    const placed = yield* launches.launch({
+      ...launchInput({ command: "command:placed", thread: "thread:placed", message: "Go" }),
+      scheduledTaskId: remoteTaskId,
+    });
+    const placedShell = yield* threads.getThreadShell(placed.threadId);
+    assert.equal(placedShell?.scheduledTaskId, remoteTaskId);
+
+    const ordinary = yield* launches.launch(
+      launchInput({ command: "command:ordinary", thread: "thread:ordinary", message: "Hi" }),
+    );
+    const ordinaryShell = yield* threads.getThreadShell(ordinary.threadId);
+    assert.isUndefined(ordinaryShell?.scheduledTaskId);
+  }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

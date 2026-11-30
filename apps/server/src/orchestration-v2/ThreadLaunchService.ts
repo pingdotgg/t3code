@@ -134,6 +134,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** The scheduled task that started this thread, when its first message does not name it. */
+  readonly scheduledTaskId?: ScheduledTaskId;
 }
 
 type PreparationInput = Pick<
@@ -1572,6 +1574,7 @@ const make = Effect.gen(function* () {
         );
         const initialWorktreePath =
           workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+        const scheduledTaskId = input.scheduledTaskId ?? input.initialMessage?.scheduledTaskId;
         const initialMessage =
           input.initialMessage === undefined
             ? undefined
@@ -1635,6 +1638,7 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { delegatedFrom: input.delegatedFrom }),
                 ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+                ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
                 ...(initialMessage === undefined

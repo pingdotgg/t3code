@@ -97,6 +97,7 @@ const make = Effect.gen(function* () {
           clientRequestId: `scheduled-task:${input.fireKey}`,
         },
         limits: { runtimeMode: task.runtimeMode, interactionMode: task.interactionMode },
+        scheduledTaskId: task.id,
         success: ProjectToolkit.tools.t3_thread_launch.successSchema,
       })
       .pipe(
