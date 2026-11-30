@@ -1289,6 +1289,93 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("keeps durable streams on the same supervisor across in-place catalog updates", () =>
+    Effect.gen(function* () {
+      const environmentId = RELAY_TARGET.environmentId;
+      const harness = yield* makeHarness([RELAY_TARGET], [], [], {
+        configEvents: Stream.fromEffect(
+          Effect.sleep("1 second").pipe(
+            Effect.as({
+              version: 1,
+              type: "snapshot",
+              config: {
+                directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+              } as unknown as ServerConfig,
+            } satisfies ServerConfigStreamEvent),
+          ),
+        ),
+      });
+      // `TestClock.adjust` returns once all work woken by the sleep is idle,
+      // including the follower reacting to the catalog change.
+      const afterClockTick = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(Effect.andThen(Effect.sleep("1 second"), effect));
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(fiber);
+        });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const firstStarted = yield* Deferred.make<void>();
+        const replaced = yield* Deferred.make<void>();
+        const started = yield* Ref.make<
+          ReadonlyArray<EnvironmentSupervisor.EnvironmentSupervisor["Service"]>
+        >([]);
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+
+        yield* registry
+          .followStream(
+            environmentId,
+            Stream.unwrap(
+              EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+                Effect.tap((supervisor) =>
+                  Ref.updateAndGet(started, (current) => [...current, supervisor]).pipe(
+                    Effect.flatMap((current) =>
+                      Deferred.succeed(
+                        current[0] === supervisor ? firstStarted : replaced,
+                        undefined,
+                      ),
+                    ),
+                  ),
+                ),
+                Effect.as(Stream.never),
+              ),
+            ),
+          )
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* Deferred.await(firstStarted);
+
+        yield* TestClock.adjust("1 second");
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.alternateRoutes,
+        ).toHaveLength(1);
+        yield* afterClockTick(registry.setEnabled(environmentId, false));
+        yield* afterClockTick(
+          registry.setCompatibility(
+            environmentId,
+            new ConnectionBlockedError({ reason: "unsupported", detail: "Server is too new." }),
+          ),
+        );
+        expect(yield* Ref.get(started)).toHaveLength(1);
+
+        yield* registry.register(
+          new RelayConnectionRegistration({
+            target: new RelayConnectionTarget({ ...RELAY_TARGET, label: "Replacement" }),
+          }),
+        );
+        yield* Deferred.await(replaced);
+        const supervisors = yield* Ref.get(started);
+        expect(supervisors).toHaveLength(2);
+        expect(supervisors[1]).not.toBe(supervisors[0]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("moves prepared credential observers when re-pairing an unchanged environment", () =>
     Effect.gen(function* () {
       const replacementCredential = new BearerConnectionCredential({ token: "replacement-token" });
