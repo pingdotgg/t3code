@@ -1,6 +1,7 @@
 import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveChatCanvasLayout, type ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import {
   clampPreviewMiniPlayerPosition,
   PREVIEW_MINI_PLAYER_EDGE_GAP,
@@ -66,6 +67,26 @@ describe("resolvePreviewMiniPlayerFrame", () => {
         obstacles: beside,
       }),
     ).toEqual(resized);
+  });
+
+  it("fits above the composer when a narrower container pulls a stored frame over it", () => {
+    const preview: ChatCanvasPreview = {
+      key: "phone",
+      width: 300,
+      position: { x: 948, y: 16 },
+      source: { width: 390, height: 844 },
+      lastInteraction: "drag",
+    };
+    const layout = (width: number) =>
+      resolveChatCanvasLayout({
+        container: { width, height: 700 },
+        preview,
+        composerHeight: 300,
+      });
+    expect(layout(1_280).frame).toMatchObject({ x: 948, width: 300 });
+    const { frame, chat } = layout(600);
+    expect(frame).toEqual({ x: 414, y: 16, width: 174, height: 376 });
+    expect(frame!.x < chat.left + chat.width && frame!.y + frame!.height <= 400).toBe(true);
   });
 });
 
