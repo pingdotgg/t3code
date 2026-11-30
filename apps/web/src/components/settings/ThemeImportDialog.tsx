@@ -232,9 +232,13 @@ function ThemeImportBody({
   const [json, setJson] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isReading, setIsReading] = useState(false);
+  const [reading, setReading] = useState<"file" | "batch" | null>(null);
+  const isReading = reading !== null;
   const [isDropTarget, setIsDropTarget] = useState(false);
-  const [conflicts, setConflicts] = useState<ReadonlyArray<ThemeDefinition> | null>(null);
+  const [conflicts, setConflicts] = useState<{
+    themes: ReadonlyArray<ThemeDefinition>;
+    fileName: string | null;
+  } | null>(null);
   // A new file selection supersedes a pending import even if the selection is rejected.
   const importRequestRef = useRef(0);
   const isCurrentRequest = (requestId: number) =>
@@ -244,15 +248,15 @@ function ThemeImportBody({
     const requestId = ++importRequestRef.current;
     const oversized = describeOversizedThemeFile(file.size);
     if (oversized) {
-      setIsReading(false);
+      setReading(null);
       setError(oversized);
       return;
     }
 
-    setIsReading(true);
+    setReading("file");
     const fileText = await settlePromise(() => file.text());
     if (!isCurrentRequest(requestId)) return;
-    setIsReading(false);
+    setReading(null);
     if (fileText._tag === "Failure") {
       setError(gt("Could not read that file. Paste the JSON below instead."));
       return;
@@ -264,9 +268,9 @@ function ThemeImportBody({
 
   const readThemeBatch = (files: ReadonlyArray<ImportableThemeFile>) => {
     const requestId = ++importRequestRef.current;
-    setIsReading(true);
+    setReading("batch");
     return installThemeBatch(files, requestId).finally(() => {
-      if (isCurrentRequest(requestId)) setIsReading(false);
+      if (isCurrentRequest(requestId)) setReading(null);
     });
   };
 
@@ -312,7 +316,7 @@ function ThemeImportBody({
     if (installed.length > 0) onImportedMany(installed, { updated: false });
     setError(failures.length > 0 ? failures.join("; ") : null);
     if (conflicting.length > 0) {
-      setConflicts(conflicting);
+      setConflicts({ themes: conflicting, fileName: null });
     } else if (installed.length > 0 && failures.length === 0) {
       onClose();
     }
@@ -377,11 +381,10 @@ function ThemeImportBody({
     if (!conflicts) return;
     const resolved: ThemeDefinition[] = [];
     const failures: string[] = [];
-    const preferredName =
-      conflicts.length === 1 && fileName
-        ? humanizeThemeName(fileName.replace(/\.[^.]+$/, ""))
-        : null;
-    for (const theme of conflicts) {
+    const preferredName = conflicts.fileName
+      ? humanizeThemeName(conflicts.fileName.replace(/\.[^.]+$/, ""))
+      : null;
+    for (const theme of conflicts.themes) {
       try {
         const existingTheme =
           mode === "update"
@@ -408,6 +411,10 @@ function ThemeImportBody({
   };
 
   const handleJsonChange = (nextJson: string) => {
+    if (reading === "file") {
+      ++importRequestRef.current;
+      setReading(null);
+    }
     setJson(nextJson);
     setFileName(null);
     setError(null);
@@ -423,7 +430,7 @@ function ThemeImportBody({
       const theme = parseThemeImport(json);
       if (isThemeIdTaken(theme.id)) {
         setError(null);
-        setConflicts([theme]);
+        setConflicts({ themes: [theme], fileName });
         return;
       }
       const installedTheme = installCustomTheme(theme);
@@ -512,7 +519,7 @@ function ThemeImportBody({
                   <T>Already installed</T>
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {conflicts.map((theme) => theme.label).join(", ")}
+                  {conflicts.themes.map((theme) => theme.label).join(", ")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
