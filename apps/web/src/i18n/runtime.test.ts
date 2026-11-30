@@ -32,21 +32,25 @@ describe("startI18n", () => {
     vi.unstubAllGlobals();
   });
 
+  // A fixed language keeps its catalog, but its formatting locale still follows the browser.
   it.each([
-    ["system", "fr"],
-    ["en", "en"],
-  ])("with language %s, browser languagechange selects %s", async (language, expected) => {
-    settings.language = language;
-    const { getI18nSnapshot, startI18n, whenLocaleReady } = await import("./runtime");
-    startI18n();
-    await whenLocaleReady();
-    expect(getI18nSnapshot().locale).toBe("en");
+    ["system", "fr", undefined],
+    ["en", "en", "en"],
+  ])(
+    "with language %s, browser languagechange selects %s",
+    async (language, locale, formatting) => {
+      settings.language = language;
+      const { getI18nSnapshot, startI18n, whenLocaleReady } = await import("./runtime");
+      startI18n();
+      await whenLocaleReady();
+      expect(getI18nSnapshot()).toMatchObject({ locale: "en", formattingLocale: undefined });
 
-    languages = ["fr-CA", "en-US"];
-    window.dispatchEvent(new Event("languagechange"));
-    await whenLocaleReady();
+      languages = ["fr-CA", "en-US"];
+      window.dispatchEvent(new Event("languagechange"));
+      await whenLocaleReady();
 
-    expect(getI18nSnapshot().locale).toBe(expected);
-    expect(document.documentElement.lang).toBe(expected);
-  });
+      expect(getI18nSnapshot()).toMatchObject({ locale, formattingLocale: formatting });
+      expect(document.documentElement.lang).toBe(locale);
+    },
+  );
 });
