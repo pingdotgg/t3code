@@ -257,12 +257,15 @@ export interface KinChatRowView {
 }
 
 /**
- * A blobatar is drawn from `seed`, an id rather than a name, so a rename keeps the face and web
- * and mobile draw the same one.
+ * An agent or group is a blobatar drawn from `seed`, an id rather than a name, so a rename keeps
+ * the face and web and mobile draw the same one. A person is their chosen picture, else their
+ * initials on a colour from `seed`; both are looked up by `seed` in the org's profiles.
  */
 export interface KinAvatarView {
   readonly kind: "agent" | "person" | "group";
   readonly seed: string;
+  /** A person's name as this row knows it, for their initials where no profile names them yet. */
+  readonly name?: string;
 }
 
 /** An agent's avatar, the same wherever it shows: a chat row, the chat's title, its status line. */
@@ -277,12 +280,15 @@ export function kinAvatarView(
   counterpart: KinChatSummary["members"][number] | null,
 ): KinAvatarView {
   const principal = counterpart?.principal;
-  if (kinIsPeopleChat(chat) && principal?._tag === "person")
-    return { kind: "person", seed: `person:${principal.personId}` };
+  const person = (personId: string): KinAvatarView => ({
+    kind: "person",
+    seed: `person:${personId}`,
+  });
+  if (kinIsPeopleChat(chat) && principal?._tag === "person") return person(principal.personId);
   if (chat.kind === "team_group" || chat.kind === "project_group") {
     return { kind: "group", seed: `chat:${chat.chatId}` };
   }
-  if (principal?._tag === "person") return { kind: "person", seed: `person:${principal.personId}` };
+  if (principal?._tag === "person") return person(principal.personId);
   if (principal?._tag === "agent") return kinAgentAvatar(principal.agentId);
   return { kind: "agent", seed: `chat:${chat.chatId}` };
 }

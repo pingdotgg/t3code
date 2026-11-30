@@ -89,7 +89,7 @@ vi.mock("./KinPersonTasks", () => ({
     <p>{`Tasks ${props.personId} holds`}</p>
   ),
 }));
-vi.mock("./KinAvatar", () => ({ KinAvatar: () => null }));
+vi.mock("./KinAvatar", () => ({ KinAvatar: () => null, KinInitials: () => null }));
 vi.mock("./KinAway", () => ({ KinAwayRow: () => null }));
 vi.mock("./KinTasksKeys", () => ({ KinTasksKeysSection: () => null }));
 vi.mock("./KinDevices", () => ({ KinMyDevices: () => null }));

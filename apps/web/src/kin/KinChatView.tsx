@@ -69,6 +69,13 @@ import {
   type KinStopState,
   type KinWorkingLine,
 } from "@t3tools/client-runtime/kin/kinLive";
+import {
+  KIN_FACE_DONE_MS,
+  kinAgentFaceState,
+  kinEndedTurns,
+  kinLastTurnFailed,
+  kinLiveFaces,
+} from "@t3tools/client-runtime/kin/kinFaces";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
@@ -143,6 +150,7 @@ import { hasDesktopWindowChrome } from "./kinDesktopWindow";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useAtomCommand } from "../state/use-atom-command";
+import type { KinFace } from "./KinAgentFace";
 import { KinAvatar } from "./KinAvatar";
 import { KinChatPinsStrip } from "./KinChatPins";
 import { KinWorkingTimer } from "./KinPresenceControls";
@@ -320,6 +328,19 @@ export function KinChatView(props: {
       ? state.chat.value.presence
       : NO_PRESENCE;
   const tasks = state._tag === "ready" ? kinChatStatusLine(state.chat.value.widgets) : null;
+  const messages = state._tag === "ready" ? state.chat.value.messages : null;
+  // A direct chat's agent: alive in the header, showing what its turn does.
+  const headerFace: KinFace | undefined =
+    avatar?.kind !== "agent" || isGroup || messages === null
+      ? undefined
+      : {
+          state: kinAgentFaceState(
+            presence.find((line) => kinAgentAvatar(line.agentId).seed === avatar.seed),
+            kinLastTurnFailed(messages),
+          ),
+          live: kinLiveFaces({ direct: true, lines: [] }).header,
+          quietSince: messages.at(-1)?.createdAt ?? null,
+        };
   const pairProfile =
     pairWith === null || profiles === null
       ? undefined
@@ -353,6 +374,7 @@ export function KinChatView(props: {
       <KinChatHeader
         title={title}
         avatar={avatar}
+        face={headerFace}
         tasks={
           tasks ??
           (pairWith === null
@@ -499,6 +521,7 @@ function KinChatHeader(props: {
   /** Null while a direct chat's agent isn't named yet. */
   readonly title: string | null;
   readonly avatar: KinAvatarView | null;
+  readonly face: KinFace | undefined;
   readonly tasks: string | null;
   readonly muted: boolean;
   /** Opens the lead's profile; null for a chat that has none to show. */
@@ -507,7 +530,9 @@ function KinChatHeader(props: {
   const subtitle = props.tasks;
   const identity = (
     <>
-      {props.avatar === null ? null : <KinAvatar avatar={props.avatar} size="sm" />}
+      {props.avatar === null ? null : (
+        <KinAvatar avatar={props.avatar} size="sm" face={props.face} />
+      )}
       <WorkspaceBreadcrumb ariaLabel="Chat" className="shrink">
         <WorkspaceBreadcrumbItem current>
           <h1 className="min-w-0">
@@ -1252,6 +1277,8 @@ function KinChatFeed(props: {
           <KinPresenceLines
             environmentId={props.environmentId}
             presence={props.presence}
+            direct={props.direct}
+            failed={kinLastTurnFailed(props.chat.value.messages)}
             showName={!props.direct}
             stops={stops}
             agentNames={props.viewer.agentNames}
@@ -1339,6 +1366,9 @@ function KinChatFeed(props: {
 function KinPresenceLines(props: {
   readonly environmentId: EnvironmentId;
   readonly presence: ReadonlyArray<KinPresence>;
+  readonly direct: boolean;
+  /** The chat's last turn ended without its reply: no happy moment for it. */
+  readonly failed: boolean;
   readonly showName: boolean;
   readonly stops: ReadonlyMap<string, KinStopState>;
   readonly agentNames: ReadonlyMap<string, string>;
@@ -1352,20 +1382,70 @@ function KinPresenceLines(props: {
   }, [hold, props.presence]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending label-hold timers on unmount
   useEffect(() => () => hold.dispose(), [hold]);
+  const done = useKinDoneFaces(props.presence, props.stops);
   const rows = kinWorkingLines(props.presence, now, noStop, held);
-  if (rows.length === 0) return <div className="h-9" />;
-  return rows.map((row) => (
-    <KinPresenceLine
-      key={row.presence.agentId}
-      environmentId={props.environmentId}
-      row={row}
-      name={props.agentNames.get(row.presence.agentId) ?? null}
-      showName={props.showName}
-      stop={
-        row.presence.wakeupId === null ? "idle" : (props.stops.get(row.presence.wakeupId) ?? "idle")
-      }
-    />
-  ));
+  const finished = props.failed
+    ? []
+    : done.filter((agentId) => !rows.some((row) => row.presence.agentId === agentId));
+  const live = kinLiveFaces({
+    direct: props.direct,
+    lines: [...rows.map((row) => row.presence.agentId), ...finished],
+  }).lines;
+  if (rows.length === 0 && finished.length === 0) return <div className="h-9" />;
+  return (
+    <>
+      {rows.map((row) => (
+        <KinPresenceLine
+          key={row.presence.agentId}
+          environmentId={props.environmentId}
+          row={row}
+          live={live.has(row.presence.agentId)}
+          name={props.agentNames.get(row.presence.agentId) ?? null}
+          showName={props.showName}
+          stop={
+            row.presence.wakeupId === null
+              ? "idle"
+              : (props.stops.get(row.presence.wakeupId) ?? "idle")
+          }
+        />
+      ))}
+      {finished.map((agentId) => (
+        // Where the line stood, its face alone takes the reply in, then the row goes.
+        <div
+          key={agentId}
+          aria-hidden
+          className="mx-auto flex h-9 w-full max-w-3xl items-center px-5"
+        >
+          <KinAvatar
+            avatar={kinAgentAvatar(agentId)}
+            size="sm"
+            face={{ state: "done", live: live.has(agentId) }}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Agents whose turn just ended, each held for the done moment. */
+function useKinDoneFaces(
+  presence: ReadonlyArray<KinPresence>,
+  stops: ReadonlyMap<string, KinStopState>,
+): ReadonlyArray<string> {
+  const [last, setLast] = useState(presence);
+  const [done, setDone] = useState<ReadonlyArray<string>>([]);
+  if (last !== presence) {
+    setLast(presence);
+    const ended = kinEndedTurns(last, presence, (wakeupId) => stops.has(wakeupId));
+    if (ended.length > 0) setDone([...done.filter((id) => !ended.includes(id)), ...ended]);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the done moment on a timer
+  useEffect(() => {
+    if (done.length === 0) return;
+    const timer = setTimeout(() => setDone([]), KIN_FACE_DONE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+  return done;
 }
 
 const noStop = () => false;
@@ -1373,6 +1453,7 @@ const noStop = () => false;
 function KinPresenceLine(props: {
   readonly environmentId: EnvironmentId;
   readonly row: KinWorkingLine;
+  readonly live: boolean;
   readonly name: string | null;
   readonly showName: boolean;
   readonly stop: KinStopState;
@@ -1384,7 +1465,11 @@ function KinPresenceLine(props: {
   return (
     <div className="mx-auto flex h-9 w-full max-w-3xl items-center gap-2 px-5 text-muted-foreground text-xs">
       <div className="shrink-0">
-        <KinAvatar avatar={kinAgentAvatar(presence.agentId)} size="xs" />
+        <KinAvatar
+          avatar={kinAgentAvatar(presence.agentId)}
+          size="sm"
+          face={{ state: kinAgentFaceState(presence, false), live: props.live }}
+        />
       </div>
       <p role="status" aria-live="polite" className="flex min-w-0 items-center gap-1.5">
         {showName ? (
