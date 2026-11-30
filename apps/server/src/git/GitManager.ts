@@ -3047,19 +3047,17 @@ export const make = Effect.gen(function* () {
     );
 
   /** The worktree found for a named head can change branch before each read of its status. */
-  const requireHeadBranch = (
+  const requireHeadBranch = Effect.fn("GitManager.requireHeadBranch")(function* (
     input: { readonly cwd: string; readonly headBranch?: string | undefined },
     branch: string | null,
-  ) =>
-    input.headBranch === undefined || input.headBranch === branch
-      ? Effect.void
-      : Effect.fail(
-          new GitManagerError({
-            operation: "createPullRequest",
-            cwd: input.cwd,
-            detail: `${input.headBranch} is no longer checked out at ${input.cwd}. No pull request was opened. Try again.`,
-          }),
-        );
+  ) {
+    if (input.headBranch === undefined || input.headBranch === branch) return;
+    return yield* new GitManagerError({
+      operation: "createPullRequest",
+      cwd: input.cwd,
+      detail: `${input.headBranch} is no longer checked out at ${input.cwd}. No pull request was opened. Try again.`,
+    });
+  });
 
   const openPrivatePullRequest = Effect.fn("GitManager.openPrivatePullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
@@ -3290,20 +3288,18 @@ export const make = Effect.gen(function* () {
       );
     }
     // Git keeps the path of a worktree that was moved by hand, and anything may be there now.
-    const commonDir = (checkout: string) =>
-      gitCore
-        .execute({
+    const commonDir = Effect.fn("GitManager.worktreeOfBranch.commonDir")(
+      function* (checkout: string) {
+        const result = yield* gitCore.execute({
           operation: "GitManager.worktreeOfBranch.commonDir",
           cwd: checkout,
           args: ["rev-parse", "--git-common-dir"],
-        })
-        .pipe(
-          // Without --path-format, which Git before 2.31 lacks: absolute or from `checkout`.
-          Effect.flatMap((result) =>
-            fileSystem.realPath(path.resolve(checkout, result.stdout.replace(/\n$/, ""))),
-          ),
-          Effect.orElseSucceed(() => null),
-        );
+        });
+        // Without --path-format, which Git before 2.31 lacks: absolute or from `checkout`.
+        return yield* fileSystem.realPath(path.resolve(checkout, result.stdout.replace(/\n$/, "")));
+      },
+      Effect.orElseSucceed(() => null),
+    );
     const own = yield* commonDir(cwd);
     if (own === null || own !== (yield* commonDir(worktree))) {
       return yield* fail(
