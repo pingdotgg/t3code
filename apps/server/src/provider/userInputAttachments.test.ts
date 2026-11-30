@@ -2494,8 +2494,8 @@ describe("question answer paths", () => {
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",
           },
-          expected: ["## Slide 1", "Visible slide text", "Screen-only text", "Foreign display"],
-          absent: ["Printed handout only", "Unshown slide draft"],
+          expected: [],
+          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
         },
         {
           ext: "ods",
