@@ -52,9 +52,12 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
+  useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
+import { usePromptSuggestion } from "../../state/use-prompt-suggestion";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
+import { promptSuggestionToAccept } from "@t3tools/client-runtime/state/prompt-suggestion";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
@@ -508,6 +511,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt("Attaching pasted text") : null) ??
     attachmentBlockReason;
+  const promptSuggestion = usePromptSuggestion(
+    props.environmentId,
+    props.selectedThread,
+    props.serverConfig,
+  );
+  // After a fresh session is armed, the next message cannot see what the suggestion refers to.
+  const freshSessionArmed = useComposerDraftSettings(composerOwnerKey).freshContext === true;
+  const offeredPromptSuggestion =
+    !props.isDraft &&
+    !props.activeThreadBusy &&
+    !props.redirectsApproval &&
+    !freshSessionArmed &&
+    queuedEdit === null &&
+    draftContext === undefined &&
+    !isSubmissionLocked &&
+    props.canOperateThread &&
+    !hasContent
+      ? promptSuggestion
+      : null;
+  const acceptPromptSuggestion = () => {
+    const accepted = promptSuggestionToAccept(
+      offeredPromptSuggestion,
+      getComposerDraftSnapshot(composerDraftKey).text,
+    );
+    if (accepted === null) return;
+    props.onChangeDraftMessage(accepted);
+    inputRef.current?.focus();
+  };
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
     hasContent &&
@@ -1003,7 +1034,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     insertPaste();
                   }}
-                  placeholder={props.placeholder}
+                  placeholder={offeredPromptSuggestion ?? props.placeholder}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>
@@ -1071,6 +1102,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onStart={voiceInput.start}
                   onCancel={voiceInput.cancel}
                 />
+                {offeredPromptSuggestion !== null ? (
+                  <ComposerActionButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    accessibilityLabel={gt("Use suggested prompt")}
+                    icon="arrow.right.to.line"
+                    onPress={acceptPromptSuggestion}
+                  />
+                ) : null}
                 {showStopAction ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
