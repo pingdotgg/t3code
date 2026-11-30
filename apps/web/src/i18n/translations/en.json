@@ -12427,7 +12427,7 @@
   "273c1532c1786aa0": "Cost by type",
   "30381966430dcfa2": "Tokens by type",
   "0391cf3cac1a9fdb": "Cost by speed",
-  "5ab44a24beb33aa7": "{tokens} tokens have no known price",
+  "cffe50b67bd844b7": "{n, plural, one {{tokens} token has no known price} other {{tokens} tokens have no known price}}",
   "bdd13272e8285146": "Set price",
   "8b7b761c81db9e5c": [
     "Premium",
@@ -12457,7 +12457,7 @@
   "b01bf98dd90ee819": "API estimate",
   "bab34b28e9ee8e88": "Unpriced usage details",
   "61571f4542da9903": "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} of cost · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "ae86762909d453d2": "Hourly processed tokens",
   "ef5c1428abcda046": "Hourly cost",
