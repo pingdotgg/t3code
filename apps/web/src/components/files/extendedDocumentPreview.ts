@@ -21,6 +21,8 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
+// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
 
 function base64ImageFits(base64: string) {
   return (
@@ -554,9 +556,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
+          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
+          .trim();
         const raw = notebookText(
           output.text ??
-            data["text/plain"] ??
+            (plainIsBlank ? undefined : data["text/plain"]) ??
             data["text/markdown"] ??
             tracebackLines(output.traceback),
         );
@@ -712,13 +718,31 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
+  // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
+  const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
+  const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  const unicodeBody = (start: number) => {
+    let depth = 0;
+    rtfToken.lastIndex = start;
+    for (let token; (token = rtfToken.exec(source)) && (depth || token[0] === "{");) {
+      if (token[0] === "{") depth++;
+      else if (token[1]) rtfToken.lastIndex += Number(token[1]);
+      else if (token[0] === "}" && !--depth) {
+        unicodeHeader.lastIndex = rtfToken.lastIndex;
+        return unicodeHeader.test(source) ? unicodeHeader.lastIndex : undefined;
+      }
+    }
+  };
+  const enterGroup = () => {
+    if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
+    stack.push({ ...state });
+  };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
       flush();
       fallback = 0;
-      if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
-      stack.push({ ...state });
+      enterGroup();
       // Only this destination's own row marker can render while its contents are skipped.
       nestedTablePropertiesHeader.lastIndex = i;
       state.nestedTableProperties = !state.skip && nestedTablePropertiesHeader.test(source);
@@ -811,7 +835,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label));
       } else if (word === "fontfile") state.fontFile = true;
-      else if (word === "cpg" && state.fontTable && !state.fontFile) {
+      else if (word === "upr") {
+        const body = unicodeBody(i);
+        // Skip the ANSI group and enter the Unicode group as if its header were read.
+        if (body !== undefined) {
+          enterGroup();
+          i = body;
+        }
+      } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
           fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg)));
         } catch {
