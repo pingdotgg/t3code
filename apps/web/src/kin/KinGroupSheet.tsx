@@ -275,7 +275,7 @@ export function KinGroupSheet(props: {
           {canMute ? (
             <Section title="Notifications">
               <div className="flex items-center justify-between gap-3">
-                <Label htmlFor={muteId}>Mute this chat</Label>
+                <Label htmlFor={muteId}>Mute notifications</Label>
                 <Switch
                   id={muteId}
                   checked={props.muted}
