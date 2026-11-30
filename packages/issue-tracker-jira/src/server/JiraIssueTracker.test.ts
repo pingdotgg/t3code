@@ -158,30 +158,48 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
-  it.effect.each([100, 80])("lists all projects with a page size of %i", (pageSize) =>
-    Effect.gen(function* () {
-      const projects = Array.from({ length: 531 }, (_, index) => ({
-        key: `PROJ${index + 1}`,
-        name: `Project ${String(index + 1).padStart(3, "0")}`,
-      }));
-      const { tracker } = fakeJira({
-        "GET /rest/api/3/myself": () => JULIUS,
-        "GET /rest/api/3/project/search": ({ query }) => {
-          const startAt = Number(query.get("startAt"));
-          // The first page comes back short without being the last one.
-          const end = startAt + (startAt === 0 ? 37 : pageSize);
-          return {
-            startAt,
-            maxResults: pageSize,
-            isLast: end >= projects.length,
-            values: projects.slice(startAt, end),
-          };
-        },
-      });
-      const api = yield* tracker;
-      const probe = yield* api.probeCredential(STORED);
-      expect(probe.scopes).toEqual(projects);
-    }),
+  it.effect.each([
+    { pageSize: 100, pagination: "isLast" },
+    { pageSize: 80, pagination: "isLast" },
+    { pageSize: 100, pagination: "total" },
+    { pageSize: 100, pagination: "nextPage" },
+  ] as const)(
+    "lists all projects with a page size of $pageSize and $pagination metadata",
+    ({ pageSize, pagination }) =>
+      Effect.gen(function* () {
+        const projects = Array.from({ length: 531 }, (_, index) => ({
+          key: `PROJ${index + 1}`,
+          name: `Project ${String(index + 1).padStart(3, "0")}`,
+        }));
+        const { tracker } = fakeJira({
+          "GET /rest/api/3/myself": () => JULIUS,
+          "GET /rest/api/3/project/search": ({ query }) => {
+            const startAt = Number(query.get("startAt"));
+            // The first page comes back short without being the last one.
+            const end = startAt + (startAt === 0 ? 37 : pageSize);
+            const last = end >= projects.length;
+            const metadata =
+              pagination === "isLast"
+                ? { isLast: last }
+                : pagination === "total"
+                  ? { total: projects.length }
+                  : {
+                      nextPage: last
+                        ? null
+                        : `https://acme.atlassian.net/rest/api/3/project/search?startAt=${end}`,
+                    };
+            return {
+              startAt,
+              maxResults: pageSize,
+              ...metadata,
+              values: projects.slice(startAt, end),
+            };
+          },
+        });
+        const api = yield* tracker;
+        const probe = yield* api.probeCredential(STORED);
+        expect(probe.scopes).toEqual(projects);
+      }),
   );
 
   const listedProject = { key: "ENG", name: "Engineering" };

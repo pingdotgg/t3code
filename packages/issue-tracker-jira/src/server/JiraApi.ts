@@ -40,6 +40,8 @@ const ProjectPage = Schema.Struct({
   startAt: Schema.optional(Schema.Int),
   maxResults: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   isLast: Schema.optional(Schema.Boolean),
+  total: Schema.optional(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
+  nextPage: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const Status = Schema.Struct({
@@ -389,14 +391,18 @@ export const make = Effect.gen(function* () {
       }
       const previousCount = items.size;
       for (const project of page.values) items.set(project.key, project);
-      // Jira may cap the page size below the request and return short pages before the last one.
-      if (page.isLast ?? page.values.length < (page.maxResults ?? PAGE)) {
+      const nextStartAt = startAt + page.values.length;
+      const lastByCount =
+        typeof page.total === "number"
+          ? nextStartAt >= page.total
+          : page.values.length < (page.maxResults ?? PAGE);
+      if (page.isLast ?? (!page.nextPage && lastByCount)) {
         return [...items.values()];
       }
       if (items.size === previousCount) {
         return yield* fail("projects", "failed", "Jira did not advance to the next project page.");
       }
-      startAt += page.values.length;
+      startAt = nextStartAt;
     }
   });
 
