@@ -113,7 +113,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
 }
 
-export function BackgroundWorkRow(props: {
+function BackgroundWorkRow(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly item: PendingBackgroundWorkItem;
