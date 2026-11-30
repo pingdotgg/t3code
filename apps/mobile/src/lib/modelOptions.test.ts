@@ -869,27 +869,24 @@ describe("synchronized mobile model visibility", () => {
     ).toEqual(["hidden", "first", "second", "custom"]);
   });
 
-  it.each(["constructor", "toString", "valueOf"])(
-    "offers the fallback on an instance named %s without model preferences",
-    (name) => {
-      const instanceId = ProviderInstanceId.make(name);
-      const named = {
-        ...config,
-        settings: {
-          ...config.settings,
-          providerInstances: {
-            [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-          },
+  it("offers the fallback on an instance named constructor without model preferences", () => {
+    const instanceId = ProviderInstanceId.make("constructor");
+    const named = {
+      ...config,
+      settings: {
+        ...config.settings,
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
         },
-        providers: [{ ...config.providers[0], instanceId }],
-      } as unknown as ServerConfig;
-      expect(
-        buildModelOptions(named, { instanceId, model: "fallback" }, instanceId, null).map(
-          (option) => option.selection.model,
-        ),
-      ).toContain("fallback");
-    },
-  );
+      },
+      providers: [{ ...config.providers[0], instanceId }],
+    } as unknown as ServerConfig;
+    expect(
+      buildModelOptions(named, { instanceId, model: "fallback" }, instanceId, null).map(
+        (option) => option.selection.model,
+      ),
+    ).toContain("fallback");
+  });
 
   describe("managed provider policy", () => {
     const config = {

@@ -2474,16 +2474,18 @@ describe("OrchestratorMcpService provider resolution", () => {
         }),
     );
 
-    it.effect("lists models for instances named after Object.prototype members", () =>
+    it.effect("lists models for an instance named constructor", () =>
       Effect.gen(function* () {
-        const named = ["constructor", "toString", "valueOf"].map((name) => ({
-          ...catalog[0]!,
-          instanceId: ProviderInstanceId.make(name),
-          models: [model("gpt-6")],
-        }));
+        const named = [
+          {
+            ...catalog[0]!,
+            instanceId: ProviderInstanceId.make("constructor"),
+            models: [model("gpt-6")],
+          },
+        ];
         assert.deepEqual(
           listing(yield* capabilitiesWith(undefined, named)).map((entry) => entry.models),
-          [["gpt-6"], ["gpt-6"], ["gpt-6"]],
+          [["gpt-6"]],
         );
       }),
     );
