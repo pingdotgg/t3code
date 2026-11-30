@@ -94,7 +94,7 @@ index 0257098..f166bc3 100644
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c..a70868f 100644
+index edd291c..5b14884 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
 @@ -164,6 +164,7 @@ class Proxy {
@@ -105,7 +105,7 @@ index edd291c..a70868f 100644
    constructor(options) {
      this.options = options;
      try {
-@@ -295,14 +296,20 @@ class Proxy {
+@@ -295,21 +296,31 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -134,7 +134,19 @@ index edd291c..a70868f 100644
    }
    stopTimer(key) {
      clearTimeout(this.timers.get(key));
-@@ -322,6 +329,7 @@ class Proxy {
+     this.timers.delete(key);
+   }
+   disconnect() {
+-    if (this.child?.connected === true) this.child.disconnect();
++    if (this.child?.connected === true) {
++      // Tells the proxy process this is a deliberate close, not the application's death
++      if (this.ready) this.child.send({ _tag: "Close" });
++      this.child.disconnect();
++    }
+     this.closeServer();
+   }
+   updateRef() {
+@@ -322,6 +333,7 @@ class Proxy {
      }
    }
    receive(message) {
@@ -142,3 +154,92 @@ index edd291c..a70868f 100644
      if (message._tag === "Ready") return this.onReady();
      const command = this.commands.get(message.id);
      if (command === undefined) return;
+diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
+index 3cd0dab..3d11435 100644
+--- a/dist/internal/proxyProcessSource.js
++++ b/dist/internal/proxyProcessSource.js
+@@ -54,6 +54,8 @@ export const run = ()       => {
+         socket.write(header, (error) => error ? reject(error) : resolve(socket))
+       })
+     })
++  // Each spawned command, with the process or group that kills it
++  const running = new Map()
+   const spawn = async (socketPath        , token        , { args, command, id, options }         ) => {
+     const stdio = await Promise.allSettled(
+       options.stdio.map((mode, fd) => mode === "pipe" ? connect(socketPath, token, id, fd) : mode)
+@@ -71,6 +73,8 @@ export const run = ()       => {
+         if (errno) throw new Error(\`setBlocking failed: \${Util.getSystemErrorName(errno)}\`)
+       }
+       const child = ChildProcess.spawn(command, args, { ...options, stdio: values                                  })
++      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid))
++      child.on("exit", () => running.delete(child))
+       child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }))
+       child.on("spawn", () => send({ _tag: "Spawned", id, pid: child.pid }))
+       child.on("exit", (code, signal) => send({ _tag: "Exit", id, code, signal }))
+@@ -85,8 +89,19 @@ export const run = ()       => {
+   // the proxy process exits when its commands have exited.
+   process.on("SIGINT", () => {})
+   process.on("SIGTERM", () => {})
++  // An application that was killed never stops its commands, so they die with its channel.
++  // A deliberate close leaves them, so an unreferenced command can outlive the application.
++  let closing = false
++  process.on("disconnect", () => {
++    if (closing) return
++    for (const target of running.values()) {
++      try {
++        process.kill(target, "SIGKILL")
++      } catch {}
++    }
++  })
+   process.once("message", ({ socketPath, token }                                                         ) => {
+-    process.on("message", (request         ) => spawn(socketPath, token, request))
++    process.on("message", (request         ) => request._tag === "Close" ? closing = true : spawn(socketPath, token, request))
+     send({ _tag: "Ready" })
+   })
+ }
+diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
+index 6694313..92dd0a1 100644
+--- a/dist/internal/proxyProcessWorker.js
++++ b/dist/internal/proxyProcessWorker.js
+@@ -49,6 +49,8 @@ export const run = () => {
+       socket.write(header, error => error ? reject(error) : resolve(socket));
+     });
+   });
++  // Each spawned command, with the process or group that kills it
++  const running = new Map();
+   const spawn = async (socketPath, token, {
+     args,
+     command,
+@@ -72,6 +74,8 @@ export const run = () => {
+         ...options,
+         stdio: values
+       });
++      child.on("spawn", () => running.set(child, options.detached ? -child.pid : child.pid));
++      child.on("exit", () => running.delete(child));
+       child.on("error", error => send({
+         _tag: "Error",
+         id,
+@@ -103,11 +107,22 @@ export const run = () => {
+   // the proxy process exits when its commands have exited.
+   process.on("SIGINT", () => {});
+   process.on("SIGTERM", () => {});
++  // An application that was killed never stops its commands, so they die with its channel.
++  // A deliberate close leaves them, so an unreferenced command can outlive the application.
++  let closing = false;
++  process.on("disconnect", () => {
++    if (closing) return;
++    for (const target of running.values()) {
++      try {
++        process.kill(target, "SIGKILL");
++      } catch {}
++    }
++  });
+   process.once("message", ({
+     socketPath,
+     token
+   }) => {
+-    process.on("message", request => spawn(socketPath, token, request));
++    process.on("message", request => request._tag === "Close" ? closing = true : spawn(socketPath, token, request));
+     send({
+       _tag: "Ready"
+     });

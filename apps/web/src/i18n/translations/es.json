@@ -10955,6 +10955,7 @@
   "fc3bfdc366686e4b": "Alternar visibilidad de la cuenta de control de versiones: {account}",
   "16ffdd2f02752973": "Alternar detalles de {label}",
   "b98fef2c26258e7b": "Ofrecer {label} al añadir o publicar un proyecto",
+  "002c2e4a8d3d9e78": "Disponibilidad de {label}",
   "516da46e1bc929e2": "Entorno del servidor",
   "c69a143ba3383658": "No se pudo escanear el entorno del servidor",
   "6985d8cfe8f3f2f2": "Aún no se ha detectado nada",
@@ -13272,5 +13273,8 @@
   "c9df28d0ed60a48e": "No se pudo convertir en un hilo normal",
   "028a5f6cf861a4da": "Convertir en hilo normal",
   "ebf7cdb4da8f6c59": "No hay ningún proyecto disponible en esta máquina.",
-  "38785e57e9d383b9": "Añadir proyecto y mover"
+  "38785e57e9d383b9": "Añadir proyecto y mover",
+  "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }

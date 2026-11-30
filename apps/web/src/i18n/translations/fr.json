@@ -10959,6 +10959,7 @@
   "fc3bfdc366686e4b": "Afficher ou masquer le compte de gestion de versions: {account}",
   "16ffdd2f02752973": "Afficher ou masquer les détails de {label}",
   "b98fef2c26258e7b": "Proposer {label} lors de l’ajout ou de la publication d’un projet",
+  "002c2e4a8d3d9e78": "Disponibilité de {label}",
   "516da46e1bc929e2": "Environnement serveur",
   "c69a143ba3383658": "Impossible d’analyser l’environnement serveur",
   "6985d8cfe8f3f2f2": "Rien de détecté pour l’instant",
@@ -13277,5 +13278,8 @@
   "c9df28d0ed60a48e": "Impossible d’en faire un fil normal",
   "028a5f6cf861a4da": "En faire un fil normal",
   "ebf7cdb4da8f6c59": "Aucun projet n’est disponible sur cette machine.",
-  "38785e57e9d383b9": "Ajouter le projet et déplacer"
+  "38785e57e9d383b9": "Ajouter le projet et déplacer",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
 }
