@@ -1169,21 +1169,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
-              const retryDelay = subscriptionRetryDelay(
-                THREAD_SUBSCRIPTION_RETRY_DELAY,
-                httpMisses++,
-              );
               if (current.status !== "deleted") yield* setDeleted();
               // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
-              yield* Effect.sleep(retryDelay);
+              yield* Effect.sleep(
+                subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
+              );
               yield* Queue.offer(resubscribes, undefined);
               return yield* Effect.never;
             }
             case "unavailable": {
-              if (recheckDeletion) {
-                return yield* Effect.never;
-              }
+              if (recheckDeletion) return yield* Effect.never;
               break;
             }
           }
