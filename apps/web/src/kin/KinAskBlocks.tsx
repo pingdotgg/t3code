@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  KinAskAddressee,
-  KinAskButtonView,
-  KinAskFilled,
-  KinAskInputView,
-  KinAskShowView,
-  KinAskViewer,
+import {
+  KIN_ASK_FOR_COPY,
+  type KinAskAddressee,
+  type KinAskButtonView,
+  type KinAskFilled,
+  type KinAskInputView,
+  type KinAskShowView,
+  type KinAskViewer,
 } from "@t3tools/client-runtime/kin/kinAskBlocks";
 import type { EnvironmentId, KinOrgId, KinPersonId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -24,9 +25,7 @@ import { kinClient } from "./kinClient";
 import { useKinOwnerLevelKnown } from "./useKinOwnerLevel";
 
 const KIN_ASK_WEB_COPY = {
-  forOwners: "For owner or co-owner",
-  forPerson: (name: string) => `For ${name}`,
-  forYou: "For you",
+  ...KIN_ASK_FOR_COPY,
   addFile: "Add a file",
   changeFile: "Change file",
   uploading: (name: string) => `Uploading ${name}…`,

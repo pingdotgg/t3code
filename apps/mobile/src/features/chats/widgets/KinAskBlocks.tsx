@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  KinAskAddressee,
-  KinAskButtonView,
-  KinAskFilled,
-  KinAskInputView,
-  KinAskShowView,
+import {
+  KIN_ASK_FOR_COPY,
+  type KinAskAddressee,
+  type KinAskButtonView,
+  type KinAskFilled,
+  type KinAskInputView,
+  type KinAskShowView,
 } from "@t3tools/client-runtime/kin/kinAskBlocks";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, KinOrgId, KinPersonId, KinWidgetId } from "@t3tools/contracts";
@@ -34,9 +35,7 @@ import { kinClient } from "../state/kinClient";
 import { kinDraftKey } from "../state/kinDraftKey";
 
 export const KIN_ASK_PHONE_COPY = {
-  forOwners: "For owner or co-owner",
-  forPerson: (name: string) => `For ${name}`,
-  forYou: "For you",
+  ...KIN_ASK_FOR_COPY,
   sheetTitle: "Asked of you",
   openHint: "Opens it here to answer",
   loadFailed: "Couldn't load this card",

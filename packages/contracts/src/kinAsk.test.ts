@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { decodeKinAskBlocks, KinAskButton, KinAskSubmit } from "./kinAsk.ts";
 import { KinChoiceCardState } from "./kinChat.ts";
 
+const decodeCardState = Schema.decodeUnknownSync(KinChoiceCardState);
+const decodeButton = Schema.decodeUnknownSync(KinAskButton);
 const button = { id: "yes", label: "Ship it", main: true, does: "answer" } as const;
 const blocks = { v: 1, show: [], ask: [], buttons: [button] };
 
@@ -40,9 +42,10 @@ it("returns null for malformed blocks without rejecting the legacy card", () => 
     { ...blocks, show: [{ type: "future_block" }] },
   ]) {
     expect(decodeKinAskBlocks(malformed)).toBeNull();
-    expect(
-      Schema.decodeUnknownSync(KinChoiceCardState)({ ...card, blocks: malformed }),
-    ).toStrictEqual({ ...card, blocks: malformed });
+    expect(decodeCardState({ ...card, blocks: malformed })).toStrictEqual({
+      ...card,
+      blocks: malformed,
+    });
   }
 });
 
@@ -56,9 +59,7 @@ it("accepts a registry name, not a URL, extra action payload, or free-form verb"
   const decode = Schema.decodeUnknownOption(KinAskButton);
   const action = { ...button, does: { action: "money.record_receipt" } };
   expect(decode(action)).toMatchObject({ _tag: "Some", value: action });
-  expect(
-    Schema.decodeUnknownSync(KinAskButton)({ ...action, does: { ...action.does, url: "x" } }),
-  ).toStrictEqual(action);
+  expect(decodeButton({ ...action, does: { ...action.does, url: "x" } })).toStrictEqual(action);
   for (const does of [
     { action: "", url: "x" },
     { action: "https://example.invalid/pay" },

@@ -181,6 +181,13 @@ function who(state: KinChoiceCardState, viewer: KinAskViewer, card: KinAskCard):
   return { addressedTo: card.addressedTo, mayTap: open && addressed, answeredBy };
 }
 
+/** Whom an ask card asks, at its top, in the same words on web and phone. */
+export const KIN_ASK_FOR_COPY = {
+  forOwners: "For owner or co-owner",
+  forPerson: (name: string) => `For ${name}`,
+  forYou: "For you",
+} as const;
+
 /**
  * One card's view for web and phone alike: its blocks when this build draws them, else `legacy`
  * for the question and options. Only the host's words are drawn; the host decides every tap.
