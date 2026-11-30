@@ -361,6 +361,33 @@ function shellPayloadProgram(posix: boolean, script: string, depth: number, segm
   }
 }
 
+function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+  const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
+  if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
+  const stack = [open === "(" ? ")" : "}"];
+  for (let i = start + 2, wordStart = true; i < text.length; i += 1) {
+    const ch = text[i]!;
+    const top = stack.at(-1)!;
+    const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
+    if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
+    else if (ch === (top === "$'" ? "'" : top)) stack.pop();
+    else if (pair === "(" || pair === "{" || (pair === "'" && top !== '"')) {
+      stack.push(pair === "(" ? ")" : pair === "{" ? "}" : "$'");
+      i += 1;
+    } else if ((ch === '"' || ch === "'") && (top === ")" || top === "}")) stack.push(ch);
+    else if (ch === "(" && top === ")") stack.push(top);
+    else if (ch === "#" && top === ")" && wordStart) {
+      const newline = text.indexOf("\n", i + 1);
+      if (newline === -1) return text.length;
+      i = newline;
+    }
+    if (stack.length === 0) return i;
+    if (ch !== "#" && !(ch === "\\" && text[i] === "\n"))
+      wordStart = pair === "(" || (top === ")" && (hasWordSeparator(ch) || ";&|(".includes(ch)));
+  }
+  return text.length;
+}
+
 function tokenizeShellCommand(command: string): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -427,7 +454,9 @@ function tokenizeShellCommand(command: string): string[] | null {
       if (character === (quote === "$'" ? "'" : quote)) {
         quote = null;
       } else {
-        current += character;
+        const end = quotedExpansionEnd(input, index, quote);
+        current += end === index ? character : input.slice(index, end + 1);
+        index = end;
       }
       tokenStarted = true;
       continue;
@@ -684,6 +713,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
     if (quote !== null) {
+      index = quotedExpansionEnd(command, index, quote);
       if (character === (quote === "$'" ? "'" : quote)) quote = null;
       continue;
     }
