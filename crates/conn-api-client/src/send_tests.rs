@@ -241,6 +241,20 @@ async fn follows_redirects_and_reports_the_final_url() {
     let response = send(&request("GET", format!("http://{address}/redirect"))).await;
     assert_eq!(response.status, 201, "followed");
     assert_eq!(response.url, format!("http://{address}/echo"), "final URL");
+
+    let unfollowed =
+        send_without_redirects(&request("GET", format!("http://{address}/redirect"))).await;
+    assert_eq!(unfollowed.status, 302, "not followed");
+    assert_eq!(
+        unfollowed.header("location"),
+        Some("/echo"),
+        "location kept"
+    );
+    assert_eq!(
+        unfollowed.url,
+        format!("http://{address}/redirect"),
+        "URL unchanged"
+    );
 }
 
 #[tokio::test]

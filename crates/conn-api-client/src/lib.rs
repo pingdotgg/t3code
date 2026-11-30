@@ -150,8 +150,17 @@ pub struct ApiClient {
 
 impl ApiClient {
     pub fn new() -> Result<Self, ApiClientError> {
+        Self::with_redirect_policy(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+    }
+
+    /// A client that returns 3xx responses as they are instead of following them.
+    pub fn without_redirects() -> Result<Self, ApiClientError> {
+        Self::with_redirect_policy(reqwest::redirect::Policy::none())
+    }
+
+    fn with_redirect_policy(policy: reqwest::redirect::Policy) -> Result<Self, ApiClientError> {
         let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+            .redirect(policy)
             .build()
             .map_err(ApiClientError::Build)?;
         Ok(Self {
@@ -259,6 +268,16 @@ impl ApiClient {
 pub async fn send(request: &ApiRequest) -> ApiResponse {
     static CLIENT: OnceLock<Result<ApiClient, String>> = OnceLock::new();
     match CLIENT.get_or_init(|| ApiClient::new().map_err(|error| error.to_string())) {
+        Ok(client) => client.send(request).await,
+        Err(error) => ApiResponse::failure(&request.url, error.clone(), 0.0),
+    }
+}
+
+/// Like [`send`], but a 3xx response comes back as is, so callers that validated the URL keep
+/// the request on that URL.
+pub async fn send_without_redirects(request: &ApiRequest) -> ApiResponse {
+    static CLIENT: OnceLock<Result<ApiClient, String>> = OnceLock::new();
+    match CLIENT.get_or_init(|| ApiClient::without_redirects().map_err(|error| error.to_string())) {
         Ok(client) => client.send(request).await,
         Err(error) => ApiResponse::failure(&request.url, error.clone(), 0.0),
     }

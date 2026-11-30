@@ -174,6 +174,29 @@ pub(crate) fn is_loopback_url(raw: &str) -> bool {
     is_loopback_host(parsed.host())
 }
 
+/// True when `raw` is an Orbit-hosted HTTPS panel URL (`https://*.orbit` or `https://*.test`)
+/// with no embedded credentials.
+#[must_use]
+pub(crate) fn is_orbit_hosted_panel_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    has_domain_suffix(parsed.host(), ".orbit") || has_domain_suffix(parsed.host(), ".test")
+}
+
+/// Returns the ASCII serialized `Origin` (e.g. `"https://orbit-panel.test"`) for an HTTP(S) URL.
+#[must_use]
+pub(crate) fn origin_of_url(raw: &str) -> Option<String> {
+    let origin = url::Url::parse(raw.trim()).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
 /// Validates a loopback-only `devUrl`: must be an HTTP loopback URL (`127.0.0.1`, `localhost`, or
 /// `[::1]`) with no embedded credentials.
 #[cfg_attr(

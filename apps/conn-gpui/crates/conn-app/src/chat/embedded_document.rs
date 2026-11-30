@@ -783,7 +783,7 @@ impl EmbeddedDocumentCard {
 
     fn on_surface_event(&mut self, event: &SurfaceEvent, cx: &mut Context<'_, Self>) {
         match event {
-            SurfaceEvent::PageLoaded => {
+            SurfaceEvent::PageLoaded { .. } => {
                 // A fresh host page holds nothing, so it needs the URL again.
                 self.page_loaded = true;
                 self.applied = false;

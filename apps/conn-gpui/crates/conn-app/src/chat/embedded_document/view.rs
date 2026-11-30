@@ -73,7 +73,8 @@ impl fmt::Debug for SecretUrl {
 #[derive(Debug)]
 pub(crate) enum SurfaceEvent {
     /// The host page finished loading; its script is ready for [`IsolatedSurface::run_js`].
-    PageLoaded,
+    /// `url` is the main frame's final URL, after redirects.
+    PageLoaded { url: String },
     /// One JSON line the host page wrote with the surface prefix. Untrusted.
     Message(Value),
     /// The reader pressed a mouse button or key in the surface. Owners use it to allow
@@ -501,8 +502,10 @@ impl IsolatedSurface {
                         }
                         true
                     });
-                    browser_view.on_load_end(move |_url, _status| {
-                        let _ = event_tx.try_send(SurfaceEvent::PageLoaded);
+                    browser_view.on_load_end(move |url, _status| {
+                        let _ = event_tx.try_send(SurfaceEvent::PageLoaded {
+                            url: url.to_owned(),
+                        });
                     });
 
                     let hidden = !visible.get();
