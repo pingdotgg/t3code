@@ -436,7 +436,7 @@ export async function openDocument(
         return {
           name: table.attrs["table:name"]?.trim() ? table.attrs["table:name"] : undefined,
           rows,
-          copyText: toTsv(rows.map((row) => row.map((input) => ({ input })))),
+          copyText: toTsv(rows.map((row) => row.map((input) => ({ input, isFormula: false })))),
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,
