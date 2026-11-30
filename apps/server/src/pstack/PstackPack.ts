@@ -139,10 +139,17 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string) {
         });
       }
       const roles = yield* fs.readFileString(path.join(from, "roles.json"));
-      const defaults = yield* Effect.try(() => parsePstackRoleDefinitions(roles));
+      const defaults = yield* Effect.try({
+        try: () => parsePstackRoleDefinitions(roles),
+        catch: (cause) => new PstackPackError({ path: from, operation: "catalog", cause }),
+      });
       return { skills, defaults };
     },
-    Effect.mapError((cause) => new PstackPackError({ path: packDir, operation: "catalog", cause })),
+    Effect.mapError((cause) =>
+      isPstackPackError(cause)
+        ? cause
+        : new PstackPackError({ path: packDir, operation: "catalog", cause }),
+    ),
   );
   let cached:
     | { hash: string; metadata: Effect.Success<ReturnType<typeof readMetadata>> }
