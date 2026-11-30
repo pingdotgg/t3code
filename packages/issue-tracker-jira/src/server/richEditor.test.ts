@@ -134,7 +134,7 @@ describe("Jira visual editing", () => {
       content: [
         {
           type: "orderedList",
-          attrs: { order: 5, localId: "numbered-list" },
+          attrs: { order: 1_000_000, localId: "numbered-list" },
           content: [{ type: "listItem", content: [{ type: "paragraph" }] }],
         },
         {
@@ -145,7 +145,7 @@ describe("Jira visual editing", () => {
               content: [
                 {
                   type: "tableCell",
-                  attrs: { colspan: 2, rowspan: 2, background: "#eee" },
+                  attrs: { colspan: 2, rowspan: 2, colwidth: [160, 220], background: "#eee" },
                   content: [{ type: "paragraph" }],
                 },
               ],
@@ -162,18 +162,24 @@ describe("Jira visual editing", () => {
     const html = editorHtml(doc)!;
     const after = editorDocument(
       html
-        .replace('start="5"', 'start="1"')
+        .replace('start="1000000"', 'start="0"')
         .replace('colspan="2"', 'colspan="1"')
         .replace(' rowspan="2"', "")
         .replace(' data-language="typescript"', ""),
       doc,
     );
-    expect(after?.content?.[0]?.attrs).toEqual({ order: 1, localId: "numbered-list" });
+    expect(after?.content?.[0]?.attrs).toEqual({ order: 0, localId: "numbered-list" });
     expect(after?.content?.[1]?.content?.[0]?.content?.[0]?.attrs).toEqual({
       colspan: 1,
       background: "#eee",
     });
     expect(after?.content?.[2]?.attrs).toEqual({ localId: "code-block" });
     expect(editorDocument(editorHtml(after)!, after)).toEqual(after);
+  });
+
+  it("keeps text in unrecognized HTML elements without creating a mark", () => {
+    expect(editorDocument("<p><constructor>Plain text</constructor></p>")?.content).toEqual([
+      { type: "paragraph", content: [{ type: "text", text: "Plain text" }] },
+    ]);
   });
 });

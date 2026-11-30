@@ -143,8 +143,10 @@ export function spaceVoiceTranscript(
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   if (WORD_SPACELESS_LANGUAGES.has(language)) return replacement;
   const auto = language === "auto";
-  const leftEdge = auto ? /[A-Za-z0-9.!?,:;)\]}'"]$/ : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
-  const rightEdge = auto ? /^[A-Za-z0-9([{'"]/ : /^[\p{L}\p{M}\p{N}([{'"]/u;
+  const leftEdge = auto
+    ? /(?:\p{Script=Latin}|\p{N}|[.!?,:;)\]}'"])$/u
+    : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
+  const rightEdge = auto ? /^(?:\p{Script=Latin}|\p{N}|[([{'"])/u : /^[\p{L}\p{M}\p{N}([{'"]/u;
   const leftNeedsBoundary =
     (!auto || /^[\p{Script=Latin}\p{N}]/u.test(replacement)) &&
     leftEdge.test(left) &&

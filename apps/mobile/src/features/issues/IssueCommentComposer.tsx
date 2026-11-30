@@ -67,7 +67,6 @@ export function IssueCommentComposer(props: {
   const [audience, setAudience] = useState<IssueCommentAudience>("internal");
   const editorRef = useRef<ComposerEditorHandle>(null);
   const richEditor = useRef<IssueRichTextEditorHandle>(null);
-  const richDraft = useRef("");
   const [richEmpty, setRichEmpty] = useState(true);
   const [draft, setDraft] = useState("");
   // Read by dictation and by send after an await, when the render's `draft` may be stale.
@@ -114,7 +113,7 @@ export function IssueCommentComposer(props: {
     if (submitted.trim().length === 0) return;
     const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
     if (sent) setAudience("internal");
-    if (sent && props.richText && richDraft.current === submitted) richEditor.current?.clear();
+    if (sent && props.richText) richEditor.current?.clearIfUnchanged(submitted);
     if (sent && !props.richText && latestDraft.current === submitted) changeDraft("");
   };
   const send = (html?: string) => {
@@ -145,10 +144,7 @@ export function IssueCommentComposer(props: {
       placeholder={gt("Leave a comment")}
       disabled={props.posting || props.blocked !== null}
       editorRef={richEditor}
-      onChange={(change) => {
-        richDraft.current = change?.html ?? "";
-        setRichEmpty(change?.empty ?? true);
-      }}
+      onChange={(change) => setRichEmpty(change?.empty ?? true)}
       onFocusChange={props.onFocusChange}
       onSubmit={({ html, empty }) => {
         if (!empty) void send(html);

@@ -52,6 +52,7 @@ export function IssueRichTextEditor({
   label,
   placeholder,
   disabled,
+  readOnly = false,
   autofocus,
   compact,
   editorRef,
@@ -62,6 +63,7 @@ export function IssueRichTextEditor({
   readonly label: string;
   readonly placeholder?: string;
   readonly disabled: boolean;
+  readonly readOnly?: boolean;
   readonly autofocus?: boolean;
   readonly compact?: boolean;
   readonly editorRef?: Ref<IssueRichTextEditorHandle>;
@@ -104,7 +106,8 @@ export function IssueRichTextEditor({
     setTooLong(draft.html === null);
     onChange(draft.html, draft.empty);
   };
-  const rememberSelection = (element: HTMLDivElement) => {
+  const rememberSelection = (element: HTMLDivElement, dictated = false) => {
+    if (readOnly && !dictated) return;
     const active = element.ownerDocument.getSelection();
     if (active?.rangeCount && element.contains(active.anchorNode)) {
       selection.current = active.getRangeAt(0).cloneRange();
@@ -117,8 +120,10 @@ export function IssueRichTextEditor({
   };
   const apply = (command: string, value?: string, dictated = false) => {
     const element = field.current;
-    if (!element || !element.isContentEditable) return;
-    const restoreSelection = element.ownerDocument.activeElement !== element;
+    if (!element || disabled || (readOnly && !dictated)) return;
+    const restoreSelection = dictated || element.ownerDocument.activeElement !== element;
+    // The completed transcript can arrive before the recording's read-only state is lifted.
+    if (readOnly) element.contentEditable = "true";
     element.focus();
     const active = element.ownerDocument.getSelection();
     const range = selection.current;
@@ -137,7 +142,8 @@ export function IssueRichTextEditor({
         summary.removeAttribute("contenteditable");
       });
     }
-    rememberSelection(element);
+    rememberSelection(element, dictated);
+    if (readOnly) element.contentEditable = "false";
     publish(element);
   };
   useImperativeHandle(editorRef, () => ({
@@ -171,7 +177,7 @@ export function IssueRichTextEditor({
             aria-label={label}
             aria-pressed={html ? undefined : activeFormats.includes(command)}
             title={label}
-            disabled={disabled}
+            disabled={disabled || readOnly}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => apply(command, html)}
           >
@@ -193,7 +199,8 @@ export function IssueRichTextEditor({
         aria-label={label}
         aria-multiline="true"
         aria-disabled={disabled}
-        contentEditable={!disabled}
+        aria-readonly={readOnly}
+        contentEditable={!disabled && !readOnly}
         tabIndex={disabled ? -1 : 0}
         data-placeholder={placeholder}
         className={cn(
@@ -210,6 +217,7 @@ export function IssueRichTextEditor({
         onKeyUp={(event) => rememberSelection(event.currentTarget)}
         onPaste={(event) => {
           event.preventDefault();
+          if (readOnly) return;
           event.currentTarget.ownerDocument.execCommand(
             "insertText",
             false,

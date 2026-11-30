@@ -117,6 +117,7 @@ export function IssueCommentComposer({
                 label={gt("Add a comment")}
                 placeholder={blocked ?? gt("Leave a comment")}
                 disabled={locked}
+                readOnly={speech.freezesEditor}
                 compact
                 editorRef={richEditor}
                 onChange={(html, empty) => setRichEmpty(html === null || empty)}

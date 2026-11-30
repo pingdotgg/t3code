@@ -3,7 +3,15 @@ import { bytesToHex } from "@noble/hashes/utils";
 import * as NodeUtil from "node:util";
 
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { adfToMarkdown, attr, children, isNode, markdownToAdf, type AdfNode } from "./adf.ts";
+import {
+  adfToMarkdown,
+  attr,
+  children,
+  isNode,
+  markdownToAdf,
+  orderedListStart,
+  type AdfNode,
+} from "./adf.ts";
 import { htmlAttr } from "./richBody.ts";
 
 type HtmlNode = DefaultTreeAdapterTypes.ChildNode;
@@ -102,8 +110,8 @@ function toHtml(node: AdfNode): string {
     case "bulletList":
       return tag("ul");
     case "orderedList": {
-      const order = node.attrs?.["order"];
-      return tag("ol", typeof order === "number" ? ` start="${order}"` : "");
+      const order = orderedListStart(node);
+      return tag("ol", order === undefined ? "" : ` start="${order}"`);
     }
     case "listItem":
       return tag("li");
@@ -191,7 +199,7 @@ function inline(node: HtmlNode, marks: ReadonlyArray<Mark>): AdfNode[] {
   if (!("tagName" in node) || ignored.has(node.tagName)) return [];
   if (node.tagName === "br") return [{ type: "hardBreak" }];
   const href = node.tagName === "a" ? safeHref(htmlAttr(node, "href")) : undefined;
-  const kind = htmlMark[node.tagName];
+  const kind = Object.hasOwn(htmlMark, node.tagName) ? htmlMark[node.tagName] : undefined;
   const mark =
     href === undefined ? (kind ? { type: kind } : null) : { type: "link", attrs: { href } };
   return node.childNodes.flatMap((child) => inline(child, mark ? [...marks, mark] : marks));
@@ -234,7 +242,12 @@ function readBlocks(
   ): AdfNode {
     const original = metadata.get(htmlAttr(element, "data-jira-attrs") ?? "");
     if (original?.type !== node.type) return node;
-    const retained = Object.entries(original.attrs ?? {}).filter(([key]) => !edited.includes(key));
+    const spanChanged =
+      (node.type === "tableCell" || node.type === "tableHeader") &&
+      (original.attrs?.["colspan"] ?? 1) !== (node.attrs?.["colspan"] ?? 1);
+    const retained = Object.entries(original.attrs ?? {}).filter(
+      ([key]) => !edited.includes(key) && !(spanChanged && key === "colwidth"),
+    );
     const attrs = { ...Object.fromEntries(retained), ...node.attrs };
     return Object.keys(attrs).length ? { ...node, attrs } : node;
   }
@@ -298,7 +311,8 @@ function readBlocks(
       }
       case "ul":
       case "ol": {
-        const order = Number(htmlAttr(node, "start"));
+        const start = htmlAttr(node, "start");
+        const order = start !== undefined && /^\d+$/u.test(start) ? Number(start) : NaN;
         const listItems = elements(content)
           .filter((item) => item.tagName === "li")
           .map((item) => {
@@ -312,9 +326,7 @@ function readBlocks(
           push(
             {
               type: node.tagName === "ol" ? "orderedList" : "bulletList",
-              ...(node.tagName === "ol" && Number.isSafeInteger(order) && order > 0
-                ? { attrs: { order } }
-                : {}),
+              ...(node.tagName === "ol" && Number.isSafeInteger(order) ? { attrs: { order } } : {}),
               content: listItems,
             },
             node.tagName === "ol" ? ["order"] : undefined,
