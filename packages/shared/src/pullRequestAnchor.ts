@@ -129,12 +129,14 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   }
   const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
-  const gitLab = gitLabDiffAnchor(
-    anchor,
-    /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
-      ? parsed.searchParams.get("file")
-      : null,
-  );
+  const gitLab = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname)
+    ? gitLabDiffAnchor(
+        anchor,
+        /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
+          ? parsed.searchParams.get("file")
+          : null,
+      )
+    : null;
   if (gitLab) return gitLab;
   if (!anchor) return fallback;
   // GitHub line ranges may cross diff sides; file digests were MD5 before SHA-256.
