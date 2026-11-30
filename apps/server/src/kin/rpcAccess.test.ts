@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthAdministrativeClientScopes,
   AuthDiagnosticsReadScope,
   AuthKinChatScope,
   AuthKinTasksScope,
@@ -8,21 +9,22 @@ import {
   KIN_RPC_AGGREGATES,
   KinChatError,
   KinOrgId,
-  KinPersonId,
   KinRpcs,
   kinRpcAccess,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { authorizeRpc } from "../auth/RpcAuthorization.ts";
-import { layerKinAuthTest } from "./auth/ProofKeySessions.testkit.ts";
-import { KinIdentity } from "./chat/KinIdentity.ts";
+import { layerKinAuthTest, pairSession } from "./auth/ProofKeySessions.testkit.ts";
+import { KinIdentity, KinIdentityConfig } from "./chat/KinIdentity.ts";
+import * as Repository from "./chat/KinChatRepository.ts";
 import type { Services } from "./KinServer.ts";
 import { KIN_READ_RPCS } from "./readRpcs.ts";
 import { admits, decodeKinAfterAccess, forPerson } from "./rpcHandlers.ts";
@@ -45,12 +47,11 @@ it.effect("decodes mail rule limits only from 1 through 1000", () =>
 );
 
 const orgId = KinOrgId.make("kin-default");
-const owner = { _tag: "person" as const, orgId, personId: KinPersonId.make("kin-default-owner") };
 const session = (person: string): AuthenticatedSession => ({
   sessionId: AuthSessionId.make(person),
   subject: person,
   method: "browser-session-cookie",
-  scopes: [AuthKinChatScope],
+  scopes: person === "kin-default-owner" ? AuthAdministrativeClientScopes : [AuthKinChatScope],
 });
 
 // What a member reaches: their own chats and one with any teammate, Work shared with them and what needs them in it, their
@@ -190,22 +191,39 @@ const MEMBER = [
   "kin.work.updateParty",
 ];
 
-it.layer(layerKinAuthTest("kin-rpc-access-"))("KIN_RPC_ACCESS", (it) => {
+const accessLayer = KinIdentity.layer.pipe(
+  Layer.provide(
+    Layer.succeed(KinIdentityConfig, {
+      orgName: "Tidewater Freight",
+      ownerHandle: "rhea",
+      ownerDisplayName: "Rhea",
+    }),
+  ),
+  Layer.provide(Repository.layer),
+  Layer.provideMerge(layerKinAuthTest("kin-rpc-access-")),
+);
+it.layer(accessLayer)("KIN_RPC_ACCESS", (it) => {
   it.effect(
     "lets the owner do everything, a co-owner all but change kinds, a member only their own, read per call",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Invented Co', '2026-11-15T00:00:00.000Z')`;
+        const identity = yield* KinIdentity;
+        yield* pairSession(session("kin-default-owner").sessionId);
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
-          VALUES ('kin-default-owner', ${orgId}, 'asha', 'Asha', '2026-11-15T00:00:00.000Z', 'owner'),
-            ('ravi', ${orgId}, 'ravi', 'Ravi', '2026-11-15T00:00:00.000Z', 'co_owner'),
+          VALUES ('ravi', ${orgId}, 'ravi', 'Ravi', '2026-11-15T00:00:00.000Z', 'co_owner'),
             ('meera', ${orgId}, 'meera', 'Meera', '2026-11-15T00:00:00.000Z', 'member')`;
-        const identity = {
-          owner,
-          resolve: (held: AuthenticatedSession) =>
-            Effect.succeed([{ ...owner, personId: KinPersonId.make(held.subject) }]),
-        } as unknown as KinIdentity["Service"];
+        yield* sql`INSERT INTO kin_session_bindings (session_id, org_id, person_id, bound_at)
+          VALUES ('ravi', ${orgId}, 'ravi', 0), ('meera', ${orgId}, 'meera', 0)`;
+        const devSessions = ["reusable-dev-token", "reusable-dev-token-child"].map((subject) => ({
+          ...session(subject),
+          scopes: AuthAdministrativeClientScopes,
+        }));
+        for (const dev of devSessions) {
+          yield* sql`INSERT INTO kin_auth_paired_sessions (session_id, via, created_at)
+            VALUES (${dev.sessionId}, 'reusable-dev-token', 0)`;
+          assert.deepStrictEqual(yield* identity.resolve(dev), [identity.owner]);
+        }
         // The gate reads only the identity and the database.
         const services = Option.some(
           Context.make(KinIdentity, identity).pipe(
@@ -227,7 +245,6 @@ it.layer(layerKinAuthTest("kin-rpc-access-"))("KIN_RPC_ACCESS", (it) => {
         assert.deepStrictEqual(table.owner, methods);
         const daily = "kin.host.cacheDaily";
         assert.include(table.owner, daily);
-        assert.notInclude(table.coOwner, daily);
         assert.notInclude(table.member, daily);
         assert.strictEqual(yield* allowed("stranger", daily), false);
         assert.strictEqual(Reflect.get(CLIENT_GUARDED_RPC_SCOPES, daily), AuthDiagnosticsReadScope);
@@ -238,21 +255,47 @@ it.layer(layerKinAuthTest("kin-rpc-access-"))("KIN_RPC_ACCESS", (it) => {
           );
         }
         yield* authorizeRpc([AuthDiagnosticsReadScope], daily, {});
+        const ownerLevelRows = [
+          "kin.memory.readRules",
+          "kin.memory.saveRules",
+          "kin.work.exportLink",
+          "kin.recommendations.list",
+          "kin.recommendations.askAgain",
+          "kin.host.cacheDaily",
+          "kin.refreshes.announce",
+          "kin.work.statementApply",
+          "kin.work.statementUndo",
+          "kin.work.statementSelect",
+          "kin.work.statementRows",
+        ] as const;
+        for (const method of ownerLevelRows) {
+          for (const dev of devSessions) {
+            // The paired development credential already reaches the base role gate as the owner.
+            // Standing rules still have a separate service-layer provenance check.
+            yield* authorizeRpc(dev.scopes, method, {});
+            yield* admits(dev, services, "org_owner");
+            yield* admits(dev, services, kinRpcAccess(method));
+          }
+          for (const scopes of [[], [AuthKinTasksScope]]) {
+            assert.strictEqual(
+              (yield* authorizeRpc(scopes, method, {}).pipe(Effect.exit))._tag,
+              "Failure",
+              method,
+            );
+          }
+        }
+        assert.deepStrictEqual(
+          ownerLevelRows.filter(
+            (method) =>
+              kinRpcAccess(method) !== "owner_level" ||
+              !table.coOwner.includes(method) ||
+              table.member.includes(method),
+          ),
+          [],
+        );
         assert.deepStrictEqual(
           methods.filter((method) => !table.coOwner.includes(method)),
-          [
-            "kin.host.cacheDaily",
-            "kin.memory.readRules",
-            "kin.memory.saveRules",
-            "kin.people.setAccess",
-            "kin.people.setOwnerName",
-            // What Kin suggested to the owner, and his answers: his alone.
-            "kin.recommendations.askAgain",
-            "kin.recommendations.list",
-            "kin.refreshes.announce",
-            // Download everything is the owner's alone.
-            "kin.work.exportLink",
-          ],
+          ["kin.people.setAccess", "kin.people.setOwnerName"],
         );
         assert.deepStrictEqual(table.member, MEMBER);
         assert.isFalse(
