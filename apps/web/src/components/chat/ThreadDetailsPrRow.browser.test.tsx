@@ -400,6 +400,36 @@ it("names a linked pull request row by its kind, number and title, not its URL",
   expect(exposedNumbers).toHaveLength(0);
 });
 
+it("collapses an expanded pull request list from above it", async () => {
+  await using screen = await setup();
+  state.projects = [repositoryProject];
+  const link = (number: number) => ({
+    host: "github.com",
+    repository: "owner/repo",
+    number,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    source: "manual",
+    linkedAt: "2026-10-30T00:00:00.000Z",
+    snapshot: null,
+    stack: null,
+  });
+  state.pullRequests = [link(1), link(2), link(3)];
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject as never} />,
+    );
+  });
+  await screen.getByRole("button", { name: "Show 2 more" }).click();
+  const list = screen.container.querySelector("[data-thread-details-pr-list]")!;
+  expect(list).not.toBeNull();
+  const less = screen.getByRole("button", { name: "Show less" });
+  expect(
+    less.element().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await less.click();
+  expect(screen.container.querySelector("[data-thread-details-pr-list]")).toBeNull();
+});
+
 it("names the first linked issue and reveals more issues on demand", async () => {
   await using screen = await setup();
   const issue: ThreadIssueLink = {
@@ -456,8 +486,14 @@ it("names the first linked issue and reveals more issues on demand", async () =>
   await screen.getByRole("button", { name: "Show 1 more" }).click();
   await expect.element(extra).toBeVisible();
   // The details card leaves this list out of its density measurement.
-  expect(extra.element().closest("[data-thread-details-issue-list]")).not.toBeNull();
-  await screen.getByRole("button", { name: "Show less" }).click();
+  const list = extra.element().closest("[data-thread-details-issue-list]")!;
+  expect(list).not.toBeNull();
+  const less = screen.getByRole("button", { name: "Show less" });
+  // A long list collapses from above it, without scrolling to its end.
+  expect(
+    less.element().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  await less.click();
   await expect.element(extra).not.toBeInTheDocument();
 });
 

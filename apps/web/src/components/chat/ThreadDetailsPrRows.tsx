@@ -120,6 +120,12 @@ function ThreadDetailsPrRows({
   return (
     <>
       {currentRow}
+      {/* Above the list, so a long list can be collapsed without scrolling past it. */}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={rest.length}
+        onToggle={() => setExpanded(!expanded)}
+      />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
@@ -135,11 +141,6 @@ function ThreadDetailsPrRows({
           ))}
         </div>
       ) : null}
-      <ThreadDetailsMoreButton
-        expanded={expanded}
-        remaining={rest.length}
-        onToggle={() => setExpanded(!expanded)}
-      />
     </>
   );
 }
