@@ -21,9 +21,7 @@ import { resolveShortcutCommand } from "../keybindings";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { kinOwnerLevelAtom } from "@t3tools/client-runtime/kin/kinAccess";
 
-import { connectionAtomRuntime } from "../connection/runtime";
 import { kinClient } from "./kinClient";
 import { KIN_PLACE_PATH } from "./kinPlaces";
 import type { KinWorkTarget } from "./useKinWork";
@@ -56,13 +54,13 @@ const KIN_NOT_CHAT = new Set([
 ]);
 
 /**
- * Which of the five destinations `pathname` is in: a chat, the list or Settings are Chats; Numbers,
- * a place of its own off the dock, is none of them.
+ * Which of the five destinations `pathname` is in: a chat, the list or Settings are Chats; a list,
+ * a page of its own off the dock, is none of them.
  */
 export function kinDestinationAt(pathname: string): KinDestination | null {
   if (kinListAt(pathname) !== "kin") return null;
   const page = pathname.split("/")[4];
-  if (page === "numbers" || page === "list") return null;
+  if (page === "list") return null;
   if (page === "tasks" || page === "money" || page === "clients" || page === "docs") return page;
   return "chats";
 }
@@ -208,14 +206,13 @@ export function registerKinListCommands(
   const stopDestinations = registerCommands(
     {},
     {
-      // Over Kin, ⌘1 to ⌘5 (Ctrl elsewhere) open the destinations in the order the nav shows them,
-      // and the digit after them Numbers, so a destination keeps its digit whoever has Numbers.
+      // Over Kin, ⌘1 to ⌘5 (Ctrl elsewhere) open the destinations in the order the nav shows them.
       // Over threads the digits stay T3's thread jumps; capture runs ahead of the hidden thread list's.
       capture: true,
       when: () => kinListShownAt(router.state.location.pathname) === "kin",
       onKeyDown: (event) => {
         const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!mod || event.altKey || event.shiftKey || !/^Digit[1-6]$/.test(event.code))
+        if (!mod || event.altKey || event.shiftKey || !/^Digit[1-5]$/.test(event.code))
           return false;
         const shown = [...document.querySelectorAll<HTMLElement>("[data-kin-destination]")].filter(
           (element) => element.offsetParent !== null,
@@ -223,24 +220,16 @@ export function registerKinListCommands(
         const index = Number(event.code.slice(5)) - 1;
         const kept = kinHostKeptTarget(registry.get(kinHostAtom));
         const places = kept === null ? [] : registry.get(kinPlacesAtom(kept)).destinations;
-        const numbersLink = [...document.querySelectorAll<HTMLElement>("[data-kin-numbers]")].find(
-          (element) => element.offsetParent !== null,
-        );
-        const numbersAt = Math.max(shown.length, places.length);
-        const link = index === numbersAt ? numbersLink : shown[index];
+        const link = shown[index];
         // A narrow window's sidebar sheet hides its links while closed, so go by the nav's places.
         const target = link === undefined ? kept : null;
         const destination = target === null ? undefined : places[index];
-        const numbers =
-          target !== null && index === places.length && kinNumbersShownNow(registry, target);
         const go =
           link !== undefined
             ? () => link.click()
             : target !== null && destination !== undefined
               ? () => void router.navigate(kinDestinationLink(destination, target, true))
-              : numbers && target !== null
-                ? () => void router.navigate(kinNumbersLink(target))
-                : null;
+              : null;
         if (go === null) return false;
         event.preventDefault();
         if (!event.repeat) go();
@@ -317,18 +306,4 @@ export function kinDestinationLink(
   return chatId === null
     ? ({ to: "/kin" } as const)
     : ({ to: "/kin/$environmentId/$orgId/$chatId", params: { ...target, chatId } } as const);
-}
-
-/** Where Numbers opens; the nav, the palette and the shortcut all go through it. */
-export function kinNumbersLink(target: KinWorkTarget) {
-  return { to: "/kin/$environmentId/$orgId/numbers", params: target } as const;
-}
-
-/** Whether this viewer has Numbers as the host has said: the owner level, or one shared with them. */
-function kinNumbersShownNow(registry: AtomRegistry.AtomRegistry, target: KinWorkTarget): boolean {
-  if (registry.get(kinOwnerLevelAtom(connectionAtomRuntime, target.environmentId))) return true;
-  const read = registry.get(
-    kinClient.numbers({ environmentId: target.environmentId, input: { orgId: target.orgId } }),
-  );
-  return read._tag === "Success" && read.value.numbers.length > 0;
 }

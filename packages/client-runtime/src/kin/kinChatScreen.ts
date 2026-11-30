@@ -225,6 +225,8 @@ type KinChatFeedInput = {
   readonly readOnly: boolean;
   /** Where the "New" line was placed; absent or null draws none. */
   readonly newLine?: KinNewLineHold | null;
+  /** The client offers a reply's buttons in its message menu, not under the reply. */
+  readonly buttonsInMenu?: boolean;
 };
 
 const NEW_LINE_KEY = "new-line";
@@ -301,6 +303,7 @@ export function kinChatFeedRows(input: KinChatFeedInput) {
     live.drafts,
     input.chatId === input.teamRoomId,
     live.clearUpdates,
+    input.buttonsInMenu === true,
   );
   const display = kinFeedDisplay({
     rows: feedRows,

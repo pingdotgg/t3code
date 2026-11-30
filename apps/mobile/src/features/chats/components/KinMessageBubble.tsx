@@ -14,7 +14,6 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import type { FilePreviewSource } from "../../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../../components/ui/FilePreviewGallery";
-import { Button } from "../../../components/ui/Button";
 import { Chip } from "../../../components/ui/Chip";
 import * as Dialog from "../../../components/ui/Dialog";
 import * as Haptics from "expo-haptics";
@@ -63,7 +62,6 @@ import {
 import { kinAuthorAvatar } from "@t3tools/client-runtime/kin/kinGroups";
 import { kinMessageSummary } from "@t3tools/client-runtime/kin/kinAttachments";
 import { kinTurnReceiptOpen, kinTurnReceiptLine } from "@t3tools/client-runtime/kin/kinTurnReceipt";
-import { kinReplyButtons, type KinReplyButton } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import { kinCardDraws, KIN_CARD_COPY } from "@t3tools/client-runtime/kin/kinCardPresentation";
 import {
   kinDraftMarkdown,
@@ -517,11 +515,7 @@ function KinMessageBubbleRow(props: {
       )}
       {hasCard && page === null ? <View className="w-[85%]">{card}</View> : null}
       {row.footerInFeed === true ? null : (
-        <KinReplyFooter
-          message={message}
-          environmentId={props.environmentId}
-          onOpenReceipt={props.onOpenReceipt}
-        />
+        <KinReplyFooter message={message} onOpenReceipt={props.onOpenReceipt} />
       )}
       {props.reactions.length > 0 ? (
         <View className={cn("flex-row flex-wrap gap-1.5 px-1", row.own && "justify-end")}>
@@ -546,67 +540,33 @@ function KinMessageBubbleRow(props: {
   );
 }
 
+/** What changed in a reply's turn, under it; what the reply names opens from its message menu. */
 export function KinReplyFooter(props: {
   readonly message: KinMessage;
-  readonly buttons?: ReadonlyArray<KinReplyButton> | undefined;
-  readonly environmentId: EnvironmentId;
   readonly onOpenReceipt: () => void;
   readonly standalone?: boolean;
 }) {
   const { message } = props;
-  const onOpenTarget = useKinOpenTarget(props.environmentId, message.orgId);
   const grows = useKinTextGrows();
   const receipt = message.status === "deleted" ? null : kinTurnReceiptLine(message.turnChanges);
-  const buttons = props.buttons ?? kinReplyButtons(message);
-  if (buttons.length === 0 && receipt === null) return null;
+  if (receipt === null) return null;
   const content = (
-    <>
-      {buttons.length === 0 ? null : (
-        <KinReplyButtons buttons={buttons} onOpenTarget={onOpenTarget} />
-      )}
-      {receipt === null ? null : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={kinTurnReceiptOpen(receipt)}
-          hitSlop={8}
-          onPress={props.onOpenReceipt}
-          className="max-w-full px-1 active:opacity-60"
-        >
-          <Text
-            textRole="caption"
-            numberOfLines={kinLines(1, grows)}
-            className="text-foreground-muted"
-          >
-            {receipt}
-          </Text>
-        </Pressable>
-      )}
-    </>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={kinTurnReceiptOpen(receipt)}
+      hitSlop={8}
+      onPress={props.onOpenReceipt}
+      className="max-w-full px-1 active:opacity-60"
+    >
+      <Text textRole="caption" numberOfLines={kinLines(1, grows)} className="text-foreground-muted">
+        {receipt}
+      </Text>
+    </Pressable>
   );
   return props.standalone ? (
     <View className={cn("items-start gap-1 px-4", rowSpacing(true))}>{content}</View>
   ) : (
     content
-  );
-}
-
-/** Up to three buttons under an agent's reply, each opening what it named; they wrap, never cut. */
-function KinReplyButtons(props: {
-  readonly buttons: ReadonlyArray<KinReplyButton>;
-  readonly onOpenTarget: ReturnType<typeof useKinOpenTarget>;
-}) {
-  return (
-    <View className="max-w-full flex-row flex-wrap gap-2 px-1 pt-1">
-      {props.buttons.map((button) => (
-        <Button
-          key={button.id}
-          label={button.label}
-          tone="outline"
-          {...(button.note === null ? {} : { accessibilityHint: button.note })}
-          onPress={() => props.onOpenTarget(button.to)}
-        />
-      ))}
-    </View>
   );
 }
 

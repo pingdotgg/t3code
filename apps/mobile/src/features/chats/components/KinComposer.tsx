@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, type KinAttachment, type KinChatId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type KinAttachment,
+  type KinChatId,
+  type KinPresence,
+} from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useImperativeHandle, useState, type Ref, type RefObject } from "react";
@@ -34,6 +39,11 @@ import { useComposerTextRole } from "../../settings/appearance/useScaledTextRole
 import type { ComposerSendPresentation } from "../../threads/composerSendPresentation";
 import { ComposerSurface } from "../../../components/ComposerSurface";
 import { SendActionButton } from "../../threads/ThreadComposer";
+import { ComposerActionButton } from "../../../components/ComposerToolbar";
+import { Menu } from "../../../components/ui/Menu";
+import { KIN_CHAT_COPY } from "@t3tools/client-runtime/kin/kinChatFeed";
+import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
+import { kinComposerAction, type KinStopState } from "@t3tools/client-runtime/kin/kinLive";
 import type { ComposerEditorHandle } from "../../../native/T3ComposerEditor.types";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import {
@@ -141,6 +151,14 @@ export function KinComposer({
   readonly ref?: Ref<KinComposerHandle>;
   /** The group's leads, offered on `@`; a message that names one is answered by it. */
   readonly mentionable?: ReadonlyArray<KinMentionCandidate>;
+  /** What an empty composer's Stop can end; null where this person can stop nothing here. */
+  readonly stop: {
+    readonly presence: ReadonlyArray<KinPresence>;
+    readonly mayStop: (agentId: string) => boolean;
+    readonly stops: ReadonlyMap<string, KinStopState>;
+    readonly agentNames: ReadonlyMap<string, string>;
+    readonly onStop: (wakeupId: string) => void;
+  } | null;
 }) {
   const draftKey = kinDraftKey(props.environmentId, props.orgId, props.chatId);
   const draft = useComposerDraft(draftKey);
@@ -256,6 +274,11 @@ export function KinComposer({
       ? kinMentionQuery(draft.text, selection.end, mentionable)
       : null;
   const length = draft.text.trim().length;
+  // As in a coding thread: with nothing typed or attached, the Send spot is Stop while an agent works.
+  const action =
+    props.stop === null
+      ? ({ kind: "send" } as const)
+      : kinComposerAction({ ...props.stop, hasContent: length > 0 || hasAttachments });
   const tooLong = length > KIN_MESSAGE_MAX_LENGTH;
   const canSend =
     (length > 0 || hasAttachments) &&
@@ -525,13 +548,17 @@ export function KinComposer({
               onStart={voice.start}
               onCancel={voice.cancel}
             />
-            <SendActionButton
-              size={controlSize}
-              accessibilityLabel={hint ?? "Send"}
-              presentation={KIN_SEND}
-              disabled={!canSend}
-              onSend={() => void send()}
-            />
+            {action.kind === "stop" && props.stop !== null ? (
+              <KinComposerStop size={controlSize} action={action} stop={props.stop} />
+            ) : (
+              <SendActionButton
+                size={controlSize}
+                accessibilityLabel={hint ?? "Send"}
+                presentation={KIN_SEND}
+                disabled={!canSend}
+                onSend={() => void send()}
+              />
+            )}
           </View>
         )}
       </ComposerSurface>
@@ -540,3 +567,77 @@ export function KinComposer({
     </View>
   );
 }
+
+const NO_PRESS = () => {};
+
+/**
+ * The composer's Stop, the thread composer's red button: one agent stops at once, several open a
+ * menu of each still running (and Stop all), so a second tap never stops another agent unasked.
+ * While every run is stopping it greys out, so a second tap does nothing.
+ */
+function KinComposerStop(props: {
+  readonly size: "regular" | "large";
+  readonly action: Extract<ReturnType<typeof kinComposerAction>, { readonly kind: "stop" }>;
+  readonly stop: NonNullable<Parameters<typeof KinComposer>[0]["stop"]>;
+}) {
+  const { targets } = props.action;
+  const { stop } = props;
+  const name = (agentId: string) => stop.agentNames.get(agentId) ?? "the agent";
+  const [only] = targets;
+  if (props.action.stopping || only === undefined)
+    return (
+      <ComposerActionButton
+        size={props.size}
+        accessibilityLabel={KIN_WORKING_COPY.stopping}
+        icon="stop.fill"
+        disabled
+        onPress={NO_PRESS}
+      />
+    );
+  if (!props.action.several)
+    return (
+      <ComposerActionButton
+        size={props.size}
+        accessibilityLabel={
+          stop.stops.get(only.wakeupId) === "failed"
+            ? KIN_CHAT_COPY.stopAgain
+            : KIN_CHAT_COPY.stopAgent(name(only.agentId))
+        }
+        icon="stop.fill"
+        variant="danger"
+        onPress={() => stop.onStop(only.wakeupId)}
+      />
+    );
+  return (
+    <Menu
+      accessible
+      accessibilityLabel={KIN_WORKING_COPY.stop}
+      accessibilityRole="button"
+      actions={[
+        ...targets.map((target) => ({
+          id: target.wakeupId,
+          title: KIN_CHAT_COPY.stopAgent(name(target.agentId)),
+          attributes: { destructive: true },
+        })),
+        ...(targets.length > 1
+          ? [{ id: STOP_ALL, title: KIN_CHAT_COPY.stopAll, attributes: { destructive: true } }]
+          : []),
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        for (const target of targets)
+          if (nativeEvent.event === STOP_ALL || nativeEvent.event === target.wakeupId)
+            stop.onStop(target.wakeupId);
+      }}
+    >
+      <ComposerActionButton
+        size={props.size}
+        accessibilityLabel={KIN_WORKING_COPY.stop}
+        icon="stop.fill"
+        variant="danger"
+        onPress={NO_PRESS}
+      />
+    </Menu>
+  );
+}
+
+const STOP_ALL = "stop-all";

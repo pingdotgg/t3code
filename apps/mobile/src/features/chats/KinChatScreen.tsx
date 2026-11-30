@@ -1,3 +1,4 @@
+import { kinReplyButtons } from "@t3tools/client-runtime/kin/kinReplyButtons";
 import type { KinCardGroupRow } from "@t3tools/client-runtime/kin/kinCardGroups";
 import {
   KIN_LAND_MARK_MS,
@@ -100,6 +101,7 @@ import { askForKinNotifications } from "./notifications/installKinNotifications"
 import { kinStackWithoutChat } from "./state/kinChatStack";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { KinMessageSheet } from "./components/KinMessageSheet";
+import { useKinOpenTarget } from "./components/KinMessagePage";
 import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
@@ -109,11 +111,7 @@ import {
   useKinStandIn,
 } from "./components/KinScreenState";
 import { KinIntro } from "./components/KinIntro";
-import {
-  KinPresenceLines,
-  useKinPresenceNow,
-  type KinStopState,
-} from "./components/KinPresenceLine";
+import { KinPresenceLines, useKinPresenceNow } from "./components/KinPresenceLine";
 import {
   KinDayLine,
   KinDraftBubble,
@@ -168,6 +166,7 @@ import {
   kinPresenceLine,
   kinPresenceNeedsClock,
   kinLatestReadableSeq,
+  type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
 import {
   kinAgentAvatar,
@@ -1119,6 +1118,7 @@ function KinChatFeed(props: {
     retired: props.retired !== null,
     readOnly: props.readOnly !== null,
     newLine,
+    buttonsInMenu: true,
   });
   const { streamed, messages, widgets, pending, feedRows, rows, landIndex, openRow, earlierPage } =
     feed;
@@ -1565,8 +1565,6 @@ function KinChatFeed(props: {
           <KinReplyFooter
             standalone
             message={item.message}
-            buttons={item.buttons}
-            environmentId={props.environmentId}
             onOpenReceipt={() => setReceiptFor(item.message.messageId)}
           />
         );
@@ -1699,6 +1697,18 @@ function KinChatFeed(props: {
         editorRef={editorRef}
         ref={composerRef}
         mentionable={props.mentionable}
+        stop={
+          // Offline a Stop can't reach the host, and the working state may be stale.
+          onStop === null || !props.connected
+            ? null
+            : {
+                presence: props.presence,
+                mayStop: props.mayStop,
+                stops,
+                agentNames: props.viewer.agentNames,
+                onStop,
+              }
+        }
       />
     );
 
@@ -1924,10 +1934,8 @@ function KinChatFeed(props: {
               presence={props.presence}
               visible={focused && followsEnd}
               showName={!props.direct}
-              mayStop={props.mayStop}
               agentNames={props.viewer.agentNames}
               stops={stops}
-              onStop={onStop}
             />
           </View>
         }
@@ -2033,6 +2041,7 @@ function KinFeedMessageActions(props: {
 }) {
   const react = useAtomCommand(kinClient.react, "react");
   const { message, widget } = props;
+  const openTarget = useKinOpenTarget(props.environmentId, message.orgId);
   const chips = kinReactionChips(
     props.reactions,
     message.messageId,
@@ -2058,6 +2067,8 @@ function KinFeedMessageActions(props: {
               })
           : null
       }
+      opens={kinReplyButtons(message)}
+      onOpen={openTarget}
       onClose={props.onClose}
     />
   );

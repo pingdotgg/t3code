@@ -6,6 +6,7 @@ import {
   KIN_LABEL_HOLD_MS,
   applyKinPresence,
   createKinLabelHold,
+  kinComposerAction,
   kinMayStopAgent,
   kinWorkingLines,
   kinWaitingAskHeld,
@@ -138,6 +139,77 @@ describe("kinWorkingLines", () => {
       ownerLevel: false,
     });
     expect(lines(entries, member).map((row) => row[2])).toEqual(["none", "none"]);
+  });
+});
+
+describe("kinComposerAction", () => {
+  const group = kinMayStopAgent({
+    canInterrupt: true,
+    direct: false,
+    ownedAgentId: null,
+    retired: false,
+    ownerLevel: true,
+  });
+  const member = kinMayStopAgent({
+    canInterrupt: true,
+    direct: false,
+    ownedAgentId: null,
+    retired: false,
+    ownerLevel: false,
+  });
+  const two = [
+    presence({ agentId: finance, wakeupId: "w2" as KinWakeupId, startedAt: iso(4_000) }),
+    presence(),
+  ];
+  const action = (
+    entries: ReadonlyArray<KinPresence>,
+    mayStop: (agentId: string) => boolean,
+    hasContent = false,
+    stops: ReadonlyMap<string, "idle" | "stopping" | "failed"> = new Map(),
+  ) => kinComposerAction({ presence: entries, mayStop, hasContent, stops });
+
+  it.each([
+    ["an empty composer while an agent works", [presence()], owner, false, "stop"],
+    ["words or a file in the composer", [presence()], owner, true, "send"],
+    ["an agent this person may not stop", two, member, false, "send"],
+    ["a queued message, before any wake-up", [presence({ wakeupId: null })], owner, false, "send"],
+    ["paused, which a Stop cannot end", [presence({ state: "paused" })], owner, false, "send"],
+    ["nothing working", [], owner, false, "send"],
+  ] as const)("%s", (_name, entries, mayStop, hasContent, kind) => {
+    expect(action(entries, mayStop, hasContent).kind).toBe(kind);
+  });
+
+  it("names each agent it can stop, in start order, and holds while every one is stopping", () => {
+    expect(action(two, group)).toEqual({
+      kind: "stop",
+      targets: [
+        { agentId: ada, wakeupId: "w1" },
+        { agentId: finance, wakeupId: "w2" },
+      ],
+      stopping: false,
+      several: true,
+    });
+    // One already stopping: the other is still asked for by name, never stopped by a bare tap.
+    expect(action(two, group, false, new Map([["w1", "stopping"]]))).toMatchObject({
+      targets: [{ agentId: finance }],
+      stopping: false,
+      several: true,
+    });
+    expect(action([presence()], group)).toMatchObject({ several: false });
+    expect(
+      action(
+        two,
+        group,
+        false,
+        new Map([
+          ["w1", "stopping"],
+          ["w2", "stopping"],
+        ]),
+      ),
+    ).toEqual({ kind: "stop", targets: [], stopping: true, several: true });
+    expect(action(two, group, false, new Map([["w1", "failed"]]))).toMatchObject({
+      targets: [{ agentId: ada }, { agentId: finance }],
+    });
   });
 });
 

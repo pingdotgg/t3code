@@ -211,7 +211,7 @@ export const KIN_PLACES = [
     "phone": [
       "tab:chats",
       "KinChat",
-      "section:Needs you"
+      "menu:Message actions"
     ],
     "roles": {
       "owner": "both",
@@ -219,7 +219,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "Web draws buttons under a reply for what it names; on the phone they are the reply's long-press menu, and its names stay links in the text.",
     "form": false
   },
   {
@@ -1113,67 +1113,6 @@ export const KIN_PLACES = [
     "form": true
   },
   {
-    "id": "numbers",
-    "name": "Numbers, each watched number's latest value with today's typed on its row",
-    "web": [
-      "numbers"
-    ],
-    "phone": [
-      "tab:chats",
-      "KinNumbers"
-    ],
-    "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "both",
-      "member": "both"
-    },
-    "note": "A place of its own, off the phone dock: the sidebar after the work places, and a row on the phone's Chats. Anyone below the owner level has it only while a number is shared with them (Money on), and types only a typed number shared with them.",
-    "form": false
-  },
-  {
-    "id": "number-page",
-    "name": "A number's page, its line, limits and history, with Correct",
-    "web": [
-      "numbers",
-      "section:History"
-    ],
-    "phone": [
-      "tab:chats",
-      "KinNumbers",
-      "KinNumber"
-    ],
-    "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "both",
-      "member": "both"
-    },
-    "note": "",
-    "form": false
-  },
-  {
-    "id": "number-watch",
-    "name": "Watch a number, change, share, archive and restore it",
-    "web": [
-      "numbers",
-      "dialog:Watch a number"
-    ],
-    "phone": [
-      "tab:chats",
-      "KinNumbers",
-      "KinNumberForm"
-    ],
-    "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "none",
-      "member": "none"
-    },
-    "note": "",
-    "form": true
-  },
-  {
     "id": "subscriptions",
     "name": "Subscriptions",
     "web": [
@@ -1721,17 +1660,14 @@ export const KIN_PLACES = [
       "docs",
       "?view"
     ],
-    "phone": [
-      "tab:docs",
-      "button:Map"
-    ],
+    "phone": [],
     "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "both",
-      "member": "both"
+      "owner": "web",
+      "co_owner": "web",
+      "lead": "web",
+      "member": "web"
     },
-    "note": "Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and docs, up to 300 tasks and 400 docs, saying where it stops.",
+    "note": "Read only, from the viewer's own Work and Docs reads: tasks in progress (or all open) and docs, up to 300 tasks and 400 docs, saying where it stops. Not on the phone, whose Docs is the list.",
     "form": false
   },
   {
@@ -2677,7 +2613,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "No screen on web or phone: a number's keeper tells its person in chat when it goes outside a limit, and Needs you never lists it. Old Numbers addresses open Kin's home on web and Chats on the phone.",
     "form": false
   }
 ] as const;

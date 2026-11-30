@@ -98,7 +98,7 @@ describe("registerKinListCommands", () => {
     expect(t3).toHaveBeenCalledTimes(row.reaches ? 1 : 0);
   });
 
-  it("keeps ⌘1 to ⌘5 on the destinations and gives Numbers the digit after them", () => {
+  it("keeps ⌘1 to ⌘5 on the destinations and nothing on the digit after them", () => {
     using stack = new DisposableStack();
     const registry = stack.adopt(
       AtomRegistry.make({
@@ -113,10 +113,10 @@ describe("registerKinListCommands", () => {
       made.remove(),
     );
     const clicked: Array<string> = [];
-    for (const name of ["chats", "tasks", "money", "clients", "docs", "numbers"]) {
+    for (const name of ["chats", "tasks", "money", "clients", "docs"]) {
       const link = nav.appendChild(document.createElement("a"));
       link.textContent = name;
-      link.setAttribute(name === "numbers" ? "data-kin-numbers" : "data-kin-destination", name);
+      link.setAttribute("data-kin-destination", name);
       link.addEventListener("click", (event) => {
         event.preventDefault();
         clicked.push(name);
@@ -139,7 +139,7 @@ describe("registerKinListCommands", () => {
     digit(5);
     digit(6);
 
-    expect(clicked).toEqual(["docs", "numbers"]);
+    expect(clicked).toEqual(["docs"]);
   });
 
   it("leads from a coding thread back into Kin, and is no way out of Kin", () => {

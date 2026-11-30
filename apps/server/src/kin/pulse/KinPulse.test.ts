@@ -3856,6 +3856,11 @@ describe("watched numbers", () => {
         assert.deepStrictEqual(yield* offTurnTexts(orgId, [second], noon(34)), [
           '"Daily users" (G-11) is 980 "users" as of 2026-11-02, below its limit of 1,000 "users". Look at what moved (numbers_read gives the days before), then do the first useful thing yourself: a task, a mail drafted on a Confirm card, or a list entry. Post one line to the owner saying what moved and what you drafted. Don\'t ask a question and don\'t assign anyone.',
         ]);
+        // Numbers have no screen: agents read the fact, and no person's Needs you shows it.
+        const owners = yield* KinPulse.read({ orgId, at: noon(34), viewer: { _tag: "owner" } });
+        const off = owners.facts.filter((fact) => fact.sense === "number_off");
+        assert.lengthOf(off, 1);
+        assert.isEmpty(screenFacts(off, ["number_off", "number_stale"]));
       }).pipe(Effect.provide(layer)),
   );
 

@@ -623,3 +623,50 @@ export function kinWorkingLines(
       a.presence.agentId.localeCompare(b.presence.agentId),
   );
 }
+
+/** Where a Stop the person asked for stands, per wake-up; a new run starts idle. */
+export type KinStopState = "idle" | "stopping" | "failed";
+
+export interface KinStopTarget {
+  readonly agentId: string;
+  readonly wakeupId: NonNullable<KinPresence["wakeupId"]>;
+}
+
+/**
+ * The composer's action button, by the thread composer's rule: Stop while an agent here is working
+ * that this person may stop and nothing is typed or attached; anything in the box makes it Send.
+ * `targets` are the runs not already stopping, in start order; `stopping` when every one is;
+ * `several` while more than one run here can be stopped, stopping or not, so a tap asks which.
+ */
+export function kinComposerAction(input: {
+  readonly presence: ReadonlyArray<KinPresence>;
+  readonly mayStop: (agentId: string) => boolean;
+  readonly hasContent: boolean;
+  readonly stops: ReadonlyMap<string, KinStopState>;
+}):
+  | { readonly kind: "send" }
+  | {
+      readonly kind: "stop";
+      readonly targets: ReadonlyArray<KinStopTarget>;
+      readonly stopping: boolean;
+      readonly several: boolean;
+    } {
+  if (input.hasContent) return { kind: "send" };
+  const stoppable = input.presence
+    .flatMap((entry): Array<KinStopTarget & { readonly startedAt: string }> =>
+      entry.wakeupId !== null && kinPresenceStop(entry, input.mayStop) !== "none"
+        ? [{ agentId: entry.agentId, wakeupId: entry.wakeupId, startedAt: entry.startedAt }]
+        : [],
+    )
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.agentId.localeCompare(b.agentId));
+  if (stoppable.length === 0) return { kind: "send" };
+  const targets = stoppable
+    .filter((entry) => input.stops.get(entry.wakeupId) !== "stopping")
+    .map(({ agentId, wakeupId }) => ({ agentId, wakeupId }));
+  return {
+    kind: "stop",
+    targets,
+    stopping: targets.length === 0,
+    several: stoppable.length > 1,
+  };
+}
