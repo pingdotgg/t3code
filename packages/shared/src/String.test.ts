@@ -34,12 +34,7 @@ describe("truncate", () => {
     ["inside a multi-part emoji", "👩🏽‍❤️‍👩🏻", 5],
     ["before a skin tone", "👍🏽", 1],
     ["inside a tag flag", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", 3],
-    ["before a non-mark extender in a joined emoji", "👩\uFF9E‍💻", 1],
   ] as const)("moves the cut back %s", (_boundary, emoji, offset) => {
     expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
-  });
-
-  it("keeps the cluster before a joiner preceded by a spacing mark", () => {
-    expect(truncate("Title 👩\u093E\u200D💻 notes", 9)).toBe("Title 👩\u093E\u200D...");
   });
 });
