@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { turnAudience } from "../lead/Audience.ts";
 import { wakeEvent } from "../lead/ChatWake.ts";
 import { DAY_MS } from "../durations.ts";
 import { laneFor } from "../reply/replyLane.ts";
@@ -55,6 +56,24 @@ const draw: CardDraw = {
   ceiling: "owner",
   people: [rhea.personId],
   askers: [rhea.personId],
+};
+const payment: PaymentPlan = {
+  kind: "record_payment",
+  recordId: "invoice",
+  key: "INV-1",
+  title: "Juniper",
+  number: "1",
+  client: null,
+  seen: "0",
+  bankRecordId: "bank",
+  bankKey: "BNK-1",
+  rev: 1,
+  amountMinor: 200,
+  currency: "USD",
+  day: "2026-11-27",
+  withheldMinor: null,
+  owedAfterMinor: 0,
+  draw,
 };
 const writer = {
   actor: { _tag: "person", personId: rhea.personId },
@@ -658,24 +677,6 @@ it.effect(
     Effect.gen(function* () {
       const { chat, open, asks, sql } = yield* seed();
       const teammate = yield* chat.createDirect(zoya, { orgId, agentId });
-      const payment: PaymentPlan = {
-        kind: "record_payment",
-        recordId: "invoice",
-        key: "INV-1",
-        title: "Juniper",
-        number: "1",
-        client: null,
-        seen: "0",
-        bankRecordId: "bank",
-        bankKey: "BNK-1",
-        rev: 1,
-        amountMinor: 200,
-        currency: "USD",
-        day: "2026-11-27",
-        withheldMinor: null,
-        owedAfterMinor: 0,
-        draw,
-      };
       const result = yield* open({
         to: { level: "owner" },
         askerChatId: teammate.chatId,
@@ -786,6 +787,36 @@ it.effect(
         ...laneRows(result.askId, "moot"),
         ...laneRows(second.askId, "answered"),
       ]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a co-owner's answer to an owner-level ask wakes the agent in its owner's chat as the owner",
+  () =>
+    Effect.gen(function* () {
+      const { chat, open, asks, sql, queue, direct } = yield* seed();
+      const teammate = yield* chat.createDirect(zoya, { orgId, agentId });
+      const asked = yield* open({
+        to: { level: "owner" },
+        askerChatId: teammate.chatId,
+        plans: [{ plan: payment, label: "Record payment", line: "Record this receipt" }],
+      });
+      const { widget } = yield* asks.read(asked.askId, [meera]);
+      assert.strictEqual(widget.chatId, direct.chatId);
+      yield* chat.attachChoiceAnswers(() =>
+        Effect.succeed({ title: "Payment recorded", text: "Recorded." }),
+      );
+      yield* chat.act([meera], tap(widget));
+      yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE wakeup_id = ${wakeupId}`;
+      const [ready] = yield* queue.readyLeads(orgId);
+      yield* TestClock.setTime(ready!.readyAt);
+      const turn = { orgId, agentId, wakeupId: KinWakeupId.make("answered-turn") };
+      const claimed = yield* Effect.scoped(queue.claim({ ...turn, model: "test" }));
+      assert.deepStrictEqual(
+        claimed.map((event) => ("chatId" in event ? event.chatId : undefined)),
+        [direct.chatId],
+      );
+      assert.strictEqual(yield* turnAudience(turn), "owner_only");
     }).pipe(Effect.provide(layer)),
 );
 
