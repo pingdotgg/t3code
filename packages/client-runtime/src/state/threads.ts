@@ -1262,16 +1262,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   return state;
 });
 
+// Following stops at removal but leaves the last value, so an open screen would keep the thread.
+const environmentRemovals = (environmentId: EnvironmentIdType) =>
+  Stream.unwrap(
+    EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.map((registry) =>
+        SubscriptionRef.changes(registry.entries).pipe(
+          Stream.map((entries) => entries.has(environmentId)),
+          Stream.changes,
+          Stream.dropWhile((registered) => !registered),
+          Stream.filter((registered) => !registered),
+        ),
+      ),
+    ),
+  );
+
 function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
 ) {
-  return followStreamInEnvironment(
-    environmentId,
-    Stream.unwrap(
-      makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
+  return Stream.merge(
+    followStreamInEnvironment(
+      environmentId,
+      Stream.unwrap(
+        makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
+      ),
     ),
+    environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),
   );
 }
 
