@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinFailureText } from "./kinAnswers.ts";
 import { KIN_DAILY_LIMIT } from "./kinBudget.ts";
+import { KIN_KEY_KEPT } from "./kinConnections.ts";
 
 /** Settings → Connections → Pictures: the picture service's key, the monthly limit, the count. */
 /** Pictures the service may have made but never sent back: counted, since they may cost. */
@@ -25,7 +26,7 @@ export const KIN_PICTURES_COPY = {
     "Agents make photo-like pictures with a picture service you pay for, whenever someone asks in a chat, a teammate included. Each one counts toward this month's limit. Without a key, agents still design pictures such as posters, quote cards and infographics.",
   connectTitle: "Connect a picture service",
   connectDetail: (service: string) =>
-    `Paste ${/^[aeiou]/i.test(service) ? "an" : "a"} ${service} API key. It goes to your Kin's computer and is never shown again.`,
+    `Paste ${/^[aeiou]/i.test(service) ? "an" : "a"} ${service} API key. ${KIN_KEY_KEPT}`,
   keyLabel: "API key",
   newKeyLabel: "New API key",
   saveKey: "Save key",
@@ -35,7 +36,7 @@ export const KIN_PICTURES_COPY = {
   connecting: "Connecting…",
   keySaved: (day: string) => `Key saved ${day}`,
   limitLabel: "Monthly limit",
-  perMonth: (count: number) => `${count} a month`,
+  perMonth: (count: number) => `${count} pictures a month`,
   // The same words as the daily limit's No limit.
   noLimit: KIN_DAILY_LIMIT.none,
   used: (used: number, limit: number, resetsOn: string, unclear = 0) =>

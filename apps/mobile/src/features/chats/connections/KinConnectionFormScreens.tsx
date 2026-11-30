@@ -6,6 +6,7 @@ import {
   kinAddableServices,
   kinConnectionChange,
   kinConnectionDraft,
+  kinIsMailConnection,
   kinIsOwnerClientService,
   kinServiceNote,
   type KinConnectionDraft,
@@ -365,7 +366,11 @@ export function KinConnectionEditScreen({ route }: StaticScreenProps<KinConnecti
   const connectionId = decodeConnectionId(route.params);
   const edit = route.params.edit;
   const title =
-    edit === "rename" ? COPY.renameTitle : edit === "note" ? COPY.noteTitle : COPY.replaceKeyTitle;
+    edit === "rename"
+      ? COPY.renameTitle(true)
+      : edit === "note"
+        ? COPY.noteTitle
+        : COPY.replaceKeyTitle;
   return target === null || connectionId === null ? (
     <KinConnectionsMissing title={title} sheet />
   ) : edit === "note" ? (
@@ -497,7 +502,11 @@ function EditForm(props: {
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <AppBar
-        title={props.rename ? COPY.renameTitle : COPY.replaceKeyTitle}
+        title={
+          props.rename
+            ? COPY.renameTitle(detail === null || kinIsMailConnection(detail.connection))
+            : COPY.replaceKeyTitle
+        }
         onClose={() => navigation.goBack()}
         confirm={{
           label: COPY.save,
@@ -515,7 +524,13 @@ function EditForm(props: {
         >
           {problem === null ? null : <ErrorBanner message={problem} />}
           {props.rename ? (
-            <Field input={nameInput} label={COPY.nameLabel}>
+            <Field
+              input={nameInput}
+              label={COPY.nameLabel}
+              {...(detail !== null && kinIsMailConnection(detail.connection)
+                ? { hint: COPY.renameHint }
+                : {})}
+            >
               <TextInput
                 ref={nameInput}
                 accessibilityLabel={COPY.nameLabel}

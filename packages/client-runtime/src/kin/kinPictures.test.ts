@@ -27,7 +27,7 @@ describe("kinPicturesRows", () => {
     expect([rows.keyLine, rows.usage, rows.limitLabel]).toEqual([
       "Key saved 20 Nov",
       "12 of 50 this month, resets on 1 Dec",
-      "50 a month",
+      "50 pictures a month",
     ]);
     expect(rows.choices.filter((choice) => choice.selected).map((one) => one.value)).toEqual([50]);
   });
@@ -48,13 +48,13 @@ describe("kinPicturesRows", () => {
     const choices = kinPicturesRows(view({ monthlyLimit: 75 }), options).choices;
     expect(choices.map((choice) => choice.label)).toEqual([
       "No limit",
-      "10 a month",
-      "25 a month",
-      "50 a month",
-      "75 a month",
-      "100 a month",
-      "250 a month",
-      "500 a month",
+      "10 pictures a month",
+      "25 pictures a month",
+      "50 pictures a month",
+      "75 pictures a month",
+      "100 pictures a month",
+      "250 pictures a month",
+      "500 pictures a month",
     ]);
     expect(kinPicturesRows(view({ connected: false, savedAt: null }), options).keyLine).toBeNull();
   });

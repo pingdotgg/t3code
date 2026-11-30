@@ -33,7 +33,7 @@ import * as Schema from "effect/Schema";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinFailureText } from "./kinAnswers.ts";
-import type { KinConnectionTone } from "./kinConnections.ts";
+import { KIN_KEY_KEPT, type KinConnectionTone } from "./kinConnections.ts";
 import { kinSectionNamed } from "./kinShell.ts";
 import {
   createKinCardActions,
@@ -55,7 +55,7 @@ export const KIN_SOCIAL_COPY = {
   forwardLink: "Kin doesn't message your client. Forward the link yourself.",
   title: "Social accounts",
   intro:
-    "Your company's accounts and each client's, through one posting service. Social drafts the week; nothing goes out until you confirm.",
+    "Your company's accounts and each client's, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.",
   add: "Connect accounts",
   addOwn: "Our own accounts",
   addClient: "A client's accounts",
@@ -64,7 +64,7 @@ export const KIN_SOCIAL_COPY = {
   keyLabel: "Profile key",
   keyPlaceholder: "Paste the key",
   keyHint: (service: string) =>
-    `Make a key in ${service} limited to this one profile, so it can't reach anyone else's accounts. It goes to your Kin and is never shown again.`,
+    `Make a key in ${service} limited to this one profile, so it can't reach anyone else's accounts. ${KIN_KEY_KEPT}`,
   openService: (service: string) => `Open ${service}`,
   check: "Check the key",
   checking: "Checking…",
