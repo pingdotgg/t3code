@@ -5268,7 +5268,7 @@
   "ea4beda46b22b8b0": "Verarbeitete Tokens",
   "212d974007cacf3f": "* bei Abrechnung zum vollen API-Preis",
   "45340a7dc1f89d51": "{count, plural, one {Über {sessions} Sitzung} other {Über {sessions} Sitzungen}}",
-  "2a57181a9d128463": "{share} der Kosten · {tokens} Tokens",
+  "1f72a25fddc7ab59": "{share} der Kosten · {tokens} {n, plural, one {Token} other {Tokens}}",
   "d8a6a99fbdda0d3e": "{share} der Tokens · {cost}",
   "19a3f4f2ba09e787": "Summen",
   "fcc03ac164ca00af": "{tokens} pro aktiver Stunde",
@@ -5297,7 +5297,7 @@
   "acdde9c11660b3e7": "{cost} Aufpreis",
   "52eb4ae22e3de46b": "Nach Modell",
   "0f806caee7d50d39": "{share} der Tokens · keine bekannten Preise",
-  "fa8c94215417c702": "keine bekannten Preise · {tokens} Tokens",
+  "dcd7939cdfa2b1d1": "keine bekannten Preise · {tokens} {n, plural, one {Token} other {Tokens}}",
   "77798cfa0f392e89": "Ohne Preis",
   "ab4208cfa3aa2c7c": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis:",
