@@ -493,6 +493,67 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility sidebar-pinned-card-outline {
+  border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+}
+
+@utility sidebar-pinned-card {
+  background: color-mix(
+    in srgb,
+    var(--popover) 18%,
+    color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
+  );
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+  border-radius: 1rem;
+
+  &:hover {
+    background: color-mix(
+      in srgb,
+      var(--contrast-foreground) 5%,
+      color-mix(
+        in srgb,
+        var(--popover) 18%,
+        color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
+      )
+    );
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background: var(--popover) !important;
+  }
+}
+
+@utility sidebar-section-cap {
+  position: relative;
+  margin-inline: calc(var(--sidebar-content-inset) * -1);
+  padding-inline: var(--sidebar-content-inset);
+  padding-top: 0.25rem;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    bottom: var(--sidebar-section-cap-extend, 0px);
+    z-index: -1;
+    pointer-events: none;
+    border-top-left-radius: 1rem;
+    border-top-right-radius: 1rem;
+    background: color-mix(
+      in srgb,
+      var(--popover) 18%,
+      color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
+    );
+    border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+    border-bottom: 0;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 22%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 22%, transparent 100%);
+  }
+}
+
 @utility topbar-scroll-fade {
   -webkit-mask-image:
     linear-gradient(

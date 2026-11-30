@@ -1,7 +1,7 @@
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { type ReactNode, useLayoutEffect } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
@@ -13,6 +13,7 @@ import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
   className?: string;
+  style?: CSSProperties;
   children?: ReactNode;
   revealOverflow?: boolean;
   "data-testid"?: string;
@@ -35,6 +36,7 @@ function SortableSidebarMarker(props: {
       data-testid={props["data-testid"]}
       className={cn("list-none", props.className)}
       style={{
+        ...props.style,
         transform: CSS.Translate.toString(transform),
         transition: props.marker.endsWith("-placeholder") ? "none" : transition,
         visibility: transform?.scaleY === 0 ? "hidden" : undefined,
@@ -138,11 +140,18 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "snoozed"
         : "settled";
+  const extendCap =
+    props.toggle.expanded && props.count > 0 && !props.dragging
+      ? shelf === "working"
+        ? "-2.75rem"
+        : "-1.5rem"
+      : "0px";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8 border-t border-muted-foreground/30", props.className)}
+      className={cn("sidebar-section-cap mt-1.5 h-9", props.className)}
+      style={{ "--sidebar-section-cap-extend": extendCap } as CSSProperties}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}

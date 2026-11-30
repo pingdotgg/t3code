@@ -775,8 +775,10 @@ describe("sidebar pinned placement and section dividers", () => {
 
     const searchHeader = screen.getByTestId("sidebar-search-header");
     await expect.element(searchHeader).toBeInTheDocument();
-    expect(searchHeader.element().className).not.toContain("border-t");
-    expect(screen.getByTestId("sidebar-settled-header").element().className).toContain("border-t");
+    expect(searchHeader.element().className).not.toContain("sidebar-section-cap");
+    expect(screen.getByTestId("sidebar-settled-header").element().className).toContain(
+      "sidebar-section-cap",
+    );
 
     vi.mocked(useQuietThreadShells).mockReturnValue([pinnedThread, activeThread, settledThread]);
     await screen.rerender(tree());
@@ -788,9 +790,10 @@ describe("sidebar pinned placement and section dividers", () => {
     expect(
       pinnedRow.compareDocumentPosition(searchHeader.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(pinnedRow.querySelector('[data-testid="sidebar-row-card"]')?.className).toContain(
-      "ring-muted-foreground/30",
-    );
-    expect(searchHeader.element().className).not.toContain("border-t");
+    const pinnedCardClass =
+      pinnedRow.querySelector('[data-testid="sidebar-row-card"]')?.className ?? "";
+    expect(pinnedCardClass).toContain("sidebar-pinned-card");
+    expect(pinnedCardClass).toContain("rounded-2xl");
+    expect(searchHeader.element().className).not.toContain("sidebar-section-cap");
   });
 });
