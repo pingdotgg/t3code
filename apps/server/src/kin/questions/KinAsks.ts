@@ -7,8 +7,6 @@ import {
   KinChatId,
   KinChoiceCardState,
   KinEventId,
-  formatKinWhen,
-  KIN_TEXT_LOCALE,
   KinMessageId,
   KinPersonId,
   type KinAgentId,
@@ -37,9 +35,10 @@ import { KinChatService, type ServiceError } from "../chat/KinChatService.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
-import { outsideStamp } from "../lead/OutsideContent.ts";
+import { OUTSIDE_ASK, outsideStamp } from "../lead/OutsideContent.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
-import { holdFor, holdZone, ringLater } from "../triggers/quietHold.ts";
+import { ASK_RING, ringLater } from "../triggers/askRing.ts";
+import { holdFor } from "../triggers/quietHold.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
   ASK_ACTIONS,
@@ -49,7 +48,6 @@ import {
   type CardPlan,
 } from "../widgets/cardPlans.ts";
 import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
-import { textLocale } from "../work/companyProfile.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
 
 type Recipient = KinPersonId | { readonly level: "owner" };
@@ -119,7 +117,6 @@ type AskRow = {
   question: string;
   dueAt: number;
   expiresAt: number;
-  toldAt: number;
   askedAt: number;
   agentName: string;
   personName: string;
@@ -133,7 +130,7 @@ type AskRow = {
 const columns = `org_id AS "orgId", ask_id AS "askId", agent_id AS "agentId",
   asker_chat_id AS "askerChatId", person_id AS "personId", recipient, chat_id AS "chatId",
   widget_id AS "widgetId", question, due_at AS "dueAt", expires_at AS "expiresAt",
-  told_at AS "toldAt", asked_at AS "askedAt", agent_name AS "agentName", person_name AS "personName",
+  asked_at AS "askedAt", agent_name AS "agentName", person_name AS "personName",
   chat_name AS "chatName", buttons_json AS buttons, protected, ending, answer_json AS answer,
   client_action_id AS "clientActionId"`;
 
@@ -187,21 +184,18 @@ const mayAnswer = Effect.fn("KinAsks.mayAnswer")(function* (ask: AskRow, personI
 });
 
 /**
- * What the agent is told of its ask; `told` only while Kin waits to tell them, at their hold's
- * end on their clock. It never says they saw it.
+ * What the agent is told of its ask: its card is posted, and whether their phone rings only once
+ * they are back (`ringLater`). No time, and never that they saw it.
  */
 const opened = Effect.fn("KinAsks.opened")(function* (row: AskRow) {
-  const now = yield* Clock.currentTimeMillis;
-  const zone = row.toldAt > now ? yield* holdZone(row.orgId, row.personId) : undefined;
+  const sql = yield* SqlClient.SqlClient;
+  const [later] = yield* sql`SELECT 1 FROM kin_widgets w JOIN kin_held_posts h
+      ON h.org_id = w.org_id AND h.kind = ${ASK_RING} || w.message_id AND h.delivered_at IS NULL
+    WHERE w.org_id = ${row.orgId} AND w.widget_id = ${row.widgetId} LIMIT 1`;
   return {
     askId: row.askId,
     where: { chatName: row.chatName, personName: row.personName },
-    toldAt: iso(row.toldAt),
-    ...(zone === undefined
-      ? {}
-      : {
-          told: `Kin tells ${row.personName} at ${formatKinWhen(row.toldAt, "time", { zone, locale: KIN_TEXT_LOCALE })} (${zone}).`,
-        }),
+    state: later === undefined ? ("posted" as const) : ("posted_while_off" as const),
     buttons: yield* decodeButtons(row.buttons),
   };
 });
@@ -353,7 +347,7 @@ const make = Effect.gen(function* () {
           AND status = 'running'`;
       if (running.length === 0) return yield* notAllowed;
       if ((yield* outsideStamp({ orgId, wakeupId: input.wakeupId })) !== undefined)
-        return yield* invalid("An ask can't carry information from outside the company.");
+        return yield* invalid(OUTSIDE_ASK);
     } else if (input.source !== "host" || typeof input.render !== "function") {
       return yield* notAllowed;
     }
@@ -459,12 +453,10 @@ const make = Effect.gen(function* () {
 
     const home = yield* chat.createDirect(person, { orgId, agentId });
     if ((yield* personOfChat(orgId, home.chatId)) !== personId) return yield* notFound;
-    // The card posts now in their quiet hours, off hours or away days; only telling them waits.
+    // The card posts now in their quiet hours, off hours or away days; only its ring waits.
     const held = yield* holdFor({ orgId, personId, chatId: home.chatId, unasked: true });
-    const toldAt = held?.at ?? now;
     const { zone, work } = yield* personClock(orgId, personId);
-    // Its day, and its end, count from when Kin tells them.
-    const zoned = DateTime.makeZonedUnsafe(toldAt, { timeZone: zone });
+    const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
     const today = DateTime.setParts(zoned, {
       hour: 23,
       minute: 59,
@@ -480,7 +472,7 @@ const make = Effect.gen(function* () {
       );
     if (dueAt === undefined || !Number.isSafeInteger(dueAt) || dueAt <= now)
       return yield* invalid("The ask needs a due date in the future.");
-    const expiresAt = Math.max(dueAt, toldAt) + 7 * DAY_MS;
+    const expiresAt = dueAt + 7 * DAY_MS;
     const [next] = yield* sql<{ serial: number }>`SELECT COALESCE(MAX(serial), 0) + 1 AS serial
       FROM kin_asks WHERE org_id = ${orgId}`;
     const serial = next!.serial;
@@ -516,15 +508,7 @@ const make = Effect.gen(function* () {
           label,
           does: "answer" as const,
         })),
-      ...(owner
-        ? { status: { text: "Owner or co-owner" } }
-        : held === undefined
-          ? {}
-          : {
-              status: {
-                text: `Told at ${formatKinWhen(held.at, "time", { zone: held.zone, locale: yield* textLocale(orgId) })}`,
-              },
-            }),
+      ...(owner ? { status: { text: "Owner or co-owner" } } : {}),
     });
     if (
       (card.blocks !== undefined &&
@@ -570,10 +554,10 @@ const make = Effect.gen(function* () {
     const buttons = state.options.map((one) => one.label);
     const [row] = yield* sql<AskRow>`INSERT INTO kin_asks (org_id, ask_id, serial, agent_id,
       asker_chat_id, person_id, recipient, chat_id, widget_id, request_key, about_json, question,
-      due_at, expires_at, told_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
+      due_at, expires_at, asked_at, agent_name, person_name, chat_name, buttons_json, protected)
       VALUES (${orgId}, ${askId}, ${serial}, ${agentId}, ${askerChatId}, ${personId}, ${recipient},
         ${home.chatId}, ${widget.widgetId}, ${requestKey}, ${yield* encodeStrings(about)}, ${state.question},
-        ${dueAt}, ${expiresAt}, ${toldAt}, ${now}, ${agent.agentName}, ${personNameForCard},
+        ${dueAt}, ${expiresAt}, ${now}, ${agent.agentName}, ${personNameForCard},
         ${home.title ?? agent.agentName}, ${yield* encodeStrings(buttons)}, ${protectedAsk ? 1 : 0})
       RETURNING ${sql.literal(columns)}`;
     yield* sealPlans({

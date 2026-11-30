@@ -339,7 +339,7 @@ it.effect(
 );
 
 it.effect(
-  "an ask to Rhea at 23:00 posts its card now, sends a quiet push now and one ring at 08:00, and says told at 08:00",
+  "an ask to Rhea at 23:00 posts its card now and holds one ring for 08:00, saying no time",
   () =>
     Effect.gen(function* () {
       const { open, asks, chat, direct, sql } = yield* seed();
@@ -351,15 +351,18 @@ it.effect(
           '{"from":"22:00","to":"07:00"}')`;
       yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"21:00","to":"08:00"}'
         WHERE org_id = ${orgId} AND person_id = ${rhea.personId}`;
-      yield* TestClock.setTime(Date.parse("2026-11-27T23:00:00.000Z"));
+      const night = Date.parse("2026-11-27T23:00:00.000Z");
+      yield* TestClock.setTime(night);
       const result = yield* open({ to: rhea.personId });
-      const told = "2026-11-28T08:00:00.000Z";
-      assert.strictEqual(result.toldAt, told);
-      assert.strictEqual(result.told, "Kin tells Rhea at 08:00 (Etc/UTC).");
-      // The card is in her chat now, open; only its ring waits, once, for the end of her night.
+      // Posted while she is off: her phone rings when she is back. No time, to anyone.
+      assert.strictEqual(result.state, "posted_while_off");
+      assert.notProperty(result, "toldAt");
+      assert.notProperty(result, "told");
+      // The card is in her chat now, open, saying nothing of when; only its ring waits, once.
       const { widget, chatId } = yield* chat.readAsk([rhea], result.askId);
       assert.strictEqual(chatId, direct.chatId);
       assert.isNull(widget.closedAt);
+      assert.notNestedProperty(widget.state, "blocks.status");
       assert.deepStrictEqual(
         yield* sql`SELECT person_id AS "personId", chat_id AS "chatId", kind,
             deliver_at AS "deliverAt" FROM kin_held_posts WHERE org_id = ${orgId}`,
@@ -367,30 +370,29 @@ it.effect(
           {
             personId: rhea.personId,
             chatId: direct.chatId,
-            kind: `kin-dm-news:${widget.messageId}`,
-            deliverAt: Date.parse(told),
+            kind: `kin-ask-ring:${widget.messageId}`,
+            deliverAt: Date.parse("2026-11-28T08:00:00.000Z"),
           },
         ],
       );
-      // Waiting says when, as the company's people read a time (this one's clock is 12-hour).
       const [row] = yield* asks.waiting(rhea);
-      assert.include(row, { askId: result.askId, toldAt: told, status: "Told at 8:00 am" });
-      // A retry reads the same; an ask in her day is told now and says nothing of it.
+      assert.include(row, { askId: result.askId, status: "Waiting" });
+      assert.notProperty(row, "toldAt");
+      // A retry reads the same; an ask in her day is simply posted and holds no ring.
       assert.deepStrictEqual(yield* open({ to: rhea.personId }), result);
       yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
       const day = yield* open({ to: rhea.personId, clientId: "daytime" });
-      assert.strictEqual(day.toldAt, "2026-11-28T12:00:00.000Z");
-      assert.notProperty(day, "told");
+      assert.strictEqual(day.state, "posted");
       assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts`, 1);
-      // Zoya, away until the 10th, is told that morning: her ask's day and end count from then.
+      // Zoya, away until the 10th: her ask's day and end count from when it was asked, as any.
       yield* sql`UPDATE kin_people SET away_until = '2026-12-10'
         WHERE org_id = ${orgId} AND person_id = ${zoya.personId}`;
+      const asked = Date.parse("2026-11-28T12:00:00.000Z");
       const away = yield* open({ clientId: "away" });
-      const [days] = yield* sql<{ toldAt: number; dueAt: number; expiresAt: number }>`SELECT
-          told_at AS "toldAt", due_at AS "dueAt", expires_at AS "expiresAt"
-        FROM kin_asks WHERE ask_id = ${away.askId}`;
-      assert.isAtLeast(days!.toldAt, Date.parse("2026-12-10T00:00:00.000Z"));
-      assert.isAbove(days!.dueAt, days!.toldAt);
+      assert.strictEqual(away.state, "posted_while_off");
+      const [days] = yield* sql<{ dueAt: number; expiresAt: number }>`SELECT due_at AS "dueAt",
+          expires_at AS "expiresAt" FROM kin_asks WHERE ask_id = ${away.askId}`;
+      assert.isBelow(days!.dueAt, asked + 4 * DAY_MS);
       assert.strictEqual(days!.expiresAt, days!.dueAt + 7 * DAY_MS);
     }).pipe(Effect.provide(layer)),
 );

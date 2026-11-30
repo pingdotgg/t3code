@@ -22,10 +22,10 @@ import { aboutOf, noteAbout } from "../push/pushAbout.ts";
 import { factsStand } from "../pulse/factState.ts";
 import { reservedByCheckIn } from "../pulse/leftForCheckIn.ts";
 import { heldGivenBody, isGivenHeld, TASK_NEWS } from "../work/assignNotices.ts";
+import { ASK_RING } from "./askRing.ts";
 import {
   ANSWERS_WITHIN_MS,
   cancelHeld,
-  DM_NEWS,
   personQuietUntil,
   relayWakeup,
   sameAsk,
@@ -33,13 +33,18 @@ import {
 
 /** A delivered held line's message id is this before its first hold's id. */
 export const HELD_ID = "kin-held:";
+/**
+ * A teammate's direct message that reached someone in their quiet hours without ringing: its id
+ * follows. Posted already, so it is never a chat line; their banner waits for the hours' end.
+ */
+export const DM_NEWS = "kin-dm-news:";
 const decodeRelay = Schema.decodeUnknownOption(Schema.fromJsonString(KinMessageRelay));
 
 /**
  * Posts every held line now due, oldest first, one message per chat and kind. The message id
  * comes from the first line held, so a run repeated after a crash finds its own post. Task news
- * due goes as one banner per person and mover, and a direct message's waited ring as one per
- * sender's chat; neither posts anything.
+ * due goes as one banner per person and mover, a direct message's waited ring as one per
+ * sender's chat, and an ask's as its own; none posts anything.
  */
 export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
   orgId: KinOrgId,
@@ -50,6 +55,7 @@ export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
   const now = yield* Clock.currentTimeMillis;
   yield* deliverNews(orgId, now, push);
   yield* deliverDms(orgId, now, push);
+  yield* deliverAskRings(orgId, now, push);
   const rows = yield* sql<{
     holdId: string;
     chatId: string;
@@ -69,6 +75,7 @@ export const deliverHeld = Effect.fn("KinQuiet.deliver")(function* (
     WHERE org_id = ${orgId} AND delivered_at IS NULL AND deliver_at <= ${now}
       AND substr(kind, 1, ${TASK_NEWS.length}) != ${TASK_NEWS}
       AND substr(kind, 1, ${DM_NEWS.length}) != ${DM_NEWS}
+      AND substr(kind, 1, ${ASK_RING.length}) != ${ASK_RING}
       AND NOT ${reservedByCheckIn(sql)}
     ORDER BY held_at, rowid`;
   const groups = new Map<string, Array<(typeof rows)[number]>>();
@@ -224,6 +231,44 @@ const deliverDms = Effect.fn("KinQuiet.deliverDms")(function* (
       WHERE org_id = ${orgId} AND hold_id IN ${sql.in(ids)}`;
     if (push !== undefined) yield* push.notify({ _tag: "dm", orgId, holdIds: ids });
   }
+});
+
+/**
+ * Each ask's waited ring now due, on its own: claimed by one sweep alone, so two sweeps never
+ * ring it twice, and one that fails stops none of the rest. Whether it still rings is read as it
+ * goes (`askRingStands`).
+ */
+const deliverAskRings = Effect.fn("KinQuiet.deliverAskRings")(function* (
+  orgId: KinOrgId,
+  now: number,
+  push: Pick<KinPushSender["Service"], "notify"> | undefined,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const due = yield* sql<{ holdId: string; personId: KinPersonId }>`SELECT hold_id AS "holdId",
+      person_id AS "personId"
+    FROM kin_held_posts
+    WHERE org_id = ${orgId} AND delivered_at IS NULL AND deliver_at <= ${now}
+      AND substr(kind, 1, ${ASK_RING.length}) = ${ASK_RING}
+    ORDER BY held_at, rowid`;
+  for (const row of due)
+    yield* Effect.gen(function* () {
+      const quietUntil = yield* personQuietUntil(orgId, row.personId, now);
+      if (quietUntil !== undefined) {
+        yield* sql`UPDATE kin_held_posts SET deliver_at = ${quietUntil}
+          WHERE org_id = ${orgId} AND hold_id = ${row.holdId} AND delivered_at IS NULL`;
+        return;
+      }
+      // Told once: a ring lost to a crash after this is not rung twice.
+      const claimed = yield* sql`UPDATE kin_held_posts SET delivered_at = ${now}
+        WHERE org_id = ${orgId} AND hold_id = ${row.holdId} AND delivered_at IS NULL
+        RETURNING hold_id`;
+      if (claimed.length > 0 && push !== undefined)
+        yield* push.notify({ _tag: "ask", orgId, holdId: row.holdId });
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Kin ask ring not sent", { orgId, holdId: row.holdId, cause }),
+      ),
+    );
 });
 
 type Held = {

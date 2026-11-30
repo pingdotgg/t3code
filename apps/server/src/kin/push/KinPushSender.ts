@@ -1,6 +1,5 @@
 import type {
   EnvironmentId,
-  KinAgentId,
   KinChatId,
   KinMemberId,
   KinOrgId,
@@ -34,6 +33,7 @@ import {
   kinThreadLinksAsWords,
   kinWhenParts,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -51,15 +51,9 @@ import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads, visibleToPeople } from "../chat/sharing.ts";
 import { MemoryCache } from "../memory/MemoryCache.ts";
 import { isHolderNotice } from "../pulse/holderNotice.ts";
-import { HELD_ID } from "../triggers/heldDelivery.ts";
-import * as Reach from "../lead/Reach.ts";
-import {
-  answerRings,
-  DM_NEWS,
-  personHoldNow,
-  personQuietUntil,
-  ringLater,
-} from "../triggers/quietHold.ts";
+import { ASK_RING, askRingStands } from "../triggers/askRing.ts";
+import { DM_NEWS, HELD_ID } from "../triggers/heldDelivery.ts";
+import { answerRings, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
 import { taskNewsBanner } from "../work/assignNotices.ts";
 import { KinApnsTransport } from "./Apns.ts";
 import { KinFcmTransport } from "./Fcm.ts";
@@ -101,6 +95,8 @@ export type KinPushNotification =
   | { readonly _tag: "tasks"; readonly orgId: KinOrgId; readonly holdIds: ReadonlyArray<string> }
   /** A teammate's messages held from one reader's quiet hours (`deliverHeld`): one banner. */
   | { readonly _tag: "dm"; readonly orgId: KinOrgId; readonly holdIds: ReadonlyArray<string> }
+  /** One ask's ring that waited out its person's hold (`deliverHeld`): its own banner, or none. */
+  | { readonly _tag: "ask"; readonly orgId: KinOrgId; readonly holdId: string }
   /**
    * A message an agent took back or put right: the chat banner that shows it now shows, quietly,
    * the newest words still unread there, or goes (`restate`).
@@ -170,6 +166,8 @@ type Push = {
   /** A device the push is about, which needs no word of itself. */
   readonly exceptSession?: string;
   readonly desktop?: false;
+  /** Read again just before each phone or desktop is told: false, and that one is told nothing. */
+  readonly stillRings?: (personId: KinPersonId) => Effect.Effect<boolean>;
 };
 
 /** APNs refuses a regular push whose JSON payload is longer than this many bytes. */
@@ -625,10 +623,9 @@ const make = Effect.gen(function* () {
       seq: number;
       relay_json: string | null;
       client_message_id: string | null;
-      is_ask_ref: number;
     }>`
       SELECT m.chat_id, m.seq, m.author_kind, m.author_person_id, m.author_member_id, m.body,
-        m.form, m.mentions_json, m.relay_json, m.client_message_id, m.ask_ref_json IS NOT NULL AS is_ask_ref,
+        m.form, m.mentions_json, m.relay_json, m.client_message_id,
         COALESCE(
           (SELECT display_name FROM kin_agents a
             WHERE a.org_id = m.org_id AND a.agent_id = m.author_agent_id),
@@ -673,7 +670,9 @@ const make = Effect.gen(function* () {
       FROM kin_messages m
       WHERE m.org_id = ${orgId} AND m.message_id = ${messageId} AND m.status = 'posted'
         AND m.kind != 'widget_action' AND m.silent = 0 AND ${visibleToPeople(sql, "m")}
-        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')`;
+        AND NOT (m.widget_id IS NOT NULL AND m.source_wakeup_id IS NOT NULL AND m.body != '')
+        -- An ask's line in the chat that asked is read there; its card tells its own person.
+        AND m.ask_ref_json IS NULL`;
     // A card that waits on someone announces itself through its widget push; one with no words of
     // its own (a chart, a doc) is seen in the chat and rings nobody.
     if (row === undefined || row.awaits_card === 1) return undefined;
@@ -779,7 +778,7 @@ const make = Effect.gen(function* () {
       const subject =
         row.is_card === 1 || brief
           ? ({ _tag: "message", messageId } as const)
-          : card !== undefined && row.is_ask_ref !== 1
+          : card !== undefined
             ? ({ _tag: "message", messageId: card.messageId } as const)
             : yield* subjectFor(orgId, messageId, recipient.personId);
       const told = { personId: recipient.personId, ...(subject === undefined ? {} : { subject }) };
@@ -937,7 +936,7 @@ const make = Effect.gen(function* () {
     // Whom Kin tells of this card later (`ringLater`): until then it is only listed, quietly.
     const toldLater = new Set<string>(
       (yield* sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_held_posts
-        WHERE org_id = ${orgId} AND kind = ${`${DM_NEWS}${row.message_id}`}
+        WHERE org_id = ${orgId} AND kind = ${`${ASK_RING}${row.message_id}`}
           AND delivered_at IS NULL`).map((one) => one.personId),
     );
     const recipients: Array<Recipient> = [];
@@ -1083,6 +1082,8 @@ const make = Effect.gen(function* () {
       (push.source === undefined ||
         !(yield* stillReads(orgId, device.personId, push.chatId, push.source)))
     )
+      return "dropped" as const;
+    if (push.stillRings !== undefined && !(yield* push.stillRings(device.personId)))
       return "dropped" as const;
     if (statusFor(device.platform) === "unconfigured") return "skipped" as const;
     // A build that matches by topic: the push replaces the last about the same thing, and says
@@ -1290,6 +1291,7 @@ const make = Effect.gen(function* () {
             !(yield* stillReads(orgId, personId, push.chatId, push.source)))
         )
           continue;
+        if (push.stillRings !== undefined && !(yield* push.stillRings(personId))) continue;
         notices.push({ personId, delivery, subject });
       }
       yield* desktop.offer(orgId, push, notices);
@@ -1652,35 +1654,6 @@ const make = Effect.gen(function* () {
       ORDER BY held_at, rowid`;
     const first = held[0];
     if (first === undefined) return undefined;
-    // A card Kin told them of later rings now, as its own push, while it still waits on them;
-    // answered, withdrawn or closed by then, or their pair with its agent restricted since, it
-    // rings nothing.
-    const [card] = yield* sql<{
-      widgetId: KinWidgetId;
-      agentId: KinAgentId | null;
-      waits: number;
-    }>`SELECT
-        w.widget_id AS "widgetId", m.author_agent_id AS "agentId",
-        (w.closed_at IS NULL AND EXISTS (SELECT 1
-          FROM json_each(w.awaiting_json) WHERE value = ${first.personId})) AS waits
-      FROM kin_widgets w JOIN kin_messages m ON m.org_id = w.org_id AND m.message_id = w.message_id
-      WHERE w.org_id = ${orgId} AND w.message_id IN ${sql.in(held.filter((row) => row.chatId === first.chatId).map((row) => row.messageId))}
-      ORDER BY waits DESC, m.seq LIMIT 1`;
-    if (card !== undefined) {
-      const reaches =
-        card.agentId === null ||
-        (yield* Reach.mayReach(orgId, Reach.person(first.personId), Reach.agent(card.agentId)).pipe(
-          Effect.provideService(SqlClient.SqlClient, sql),
-        )) === "allowed";
-      const push =
-        card.waits === 1 && reaches ? yield* widgetPush(orgId, card.widgetId, []) : undefined;
-      const told = push?.recipients.find((one) => one.personId === first.personId);
-      if (push === undefined || told === undefined) return undefined;
-      return {
-        ...push,
-        recipients: [{ ...told, delivery: told.delivery === "badge" ? "badge" : "ring" }],
-      } satisfies Push;
-    }
     const [reader] = (yield* chatPeople(orgId, first.chatId)).filter(
       (person) => person.personId === first.personId,
     );
@@ -1736,9 +1709,43 @@ const make = Effect.gen(function* () {
       Effect.provideService(SqlClient.SqlClient, sql),
     );
     if (at === undefined) return;
-    yield* ringLater({ orgId, personId, chatId, messageId, at }).pipe(
-      Effect.provideService(SqlClient.SqlClient, sql),
-    );
+    const kind = `${DM_NEWS}${messageId}`;
+    yield* sql`INSERT INTO kin_held_posts (hold_id, org_id, chat_id, person_id, kind, body,
+        audience, held_at, deliver_at)
+      SELECT ${SecureRandom.uuidV4Unsafe()}, ${orgId}, ${chatId}, ${personId}, ${kind},
+        ${messageId}, 'chat', ${now}, ${at}
+      WHERE NOT EXISTS (SELECT 1 FROM kin_held_posts WHERE org_id = ${orgId}
+        AND person_id = ${personId} AND kind = ${kind})`;
+  });
+
+  /**
+   * An ask's ring that waited out its person's hold (`ringLater`): its card's own push, now loud,
+   * to them alone, while the ask still warrants it (`askRingStands`, read again at each send).
+   */
+  const askPush = Effect.fn("KinPushSender.askPush")(function* (orgId: KinOrgId, holdId: string) {
+    const [held] = yield* sql<{ personId: KinPersonId; messageId: KinMessageId }>`SELECT
+        person_id AS "personId", body AS "messageId" FROM kin_held_posts
+      WHERE org_id = ${orgId} AND hold_id = ${holdId}
+        AND substr(kind, 1, ${ASK_RING.length}) = ${ASK_RING}`;
+    if (held === undefined) return undefined;
+    const stillRings = (personId: KinPersonId) =>
+      askRingStands({ orgId, personId, messageId: held.messageId }).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        // Unread, it isn't known to stand: nobody is rung.
+        Effect.orElseSucceed(() => false),
+      );
+    if (!(yield* stillRings(held.personId))) return undefined;
+    const [card] = yield* sql<{ widgetId: KinWidgetId }>`SELECT widget_id AS "widgetId"
+      FROM kin_widgets WHERE org_id = ${orgId} AND message_id = ${held.messageId}
+      ORDER BY widget_id LIMIT 1`;
+    const push = card === undefined ? undefined : yield* widgetPush(orgId, card.widgetId, []);
+    const told = push?.recipients.find((one) => one.personId === held.personId);
+    if (push === undefined || told === undefined) return undefined;
+    return {
+      ...push,
+      recipients: [{ ...told, delivery: told.delivery === "badge" ? "badge" : "ring" }],
+      stillRings,
+    } satisfies Push;
   });
 
   const devicePush = Effect.fn("KinPushSender.devicePush")(function* (
@@ -1842,27 +1849,29 @@ const make = Effect.gen(function* () {
             ? yield* tasksPush(notification.orgId, notification.holdIds)
             : notification._tag === "dm"
               ? yield* dmPush(notification.orgId, notification.holdIds)
-              : notification._tag === "message"
-                ? yield* messagePush(notification.orgId, notification.messageId).pipe(
-                    // A ring a teammate's message waits on, until the reader's quiet hours end.
-                    Effect.tap((said) =>
-                      said === undefined
-                        ? Effect.void
-                        : Effect.forEach(said.later.people, (personId) =>
-                            holdDm(
-                              notification.orgId,
-                              personId,
-                              said.later.chatId,
-                              notification.messageId,
+              : notification._tag === "ask"
+                ? yield* askPush(notification.orgId, notification.holdId)
+                : notification._tag === "message"
+                  ? yield* messagePush(notification.orgId, notification.messageId).pipe(
+                      // A ring a teammate's message waits on, until the reader's quiet hours end.
+                      Effect.tap((said) =>
+                        said === undefined
+                          ? Effect.void
+                          : Effect.forEach(said.later.people, (personId) =>
+                              holdDm(
+                                notification.orgId,
+                                personId,
+                                said.later.chatId,
+                                notification.messageId,
+                              ),
                             ),
-                          ),
-                    ),
-                  )
-                : yield* widgetPush(
-                    notification.orgId,
-                    notification.widgetId,
-                    notification.covered ?? [],
-                  );
+                      ),
+                    )
+                  : yield* widgetPush(
+                      notification.orgId,
+                      notification.widgetId,
+                      notification.covered ?? [],
+                    );
       if (push === undefined || push.recipients.length === 0) return nothing;
       const outcome: KinPushOutcome = {
         status,

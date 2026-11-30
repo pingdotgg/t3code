@@ -850,8 +850,6 @@ export const KinWaitingItem = Schema.Struct({
   ask: Schema.optional(KinWaitingAsk),
   /** One-ask rows still use the "question" reason. */
   askId: Schema.optional(KinAskId),
-  /** When the person was notified or is due to be notified. */
-  toldAt: Schema.optional(IsoDateTime),
   status: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(200))),
   /** The agent and source wake-up, only for an ordinary question card raised in its own turn. */
   ordinaryTurnAsk: Schema.optional(KinActiveWakeup),

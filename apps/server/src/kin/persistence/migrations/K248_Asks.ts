@@ -18,7 +18,6 @@ export default Effect.gen(function* () {
     question TEXT NOT NULL,
     due_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    told_at INTEGER NOT NULL,
     asked_at INTEGER NOT NULL,
     agent_name TEXT NOT NULL,
     person_name TEXT NOT NULL,

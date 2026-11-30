@@ -1,7 +1,6 @@
 import {
   type KinAgentId,
   type KinChatId,
-  type KinMessageId,
   KinMessageRelay,
   type KinOrgId,
   type KinPersonId,
@@ -173,42 +172,6 @@ export const awayBackOn = Effect.fn("KinQuiet.awayBackOn")(function* (
   if (person?.away == null) return undefined;
   const away = heldAt(yield* personRule(orgId, personId), yield* Clock.currentTimeMillis);
   return away === "away" ? person.away : undefined;
-});
-
-/** The zone someone's quiet hours keep (`personRule`): their own, or the company's for the owner. */
-export const holdZone = Effect.fn("KinQuiet.holdZone")(function* (
-  orgId: KinOrgId,
-  personId: KinPersonId,
-) {
-  return (yield* personRule(orgId, personId)).zone;
-});
-
-/**
- * A message that reached someone without ringing, its ring waiting for their hold's end
- * (`deliverHeld`): a teammate's word in their quiet hours, or a card Kin tells them of later. Its
- * id follows. Posted already, so it is never a chat line.
- */
-export const DM_NEWS = "kin-dm-news:";
-
-/**
- * Holds one ring for `messageId` to `personId` until `at`. Once per message, ever: a retry, or a
- * second notice of the same card, holds nothing more.
- */
-export const ringLater = Effect.fn("KinQuiet.ringLater")(function* (input: {
-  readonly orgId: KinOrgId;
-  readonly personId: KinPersonId;
-  readonly chatId: KinChatId;
-  readonly messageId: KinMessageId;
-  readonly at: number;
-}) {
-  const sql = yield* SqlClient.SqlClient;
-  const kind = `${DM_NEWS}${input.messageId}`;
-  yield* sql`INSERT INTO kin_held_posts (hold_id, org_id, chat_id, person_id, kind, body,
-      audience, held_at, deliver_at)
-    SELECT ${SecureRandom.uuidV4Unsafe()}, ${input.orgId}, ${input.chatId}, ${input.personId},
-      ${kind}, ${input.messageId}, 'chat', ${yield* Clock.currentTimeMillis}, ${input.at}
-    WHERE NOT EXISTS (SELECT 1 FROM kin_held_posts WHERE org_id = ${input.orgId}
-      AND person_id = ${input.personId} AND kind = ${kind})`;
 });
 
 /** For a push: whether they are in their quiet hours, or outside the hours they hold to. */
