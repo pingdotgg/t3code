@@ -1,38 +1,62 @@
+import * as NodeModule from "node:module";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const native = {
-  pluralRules: Object.getOwnPropertyDescriptor(Intl, "PluralRules"),
   localeCompare: String.prototype.localeCompare,
   toLocaleString: Date.prototype.toLocaleString,
   toLocaleDateString: Date.prototype.toLocaleDateString,
   toLocaleTimeString: Date.prototype.toLocaleTimeString,
+  displayNames: Object.getOwnPropertyDescriptor(Intl, "DisplayNames"),
+  pluralRules: Object.getOwnPropertyDescriptor(Intl, "PluralRules"),
 };
 const timeZone = process.env.TZ;
 
-beforeAll(async () => {
-  Reflect.deleteProperty(Intl, "PluralRules");
-  await import("./intl-polyfills");
-});
-afterAll(() => {
-  if (native.pluralRules) Object.defineProperty(Intl, "PluralRules", native.pluralRules);
-  else Reflect.deleteProperty(Intl, "PluralRules");
-  String.prototype.localeCompare = native.localeCompare;
-  Date.prototype.toLocaleString = native.toLocaleString;
-  Date.prototype.toLocaleDateString = native.toLocaleDateString;
-  Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
-  if (timeZone === undefined) delete process.env.TZ;
-  else process.env.TZ = timeZone;
-});
+function restoreIntlProperty(
+  key: "DisplayNames" | "PluralRules",
+  descriptor: PropertyDescriptor | undefined,
+) {
+  if (descriptor) Object.defineProperty(Intl, key, descriptor);
+  else delete (Intl as Partial<typeof Intl>)[key];
+}
 
-it("registers Turkish plural rules when Intl.PluralRules is missing", () => {
-  expect(Intl.PluralRules.supportedLocalesOf(["tr"])).toEqual(["tr"]);
-  const rules = new Intl.PluralRules("tr");
-  expect([0, 1, 2].map((count) => rules.select(count))).toEqual(["other", "one", "other"]);
-});
+describe("intl-polyfills", () => {
+  beforeAll(async () => {
+    Reflect.deleteProperty(Intl, "PluralRules");
+    await import("./intl-polyfills");
+  });
+  afterAll(() => {
+    String.prototype.localeCompare = native.localeCompare;
+    Date.prototype.toLocaleString = native.toLocaleString;
+    Date.prototype.toLocaleDateString = native.toLocaleDateString;
+    Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
+    restoreIntlProperty("DisplayNames", native.displayNames);
+    restoreIntlProperty("PluralRules", native.pluralRules);
+    if (timeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = timeZone;
+  });
 
-describe("Android Date locale formatter cache", () => {
+  it("installs DisplayNames and PluralRules directly via polyfill-force with locale data", () => {
+    const require = NodeModule.createRequire(import.meta.url);
+    expect(
+      Boolean(require.cache[require.resolve("@formatjs/intl-displaynames/should-polyfill")]),
+    ).toBe(false);
+    expect(
+      Boolean(require.cache[require.resolve("@formatjs/intl-pluralrules/should-polyfill")]),
+    ).toBe(false);
+    expect((Intl.DisplayNames as { polyfilled?: boolean }).polyfilled).toBe(true);
+    expect((Intl.PluralRules as { polyfilled?: boolean }).polyfilled).toBe(true);
+    expect(new Intl.DisplayNames(["en"], { type: "language" }).of("fr")).toBe("French");
+    expect(new Intl.PluralRules("pl").select(2)).toBe("few");
+  });
+
+  it("registers Turkish plural rules when Intl.PluralRules is missing", () => {
+    expect(Intl.PluralRules.supportedLocalesOf(["tr"])).toEqual(["tr"]);
+    const rules = new Intl.PluralRules("tr");
+    expect([0, 1, 2].map((count) => rules.select(count))).toEqual(["other", "one", "other"]);
+  });
+
   it("keeps different Intl.Locale objects apart", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     const options = { month: "long", timeZone: "UTC" } as const;

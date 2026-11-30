@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Yüzen önizlemeyi kapat",
   "2f38f2e60ed18790": "{count, plural, =1 {Tarayıcıyı görüntüle} other {{count} tarayıcı sekmesini görüntüle}}",
   "50abaf3c0482c1fb": "Bu oturumda açık tarayıcı sekmelerini izleyin ve denetleyin",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Yeni sekme",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Cihaza bağlanılıyor...",
   "763b01de7b957db6": "{count, plural, =1 {Cihazı görüntüle} other {{count} cihazı görüntüle}}",
   "1fce83f5af71f632": "Bu oturumda açık olan cihazları izleyin ve denetleyin",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Başlangıç çökmeleri",
@@ -4830,7 +4830,17 @@
   "62180f6d3648fd2f": "Bu kuyrukta bekleyen mesaj yok.",
   "d506b798402041ab": "Şimdi gönder",
   "9a62f694ba5c35c5": "Oturum açılıyor…",
-  "bb24a2960c689a20": "Bu oturum mobil uygulamadaki mevcut verilerde bulunmuyor.",
+  "8b07116d3502d01d": "Ortam eklenmemiş",
+  "01b15b01b63e66c4": "Bu oturumu açmak için ortamı ekleyin.",
+  "8a9fd44539c96376": "{environment} ortamı devre dışı",
+  "cc4f72bc59354e2e": "Oturum bulunamadı",
+  "ef9ea9003dc0a8db": "Bu oturumu açmak için ortamı etkinleştirin.",
+  "7016fc23e61e3575": "Oturum silinmiş olabilir veya {environment} ortamında bulunmuyor olabilir.",
+  "1acc1aa4f6d58bd2": "Etkinleştir",
+  "64f95b70a04aef95": "{environment} ortamına bağlanılıyor",
+  "d1c609a7014144ce": "{environment} ortamına ulaşılamıyor",
+  "e23ad820b25becae": "Bağlantı kurulduğunda oturum açılacak.",
+  "c8d660336f72b272": "Yeniden deneniyor…",
   "41ca8f475c481866": "{title} oturumunun alt ajanı",
   "f3e00e6c416eab38": "Kaynak: {origin}",
   "bdfb9e7660ab25d3": "Oturum sürdürülemedi",
@@ -4910,7 +4920,7 @@
   "c6339e4d34ec73c1": "Pi durumunun tamamını gösterir",
   "18c6460bce3132af": "Ajanları aç, {agents}",
   "5e3c9bba8874ee07": "Bu turun alt ajanlarını açar",
-  "033b171a794d21df": "{count, plural, other {Kuyruğu aç, {count} mesaj}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Kuyruğu aç, {count} mesaj} other {Kuyruğu aç, {count} mesaj}}",
   "8b860386e64fd37e": "Sıradaki mesajları şimdi göndermek, düzenlemek veya kaldırmak için açar",
   "9d95dabc4cf982ea": "{count, plural, other {{count} sırada}}",
   "9073907c0a93baa1": "Sona git",
@@ -5262,7 +5272,7 @@
   "ea4beda46b22b8b0": "İşlenen tokenlar",
   "212d974007cacf3f": "* tam API ücretiyle faturalandırılsaydı",
   "45340a7dc1f89d51": "{count, plural, one {{sessions} oturum genelinde} other {{sessions} oturum genelinde}}",
-  "2a57181a9d128463": "Maliyetin {share} kadarı · {tokens} token",
+  "1f72a25fddc7ab59": "Maliyetteki payı: {share} · {tokens} {n, plural, one {token} other {token}}",
   "d8a6a99fbdda0d3e": "Tokenların {share} kadarı · {cost}",
   "19a3f4f2ba09e787": "Toplamlar",
   "fcc03ac164ca00af": "Etkin saat başına {tokens}",
@@ -5291,7 +5301,7 @@
   "acdde9c11660b3e7": "{cost} ek ücret",
   "52eb4ae22e3de46b": "Modele göre",
   "0f806caee7d50d39": "Token payı: {share} · bilinen ücret yok",
-  "fa8c94215417c702": "bilinen ücret yok · {tokens} token",
+  "dcd7939cdfa2b1d1": "Bilinen birim fiyat yok · {tokens} {n, plural, one {token} other {token}}",
   "77798cfa0f392e89": "Fiyatı belirlenmemiş",
   "ab4208cfa3aa2c7c": [
     "Aynı transkript dizinini paylaşan ortamlarda bir kez sayılır:",
