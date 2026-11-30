@@ -100,7 +100,6 @@ export function McpAppFrame(props: {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(MCP_APP_DEFAULT_HEIGHT);
-  // An app that reports a height of 0 has nothing to show, so its row collapses.
   const [empty, setEmpty] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
@@ -468,7 +467,6 @@ export function McpAppFrame(props: {
   }
 
   const fullscreen = displayMode === "fullscreen";
-  // The stopped message keeps the row's height so it stays readable.
   const collapsed = empty && !navigatedAway;
   return (
     // Preserve inline row height during fullscreen to prevent timeline jumps.

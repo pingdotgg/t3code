@@ -105,7 +105,6 @@ export function ThreadMcpApp(props: {
 }) {
   const gt = useGT();
   const [height, setHeight] = useState(MCP_APP_INLINE_MAX_HEIGHT);
-  // An app that reports a height of 0 has nothing to show, so its row collapses.
   const [empty, setEmpty] = useState(false);
   const [documentKey, setDocumentKeyState] = useState(0);
   // The view keeps its first URL: a re-minted one would reload the app.
@@ -511,7 +510,6 @@ export function ThreadMcpApp(props: {
       ? null
       : { html: mcpAppRelayDocument(uri, mcpAppAllowAttribute(app.permissions), secret) };
 
-  // Status messages keep the row's height so they stay readable.
   const collapsed = empty && !navigatedAway && !bridgeMissing && !crashed;
 
   if (presentedFullscreen) {
