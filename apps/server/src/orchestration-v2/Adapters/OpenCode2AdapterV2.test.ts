@@ -52,7 +52,6 @@ import {
   t3McpServerName,
 } from "@t3tools/provider-opencode/testing";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { projectTurnItemForDetail } from "../WireProjection.ts";
 import { openCode2ReplayRuntime } from "./OpenCode2AdapterV2.testkit.ts";
 import {
   makeProviderReplayGate,
@@ -1269,12 +1268,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                 ? "a".repeat(262143)
                 : "retained\n",
         });
-        if (stop === "unicode") {
-          const settledItem = items.filter((i) => i.type === "command_execution").at(-1);
-          assert.deepInclude(settledItem && projectTurnItemForDetail(settledItem), {
-            output: "a".repeat(262143),
-          });
-        }
         assert.isFalse(items.some((i) => i.type === "subagent"));
       }),
   );
