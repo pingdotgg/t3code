@@ -1910,10 +1910,10 @@ describe("question answer paths", () => {
             ],
             [
               "odt",
-              `<office:text><text:p>${drawing}„Turn left“</text:p><text:p>${drawing}‚Turn left‘</text:p><text:p>${drawing}&quot;Turn left&quot;</text:p><text:p>${drawing}(see inset)</text:p><text:p>${drawing}»Turn left«</text:p><text:p>${drawing}›Turn left‹</text:p>` +
+              `<office:text><text:p>${drawing}„Turn left“</text:p><text:p>${drawing}‚Turn left‘</text:p><text:p>${drawing}(see inset)</text:p><text:p>${drawing}»Turn left«</text:p><text:p>${drawing}›Turn left‹</text:p>` +
                 '<text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>“Arrow”</svg:desc></draw:custom-shape></text:p>' +
-                `<text:p>See „${drawing}“ here.</text:p><text:p>See ‚${drawing}‘ here.</text:p><text:p>See »${drawing}« here.</text:p><text:p>See "${drawing}" here.</text:p><text:p>See ›${drawing}‹ here.</text:p><text:p>See „${drawing.replace("Dock map", "Follow “Exit” signs")}“ here.</text:p><text:p>Get the 5<text:span>"</text:span> model ${drawing}"Turn left"</text:p><text:p>6"${drawing}</text:p><text:p>6<text:span>"</text:span>${drawing}</text:p><text:p>Use "a 6" gauge ${drawing}".</text:p><text:p>Use "size 6"${drawing}"Turn left"</text:p><text:p>Use "6" gauge ${drawing}"Turn left"</text:p></office:text>`,
-              'Dock map „Turn left“\nDock map ‚Turn left‘\nDock map "Turn left"\nDock map (see inset)\nDock map »Turn left«\nDock map ›Turn left‹\nTurn left “Arrow”\nSee „Dock map“ here.\nSee ‚Dock map‘ here.\nSee »Dock map« here.\nSee "Dock map" here.\nSee ›Dock map‹ here.\nSee „Follow “Exit” signs“ here.\nGet the 5" model Dock map "Turn left"\n6" Dock map\n6" Dock map\nUse "a 6" gauge Dock map".\nUse "size 6" Dock map "Turn left"\nUse "6" gauge Dock map "Turn left"',
+                `<text:p>See „${drawing}“ here.</text:p><text:p>See ‚${drawing}‘ here.</text:p><text:p>See »${drawing}« here.</text:p><text:p>See "${drawing}" here.</text:p><text:p>See ›${drawing}‹ here.</text:p><text:p>See „${drawing.replace("Dock map", "Follow “Exit” signs")}“ here.</text:p><text:p>6"${drawing}</text:p><text:p>6<text:span>"</text:span>${drawing}</text:p><text:p>Use "a 6" gauge ${drawing}".</text:p><text:p>Use "a 6<text:span>"</text:span> gauge ${drawing}".</text:p></office:text>`,
+              'Dock map „Turn left“\nDock map ‚Turn left‘\nDock map (see inset)\nDock map »Turn left«\nDock map ›Turn left‹\nTurn left “Arrow”\nSee „Dock map“ here.\nSee ‚Dock map‘ here.\nSee »Dock map« here.\nSee "Dock map" here.\nSee ›Dock map‹ here.\nSee „Follow “Exit” signs“ here.\n6" Dock map\n6" Dock map\nUse "a 6" gauge Dock map".\nUse "a 6" gauge Dock map".',
             ],
             [
               "odt",

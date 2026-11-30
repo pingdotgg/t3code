@@ -2116,8 +2116,8 @@ function endsMidLine(text: string) {
   return index < 0 ? undefined : text[index] !== "\n";
 }
 
+// Straight quotes are left out: they can also close a quotation or mark inches.
 const DESCRIPTION_QUOTE_PAIRS = new Map([
-  ['"', '"'],
   ["„", "“"],
   ["“", "”"],
   ["‚", "‘"],
@@ -2288,20 +2288,13 @@ export async function extractDocumentText(path: string, extension: string): Prom
           const closers = isImageDescription ? [] : quoteClosers;
           const precedingRun = isImageDescription ? "" : previousCharacter;
           let endsWithOpeningQuote = false;
-          // A mark in a measurement phrase such as a 6" gauge is part of the phrase.
-          for (const match of value.matchAll(
-            /(?<inchMark>"(?<=[^\S\n]\p{Nd}+")(?=[^\S\n]+\p{L}))|[\p{Pi}\p{Pf}"„‚\n]/gu,
-          )) {
-            if (match.groups?.inchMark) continue;
+          for (const match of value.matchAll(/[\p{Pi}\p{Pf}„‚\n]/gu)) {
             const mark = match[0];
             if (mark === "\n") closers.length = 0;
             else if (mark === closers.at(-1)) closers.pop();
             else {
               const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
               if (closer === undefined) continue;
-              // A straight quote after a word or number can close a quotation or mark inches.
-              const preceding = value[match.index - 1] ?? precedingRun;
-              if (mark === '"' && /[\p{L}\p{M}\p{N}_]/u.test(preceding)) continue;
               closers.push(closer);
               endsWithOpeningQuote = match.index === end - 1;
             }
