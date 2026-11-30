@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  ciHeight: 0,
+  hasAutomations: false,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -152,6 +154,18 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
+vi.mock(import("../CiActivities"), () => ({
+  CiActivities: () => <div style={{ height: state.ciHeight }} />,
+}));
+vi.mock(import("./ThreadAutomationsPanel"), () => ({
+  ThreadAutomationsPanel: () =>
+    state.hasAutomations ? (
+      <section aria-label="Automations" data-thread-automations-panel style={{ height: 100 }}>
+        Scheduled task
+      </section>
+    ) : null,
+}));
+
 vi.mock(import("~/state/vcs"), async (importOriginal) => {
   const actual = await importOriginal();
   const notARepo = Atom.make(
@@ -229,6 +243,8 @@ function setup(input: {
         }
       : undefined,
   );
+  state.ciHeight = 0;
+  state.hasAutomations = false;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
@@ -469,4 +485,17 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("keeps automations reachable when other controls overflow the card", async () => {
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  state.hasAutomations = true;
+  state.ciHeight = 500;
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .toHaveAttribute("data-density", "essential");
+  await expect.element(page.getByRole("region", { name: "Automations" })).toBeInTheDocument();
+  page.getByRole("region", { name: "Automations" }).element().scrollIntoView();
+  await expect.element(page.getByText("Scheduled task")).toBeVisible();
 });
