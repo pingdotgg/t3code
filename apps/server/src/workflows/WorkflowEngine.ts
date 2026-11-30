@@ -53,7 +53,7 @@ import {
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
-import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
+import { answerProblem, settleTurn, stopPendingTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   type Issue,
   isSettled,
@@ -825,6 +825,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* store.pruneSkipped(kept, SKIPPED_PRUNE_BATCH);
   });
 
+  const stopPendingTurns = Effect.flatMap(store.pendingTurnStops, (turns) =>
+    Effect.forEach(turns, (turn) => stopPendingTurn(store, stopTurn, turn), { discard: true }),
+  );
+
   const sweep: Workflows["Service"]["sweep"] = Effect.gen(function* () {
     for (const wait of yield* store.waitsPastDeadline) {
       const woke = { expired: true, value: null };
@@ -849,6 +853,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
       yield* stopSteps(row.run_id);
     }
+    yield* stopPendingTurns;
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
@@ -878,15 +883,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  // With nothing registered there is nothing to resume, end or start: only history to read.
-  if (registered.length > 0) {
-    yield* sweep.pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
-      Effect.andThen(Effect.sleep(SWEEP_EVERY)),
-      Effect.forever,
-      Effect.forkScoped,
-    );
-  }
+  // A turn may still need stopping after its workflow definition has been removed.
+  yield* (registered.length > 0 ? sweep : stopPendingTurns).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
+    Effect.andThen(Effect.sleep(SWEEP_EVERY)),
+    Effect.forever,
+    Effect.forkScoped,
+  );
 
   const questions = Effect.flatMap(store.requests, (waits) =>
     Effect.forEach(

@@ -44,6 +44,14 @@ export interface RunParent {
   readonly wait: string;
 }
 
+export interface PendingTurnStop {
+  readonly run_id: string;
+  readonly step_name: string;
+  readonly thread_id: string;
+  readonly environment_id: string | null;
+  readonly turn_id: string;
+}
+
 /** A run as lists show it: everything but what it was started with, which can be a whole payload. */
 export interface RunSummaryRow {
   readonly run_id: string;
@@ -349,13 +357,16 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /** Records the turn and queues its stop if cancellation already won. */
     readonly stepThread: (
       runId: string,
       name: string,
       threadId: string,
       environment: string | null,
       turnId: string,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<PendingTurnStop | undefined>;
+    readonly pendingTurnStops: Effect.Effect<ReadonlyArray<PendingTurnStop>>;
+    readonly turnStopped: (turn: PendingTurnStop) => Effect.Effect<void>;
     /** The threads of agent steps still running in this run, with each step's own turn. */
     readonly runningThreads: (runId: string) => Effect.Effect<
       ReadonlyArray<{
@@ -1250,16 +1261,35 @@ export const make = Effect.gen(function* () {
     `.pipe(Effect.orDie),
     stepThread: Effect.fn("WorkflowStore.stepThread")(
       function* (runId, name, threadId, environment, turnId) {
-        yield* write(
-          runId,
-          sql`
-          UPDATE workflow_steps
-          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
-          WHERE run_id = ${runId} AND name = ${name}
-        `,
-        );
+        const [pending] = yield* sql
+          .withTransaction(
+            Effect.andThen(
+              sql`
+              UPDATE workflow_steps
+              SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
+              WHERE run_id = ${runId} AND name = ${name}
+            `,
+              sql<PendingTurnStop>`
+              INSERT INTO workflow_turn_stops (run_id, step_name, thread_id, environment_id, turn_id)
+              SELECT ${runId}, ${name}, ${threadId}, ${environment}, ${turnId}
+              FROM workflow_runs WHERE run_id = ${runId} AND status = 'cancelled'
+              ON CONFLICT DO NOTHING
+              RETURNING *
+            `,
+            ),
+          )
+          .pipe(Effect.orDie);
+        yield* PubSub.publish(changes, runId);
+        return pending;
       },
     ),
+    pendingTurnStops: sql<PendingTurnStop>`SELECT * FROM workflow_turn_stops`.pipe(Effect.orDie),
+    turnStopped: Effect.fn("WorkflowStore.turnStopped")(function* (turn) {
+      yield* sql`
+        DELETE FROM workflow_turn_stops
+        WHERE run_id = ${turn.run_id} AND step_name = ${turn.step_name} AND turn_id = ${turn.turn_id}
+      `.pipe(Effect.orDie);
+    }),
     runningThreads: Effect.fn("WorkflowStore.runningThreads")(function* (runId) {
       const rows = yield* sql<{
         thread_id: string;

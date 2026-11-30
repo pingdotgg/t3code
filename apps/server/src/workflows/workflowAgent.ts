@@ -186,6 +186,18 @@ const Opened = Schema.Union([AgentResult, Schema.Struct({ ending: Schema.Literal
 const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
+/** A failed interrupt leaves the exact turn queued for the next sweep. */
+export const stopPendingTurn = (
+  store: WorkflowStore.WorkflowStore["Service"],
+  interrupt: WorkflowAgents["Service"]["interrupt"],
+  turn: WorkflowStore.PendingTurnStop,
+) =>
+  interrupt({
+    threadId: turn.thread_id,
+    ...(turn.environment_id === null ? {} : { environment: turn.environment_id }),
+    turnId: turn.turn_id,
+  }).pipe(Effect.andThen(store.turnStopped(turn)), Effect.ignore);
+
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   name: string,
   options: AgentOptions<A, I>,
@@ -255,17 +267,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         Effect.provideContext(touches),
         Effect.tap((turn) =>
           Effect.gen(function* () {
-            yield* run.store.stepThread(
+            const pending = yield* run.store.stepThread(
               run.runId,
               name,
               turn.threadId,
               turn.environment ?? null,
               turn.turnId,
             );
-            // Cancellation looks for turns after saving the run's outcome. If its lookup
-            // happened before this turn was recorded, startup has to stop the turn itself.
-            const row = yield* run.store.run(run.runId);
-            if (row?.status === "cancelled") yield* Effect.ignore(agents.interrupt(turn));
+            if (pending !== undefined) yield* stopPendingTurn(run.store, agents.interrupt, pending);
           }),
         ),
         Effect.flatMap((turn) =>
