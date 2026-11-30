@@ -521,6 +521,25 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
+  {
+    id: "genui-native-blocks",
+    title: msg("Native GenUI blocks"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta genui generative ui checklist plan result interactive native blocks")],
+  },
+  {
+    id: "project-overview-beta",
+    title: msg("Project overview"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta dashboard overview attention working recent threads activity")],
+  },
+  {
+    id: "host-resources-tool",
+    title: msg("Host resources tool"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta cpu memory ram load machine hardware monitor capacity agents")],
+  },
 
   {
     id: "tool-call-visibility",

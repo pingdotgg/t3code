@@ -133,7 +133,7 @@ it.effect("reads host resources for the caller's environment", () =>
         }),
       }),
       Layer.mock(Settings.ServerSettingsService)({
-        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, hostResourcesToolEnabled: true }),
         updateSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
       }),
       Layer.mock(HostResources.HostResources)({
@@ -153,6 +153,58 @@ it.effect("reads host resources for the caller's environment", () =>
       ),
     );
     expect(result.at(-1)?.result).toMatchObject(snapshot);
+  }),
+);
+
+it.effect("refuses host resources while the Labs tool is off", () =>
+  Effect.gen(function* () {
+    const layerDependencies = Layer.mergeAll(
+      ThreadCommandExecutor.layer,
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId,
+        requestNamespace: "provider:host-resources",
+        thread: {
+          threadId,
+          providerSessionId: "provider:host-resources",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration" as const]),
+        issuedAt: 0,
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      }),
+      Layer.mock(Environment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.mock(Settings.ServerSettingsService)({
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        updateSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      }),
+      Layer.mock(HostResources.HostResources)({
+        read: Effect.die("must not sample the host while the Labs tool is off"),
+      }),
+    );
+    const result = yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      return yield* toolkit
+        .handle("t3_environment_host_resources", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(layerDependencies),
+        ),
+      ),
+    );
+    expect(result.at(-1)?.result).toMatchObject({ code: "capability_denied" });
   }),
 );
 

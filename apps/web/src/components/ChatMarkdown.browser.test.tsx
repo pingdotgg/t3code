@@ -149,7 +149,10 @@ vi.mock(import("../hooks/useTheme"), async (original) => {
   };
 });
 
-const settingsOverrides = vi.hoisted(() => ({ mathRenderingEnabled: false }));
+const settingsOverrides = vi.hoisted(() => ({
+  mathRenderingEnabled: false,
+  genuiNativeBlocksEnabled: false,
+}));
 vi.mock(import("../hooks/useSettings"), async (original) => {
   const actual = await original();
   type Settings = ReturnType<typeof actual.getClientSettings>;
@@ -193,6 +196,7 @@ function setup() {
   appearance.value = "light";
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
+  settingsOverrides.genuiNativeBlocksEnabled = false;
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
@@ -204,6 +208,12 @@ function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
 
+// GenUI fences render natively only while the Labs toggle is on.
+function setupGenUi() {
+  setup();
+  settingsOverrides.genuiNativeBlocksEnabled = true;
+}
+
 function buttonsLabelled(container: HTMLElement, label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter(
     (button) => button.getAttribute("aria-label") === label,
@@ -213,7 +223,7 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 const USER_MESSAGE = { userMessage: true };
 
 it("renders a closed GenUI checklist in a reply and changes the selected option", async () => {
-  setup();
+  setupGenUi();
   const document = {
     version: 1,
     blocks: [
@@ -241,7 +251,7 @@ it("renders a closed GenUI checklist in a reply and changes the selected option"
 });
 
 it("keeps a GenUI checklist selection when the reply remounts", async () => {
-  setup();
+  setupGenUi();
   const text = [
     "Pick a lane.\n",
     "```genui",
@@ -284,7 +294,7 @@ it("keeps a GenUI checklist selection when the reply remounts", async () => {
 });
 
 it("isolates identical GenUI fences within a single reply", async () => {
-  setup();
+  setupGenUi();
   const fence = ["```genui", genUiSendCode(), "```"].join("\n");
   await using screen = await renderText([fence, fence].join("\n\n"), {
     streamingId: "genui-two-fences",
@@ -428,7 +438,7 @@ it("sends a GenUI checklist selection only once when toggled mid-send", async ()
 });
 
 it("hides GenUI send where the thread cannot receive messages", async () => {
-  setup();
+  setupGenUi();
   await using screen = await renderText(
     [
       "No provider here.\n",
@@ -529,7 +539,7 @@ it("renders a GenUI result panel with expandable details", async () => {
 });
 
 it("renders ordered plans and result panels from a genui fence", async () => {
-  setup();
+  setupGenUi();
   await using screen = await renderText(
     [
       "Status update.\n",
@@ -557,6 +567,22 @@ it("renders ordered plans and result panels from a genui fence", async () => {
 it("renders an invalid genui fence as code", async () => {
   setup();
   await using screen = await renderText(["```genui", "{oops", "```"].join("\n"));
+  expect(screen.container.querySelector("fieldset")).toBeNull();
+  expect(screen.container.querySelector("pre")).not.toBeNull();
+});
+
+it("renders a valid genui fence as code while the Labs toggle is off", async () => {
+  setup();
+  await using screen = await renderText(
+    [
+      "```genui",
+      JSON.stringify({
+        version: 1,
+        blocks: [{ type: "checklist", options: [{ id: "off-a", label: "Off alpha" }] }],
+      }),
+      "```",
+    ].join("\n"),
+  );
   expect(screen.container.querySelector("fieldset")).toBeNull();
   expect(screen.container.querySelector("pre")).not.toBeNull();
 });

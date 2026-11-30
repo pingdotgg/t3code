@@ -48,6 +48,9 @@ export function LabsSettingsPanel() {
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
+        <GenUiNativeBlocksRow />
+        <ProjectOverviewRow />
+        <HostResourcesToolRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -461,6 +464,83 @@ function AgentFeedbackRow() {
             ))}
           </SelectPopup>
         </Select>
+      }
+    />
+  );
+}
+
+function GenUiNativeBlocksRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("genui-native-blocks")}
+      devicePreference
+      description={gt(
+        "Render genui replies as native checklists, plans, and result panels that keep their state and can send answers back to the agent. While off, they show as code.",
+      )}
+      control={
+        <Switch
+          checked={settings.genuiNativeBlocksEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ genuiNativeBlocksEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Native GenUI blocks")}
+        />
+      }
+    />
+  );
+}
+
+function ProjectOverviewRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("project-overview-beta")}
+      devicePreference
+      description={gt(
+        "Show a project overview with threads that need attention, work in progress, and recent activity. Open it from a project's menu, the command palette, or project settings.",
+      )}
+      control={
+        <Switch
+          checked={settings.projectOverviewEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ projectOverviewEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Project overview")}
+        />
+      }
+    />
+  );
+}
+
+function HostResourcesToolRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("host-resources-tool")}
+      settingKeys={["hostResourcesToolEnabled"]}
+      description={gt(
+        "Let agents read this machine's CPU and memory load so they can plan heavy work around it. While off, the host resources tool is refused.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["hostResourcesToolEnabled"]}
+          checked={settings.hostResourcesToolEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ hostResourcesToolEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Host resources tool")}
+        />
       }
     />
   );

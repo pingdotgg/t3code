@@ -57,7 +57,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_environment_host_resources: McpToolAccess.reads(() =>
     Effect.gen(function* () {
-      yield* access;
+      const { settings } = yield* access;
+      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      if (!current.hostResourcesToolEnabled) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            'Host resources is off on this machine. Turn it on in its Settings → Labs, or without a desktop, set "hostResourcesToolEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
+        });
+      }
       const hostResources = yield* HostResources.HostResources;
       return yield* hostResources.read;
     }),

@@ -2,6 +2,8 @@
 
 Agents can return native controls inline in a reply — option pickers, step plans, progress overviews, result panels, and copy buttons — by emitting a fenced `genui` block containing JSON. Use these for small decisions and status; use [Visual replies](./html-renders.md) for charts, diagrams, and full applications.
 
+Native blocks are a Labs feature: turn on **Native GenUI blocks** in Settings → Labs. While off, `genui` fences show as code.
+
 ## Block types
 
 | Type        | Use when the reply needs                               |

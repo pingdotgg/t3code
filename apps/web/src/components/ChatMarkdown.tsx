@@ -1872,6 +1872,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const sourceOffset = use(ChatMarkdownSourceOffsetContext);
+    const genuiNativeBlocksEnabled = useClientSettings(
+      (settings) => settings.genuiNativeBlocksEnabled,
+    );
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
       return <pre {...props}>{children}</pre>;
@@ -1879,6 +1882,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     if (
+      genuiNativeBlocksEnabled &&
       language === GENUI_FENCE &&
       (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
     ) {

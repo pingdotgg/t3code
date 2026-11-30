@@ -1868,6 +1868,22 @@ function OpenCommandPaletteDialog(props: {
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
   if (contextualProjectGroup) {
+    if (clientSettings.projectOverviewEnabled) {
+      actionItems.push({
+        kind: "action",
+        value: "action:project-overview",
+        searchTerms: ["project", "dashboard", "overview", "status", "activity"],
+        title: gt("Project overview"),
+        description: contextualProjectGroup.displayName,
+        icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({
+            to: "/project-overview/$projectKey",
+            params: { projectKey: contextualProjectGroup.projectKey },
+          });
+        },
+      });
+    }
     actionItems.push({
       kind: "action",
       value: "action:project-settings",

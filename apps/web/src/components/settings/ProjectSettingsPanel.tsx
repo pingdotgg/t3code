@@ -14,8 +14,8 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { InfoIcon, LayoutDashboardIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -272,6 +272,7 @@ function ProjectDetail({
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
+  const projectOverviewEnabled = useClientSettings((settings) => settings.projectOverviewEnabled);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
@@ -537,6 +538,23 @@ function ProjectDetail({
   return (
     <>
       <SettingsPageContainer className="gap-6">
+        {projectOverviewEnabled ? (
+          <div>
+            <Button
+              variant="outline"
+              size="sm"
+              render={
+                <Link
+                  to="/project-overview/$projectKey"
+                  params={{ projectKey: group.projectKey }}
+                />
+              }
+            >
+              <LayoutDashboardIcon aria-hidden />
+              <T>Project overview</T>
+            </Button>
+          </div>
+        ) : null}
         <Alert variant="info">
           <InfoIcon aria-hidden />
           <AlertDescription>

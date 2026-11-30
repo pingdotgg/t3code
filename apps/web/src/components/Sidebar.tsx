@@ -1028,6 +1028,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const projectOverviewEnabled = useClientSettings((settings) => settings.projectOverviewEnabled);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1327,6 +1328,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt("Pin project"), icon: "pin" },
                   ]
                 : []),
+              ...(projectOverviewEnabled
+                ? [{ id: "project-overview", label: gt("Project overview") }]
+                : []),
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
             ],
             position,
@@ -1344,6 +1348,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "project-overview":
+            if (isMobile) setOpenMobile(false);
+            void router.navigate({
+              to: "/project-overview/$projectKey",
+              params: {
+                projectKey: getSidebarProjectSettingsKey(group, projectGroupingSettings, projects),
+              },
+            });
             return;
           case "project-settings":
             openProjectSettings(group);
