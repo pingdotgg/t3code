@@ -259,7 +259,9 @@ const handlers = {
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),
   preview_recording_start: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}),
+    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
+      Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+    ),
   ),
   preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
