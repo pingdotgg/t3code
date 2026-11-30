@@ -50,6 +50,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   selected: boolean;
+  tabStop: boolean;
   hovered: boolean;
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
@@ -91,7 +92,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         )
       }
       disabled={isDisabled}
-      tabIndex={props.selected ? 0 : -1}
+      tabIndex={props.tabStop ? 0 : -1}
       aria-pressed={props.selected}
       type="button"
       aria-label={isUnavailable || isContextDisabled ? tooltip : props.entry.displayName}
@@ -150,18 +151,24 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   const [hoveredInstanceId, setHoveredInstanceId] = useState<ProviderInstanceId | null>(null);
   // Matches the rail's fixed geometry (w-11, p-1, gap-1, aspect-square buttons, 1px divider, h-5 pill)
   // so opening the picker never forces a synchronous layout read via offsetTop.
-  const selectedIndicatorTop = (() => {
-    if (showFavorites && props.selectedInstanceId === "favorites") {
-      return "calc(var(--spacing) * 3)";
-    }
-    const index = props.instanceEntries.findIndex(
-      (entry) => entry.instanceId === props.selectedInstanceId,
-    );
-    if (index < 0) return null;
-    return showFavorites
-      ? `calc(var(--spacing) * ${14 + index * 10} + 1px)`
-      : `calc(var(--spacing) * ${3 + index * 10})`;
-  })();
+  const favoritesSelected = showFavorites && props.selectedInstanceId === "favorites";
+  const selectedIndex = props.instanceEntries.findIndex(
+    (entry) => entry.instanceId === props.selectedInstanceId,
+  );
+  const selectedIndicatorTop = favoritesSelected
+    ? "calc(var(--spacing) * 3)"
+    : selectedIndex < 0
+      ? null
+      : showFavorites
+        ? `calc(var(--spacing) * ${14 + selectedIndex * 10} + 1px)`
+        : `calc(var(--spacing) * ${3 + selectedIndex * 10})`;
+  // The rail's single Tab stop: the selected button, else the first one.
+  const tabStopId =
+    favoritesSelected || selectedIndex >= 0
+      ? props.selectedInstanceId
+      : showFavorites
+        ? "favorites"
+        : props.instanceEntries[0]?.instanceId;
 
   const handleToolbarKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -225,7 +232,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                         )}
                         onClick={() => props.onSelectInstance("favorites")}
                         type="button"
-                        tabIndex={props.selectedInstanceId === "favorites" ? 0 : -1}
+                        tabIndex={tabStopId === "favorites" ? 0 : -1}
                         aria-label={m(msg("Favorites"))}
                         aria-pressed={props.selectedInstanceId === "favorites"}
                       >
@@ -252,6 +259,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               entry={entry}
               instanceEntries={props.instanceEntries}
               selected={props.selectedInstanceId === entry.instanceId}
+              tabStop={tabStopId === entry.instanceId}
               hovered={hoveredInstanceId === entry.instanceId}
               disabledInstanceIds={props.disabledInstanceIds}
               selectableUnavailableInstanceIds={props.selectableUnavailableInstanceIds}

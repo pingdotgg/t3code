@@ -15,7 +15,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -78,7 +78,6 @@ export const DockedPickerContext = createContext<{ modelLabel: string }>({ model
 export interface ProviderModelPickerActions {
   open: () => void;
   close: () => void;
-  toggle: () => void;
   isOpen: () => boolean;
 }
 
@@ -104,7 +103,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   open?: boolean;
   /** Forces an uncontrolled picker closed when its host hides (e.g. collapsed composer or modal). */
   forceClosed?: boolean;
-  actionsRef?: RefObject<ProviderModelPickerActions | null>;
+  /** Collects the actions of every mounted placement; a collapsed mobile composer can mount two. */
+  actionsRef?: RefObject<Set<ProviderModelPickerActions>>;
   popupAlign?: "start" | "end";
   triggerClassName?: string;
   triggerLabel?: string;
@@ -139,20 +139,22 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setUncontrolledIsMenuOpen(nextOpen);
     }
   };
-  useImperativeHandle(props.actionsRef, () => ({
-    open: () => {
-      if (!props.disabled) setIsMenuOpen(true);
-    },
-    close: () => setIsMenuOpen(false),
-    toggle: () => {
-      if (isMenuOpen) {
-        setIsMenuOpen(false);
-      } else if (!props.disabled) {
-        setIsMenuOpen(true);
-      }
-    },
-    isOpen: () => isMenuOpen,
-  }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this placement's latest actions to its host; each placement removes only its own
+  useLayoutEffect(() => {
+    const placements = props.actionsRef?.current;
+    if (!placements) return;
+    const actions: ProviderModelPickerActions = {
+      open: () => {
+        if (!props.disabled) setIsMenuOpen(true);
+      },
+      close: () => setIsMenuOpen(false),
+      isOpen: () => isMenuOpen,
+    };
+    placements.add(actions);
+    return () => {
+      placements.delete(actions);
+    };
+  });
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,

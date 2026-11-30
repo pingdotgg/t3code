@@ -14,7 +14,7 @@ import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
-import { ProviderModelPicker } from "./ProviderModelPicker";
+import { ProviderModelPicker, type ProviderModelPickerActions } from "./ProviderModelPicker";
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [
@@ -386,4 +386,58 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("keeps the remaining placement reachable after a sibling placement unmounts", async () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const options = new Map([[instanceId, [{ slug: "only", name: "Only model" }]]]);
+  const placements = { current: new Set<ProviderModelPickerActions>() };
+  const picker = (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="only"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      actionsRef={placements}
+      onInstanceModelChange={() => {}}
+    />
+  );
+  let showSecond: (show: boolean) => void = () => {};
+  function Host() {
+    const [second, setSecond] = useState(true);
+    showSecond = setSecond;
+    return (
+      <>
+        {picker}
+        {second ? picker : null}
+      </>
+    );
+  }
+
+  await using _screen = await render(<Host />);
+  expect(placements.current.size).toBe(2);
+  await act(() => showSecond(false));
+  expect(placements.current.size).toBe(1);
+  await act(() => {
+    for (const placement of placements.current) placement.open();
+  });
+  await expect.element(page.getByRole("option", { name: /Only model/ })).toBeVisible();
+  expect([...placements.current].some((placement) => placement.isOpen())).toBe(true);
 });

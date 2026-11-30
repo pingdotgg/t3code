@@ -18,7 +18,6 @@ import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubPro
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
-  Fragment,
   memo,
   useState,
   useEffect,
@@ -335,10 +334,7 @@ function ModelPickerList({
         void legendListRef.current?.scrollIndexIntoView?.(options);
         return;
       }
-      const items = plainListRef.current?.querySelectorAll<HTMLElement>(
-        '[data-slot="combobox-item"]',
-      );
-      items?.[options.index]?.scrollIntoView({ block: "nearest" });
+      plainListRef.current?.children[options.index]?.scrollIntoView({ block: "nearest" });
     },
   }));
 
@@ -378,7 +374,7 @@ function ModelPickerList({
             ref={plainListRef}
             onScroll={updatePlainScrollFades}
             className={cn(
-              "scrollbar-gutter-stable flex h-full flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-y-contain py-1.5 pl-2 pr-px [&::-webkit-scrollbar-track]:my-2",
+              "scrollbar-gutter-stable h-full space-y-0.5 overflow-x-hidden overflow-y-auto overscroll-y-contain py-1.5 pl-2 pr-px [&::-webkit-scrollbar-track]:my-2",
               getVirtualizedScrollFadeClassName({
                 top: showTopScrollFade,
                 bottom: showBottomScrollFade,
@@ -386,7 +382,7 @@ function ModelPickerList({
             )}
           >
             {itemKeys.map((item, index) => (
-              <Fragment key={item}>{renderItem({ item, index })}</Fragment>
+              <div key={item}>{renderItem({ item, index })}</div>
             ))}
           </div>
         )}

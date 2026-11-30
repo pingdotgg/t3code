@@ -549,6 +549,17 @@ export interface ChatComposerProps {
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
 
+function isAnyModelPickerOpen(pickers: ReadonlySet<ProviderModelPickerActions>) {
+  return [...pickers].some((picker) => picker.isOpen());
+}
+
+function setModelPickersOpen(pickers: ReadonlySet<ProviderModelPickerActions>, open: boolean) {
+  for (const picker of pickers) {
+    if (open) picker.open();
+    else picker.close();
+  }
+}
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -1148,7 +1159,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
-  const modelPickerActionsRef = useRef<ProviderModelPickerActions | null>(null);
+  const modelPickerActionsRef = useRef(new Set<ProviderModelPickerActions>());
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -2102,7 +2113,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speech: speechInput,
     disabled: dictationDisabled,
     terminalOpen,
-    modelPickerOpen: () => modelPickerActionsRef.current?.isOpen() ?? false,
+    modelPickerOpen: () => isAnyModelPickerOpen(modelPickerActionsRef.current),
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
 
@@ -2152,7 +2163,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          modelPickerActionsRef.current?.open();
+          setModelPickersOpen(modelPickerActionsRef.current, true);
         }
         return;
       }
@@ -3441,7 +3452,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       flushSync(() => setIsComposerFocused(true));
     }
-    modelPickerActionsRef.current?.open();
+    setModelPickersOpen(modelPickerActionsRef.current, true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
@@ -3533,8 +3544,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       },
       toggleModelPicker: () => {
-        if (modelPickerActionsRef.current?.isOpen()) {
-          modelPickerActionsRef.current.close();
+        if (isAnyModelPickerOpen(modelPickerActionsRef.current)) {
+          setModelPickersOpen(modelPickerActionsRef.current, false);
         } else {
           openModelPickerStable();
         }
@@ -3561,7 +3572,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
-      isModelPickerOpen: () => modelPickerActionsRef.current?.isOpen() ?? false,
+      isModelPickerOpen: () => isAnyModelPickerOpen(modelPickerActionsRef.current),
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
