@@ -178,6 +178,7 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
     router: false,
   });
   await expect.element(page.getByText(`Thread ${first.id}`).first()).toBeVisible();
+  await expect.element(page.getByText(`Thread ${second.id}`).first()).toBeVisible();
   await expect.element(page.getByText("Answer 15 for thread-b.")).toBeVisible();
   const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   scroller.style.height = "360px";
@@ -200,6 +201,7 @@ it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its wh
   };
 
   await act(async () => scroller.focus());
+  await expect.poll(() => document.activeElement).toBe(scroller);
   await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
   await vi.waitFor(() =>
     expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`),
