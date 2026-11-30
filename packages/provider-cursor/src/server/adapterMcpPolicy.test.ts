@@ -277,6 +277,35 @@ describe("Cursor team MCP policy", () => {
     }).pipe(Effect.scoped, Effect.provide(policyLayer)),
   );
 
+  it.effect(
+    "checks a restored project MCP server after a successful read observed its removal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cursor = yield* policyHarness({ blockBuiltIn: false });
+        const configPath = `${cursor.workspace}/.cursor/mcp.json`;
+        const servers = { docs: { command: "${workspaceFolder}/blocked-docs" } };
+        yield* cursor.setProjectServers(servers);
+        const blocked = yield* cursor.turn();
+        assert.deepEqual(blocked.servers, []);
+        assert.lengthOf(blocked.notices, 1);
+        yield* cursor.allowDocs;
+
+        // A directory in place of mcp.json causes a read failure even under elevated permissions.
+        yield* fs.remove(configPath);
+        yield* fs.makeDirectory(configPath);
+        yield* cursor.turn();
+        yield* fs.remove(configPath, { recursive: true });
+        yield* cursor.setProjectServers(servers);
+        assert.deepEqual((yield* cursor.turn()).servers, []);
+
+        yield* cursor.setProjectServers({});
+        assert.deepEqual((yield* cursor.turn()).servers, []);
+        yield* cursor.setProjectServers(servers);
+        assert.deepEqual((yield* cursor.turn()).servers, ["docs"]);
+      }).pipe(Effect.scoped, Effect.provide(policyLayer)),
+  );
+
   it.effect("checks a project server named t3-code apart from the built-in server", () =>
     Effect.gen(function* () {
       const cursor = yield* policyHarness({ blockBuiltIn: true });

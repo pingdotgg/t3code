@@ -2837,14 +2837,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         };
 
         const resolveWorkspaceMcpServers = (
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          cwd: ProviderAdapter.ProviderAdapterV2RuntimePolicy["cwd"],
+          includeProject: boolean,
         ) => {
-          const { cwd } = runtimePolicy;
           return cwd === null
-            ? Effect.succeed({})
-            : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
-                includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
-              }).pipe(
+            ? Effect.undefined
+            : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, { includeProject }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -2853,7 +2851,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.logWarning("orchestration-v2.cursor-workspace-mcp-unresolved", {
                     cwd,
                     cause,
-                  }).pipe(Effect.as({})),
+                  }).pipe(Effect.as(undefined)),
                 ),
               );
         };
@@ -3127,7 +3125,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let starting = true;
             // Inline servers go only in the send and are read once per turn: Cursor checks them against
             // team MCP policy on every run, and the retry must offer the definitions the check saw.
-            const workspaceMcpServers = yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy);
+            const includeProject = cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
+            const workspaceMcpServers = yield* resolveWorkspaceMcpServers(
+              turnInput.runtimePolicy.cwd,
+              includeProject,
+            );
+            const canConfirmRemoval = includeProject && workspaceMcpServers !== undefined;
             const sessionMcpServers = cursorMcpServers(mcpSession);
             const configuredServers: Record<string, McpServerConfig> = {
               ...workspaceMcpServers,
@@ -3144,8 +3147,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                       [...previous.definitions].filter(
                         ([name, config]) =>
                           isBuiltIn(name) ||
-                          !Object.hasOwn(configuredServers, name) ||
-                          Equal.equals(config, configuredServers[name]),
+                          (Object.hasOwn(configuredServers, name)
+                            ? Equal.equals(config, configuredServers[name])
+                            : !canConfirmRemoval),
                       ),
                     ),
                   },
