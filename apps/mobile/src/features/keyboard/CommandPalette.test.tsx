@@ -75,6 +75,10 @@ vi.mock("../../state/queries", () => ({
 }));
 vi.mock("../../state/threads", () => ({ threadEnvironment: { visit: {} } }));
 vi.mock("../threads/useCanShareWithGuest", () => ({ useCanShareWithGuest: () => false }));
+vi.mock("../../state/threadHandoff", () => ({ useCanMoveThreads: () => false }));
+vi.mock("../home/projects-in-sidebar-order", () => ({
+  useProjectsInSidebarOrder: (projects: readonly unknown[]) => projects,
+}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: { prepareTriage: { permissionAtom: () => ({}) } },
 }));
