@@ -5,7 +5,9 @@ import {
   injectMcpAppCsp,
   injectMcpAppThemeBootstrap,
   injectMcpAppCookieBootstrap,
+  injectMcpAppDocumentBootstrap,
   MCP_APP_COLOR_SCHEME_PARAM,
+  MCP_APP_DOCUMENT_MESSAGE,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -40,13 +42,63 @@ describe("mcpAppContentSecurityPolicy", () => {
 
 describe("injectMcpAppCsp", () => {
   it("puts the policy after the doctype and ahead of every script", () => {
-    const html = "<!DOCTYPE html><html><head><script>x()</script></head></html>";
+    const html = "<!DOCTYPE html><body><script>x()</script></body>";
     const injected = injectMcpAppCsp(html, undefined);
     expect(injected.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"')).toBe(
       true,
     );
     expect(injected.indexOf("connect-src 'none'")).toBeLessThan(injected.indexOf("<script>"));
     expect(injectMcpAppCsp("<p>hi</p>", undefined).startsWith("<!doctype html><meta")).toBe(true);
+  });
+
+  it("keeps the app's head opener and its attributes ahead of T3's injected tags", () => {
+    const head = `<head data-widget-mode="chart" data-note='a > b'>`;
+    const served = injectMcpAppDocumentBootstrap(
+      injectMcpAppCookieBootstrap(
+        injectMcpAppThemeBootstrap(
+          injectMcpAppCsp(
+            `<!doctype html>\n<html lang="en">\n${head}<title>Demo</title><script>vendor()</script></head></html>`,
+            undefined,
+          ),
+        ),
+      ),
+    );
+    const prefix = `<!doctype html>\n<html lang="en">\n${head}`;
+    expect(served.startsWith(prefix)).toBe(true);
+    expect(served.indexOf("Content-Security-Policy")).toBe(
+      prefix.length + '<meta http-equiv="'.length,
+    );
+    expect(served.indexOf(MCP_APP_DOCUMENT_MESSAGE)).toBeLessThan(served.indexOf("vendor()"));
+    expect(served.indexOf("document.cookie")).toBeLessThan(served.indexOf("vendor()"));
+    expect(served.indexOf("window.addEventListener")).toBeLessThan(served.indexOf("vendor()"));
+  });
+
+  it("reads quotes only at the start of an attribute value", () => {
+    const head = `<head data-note=don't data-mode=a"b>`;
+    const html = `<!doctype html><html>${head}<script>vendor()</script><!-- don't --></head></html>`;
+    const served = injectMcpAppDocumentBootstrap(injectMcpAppCsp(html, undefined));
+    expect(served.startsWith(`<!doctype html><html>${head}<meta`)).toBe(true);
+    expect(served.indexOf(MCP_APP_DOCUMENT_MESSAGE)).toBeLessThan(served.indexOf("vendor()"));
+  });
+
+  it("still serves snapshots captured before the policy moved inside the head", () => {
+    const legacy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'"><html><head id="app"><script>vendor()</script></head></html>`;
+    const served = injectMcpAppDocumentBootstrap(legacy);
+    expect(served.indexOf("Content-Security-Policy")).toBeLessThan(
+      served.indexOf(MCP_APP_DOCUMENT_MESSAGE),
+    );
+    expect(served.indexOf(MCP_APP_DOCUMENT_MESSAGE)).toBeLessThan(
+      served.indexOf('<head id="app">'),
+    );
+  });
+
+  it("keeps the policy right after the doctype when non-HTML whitespace would open an implicit head", () => {
+    const html = `<!doctype html>\u00A0<html><head id="app"><script>vendor()</script></head></html>`;
+    const served = injectMcpAppDocumentBootstrap(injectMcpAppCsp(html, undefined));
+    expect(served.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
+      true,
+    );
+    expect(served.indexOf(MCP_APP_DOCUMENT_MESSAGE)).toBeLessThan(served.indexOf("\u00A0<html>"));
   });
 });
 
