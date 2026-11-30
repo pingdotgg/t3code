@@ -44,6 +44,7 @@ import { Menu } from "../../../components/ui/Menu";
 import { KIN_CHAT_COPY } from "@t3tools/client-runtime/kin/kinChatFeed";
 import { KIN_WORKING_COPY } from "@t3tools/client-runtime/kin/kinChatWorking";
 import { kinComposerAction, type KinStopState } from "@t3tools/client-runtime/kin/kinLive";
+import { useKinSendHoldNow } from "@t3tools/client-runtime/kin/react/kinSendHold";
 import type { ComposerEditorHandle } from "../../../native/T3ComposerEditor.types";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import {
@@ -145,6 +146,10 @@ export function KinComposer({
   readonly bottomInset: number;
   /** Called once the message is in the outbox, so the feed can show the end. */
   readonly onSend: () => void;
+  /** Called as the box empties for a send, which starts the hold before Send can turn into Stop. */
+  readonly onSending: () => void;
+  /** When this person last sent in this chat, from any send path; null before any. */
+  readonly sentAt: number | null;
   readonly onFocusChange?: (focused: boolean) => void;
   /** Owned by the feed, which writes into the composer through `ref`. */
   readonly editorRef: RefObject<ComposerEditorHandle | null>;
@@ -274,11 +279,17 @@ export function KinComposer({
       ? kinMentionQuery(draft.text, selection.end, mentionable)
       : null;
   const length = draft.text.trim().length;
+  const now = useKinSendHoldNow(props.sentAt);
   // As in a coding thread: with nothing typed or attached, the Send spot is Stop while an agent works.
   const action =
     props.stop === null
       ? ({ kind: "send" } as const)
-      : kinComposerAction({ ...props.stop, hasContent: length > 0 || hasAttachments });
+      : kinComposerAction({
+          ...props.stop,
+          hasContent: length > 0 || hasAttachments,
+          sentAt: props.sentAt,
+          now,
+        });
   const tooLong = length > KIN_MESSAGE_MAX_LENGTH;
   const canSend =
     (length > 0 || hasAttachments) &&
@@ -356,6 +367,7 @@ export function KinComposer({
     const attachments = await uploadedAttachments(snapshot.attachments);
     if (attachments === null) return;
     // The outbox entry owns the uploads from here; only this device's copies are swept below.
+    props.onSending();
     clearComposerDraftContent(draftKey, { deferAttachmentCleanup: true });
     const held = appAtomRegistry.get(pendingAtom);
     const queued = await kinOutbox.enqueue({
