@@ -11,4 +11,7 @@ export default Effect.gen(function* () {
   if (!existing.has("os")) yield* sql`ALTER TABLE kin_client_builds ADD COLUMN os TEXT`;
   if (!existing.has("kin_level"))
     yield* sql`ALTER TABLE kin_client_builds ADD COLUMN kin_level INTEGER`;
+  // Who Kin resolved the session to when it connected: an owner's paired phone has no binding.
+  if (!existing.has("person_id"))
+    yield* sql`ALTER TABLE kin_client_builds ADD COLUMN person_id TEXT`;
 });

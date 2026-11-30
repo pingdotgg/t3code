@@ -34,6 +34,7 @@ it.effect("a session seen twice keeps its first time and its latest build", () =
         last_seen_at: 200,
         os: null,
         kin_level: null,
+        person_id: null,
       },
     ]);
   }).pipe(Effect.provide(Sqlite.layerMemory)),

@@ -1,4 +1,11 @@
-import { KinAppRpcs, KinChatError, type ClientSurface } from "@t3tools/contracts";
+import {
+  AuthKinChatScope,
+  KinAppRpcs,
+  KinChatError,
+  sessionGrantsScope,
+  type ClientSurface,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -6,6 +13,7 @@ import * as Option from "effect/Option";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import packageJson from "../../package.json" with { type: "json" };
+import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import * as ClientBuilds from "./clientBuilds.ts";
 import { KinServer } from "./KinServer.ts";
@@ -132,4 +140,39 @@ export const makeKinAppHandlers = Effect.fn("makeKinAppHandlers")(function* (
       };
     }),
   });
+});
+
+/** Records the build a Kin session connects with, under the person Kin resolves it to. */
+export const recordClientBuild = Effect.fn("KinAppRequirement.recordClientBuild")(function* (
+  session: AuthenticatedSession,
+  client: {
+    readonly surface?: ClientSurface;
+    readonly appVersion?: string;
+    readonly clientOs?: string;
+    readonly kinLevel?: number;
+  },
+) {
+  // The check every Kin request passes: an owner's standard pairing holds no literal `kin:chat`.
+  if (!sessionGrantsScope({ authenticated: true, permissions: session.scopes }, AuthKinChatScope))
+    return;
+  const services = Option.flatMap(yield* Effect.serviceOption(KinServer), (kin) => kin.services);
+  if (Option.isNone(services)) return;
+  yield* Effect.gen(function* () {
+    const [person] = yield* (yield* KinIdentity).resolve(session);
+    // Stamped on Kin's clock, as `olderThan` reads it: a dev play-test's moved clock too.
+    const at = yield* Clock.currentTimeMillis;
+    yield* ClientBuilds.seen({
+      sessionId: session.sessionId,
+      surface:
+        client.surface === undefined || client.surface === "cli" ? "unknown" : client.surface,
+      build: client.appVersion ?? "unknown",
+      ...(client.clientOs === undefined ? {} : { os: client.clientOs }),
+      ...(client.kinLevel === undefined ? {} : { kinLevel: client.kinLevel }),
+      ...(person === undefined ? {} : { personId: person.personId }),
+      at,
+    });
+  }).pipe(
+    Effect.provideContext(services.value),
+    Effect.catchCause((cause) => Effect.logWarning("Could not record Kin client build", cause)),
+  );
 });

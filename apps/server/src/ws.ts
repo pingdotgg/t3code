@@ -1,8 +1,10 @@
 import { decodeKinAfterAccess, makeKinHandlers } from "./kin/rpcHandlers.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
-import * as ClientBuilds from "./kin/clientBuilds.ts";
-import { loadAppRequirement, type KinAppConnection } from "./kin/appRequirement.ts";
-import { KinServer } from "./kin/KinServer.ts";
+import {
+  loadAppRequirement,
+  recordClientBuild,
+  type KinAppConnection,
+} from "./kin/appRequirement.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -17,7 +19,6 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -40,7 +41,6 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
-  AuthKinChatScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -3862,30 +3862,10 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         const kinLevel = readClientKinLevel(request);
-        if (session.scopes.includes(AuthKinChatScope)) {
-          const kin = yield* Effect.serviceOption(KinServer);
-          const services = Option.flatMap(kin, (kin) => kin.services);
-          if (Option.isSome(services)) {
-            const { surface, appVersion, clientOs } = clientAnalyticsProps;
-            // Stamped on Kin's clock, as `olderThan` reads it: a dev play-test's moved clock too.
-            yield* Clock.currentTimeMillis.pipe(
-              Effect.flatMap((at) =>
-                ClientBuilds.seen({
-                  sessionId: session.sessionId,
-                  surface: surface === "cli" ? "unknown" : (surface ?? "unknown"),
-                  build: appVersion ?? "unknown",
-                  ...(clientOs === undefined ? {} : { os: clientOs }),
-                  ...(kinLevel === undefined ? {} : { kinLevel }),
-                  at,
-                }),
-              ),
-              Effect.provideContext(services.value),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Could not record Kin client build", cause),
-              ),
-            );
-          }
-        }
+        yield* recordClientBuild(session, {
+          ...clientAnalyticsProps,
+          ...(kinLevel === undefined ? {} : { kinLevel }),
+        });
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {

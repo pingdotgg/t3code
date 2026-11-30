@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthKinChatScope,
   AuthSessionId,
   AuthStandardClientScopes,
   type EnvironmentAuthorizationError,
@@ -11,12 +12,14 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import {
   gateFor,
   loadAppRequirement,
+  recordClientBuild,
   TOO_OLD,
   type KinAppClient,
   type KinAppConnection,
@@ -24,7 +27,6 @@ import {
 import { pairSession } from "./auth/ProofKeySessions.testkit.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
 import * as Chat from "./chat/layer.ts";
-import * as ClientBuilds from "./clientBuilds.ts";
 import * as Kin from "./layer.ts";
 import { kinHostDependencies } from "./lead/layer.testkit.ts";
 import { makeKinHandlers } from "./rpcHandlers.ts";
@@ -134,6 +136,12 @@ it.effect("an invalid minimum gates nothing and logs once", () =>
   }),
 );
 
+const builds = (handlers: object) =>
+  call(handlers, "kin.app.builds") as Effect.Effect<{
+    minimumLevel: number | null;
+    phones: Array<{ person: string | null; level: number | null; below: boolean }>;
+  }>;
+
 it.effect("the owner sees each phone in use, its person, level and whether it is below", () =>
   Effect.gen(function* () {
     yield* pairSession(session.sessionId);
@@ -144,18 +152,23 @@ it.effect("the owner sees each phone in use, its person, level and whether it is
       VALUES ('meera', ${orgId}, 'meera', 'Meera', '2026-11-15T00:00:00.000Z', 'member')`;
     yield* sql`INSERT INTO kin_session_bindings (session_id, org_id, person_id, bound_at)
       VALUES ('meera-phone', ${orgId}, 'meera', 0)`;
-    for (const [sessionId, surface, os, kinLevel, at] of [
-      ["meera-phone", "mobile", "Android", 2, 2_000],
-      ["unbound-phone", "mobile", "iOS", undefined, 1_000],
-      ["meera-web", "web", "macOS", undefined, 3_000],
+    const member = (sessionId: string) => ({
+      ...session,
+      sessionId: AuthSessionId.make(sessionId),
+      subject: "kin-member",
+      scopes: [AuthKinChatScope],
+    });
+    for (const [connected, surface, clientOs, kinLevel, at] of [
+      [member("meera-phone"), "mobile", "Android", 2, 2_000],
+      [member("unbound-phone"), "mobile", "iOS", undefined, 1_000],
+      [member("meera-web"), "web", "macOS", undefined, 3_000],
     ] as const) {
-      yield* ClientBuilds.seen({
-        sessionId,
+      yield* TestClock.setTime(at);
+      yield* recordClientBuild(connected, {
         surface,
-        build: "1.4.0",
-        os,
+        appVersion: "1.4.0",
+        clientOs,
         ...(kinLevel === undefined ? {} : { kinLevel }),
-        at,
       });
     }
     const handlers = yield* makeKinHandlers(
@@ -185,5 +198,33 @@ it.effect("the owner sees each phone in use, its person, level and whether it is
         },
       ],
     });
+  }).pipe(Effect.provide(kin)),
+);
+
+it.effect("the owner's own phone, paired the standard way, is listed under the owner", () =>
+  Effect.gen(function* () {
+    yield* pairSession(session.sessionId);
+    const services = Option.getOrThrow((yield* Kin.KinServer).services);
+    const owner = Context.get(services, KinIdentity).owner;
+    const sql = yield* SqlClient.SqlClient;
+    const [name] = yield* sql<{ display_name: string }>`SELECT display_name FROM kin_people
+      WHERE org_id = ${owner.orgId} AND person_id = ${owner.personId}`;
+    // The socket's step for an ordinary standard pairing: no `kin:chat` among its scopes.
+    yield* recordClientBuild(session, {
+      surface: "mobile",
+      appVersion: "1.4.0",
+      clientOs: "iOS",
+      kinLevel: 1,
+    });
+    const handlers = yield* makeKinHandlers(
+      session,
+      undefined,
+      atMinimum(null, { surface: "web" }),
+    );
+    // Before raising the minimum to 2, the owner must see their own level-1 phone.
+    assert.deepStrictEqual(
+      (yield* builds(handlers)).phones.map(({ person, level }) => ({ person, level })),
+      [{ person: name?.display_name ?? "(no owner name)", level: 1 }],
+    );
   }).pipe(Effect.provide(kin)),
 );
