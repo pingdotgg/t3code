@@ -12333,6 +12333,7 @@
   "ade1cf4e2c1ff4b4": "{label}: {remaining}% left, {timeLeft}% of the window left",
   "f6116fcec2d2ea7f": "{remaining}% left · {timeLeft}% of the window left",
   "07f5912af296f9ea": "{remaining}% left",
+  "de040014896526eb": "{used}% used · {remaining}% left",
   "a01c358de99da345": "Resets {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Resets {resetsAt}",
   "69b2a63d2321a66c": "Using…",

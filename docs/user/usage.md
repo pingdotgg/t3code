@@ -73,3 +73,12 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+## Connect Mistral Vibe limits
+
+1. In **Settings → Providers → Usage providers**, select **Add HTTP source**.
+2. Set the endpoint to `https://api.mistral.ai/v1/billing/budget`.
+3. Enter the Vibe API key with access to the organization's billing usage in **Bearer token**.
+4. Open **Usage → Limits** to see the used and remaining percentages and the next reset.
+
+T3 Code reads the monthly Vibe Code allowance from Mistral. It shows the allowance when the account has a budget. For ACP threads, open the Limits dashboard to check the shared Vibe allowance.

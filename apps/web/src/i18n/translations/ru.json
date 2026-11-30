@@ -12325,6 +12325,7 @@
   "ade1cf4e2c1ff4b4": "{label}: осталось {remaining}%, от окна осталось {timeLeft}%",
   "f6116fcec2d2ea7f": "Осталось {remaining}% · от окна осталось {timeLeft}%",
   "07f5912af296f9ea": "Осталось {remaining}%",
+  "de040014896526eb": "Использовано {used}% · Осталось {remaining}%",
   "a01c358de99da345": "Сброс {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Сброс {resetsAt}",
   "69b2a63d2321a66c": "Использование…",

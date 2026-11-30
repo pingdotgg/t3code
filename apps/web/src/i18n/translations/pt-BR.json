@@ -12324,6 +12324,7 @@
   "ade1cf4e2c1ff4b4": "{label}: {remaining}% restante, {timeLeft}% da janela restante",
   "f6116fcec2d2ea7f": "{remaining}% restante · {timeLeft}% da janela restante",
   "07f5912af296f9ea": "{remaining}% restante",
+  "de040014896526eb": "{used}% usado · {remaining}% restante",
   "a01c358de99da345": "Redefine {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Redefine {resetsAt}",
   "69b2a63d2321a66c": "Usando…",

@@ -12324,6 +12324,7 @@
   "ade1cf4e2c1ff4b4": "{label} : {remaining} % restant, {timeLeft} % de la fenêtre restant",
   "f6116fcec2d2ea7f": "{remaining} % restant · {timeLeft} % de la fenêtre restant",
   "07f5912af296f9ea": "{remaining} % restant",
+  "de040014896526eb": "{used} % utilisés · {remaining} % restants",
   "a01c358de99da345": "Réinitialisation {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Réinitialisation {resetsAt}",
   "69b2a63d2321a66c": "Utilisation…",

@@ -510,11 +510,12 @@ export function UsageLimitsSection({
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
               {account.windows.map((window) => {
                 const reset = resetLabels(window, now, m);
+                const remaining = remainingPercent(window);
                 return (
                   <View key={window.id} className="flex-row justify-between gap-3">
                     <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                    <Text className="shrink text-right text-sm text-foreground-muted">
+                      {gt("{used}% used · {remaining}% left", { used: 100 - remaining, remaining })}
                       {reset ? ` · ${reset.compact}` : ""}
                     </Text>
                   </View>

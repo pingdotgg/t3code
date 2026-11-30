@@ -1786,6 +1786,7 @@
   "bdb25fc7329e1ea7": "Nenhum limite semanal informado",
   "2a868f5893b8a3d0": "Restante da assinatura",
   "07f5912af296f9ea": "{remaining}% restante",
+  "de040014896526eb": "{used}% usado · {remaining}% restante",
   "f60ed5fcf4fd471c": "{window} · {remaining}% restante",
   "30106fc3a8643199": "restante",
   "bd8554c7671b01a1": "N/D",

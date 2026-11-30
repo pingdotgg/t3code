@@ -1786,6 +1786,7 @@
   "bdb25fc7329e1ea7": "Ingen veckogräns rapporterades",
   "2a868f5893b8a3d0": "Kvar av prenumerationen",
   "07f5912af296f9ea": "{remaining} % kvar",
+  "de040014896526eb": "{used}% använt · {remaining}% kvar",
   "f60ed5fcf4fd471c": "{window} · {remaining} % kvar",
   "30106fc3a8643199": "kvar",
   "bd8554c7671b01a1": "Saknas",

@@ -12349,6 +12349,7 @@
   "ade1cf4e2c1ff4b4": "{label}：剩余 {remaining}%，窗口剩余 {timeLeft}%",
   "f6116fcec2d2ea7f": "剩余 {remaining}% · 窗口剩余 {timeLeft}%",
   "07f5912af296f9ea": "剩余 {remaining}%",
+  "de040014896526eb": "已用 {used}% · 剩余 {remaining}%",
   "a01c358de99da345": "{resetsAt} 重置 · {resetsIn}",
   "93b30237a69f3fc4": "{resetsAt} 重置",
   "69b2a63d2321a66c": "正在使用…",

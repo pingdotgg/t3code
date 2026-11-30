@@ -2,10 +2,13 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  UsageLimitSourceId,
   type ServerProvider,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -13,6 +16,56 @@ import { render } from "../../../test/render";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
+
+it("places the HTTP quota legend next to the remaining percentage on desktop", async () => {
+  const source = {
+    id: UsageLimitSourceId.make("vibe"),
+    kind: "http",
+    label: "Mistral Vibe",
+    checkedAt,
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "vibe",
+        label: "Vibe Code",
+        windows: [
+          {
+            id: "monthly",
+            kind: "monthly",
+            label: "Monthly allowance",
+            usedPercent: 58,
+            resetsAt: "2026-10-25T17:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  } satisfies UsageLimitSourceSnapshot;
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [source] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const remaining = screen.getByText("42%", { exact: true });
+  const legend = screen.getByText("Vibe Code", { exact: true });
+  await expect.element(remaining).toBeVisible();
+  await expect.element(legend).toBeVisible();
+  await expect.element(screen.getByText("↻ 1h 0m")).toBeVisible();
+  expect(legend.element().getBoundingClientRect().left).toBeGreaterThan(
+    remaining.element().getBoundingClientRect().right,
+  );
+});
 
 function managedChatGpt(instanceId: string, displayName: string): ServerProvider {
   return {

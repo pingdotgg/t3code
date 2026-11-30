@@ -12319,6 +12319,7 @@
   "ade1cf4e2c1ff4b4": "{label}: queda un {remaining}%, queda un {timeLeft}% de la ventana",
   "f6116fcec2d2ea7f": "Queda un {remaining}% · queda un {timeLeft}% de la ventana",
   "07f5912af296f9ea": "Queda un {remaining}%",
+  "de040014896526eb": "{used}% usado · {remaining}% restante",
   "a01c358de99da345": "Se restablece {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Se restablece {resetsAt}",
   "69b2a63d2321a66c": "Usando…",

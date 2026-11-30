@@ -12270,6 +12270,7 @@
   "ade1cf4e2c1ff4b4": "{label}: {remaining}% 남음, 기간 {timeLeft}% 남음",
   "f6116fcec2d2ea7f": "{remaining}% 남음 · 기간 {timeLeft}% 남음",
   "07f5912af296f9ea": "{remaining}% 남음",
+  "de040014896526eb": "{used}% 사용 · {remaining}% 남음",
   "a01c358de99da345": "{resetsAt} 초기화 · {resetsIn}",
   "93b30237a69f3fc4": "{resetsAt} 초기화",
   "69b2a63d2321a66c": "사용 중…",
