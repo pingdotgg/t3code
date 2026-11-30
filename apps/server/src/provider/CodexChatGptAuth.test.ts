@@ -750,6 +750,22 @@ it.effect(
       }),
     ),
 );
+it.effect("renews a token that would expire before Codex next asks for one", () =>
+  provision(
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
+      // Codex re-runs the token helper only every ~5 minutes and keeps the answer until then.
+      yield* TestClock.adjust("56 minutes");
+      const renewed = yield* h.auth.access;
+      assert.strictEqual(h.refreshes(), 1);
+      assert.strictEqual(renewed.accessToken, "access-1");
+      yield* h.auth.access;
+      assert.strictEqual(h.refreshes(), 1);
+    }),
+  ),
+);
 it.effect("rejects invalid ID token nonce without saving credentials", () =>
   provision(
     Effect.gen(function* () {
