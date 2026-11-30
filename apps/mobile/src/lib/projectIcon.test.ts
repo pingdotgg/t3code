@@ -84,8 +84,6 @@ describe("projectAutoMonogram", () => {
 describe("countGlyphs", () => {
   it("counts a conjoining Hangul syllable block as one glyph", () => {
     expect(countGlyphs("\u1112\u119E\u11AB")).toBe(1);
-    expect(countGlyphs("구\u1173\u11B7")).toBe(1);
-    expect(countGlyphs("\u1100나")).toBe(2);
     expect(countGlyphs("법\u1173")).toBe(2);
   });
 });

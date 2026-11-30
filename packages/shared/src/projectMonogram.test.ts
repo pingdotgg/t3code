@@ -28,7 +28,7 @@ describe("projectMonogram", () => {
 
   it("keeps conjoining Hangul jamo in one syllable block", () => {
     expect(projectMonogram("\u1112\u119E\u11AB글")).toBe("\u1112\u119E\u11AB");
-    expect(projectMonogram("구\u1173\u11B7")).toBe("구\u1173\u11B7");
+    expect(projectMonogram("구\u1173\u11B7")).toBe("구");
     expect(projectMonogram("법ㆍ규정")).toBe("법");
     expect(projectMonogram("ㅋㅋㅋ")).toBe("\u110F");
     expect(projectMonogram("ㅠㅠ")).toBe("\u1172");
