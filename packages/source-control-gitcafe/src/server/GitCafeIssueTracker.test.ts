@@ -88,7 +88,7 @@ describe("GitCafeIssueTracker", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("links an issue for a token refused its comments", () => {
+  it.effect("links and opens an issue for a token refused its comments", () => {
     const server = fakeGitCafe({ [ISSUE]: issue(7), [COMMENTS]: REFUSED });
     return Effect.gen(function* () {
       const tracker = yield* GitCafeIssueTracker.make;
@@ -98,6 +98,14 @@ describe("GitCafeIssueTracker", () => {
         url: "https://git.cafe/owner/repo/issues/7",
       });
       expect(server.sent).toEqual([ISSUE]);
+      expect(yield* tracker.getIssue({ ...target, key: "7" })).toMatchObject({
+        title: "Issue 7",
+        body: "Body",
+        commentCount: 0,
+        comments: [],
+        commentsCursor: null,
+        commentsUnavailable: true,
+      });
     }).pipe(Effect.provide(server.layer));
   });
 });
