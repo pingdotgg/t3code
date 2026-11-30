@@ -11,7 +11,8 @@ import {
   type KinLeadProfile,
 } from "@t3tools/contracts";
 import {
-  kinDomainLabel,
+  kinAgentArea,
+  kinAgentInHand,
   kinLeadContactAbout,
   kinLeadOwnerSeesLine,
   kinLeadTrackingDetail,
@@ -455,11 +456,10 @@ export function KinLeadProfileView({
   readonly access?: ReactNode;
 }) {
   const charter = lead.charter.trim();
-  const area = kinDomainLabel(lead.domain);
-  // A lead named after its area would say the same word twice.
   const retired = lead.retired;
+  const inHand = kinAgentInHand(lead.tracking);
   const detail = kinSentenceParts([
-    area.toLowerCase() === lead.name.trim().toLowerCase() ? null : area,
+    kinAgentArea(lead),
     retired !== undefined
       ? kinRetiredWhenNow(retired.at)
       : lead.paused !== undefined
@@ -494,17 +494,15 @@ export function KinLeadProfileView({
           </Text>
         </View>
       </ListSection>
-      <ListSection title={retired === undefined ? "In hand" : "On hold"}>
-        {lead.tracking.length === 0 ? (
+      <ListSection title={retired === undefined ? KIN_AGENT_PAGE.activity : "On hold"}>
+        {inHand.length === 0 ? (
           <View className="px-4 py-3">
             <Text textRole="body" className="text-foreground-muted">
-              {retired === undefined
-                ? "Nothing right now. Reminders, follow-ups and work it starts show up here."
-                : KIN_AGENT_PAGE.nothingWaiting}
+              {retired === undefined ? KIN_AGENT_PAGE.activityNone : KIN_AGENT_PAGE.nothingWaiting}
             </Text>
           </View>
         ) : (
-          lead.tracking.map((item, index) => (
+          inHand.map((item, index) => (
             // Titles can repeat and items carry no id; the host's order is stable.
             // oxlint-disable-next-line react/no-array-index-key
             <View key={index} className={index === 0 ? undefined : "border-t border-border-subtle"}>

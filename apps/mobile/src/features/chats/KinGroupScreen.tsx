@@ -53,7 +53,6 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
@@ -202,6 +201,9 @@ function KinGroupDetails(props: {
     useAtomValue(kinClient.groupRename.permissionAtom(environmentId)) &&
     owns &&
     group.chat.kind !== "direct";
+  // Where the answerer is chosen, its row needn't say the same words again.
+  const choosesAnswerer =
+    canChange && (answerers.length > 1 || (silent !== null && answerers.length > 0));
   const canMute = useAtomValue(kinClient.mute.permissionAtom(environmentId));
   const runMute = useAtomCommand(kinClient.mute, "Muting this chat");
   // The company chat is always on top, so it offers no pin.
@@ -344,31 +346,32 @@ function KinGroupDetails(props: {
       <ListSection title="Members" footer={leads.length === 0 ? KIN_GROUP_FORM.noAgent : undefined}>
         {members.map((member, index) => {
           const removable = canChange && member.kind !== "owner";
-          const row = (
-            <ListRowLayout
-              label={member.name}
-              description={member.detail ?? undefined}
-              leading={<KinAvatar avatar={member.avatar} size="small" />}
-              detail={busy === member.memberId ? "Removing…" : undefined}
-            />
-          );
+          const removing = busy === member.memberId;
           return (
             <View
               key={member.memberId}
               className={index === 0 ? undefined : "border-t border-border-subtle"}
             >
-              {removable ? (
-                <ListRow
-                  label={member.name}
-                  description={member.detail ?? undefined}
-                  leading={<KinAvatar avatar={member.avatar} size="small" />}
-                  detail={busy === member.memberId ? "Removing…" : "Remove"}
-                  disabled={busy !== null}
-                  onPress={() => askRemove(member)}
-                />
-              ) : (
-                row
-              )}
+              <ListRowLayout
+                label={member.name}
+                description={
+                  (choosesAnswerer && member.answers ? null : member.detail) ?? undefined
+                }
+                leading={<KinAvatar avatar={member.avatar} size="small" />}
+                detail={removing ? "Removing…" : undefined}
+                accessory={
+                  removable && !removing ? (
+                    <Button
+                      label="Remove"
+                      tone="text"
+                      size="compact"
+                      accessibilityLabel={`Remove ${member.name}`}
+                      disabled={busy !== null}
+                      onPress={() => askRemove(member)}
+                    />
+                  ) : undefined
+                }
+              />
             </View>
           );
         })}
@@ -383,7 +386,7 @@ function KinGroupDetails(props: {
           </View>
         ) : null}
       </ListSection>
-      {canChange && (answerers.length > 1 || (silent !== null && answerers.length > 0)) ? (
+      {choosesAnswerer ? (
         <ListSection
           title={KIN_GROUP_FORM.answers}
           footer={

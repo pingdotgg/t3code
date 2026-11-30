@@ -318,6 +318,14 @@ export function kinChatReadOnly(
   );
 }
 
+/** The chat the host opens for its own notices when the owner has no agent to post them in. */
+export const kinNoticesOnlyChat = (chat: Pick<KinChatSummary, "chatId"> | undefined) =>
+  chat?.chatId.startsWith("kin-notices:") === true;
+
+/** Where the composer was in Kin's notices chat: nobody there reads a reply. */
+export const KIN_NOTICES_ONLY_LINE =
+  "Kin posts notices here. To ask for something, message an agent.";
+
 /** The one line where the composer was, in a chat the viewer can only read: with an agent or a person. */
 export function kinChatReadOnlyLine(other: {
   readonly kind: "agent" | "person";
@@ -341,9 +349,19 @@ export function kinAgentRowLine(
   const intro = lead.intro?.trim() ?? "";
   if (intro !== "") return intro;
   if ((lead.roleTags ?? []).length > 0) return (lead.roleTags ?? []).join(", ");
+  return kinAgentArea(lead);
+}
+
+/** An agent's area under its name, or null when the name already says it ("Chief of staff"). */
+export function kinAgentArea(lead: Pick<KinLeadProfile, "name" | "domain">): string | null {
   const area = kinDomainLabel(lead.domain);
   return area === "" || lead.name.toLowerCase().includes(area.toLowerCase()) ? null : area;
 }
+
+/** What an agent has in hand: its routines are listed under Check-ins, so they aren't repeated. */
+export const kinAgentInHand = <T extends Pick<KinLeadTracking, "kind">>(
+  tracking: ReadonlyArray<T>,
+): ReadonlyArray<T> => tracking.filter((item) => item.kind !== "scheduled");
 
 /** Settings → Agents. */
 export const KIN_AGENTS_PAGE = {

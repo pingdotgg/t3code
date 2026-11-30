@@ -14,6 +14,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { AppText as Text } from "../../../components/ui/AppText";
 import type { FilePreviewSource } from "../../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../../components/ui/FilePreviewGallery";
+import { Button } from "../../../components/ui/Button";
 import { Chip } from "../../../components/ui/Chip";
 import * as Dialog from "../../../components/ui/Dialog";
 import * as Haptics from "expo-haptics";
@@ -641,9 +642,29 @@ export function KinSystemLine(props: {
   readonly onOpenDiscussion: ((discussionId: string) => void) | null;
   /** Opens a web address in the line, as one in an agent's message opens. */
   readonly onLinkPress: (href: string) => void;
+  /** Opens Agents, for the notice that no agent is running. */
+  readonly onOpenAgents: () => void;
 }) {
-  const { open, discussionId } = props.row;
+  const { open, discussionId, title } = props.row;
   const onOpenDiscussion = props.onOpenDiscussion;
+  if (title !== null)
+    return (
+      <View className="px-4 py-2">
+        <View className="items-start gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+          <View className="gap-1">
+            <Text textRole="headline" className="font-t3-bold text-foreground">
+              {title}
+            </Text>
+            <Text textRole="body" className="text-foreground-muted">
+              {props.row.text}
+            </Text>
+          </View>
+          {props.row.openAgents ? (
+            <Button label="Open agents" size="compact" onPress={props.onOpenAgents} />
+          ) : null}
+        </View>
+      </View>
+    );
   return (
     <View className="items-center gap-2 px-8 py-2">
       <Text textRole="caption" className="text-center text-foreground-muted">
@@ -667,7 +688,6 @@ export function KinSystemLine(props: {
       {open === null ? null : (
         <Chip
           label={open.label}
-          size="small"
           icon={open.kind === "project" ? "folder.fill" : "checkmark.circle"}
           onPress={() => props.onOpen(open)}
         />
@@ -675,7 +695,6 @@ export function KinSystemLine(props: {
       {discussionId === null || onOpenDiscussion === null ? null : (
         <Chip
           label={KIN_CARD_COPY.openDiscussion}
-          size="small"
           icon="bubble.left.and.bubble.right"
           onPress={() => onOpenDiscussion(discussionId)}
         />
@@ -683,7 +702,6 @@ export function KinSystemLine(props: {
       {props.onRetry === null ? null : (
         <Chip
           label="Retry"
-          size="small"
           icon="arrow.clockwise"
           accessibilityLabel="Retry. Sends your last message again."
           onPress={props.onRetry}

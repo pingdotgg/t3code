@@ -100,6 +100,9 @@ export function KinGroupSheet(props: {
   );
   // The host decides again on every call; this only hides what it would refuse.
   const canChange = useAtomValue(kinClient.groupRename.permissionAtom(environmentId)) && owns;
+  // Where the answerer is chosen, its row needn't say the same words again.
+  const choosesAnswerer =
+    canChange && (answerers.length > 1 || (silent !== null && answerers.length > 0));
   const canMute = useAtomValue(kinClient.mute.permissionAtom(environmentId));
   const mute = useAtomCommand(kinClient.mute, { reportFailure: false });
   const rename = useAtomCommand(kinClient.groupRename, { reportFailure: false });
@@ -204,7 +207,7 @@ export function KinGroupSheet(props: {
                   <KinAvatar avatar={member.avatar} size="sm" />
                   <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm text-foreground">{member.name}</span>
-                    {member.detail === null ? null : (
+                    {(choosesAnswerer && member.answers) || member.detail === null ? null : (
                       <span className="truncate text-xs text-muted-foreground">
                         {member.detail}
                       </span>
@@ -242,7 +245,7 @@ export function KinGroupSheet(props: {
               </Button>
             ) : null}
           </Section>
-          {canChange && (answerers.length > 1 || (silent !== null && answerers.length > 0)) ? (
+          {choosesAnswerer ? (
             <Section title={KIN_GROUP_FORM.answers}>
               {silent === null ? null : (
                 <p className="text-xs text-muted-foreground">
@@ -275,7 +278,7 @@ export function KinGroupSheet(props: {
           {canMute ? (
             <Section title="Notifications">
               <div className="flex items-center justify-between gap-3">
-                <Label htmlFor={muteId}>Mute this chat</Label>
+                <Label htmlFor={muteId}>Mute notifications</Label>
                 <Switch
                   id={muteId}
                   checked={props.muted}
@@ -302,15 +305,37 @@ export function KinGroupSheet(props: {
           {canChange ? (
             <Section title="Group">
               {name === null ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="self-start"
-                  disabled={busy}
-                  onClick={() => setName(title)}
-                >
-                  Rename group
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setName(title)}
+                  >
+                    Rename group
+                  </Button>
+                  {canClear ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        clearPreview.ask();
+                        setConfirm({ kind: "clear" });
+                      }}
+                    >
+                      {KIN_CLEAR_CHAT_ACTION}
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="destructive-outline"
+                    disabled={busy}
+                    onClick={() => setConfirm({ kind: "delete" })}
+                  >
+                    Delete group
+                  </Button>
+                </div>
               ) : (
                 <form
                   className="flex flex-col gap-2"
@@ -343,29 +368,6 @@ export function KinGroupSheet(props: {
                   </div>
                 </form>
               )}
-              {canClear ? (
-                <Button
-                  size="sm"
-                  variant="destructive-outline"
-                  className="self-start"
-                  disabled={busy}
-                  onClick={() => {
-                    clearPreview.ask();
-                    setConfirm({ kind: "clear" });
-                  }}
-                >
-                  {KIN_CLEAR_CHAT_ACTION}
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="destructive-outline"
-                className="self-start"
-                disabled={busy}
-                onClick={() => setConfirm({ kind: "delete" })}
-              >
-                Delete group
-              </Button>
             </Section>
           ) : null}
         </div>

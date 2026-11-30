@@ -689,6 +689,38 @@ describe("rows", () => {
     expect(systemRows([asked, notice(6, "kin-retrying:w1"), agentMessage(7)])).toMatchObject([
       { key: "kin-retrying:w1", retry: null },
     ]);
+    // The no-agent notice leads with its heading and offers the way to Agents.
+    const noAgent = {
+      ...notice(6, "kin-no-lead:o1:since:1"),
+      body: "No agent is running\n\nNobody is watching for you right now.",
+    };
+    expect(systemRows([noAgent])).toMatchObject([
+      {
+        title: "No agent is running",
+        text: "Nobody is watching for you right now.",
+        openAgents: true,
+      },
+    ]);
+    // Any other notice keeps its whole text and its buttons, however its first paragraph reads.
+    expect(
+      systemRows([
+        { ...notice(6, "kin-level-lowered:e1"), body: "Posted the review\n\nTwo comments." },
+      ]),
+    ).toMatchObject([{ title: null, text: "Posted the review\n\nTwo comments." }]);
+    // An unexpected withheld reply reads as one short line beside Retry.
+    const withheld = {
+      ...notice(6, "kin-no-reply:w1"),
+      body: "Tech lead's reply couldn't be posted: Kin couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Kin.",
+    };
+    expect(systemRows([asked, withheld])).toMatchObject([
+      { text: "Tech lead's reply didn't arrive.", retry: "Is the deploy green?" },
+    ]);
+    // Once the host settles it as having worked, the line goes.
+    const healed = {
+      ...notice(6, "kin-retrying:w1"),
+      body: "Tech lead couldn't start: something went wrong. Tried again and it worked.",
+    };
+    expect(systemRows([asked, healed, agentMessage(7)])).toEqual([]);
     // Giving up replaces the "trying again" lines before it and is the one that offers Retry.
     expect(
       systemRows([
