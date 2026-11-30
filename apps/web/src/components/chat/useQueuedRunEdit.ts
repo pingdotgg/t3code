@@ -410,36 +410,35 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  // Resolves whether the run left the queue. A failure can be a lost response to a cancel that
-  // committed, so the stash keeps its copy either way and the edit follows its exit watch.
-  const removeEditedRun = useStableCallback(async () => {
+  // Stashes only once the run left the queue. True means the edit moved into the stash.
+  const removeEditedRun = useStableCallback(async (stash: () => void) => {
     if (editing === null) return false;
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return false;
     const { threadId, runId } = editing;
     const target = draftTarget;
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
-    const removed = result._tag === "Success";
-    if (finishSave(removed) && !removed) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(
-            msg(
-              "Couldn't remove the queued message. Your edit stays open, and a copy is in the stash.",
-            ),
-          ),
-        }),
-      );
-    }
-    if (removed) {
+    if (result._tag === "Success") {
+      stash();
+      finishSave(true);
       // The stash holds the edit's file uploads now, so clear the draft without releasing them.
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       focusComposerSoon();
+      return true;
     }
-    return removed;
+    // Moves need a connection and resend across reconnects, so this is the server's answer: the
+    // run left the queue some other way, and the exit watch handles the edit as it does then.
+    if (finishSave(false)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Couldn't remove the queued message. Your edit stays open.")),
+        }),
+      );
+    }
+    return false;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

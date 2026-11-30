@@ -126,6 +126,41 @@ describe("promptStashStore", () => {
     expect(entries).toHaveLength(MAX_STASH_ENTRIES);
     expect(entries.map((entry) => entry.id)).not.toContain("overflow");
     expect(entries.map((entry) => entry.id)).toContain("entry-0");
+    expect(store.stashEntry(makeEntry({ id: "only-copy" }), { mustKeep: true }).written).toBe(true);
+    expect(usePromptStashStore.getState().entries).toHaveLength(MAX_STASH_ENTRIES + 1);
+  });
+
+  it("keeps an entry that must not be lost in memory when storage rejects it", async () => {
+    const storage = createMemoryStorage();
+    vi.stubGlobal("localStorage", {
+      ...storage,
+      setItem: (key: string, value: string) => {
+        if (value.includes("rejected-write")) throw new Error("QuotaExceededError");
+        storage.setItem(key, value);
+      },
+    });
+    vi.resetModules();
+    try {
+      const { usePromptStashStore: store } = await import("./promptStashStore");
+      store.getState().stashEntry(makeEntry({ id: "earlier" }));
+      const entry = { ...makeEntry({ id: "only-copy" }), prompt: "rejected-write" };
+      expect(store.getState().stashEntry(entry)).toEqual({
+        full: false,
+        written: false,
+        durable: false,
+      });
+      expect(store.getState().stashEntry(entry, { mustKeep: true })).toEqual({
+        full: false,
+        written: true,
+        durable: false,
+      });
+      // Later writes start from storage; the memory-only entry must survive them.
+      store.getState().takeEntry("earlier");
+      expect(store.getState().takeEntry("only-copy").entry?.prompt).toBe("rejected-write");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   // regression: #4787 stashed prompts were lost when switching providers

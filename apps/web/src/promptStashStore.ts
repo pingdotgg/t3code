@@ -86,6 +86,8 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
 const unpersistedFinalizedEntryIds = new Set<string>();
+// Entries a failed write kept in memory only; the next successful write persists them.
+const unpersistedNewEntryIds = new Set<string>();
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
@@ -101,6 +103,7 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
       }),
     );
     unpersistedFinalizedEntryIds.clear();
+    unpersistedNewEntryIds.clear();
     return { written: true, durable: storageIsDurable };
   } catch (error) {
     console.error("[PROMPT-STASH] Could not persist stash (storage quota?).", error);
@@ -137,7 +140,10 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
-  return stored.map((entry) => {
+  const memoryOnly = memory.filter(
+    (entry) => unpersistedNewEntryIds.has(entry.id) && !storedIds.has(entry.id),
+  );
+  const merged = stored.map((entry) => {
     const local = memoryById.get(entry.id);
     if (
       local &&
@@ -149,11 +155,19 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
     }
     return clearOrphanedPendingImages(entry);
   });
+  return [...memoryOnly, ...merged];
 }
 
 interface PromptStashStoreState {
   entries: ReadonlyArray<PromptStashEntry>;
-  stashEntry: (entry: PromptStashEntry) => {
+  /**
+   * `mustKeep` is for text that has no other copy left: it skips the size cap and falls back to
+   * memory when storage rejects the write, so the entry is always kept.
+   */
+  stashEntry: (
+    entry: PromptStashEntry,
+    options?: { readonly mustKeep?: boolean },
+  ) => {
     /** True when the stash already holds MAX_STASH_ENTRIES; nothing was written. */
     full: boolean;
     /** False when the write failed outright (e.g. quota or a full stash); nothing was kept. */
@@ -176,14 +190,20 @@ interface PromptStashStoreState {
 
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
-  stashEntry: (entry) => {
+  stashEntry: (entry, options) => {
+    const mustKeep = options?.mustKeep === true;
     const currentEntries = latestEntries(get().entries);
     // Never discard a stashed prompt to make room; the user decides what to remove.
-    if (currentEntries.length >= MAX_STASH_ENTRIES) {
+    if (!mustKeep && currentEntries.length >= MAX_STASH_ENTRIES) {
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
     const { written, durable } = persistEntries(nextEntries);
+    if (!written && mustKeep) {
+      unpersistedNewEntryIds.add(entry.id);
+      set(() => ({ entries: nextEntries }));
+      return { full: false, written: true, durable: false };
+    }
     // Failed writes must not duplicate the intact composer.
     if (!written) {
       return { full: false, written: false, durable: false };
