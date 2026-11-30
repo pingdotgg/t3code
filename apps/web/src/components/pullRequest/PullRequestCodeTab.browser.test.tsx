@@ -1,5 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
   EnvironmentId,
   ProjectId,
@@ -39,7 +41,7 @@ const diffAtoms = await vi.hoisted(async () => {
     truncated: false,
     nextCursor: null,
   };
-  const pagedDiffAtom = Atom.family((shortPages: boolean) => {
+  const pagesFor = (shortPages: boolean): Record<string, PullRequestDiffResult> => {
     const pages: Record<string, PullRequestDiffResult> = {
       first: {
         patch: Array.from({ length: shortPages ? 2 : 40 }, (_, index) =>
@@ -54,8 +56,19 @@ const diffAtoms = await vi.hoisted(async () => {
         nextCursor: null,
       },
     };
-    return Atom.family((cursor: string) => Atom.make(AsyncResult.success(pages[cursor]!)));
+    return pages;
+  };
+  const pageResultsFor = Atom.family((shortPages: boolean) => {
+    const pages = pagesFor(shortPages);
+    return Atom.family((cursor: string) =>
+      Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
+        AsyncResult.success(pages[cursor]!),
+      ),
+    );
   });
+  const pagedDiffAtom = Atom.family((shortPages: boolean) =>
+    Atom.family((cursor: string) => Atom.make((get) => get(pageResultsFor(shortPages)(cursor)))),
+  );
   return {
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
@@ -78,10 +91,19 @@ const diffAtoms = await vi.hoisted(async () => {
       }),
     ),
     pagedDiffAtom,
+    pageResults: pageResultsFor(false),
+    pages: pagesFor(false),
   };
 });
-const { diffAtom, whitespaceOnlyDiffAtom, onlyTestFilesDiffAtom, testFileDiffAtom, pagedDiffAtom } =
-  diffAtoms;
+const {
+  diffAtom,
+  whitespaceOnlyDiffAtom,
+  onlyTestFilesDiffAtom,
+  testFileDiffAtom,
+  pagedDiffAtom,
+  pageResults,
+  pages,
+} = diffAtoms;
 
 const mocks = vi.hoisted(() => ({
   paged: false,
@@ -91,6 +113,7 @@ const mocks = vi.hoisted(() => ({
   whitespaceOnly: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
+  diffCursors: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
 }));
@@ -139,6 +162,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
       ...actual.pullRequestEnvironment,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
+        mocks.diffCursors.push(input.cursor);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
@@ -215,6 +239,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.whitespaceOnly = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
+  mocks.diffCursors = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
 }
@@ -316,6 +341,37 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await expect
     .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
     .toHaveAttribute("aria-expanded", "false");
+});
+
+it("restarts a refresh without advancing the cursor of the replaced page walk", async () => {
+  setup({ paged: true });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  using _firstPage = { [Symbol.dispose]: registry.mount(pageResults("first")) };
+  const url = `${detail.url}/files#diff-${bytesToHex(sha256(new TextEncoder().encode("late.test.ts")))}R4-R5`;
+  const settled = vi.fn();
+  const content = (token: number, revealUrl?: string) => (
+    <RegistryContext value={registry}>
+      {tab(token, { path: "late.test.ts", nonce: 1 }, revealUrl, settled)}
+    </RegistryContext>
+  );
+  await using screen = await render(content(0), { container: pagedContainer() });
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+
+  await act(() => registry.set(pageResults("first"), AsyncResult.initial()));
+  await screen.rerender(content(1));
+  await screen.rerender(content(1, url));
+  expect(settled).not.toHaveBeenCalled();
+  await act(async () => {
+    registry.set(pageResults("first"), AsyncResult.success(pages.first!));
+    await screen.rerender(content(2, url));
+  });
+
+  await vi.waitFor(() => expect(mocks.diffCursors.at(-1)).toBe("page-2"));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+  await screen.rerender(content(3));
+  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
 });
 
 // regression: #13279 a Viewed answer that lands after a link reveals a file must not fold it
@@ -575,12 +631,11 @@ it("keeps a later test file folded by hand through a refresh and bulk toggles wh
   await filter.click();
   await expect.element(screen.getByText("1 / 2", { exact: true })).toBeVisible();
 
-  // A refresh drops the loaded later page, so the bulk toggles below run without it.
+  // Keep the later page loaded while the test files are hidden.
   await screen.rerender(tab(1));
-  await expect.element(screen.getByText("1 test file hidden", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2 test files hidden", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Collapse all files", exact: true }).click();
   await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
-  await loadNextPage();
   await filter.click();
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
