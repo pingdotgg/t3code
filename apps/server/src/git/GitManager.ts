@@ -599,8 +599,8 @@ function cutText(value: string, end: number): string {
   let cut = value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
   // Regional indicators pair up from the start of their run, so an odd count
   // before the cut means it would split a flag.
-  const next = Array.from(value.slice(cut.length))[0] ?? "";
-  if (/\p{RI}/u.test(next)) {
+  const next = value.codePointAt(cut.length);
+  if (next !== undefined && /\p{RI}/u.test(String.fromCodePoint(next))) {
     const chars = Array.from(cut);
     let pairedIndicators = 0;
     while (/\p{RI}/u.test(chars[chars.length - 1 - pairedIndicators] ?? "")) {
