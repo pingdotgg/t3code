@@ -12548,11 +12548,14 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart dea
           assert.equal(continuation.status, "starting");
         }
 
-        const end = yield* settleTurn({
+        // The deadline has already passed. Keep the final read on a live clock so it can
+        // expire even if the interrupt's database reads finish after the test starts waiting.
+        const deadline = yield* TestClock.withLive(DateTime.now);
+        const outcome = yield* settleTurn({
           agent: {
             step: "write",
             turn: { threadId, turnId: source.id },
-            startedAt: DateTime.toEpochMillis(now) - 60_000,
+            startedAt: DateTime.toEpochMillis(deadline) - 60_000,
             timeoutMs: 60_000,
             owesOutput: false,
             onFailure: "pause",
@@ -12577,10 +12580,8 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("workflow restart dea
               ),
             ),
           ),
-          Effect.forkChild,
+          TestClock.withLive,
         );
-        yield* TestClock.adjust("10 seconds");
-        const outcome = yield* Fiber.join(end);
         if (restart === "pending") yield* publish;
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
