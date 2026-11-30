@@ -120,6 +120,7 @@ import { vcsEnvironment } from "../state/vcs";
 import {
   baseRefChoiceValue,
   buildBaseRefChoices,
+  comparisonRefLabel,
   filterBaseRefChoices,
   localComparisonRef,
   remoteComparisonRef,
@@ -522,9 +523,6 @@ export default function DiffPanel({
     selectedGitSource?.headRef ??
     (gitRepository === null ? gitStatusQuery.data?.refName : null) ??
     "HEAD";
-  const comparisonBaseRef =
-    (selectedGitSource?.baseRef ?? selectedBaseRef)?.replace(/^refs\/remotes\//, "") ??
-    gt("Automatic", { $context: "compare against the default base ref" });
   const selectedCommitSubject =
     selectedCommitSha !== null && selectedGitSource?.headRef === selectedCommitSha
       ? selectedGitSource.commitSubject
@@ -707,6 +705,11 @@ export default function DiffPanel({
   );
   const remoteRefs = remoteBranchRefs.data?.refs ?? [];
   const remoteRefNames = new Set(remoteRefs.map((ref) => ref.name));
+  const comparedBaseRef = selectedGitSource?.baseRef ?? selectedBaseRef;
+  const comparisonBaseRef =
+    comparedBaseRef === null || comparedBaseRef === undefined
+      ? gt("Automatic", { $context: "compare against the default base ref" })
+      : comparisonRefLabel(comparedBaseRef, remoteRefNames);
   const baseRefChoices = buildBaseRefChoices(
     localBranchRefs.data?.refs.filter((ref) => ref.name !== comparisonHeadRef) ?? [],
     remoteRefs,
@@ -717,10 +720,9 @@ export default function DiffPanel({
     selectedBaseRef !== null && selectedGitSource?.baseRef === selectedBaseRef
       ? selectedGitSource.resolvedBaseRef
       : undefined,
-    remoteRefNames,
   );
   const valueForBaseRefChoice = (choice: (typeof baseRefChoices)[number]) =>
-    baseRefChoiceValue(choice, baseRefItem, remoteRefNames);
+    baseRefChoiceValue(choice, baseRefItem);
   const baseRefChoiceByItem = new Map(
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
@@ -1443,8 +1445,7 @@ export default function DiffPanel({
                                 onCheckedChange={(checked) => {
                                   const nextRef = checked
                                     ? remoteRef
-                                    : choice.local &&
-                                      localComparisonRef(choice.local.name, remoteRefNames);
+                                    : choice.local && localComparisonRef(choice.local.name);
                                   if (nextRef) selectBranchBaseRef(nextRef);
                                 }}
                               />

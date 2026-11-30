@@ -7,9 +7,9 @@ export interface BaseRefChoice {
   readonly remote: VcsRef | null;
 }
 
-export function localComparisonRef(name: string, remoteRefNames: ReadonlySet<string>) {
-  // The server resolves a short name that matches a remote-tracking ref as the remote ref.
-  return remoteRefNames.has(name) ? `refs/heads/${name}` : name;
+export function localComparisonRef(name: string) {
+  // The server resolves slash-containing short names as remote refs first.
+  return name.includes("/") ? `refs/heads/${name}` : name;
 }
 
 export function remoteComparisonRef(name: string) {
@@ -19,10 +19,9 @@ export function remoteComparisonRef(name: string) {
 export function selectedBaseRefItem(
   selectedBaseRef: string | null,
   resolvedBaseRef: string | undefined,
-  remoteRefNames: ReadonlySet<string>,
 ): string | null {
   if (resolvedBaseRef?.startsWith("refs/heads/")) {
-    return localComparisonRef(resolvedBaseRef.slice("refs/heads/".length), remoteRefNames);
+    return localComparisonRef(resolvedBaseRef.slice("refs/heads/".length));
   }
   if (resolvedBaseRef?.startsWith("refs/remotes/")) {
     return remoteComparisonRef(resolvedBaseRef.slice("refs/remotes/".length));
@@ -30,16 +29,17 @@ export function selectedBaseRefItem(
   return selectedBaseRef;
 }
 
-export function baseRefChoiceValue(
-  choice: BaseRefChoice,
-  selectedItem: string | null,
-  remoteRefNames: ReadonlySet<string>,
-): string {
+export function baseRefChoiceValue(choice: BaseRefChoice, selectedItem: string | null): string {
   const remoteRef = choice.remote ? remoteComparisonRef(choice.remote.name) : undefined;
   if (remoteRef !== undefined && selectedItem === remoteRef) return remoteRef;
-  return choice.local
-    ? localComparisonRef(choice.local.name, remoteRefNames)
-    : (remoteRef ?? choice.id);
+  return choice.local ? localComparisonRef(choice.local.name) : (remoteRef ?? choice.id);
+}
+
+// Keeps `refs/heads/` only where a loaded remote ref shares the short name, to tell the two apart.
+export function comparisonRefLabel(ref: string, remoteRefNames: ReadonlySet<string>): string {
+  if (ref.startsWith("refs/remotes/")) return ref.slice("refs/remotes/".length);
+  const localName = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+  return localName !== null && !remoteRefNames.has(localName) ? localName : ref;
 }
 
 function remoteBranchName(ref: VcsRef): string | null {
