@@ -1247,6 +1247,16 @@ it.effect("rejects a persisted native thread when its instance now uses a differ
         .pipe(Effect.flip);
 
       assert.instanceOf(failure, ProviderSessionManager.ProviderSessionOpenError);
+      // Rollback asks the same question before it recreates a checkout.
+      const check = (instanceId: ProviderInstanceId, expectedDriver: ProviderDriverKind) =>
+        manager.checkCompatible({ providerSessionId, instanceId, expectedDriver });
+      yield* check(modelSelection.instanceId, CODEX_DRIVER);
+      for (const failure of [
+        yield* Effect.flip(check(modelSelection.instanceId, ProviderDriverKind.make("grok"))),
+        yield* Effect.flip(check(ProviderInstanceId.make("grok"), ProviderDriverKind.make("grok"))),
+      ]) {
+        assert.equal(failure._tag, "ProviderSessionOpenError");
+      }
       assert.equal((yield* Ref.get(state)).openCount, 0);
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
   }),

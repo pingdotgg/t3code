@@ -185,9 +185,12 @@ it.effect.each([
   { order: "cleanup-first", restoreFiles: false, leavesFolder: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, shared: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, createFails: true },
+  // Grok ACP threads: the adapter is gone, or a cursor instance took over its id.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "retired" },
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reused" },
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
-    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails } = row;
+    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails, provider } = row;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const workspaceRoot = yield* fileSystem.realPath(
@@ -202,7 +205,14 @@ it.effect.each([
     const projectId = ProjectId.make("rollback-worktree-project");
     const providerThreadId = ProviderThreadId.make("rollback-worktree-provider-thread");
     const providerSessionId = ProviderSessionId.make("rollback-worktree-provider-session");
-    const providerInstanceId = ProviderInstanceId.make("rollback-worktree-provider-instance");
+    const providerInstanceId = ProviderInstanceId.make(
+      provider === undefined ? "rollback-worktree-provider-instance" : "grok",
+    );
+    const driver = ProviderDriverKind.make(provider === undefined ? "codex" : "grok");
+    const registeredDrivers = new Map([
+      ["rollback-worktree-provider-instance", "codex"],
+      ...(provider === "reused" ? [["grok", "cursor"] as const] : []),
+    ]);
     const checkpointId = CheckpointId.make("rollback-worktree-checkpoint");
     const scopeId = CheckpointScopeId.make("rollback-worktree-scope");
     const branch = "feature/rollback";
@@ -210,7 +220,7 @@ it.effect.each([
     const openEntered = Deferred.makeUnsafe<void>();
     const calls: string[] = [];
     let cleanupEntered = false;
-    const providerThread = { id: providerThreadId, providerSessionId, providerInstanceId };
+    const providerThread = { id: providerThreadId, providerSessionId, providerInstanceId, driver };
     const projection = {
       thread: {
         id: threadId,
@@ -309,6 +319,15 @@ it.effect.each([
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            checkCompatible: (input) =>
+              registeredDrivers.get(input.instanceId) === input.expectedDriver
+                ? Effect.void
+                : Effect.fail(
+                    new ProviderSessionManager.ProviderSessionOpenError({
+                      instanceId: input.instanceId,
+                      providerSessionId: input.providerSessionId,
+                    }),
+                  ),
             open: (input) =>
               Effect.gen(function* () {
                 assert.equal(input.runtimePolicy.cwd, worktreePath);
@@ -373,6 +392,18 @@ it.effect.each([
           assert.equal(error.reason, "shared-workspace");
           assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
         }
+        return;
+      }
+      if (provider !== undefined) {
+        const error = yield* Fiber.join(rollback).pipe(Effect.flip);
+        assert.equal(error._tag, "CheckpointRollbackExecutionError");
+        // No checkout, session or snapshot restore, and the folder is left as it was.
+        assert.deepEqual(calls, ["cleanup"]);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
+          "keep",
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
         return;
       }
       if (createFails) {
