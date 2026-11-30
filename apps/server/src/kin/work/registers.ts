@@ -1365,16 +1365,17 @@ export const attachCard = Effect.fn("KinRegisters.attachCard")(function* (input:
   readonly widgetId: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const [bound] = yield* sql<{ registerId: string; rowId: number }>`
+  const [bound] = yield* sql<{ registerId: string; rowId: number; chatId: string }>`
     UPDATE kin_list_proposals SET widget_id = ${input.widgetId}
     WHERE org_id = ${input.orgId} AND proposal_id = ${input.proposalId} AND widget_id IS NULL
-    RETURNING register_id AS "registerId", rowid AS "rowId"`;
+    RETURNING register_id AS "registerId", rowid AS "rowId", chat_id AS "chatId"`;
   if (bound === undefined) return;
+  // Only where the newer card shows: elsewhere "replaced" would point at a card nobody there sees.
   const siblings = yield* sql<{ widgetId: string; rowId: number }>`
     SELECT w.widget_id AS "widgetId", p.rowid AS "rowId"
     FROM kin_list_proposals p JOIN kin_widgets w ON w.org_id = p.org_id AND w.widget_id = p.widget_id
     WHERE p.org_id = ${input.orgId} AND p.register_id = ${bound.registerId}
-      AND p.defined_at IS NULL AND w.closed_at IS NULL AND p.rowid <> ${bound.rowId}
+      AND p.chat_id = ${bound.chatId} AND p.defined_at IS NULL AND w.closed_at IS NULL AND p.rowid <> ${bound.rowId}
       AND json_extract(w.state_json, '$.answer') IS NULL
     ORDER BY p.rowid DESC`;
   if (siblings.length === 0) return;

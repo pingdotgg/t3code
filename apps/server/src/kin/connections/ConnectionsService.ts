@@ -249,8 +249,9 @@ export const ASK_CLOSED = {
 } as const;
 // The frozen eval transcripts keep the earlier answer.
 export const OFFERED = "The owner will see a card to connect it.";
+// Web and the phone name their add buttons differently; GitHub has its own Connect on both.
 const offered = (label: string) =>
-  `Connecting it is the owner's tap: Settings › Connections › Add connection, then ${label}. Tell them that in one line, once; nothing is connected until they do.`;
+  `Connecting it is the owner's tap: ${label === "GitHub" ? "Settings › Connections › GitHub › Connect" : `in Settings › Connections they add ${label}`}. Tell them that in one line, once; nothing is connected until they do.`;
 /** A shared turn's refusal when the one person it is for has no mailbox of their own connected. */
 export const NO_OWN_MAILBOX =
   "No mailbox of theirs is connected, so nothing can be read or sent from one here. They can connect their own in Settings › Connections › Your mailboxes; until then, write the mail as a doc under the client with draft kind mail.";

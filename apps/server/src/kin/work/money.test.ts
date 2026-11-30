@@ -1712,6 +1712,13 @@ describe("a list proposed again", () => {
       yield* seed;
       const sql = yield* SqlClient.SqlClient;
       const sourceEventId = yield* turn(1, "Track invented dispatches");
+      const elsewhere = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Pier", type: "text" }],
+      });
+      yield* sql`UPDATE kin_list_proposals SET chat_id = 'other-chat'
+        WHERE org_id = ${orgId} AND proposal_id = ${elsewhere.proposal!}`;
       const first = yield* LeadMoney.define(scope, {
         sourceEventId,
         name: "Dispatches",
@@ -1729,6 +1736,10 @@ describe("a list proposed again", () => {
         FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${oldWidget}`;
       assert.isNotNull(closed[0]!.closedAt);
       assert.strictEqual(closed[0]!.text, "Replaced by a newer card.");
+      const [otherChat] = yield* sql<{ closedAt: string | null }>`SELECT closed_at AS "closedAt"
+        FROM kin_widgets WHERE org_id = ${orgId}
+          AND widget_id = ${cardOf(`kin-list:${elsewhere.proposal!}`)}`;
+      assert.isNull(otherChat!.closedAt);
       const [old] = yield* sql<{ definition: string }>`SELECT definition_json AS definition
         FROM kin_list_proposals WHERE org_id = ${orgId} AND proposal_id = ${first.proposal!}`;
       assert.strictEqual(
