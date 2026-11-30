@@ -30,6 +30,13 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
   return !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan && runSettled);
 }
 
+/** An automation stays on its shelf only while it works; done or waiting on the user, it joins the list. */
+export function isWorkingAutomation<
+  T extends WorkingThreadInput & Pick<EnvironmentThreadShell, "scheduledTaskId">,
+>(thread: T, isWorking: (thread: T) => boolean = isThreadWorking): boolean {
+  return thread.scheduledTaskId != null && isWorking(thread);
+}
+
 /**
  * A thread its own client is launching reads as preparing until its first run lands.
  * The server commits the thread before its run, so the list would otherwise place it twice.

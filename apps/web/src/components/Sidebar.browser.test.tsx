@@ -633,7 +633,7 @@ describe("sidebar selection menu", () => {
 });
 
 describe("sidebar automations shelf", () => {
-  it("keeps automation threads in their own shelf until they settle", async () => {
+  it("keeps working automations in their own shelf; done ones join the list", async () => {
     using stack = new DisposableStack();
     const activeProject = project("active");
     const ordinary = threadShell(activeProject.id, 0);
@@ -642,6 +642,21 @@ describe("sidebar automations shelf", () => {
       projectId: activeProject.id,
       id: ThreadId.make("thread-automation"),
       title: "Nightly triage",
+      scheduledTaskId: ScheduledTaskId.make("task-triage"),
+      runtime: {
+        status: "running" as const,
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const doneAutomation = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("thread-automation-done"),
+      title: "Morning triage",
       scheduledTaskId: ScheduledTaskId.make("task-triage"),
     });
     const settledAutomation = makeThreadFixture({
@@ -659,7 +674,12 @@ describe("sidebar automations shelf", () => {
       localStorage.removeItem("t3code:sidebar:settled-expanded");
     });
     vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([ordinary, automation, settledAutomation]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      ordinary,
+      automation,
+      doneAutomation,
+      settledAutomation,
+    ]);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeRef });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -679,6 +699,7 @@ describe("sidebar automations shelf", () => {
       </SidebarProvider>,
     );
     await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+    await expect.element(screen.getByText("Morning triage").first()).toBeInTheDocument();
     const toggle = screen.getByTestId("sidebar-automations-shelf-toggle");
     await expect.element(toggle).toHaveTextContent("Automations1");
     expect(screen.getByText("Nightly triage").elements()).toHaveLength(0);

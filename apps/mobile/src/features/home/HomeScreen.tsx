@@ -15,6 +15,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isWorkingAutomation } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -599,7 +600,7 @@ export function HomeScreen(props: HomeScreenProps) {
           item.item.pinned
             ? pinReorderEnvironmentIds.has(thread.environmentId)
             : !workingShelfEnabled &&
-              thread.scheduledTaskId == null &&
+              !isWorkingAutomation(thread) &&
               activeReorderEnvironmentIds.has(thread.environmentId)
         }
         canMoveUp={item.canMoveUp}

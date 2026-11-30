@@ -1985,6 +1985,14 @@ describe("Automations shelf", () => {
       createdAt: "2026-06-01T10:00:00.000Z",
     }),
     makeThread({
+      id: ThreadId.make("auto-asking"),
+      title: "auto-asking",
+      scheduledTaskId,
+      runtime: running,
+      hasPendingUserInput: true,
+      createdAt: "2026-06-01T08:00:00.000Z",
+    }),
+    makeThread({
       id: ThreadId.make("auto-pinned"),
       title: "auto-pinned",
       scheduledTaskId,
@@ -2016,7 +2024,7 @@ describe("Automations shelf", () => {
     layout.items.map((item) => item.thread.id);
 
   it.each([false, true])(
-    "moves active and working automations to their shelf (working shelf %s)",
+    "keeps only working automations on their shelf; done or asking, they join the list (working shelf %s)",
     (workingShelfEnabled) => {
       const layout = build({
         workingShelfEnabled,
@@ -2025,14 +2033,15 @@ describe("Automations shelf", () => {
       });
       expect(ids(layout)).toEqual([
         "auto-pinned",
+        "auto-asking",
+        "auto",
         "ordinary",
         "auto-working",
-        "auto",
         "auto-snoozed",
         "auto-settled",
       ]);
-      expect(layout.automationsCount).toBe(2);
-      expect(layout.automationsShelfHeaderIndex).toBe(2);
+      expect(layout.automationsCount).toBe(1);
+      expect(layout.automationsShelfHeaderIndex).toBe(4);
       expect(layout.workingCount).toBe(0);
       expect(layout.snoozedCount).toBe(1);
       expect(layout.settledCount).toBe(1);
@@ -2041,12 +2050,10 @@ describe("Automations shelf", () => {
 
   it("keeps the shelf collapsed except for the selected thread", () => {
     const collapsed = build();
-    expect(ids(collapsed).slice(0, 2)).toEqual(["auto-pinned", "ordinary"]);
-    expect(collapsed.automationsCount).toBe(2);
-    expect(ids(collapsed)).not.toContain("auto");
-    const selected = build({ selectedThreadKey: `${environmentId}:auto` });
-    expect(ids(selected)).toContain("auto");
-    expect(ids(selected)).not.toContain("auto-working");
+    expect(collapsed.automationsCount).toBe(1);
+    expect(ids(collapsed)).not.toContain("auto-working");
+    const selected = build({ selectedThreadKey: `${environmentId}:auto-working` });
+    expect(ids(selected)).toContain("auto-working");
   });
 
   it("leaves ordinary threads and the other shelves unchanged", () => {
@@ -2086,12 +2093,13 @@ describe("Automations shelf", () => {
       items.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
     ).toEqual([
       "auto-pinned",
+      "auto-asking",
+      "auto",
       "ordinary",
       "v2-working-shelf",
       "working",
       "v2-automations-shelf",
       "auto-working",
-      "auto",
       "v2-snoozed-shelf",
       "auto-snoozed",
       "v2-settled-shelf",
@@ -2099,7 +2107,7 @@ describe("Automations shelf", () => {
     ]);
   });
 
-  it("leaves automations out of the active section's reorder list", () => {
+  it("leaves working automations out of the active section's reorder list", () => {
     const section = (excludeAutomations: boolean) =>
       getThreadListV2OrderedSection({
         threads,
@@ -2107,8 +2115,9 @@ describe("Automations shelf", () => {
         now: NOW,
         excludeAutomations,
       }).map((thread) => thread.id);
-    expect(section(false)).toEqual(expect.arrayContaining(["ordinary", "auto"]));
-    expect(section(true)).toEqual(["ordinary"]);
+    expect(section(false)).toEqual(expect.arrayContaining(["ordinary", "auto", "auto-working"]));
+    expect(section(true)).not.toContain("auto-working");
+    expect(section(true)).toEqual(expect.arrayContaining(["ordinary", "auto", "auto-asking"]));
   });
 });
 
