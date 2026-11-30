@@ -50,3 +50,15 @@ it("stops waiting when a tracked clone disappears", async () => {
   );
   expect(await Promise.race([result, Promise.resolve("pending")])).toBeNull();
 });
+
+it("ends the wait when the first fresh snapshot has already lost the clone", async () => {
+  const environmentId = EnvironmentId.make("box");
+  const projectId = ProjectId.make("missing");
+  const atom = sourceControlEnvironment.projectClones({ environmentId, input: {} });
+  const result = waitForHandoffClone(environmentId, projectId);
+  appAtomRegistry.set(
+    atom as Atom.Writable<AsyncResult.AsyncResult<ReadonlyArray<ProjectCloneSnapshot>>>,
+    AsyncResult.success([]),
+  );
+  expect(await Promise.race([result, Promise.resolve("pending")])).toBeNull();
+});

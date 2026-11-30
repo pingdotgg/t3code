@@ -57,16 +57,17 @@ export function waitForHandoffClone(environmentId: EnvironmentId, projectId: Pro
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     let unsubscribe: (() => void) | undefined;
     let settled = false;
-    let seen = false;
     const read = () => appAtomRegistry.get(atom);
+    // The start reply follows server registration, but the cached stream value can predate it.
+    const cached = read();
+    appAtomRegistry.refresh(atom);
     const check = (result: ReturnType<typeof read>) => {
+      if (settled || result === cached || result.waiting || result._tag === "Initial") return;
       const clone =
         result._tag === "Success"
           ? result.value.find((candidate) => candidate.projectId === projectId)
           : undefined;
-      if (clone) seen = true;
-      const finished = result._tag === "Success" && seen && clone?.phase !== "running";
-      if (settled || (result._tag !== "Failure" && !finished)) return;
+      if (clone?.phase === "running") return;
       settled = true;
       unsubscribe?.();
       resolve(clone ?? null);
