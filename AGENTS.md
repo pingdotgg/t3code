@@ -6,7 +6,7 @@ You can think of RuCode as an open source "bring-your-own-subscription" alternat
 
 ## What makes RuCode special?
 
-We have over 500,000 users who love RuCode. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
+RuCode is Biruk's personal fork of T3 Code, built for his daily work. It stays close to upstream. RuCode keeps these principles from upstream T3 Code and never compromises on them.
 
 ### 1. Open at the core
 
@@ -30,7 +30,7 @@ RuCode has 3 key app surfaces: **web**, **desktop**, and **mobile**.
 
 **Mobile** is a React Native app for both iOS and Android, available on the App Store and Google Play. The mobile app allows for connecting to any RuCode server to control work remotely.
 
-## A note from Theo
+## A note from Biruk
 
 I like ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
 
@@ -45,7 +45,7 @@ Of note: Most RuCode contributions will come from RuCode itself, often controlle
 We need to be on the same page with terminology. When communicating, use this language:
 
 - **you** means the agent reading this file and changing RuCode.
-- **we, us, and maintainers** mean Theo, Julius and the people building RuCode. These are who you are talking to now.
+- **we, us, and maintainers** mean Biruk, who maintains RuCode as his personal fork of T3 Code. He is who you are talking to now.
 - **user** means the person using RuCode to direct coding agents.
 - **agent** means the coding agent a user runs inside RuCode. Depending on context, that may also include you.
 - **provider** means the agent runtime or harness RuCode talks to, such as Codex, Claude, Cursor, or OpenCode.

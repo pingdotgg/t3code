@@ -7,6 +7,16 @@ the complete user and assistant transcript lazily when a client reads or continu
 v1 projection tables remain the import source and provide a read-only recovery source if an import
 needs investigation.
 
+## RuCode's no-migration rule
+
+RuCode never adds database migrations in `effect_sql_migrations` or in a separate table. It inherits
+upstream T3 Code's migrations through the sync merge. Persistent fork state lives in settings or files.
+As explained in [Divergent migration ids](#divergent-migration-ids), a fork migration id at or below a
+future upstream id masks that upstream migration forever.
+
+Upstream migrations are forward-only, so a sync backs up the live database and rehearses the merged
+build on a copy before rollout. See [Upstream sync](../operations/upstream-sync.md).
+
 ## Imported data
 
 The shell import preserves the project and thread identifiers, title, provider and model selection,

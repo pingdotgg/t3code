@@ -1,0 +1,4 @@
+interface:
+  display_name: "Upstream Sync"
+  short_description: "Merge a pinned upstream pingdotgg/t3code commit, triaged by feature register row"
+  default_prompt: "Use $upstream-sync to bring the latest upstream pingdotgg/t3code changes into RuCode, pinning one upstream commit and deciding each feature register row with me before the merge."
