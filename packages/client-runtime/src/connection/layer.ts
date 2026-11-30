@@ -56,12 +56,9 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
               (previous.descriptor?.orchestrationProtocolVersion ?? 1) !==
                 (descriptor.orchestrationProtocolVersion ?? 1) ||
               previous.descriptor?.serverVersion !== descriptor.serverVersion;
-            // A replayed health result can overwrite a newer compatibility decision.
-            if (!fresh) continue;
-            yield* registry.setCompatibility(
-              environmentId,
-              orchestrationProtocolCompatibilityError(descriptor),
-            );
+            const error = orchestrationProtocolCompatibilityError(descriptor);
+            // A replayed health result must not overwrite a newer compatibility decision.
+            if (fresh) yield* registry.setCompatibility(environmentId, error);
             seenChecks.set(environmentId, status);
           }
         }).pipe(
