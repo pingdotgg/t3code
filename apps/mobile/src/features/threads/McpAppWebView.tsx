@@ -105,6 +105,8 @@ export function ThreadMcpApp(props: {
 }) {
   const gt = useGT();
   const [height, setHeight] = useState(MCP_APP_INLINE_MAX_HEIGHT);
+  // An app that reports a height of 0 has nothing to show, so its row collapses.
+  const [empty, setEmpty] = useState(false);
   const [documentKey, setDocumentKeyState] = useState(0);
   // The view keeps its first URL: a re-minted one would reload the app.
   const [uri, setUri] = useState<string | null>(null);
@@ -118,6 +120,7 @@ export function ThreadMcpApp(props: {
   if (!mcpAppReferencesEqual(app, props.app)) {
     setApp(props.app);
     setHeight(MCP_APP_INLINE_MAX_HEIGHT);
+    setEmpty(false);
     setUri(null);
     setLoaded(false);
     setNavigatedAway(false);
@@ -158,6 +161,7 @@ export function ThreadMcpApp(props: {
     }
     setLoaded(false);
     setHeight(MCP_APP_INLINE_MAX_HEIGHT);
+    setEmpty(false);
     // Use the asset query's refreshed token when creating a replacement view.
     if (asset._tag === "Success") setUri(asset.url);
     setGeneration(1);
@@ -166,6 +170,7 @@ export function ThreadMcpApp(props: {
   const reopenDocument = () => {
     setLoaded(false);
     setHeight(MCP_APP_INLINE_MAX_HEIGHT);
+    setEmpty(false);
     setNavigatedAway(false);
     if (asset._tag === "Success") setUri(asset.url);
     setDocumentKeyState((value) => value + 1);
@@ -265,6 +270,7 @@ export function ThreadMcpApp(props: {
     const reloadInline = () => {
       setLoaded(false);
       setHeight(MCP_APP_INLINE_MAX_HEIGHT);
+      setEmpty(false);
       setNavigatedAway(false);
       const current = latest.current.asset;
       if (current._tag === "Success") setUri(current.url);
@@ -485,7 +491,9 @@ export function ThreadMcpApp(props: {
       onSizeChanged: (size) => {
         if (latest.current.props.displayMode === "fullscreen") return;
         const nextHeight = mcpAppInlineHeight(size.height);
-        if (nextHeight !== undefined) setHeight(nextHeight);
+        if (size.height === undefined || nextHeight === undefined) return;
+        setEmpty(size.height <= 0);
+        setHeight(nextHeight);
       },
     });
     setHost(documentHost);
@@ -502,6 +510,9 @@ export function ThreadMcpApp(props: {
     uri === null
       ? null
       : { html: mcpAppRelayDocument(uri, mcpAppAllowAttribute(app.permissions), secret) };
+
+  // Status messages keep the row's height so they stay readable.
+  const collapsed = empty && !navigatedAway && !bridgeMissing && !crashed;
 
   if (presentedFullscreen) {
     return (
@@ -544,7 +555,15 @@ export function ThreadMcpApp(props: {
   }
 
   return (
-    <View style={fullscreen ? { flex: 1 } : { height, marginBottom: ROW_BOTTOM_MARGIN }}>
+    <View
+      style={
+        fullscreen
+          ? { flex: 1 }
+          : collapsed
+            ? { height: 0 }
+            : { height, marginBottom: ROW_BOTTOM_MARGIN }
+      }
+    >
       {bridgeMissing ? (
         // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
         <View className="flex-1 items-center justify-center rounded-lg border border-border px-4">
