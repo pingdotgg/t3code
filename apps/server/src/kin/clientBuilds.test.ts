@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ClientBuilds from "./clientBuilds.ts";
@@ -32,4 +34,37 @@ it.effect("a session seen twice keeps its first time and its latest build", () =
       },
     ]);
   }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect(
+  "finds old and unversioned builds only on the requested surface and within the window",
+  () =>
+    Effect.gen(function* () {
+      yield* runKinMigrations();
+      yield* ClientBuilds.seen({ sessionId: "expired", surface: "web", build: "0.1.0", at: 0 });
+      yield* TestClock.adjust("31 days");
+      const at = (yield* Clock.currentTimeMillis) - 1;
+      const read = ClientBuilds.olderThan({ surface: "web", build: "1.10.0" });
+      for (const [sessionId, surface, build] of [
+        ["newer", "web", "1.11.0"],
+        ["equal", "web", "v1.10.0+42"],
+        ["other-surface", "mobile", "0.1.0"],
+      ] as const) {
+        yield* ClientBuilds.seen({ sessionId, surface, build, at });
+      }
+      assert.deepStrictEqual(yield* read, { older: false, sessions: 2, oldest: "v1.10.0+42" });
+      for (const [build, older, oldest] of [
+        ["1.9.0", true, "1.9.0"],
+        ["unknown", true, "v1.10.0+42"],
+        ["not-a-version", true, "v1.10.0+42"],
+        ["1.11.0", false, "v1.10.0+42"],
+      ] as const) {
+        yield* ClientBuilds.seen({ sessionId: "probe", surface: "web", build, at });
+        assert.deepStrictEqual(yield* read, { older, sessions: 3, oldest }, build);
+      }
+      assert.deepStrictEqual(
+        yield* ClientBuilds.olderThan({ surface: "web", build: "1.10.0", withinDays: 0 }),
+        { older: false, sessions: 0, oldest: null },
+      );
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
