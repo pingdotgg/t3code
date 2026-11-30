@@ -39,7 +39,7 @@ import {
   ledgerLayer,
   type KinPendingActionCreateInput,
 } from "../approvals/PendingActions.ts";
-import { makeKinApprovalHandlers } from "../approvals/rpcHandlers.ts";
+import { makeKinRetiredApprovalHandlers } from "../retiredApprovals.ts";
 
 const database = Layer.provideMerge(KinPersistence.layer, Sqlite.layerMemory);
 const layer = Layer.merge(pendingActionsLayer, ledgerLayer).pipe(
@@ -547,7 +547,7 @@ describe("kin.audit RPCs", () => {
       if (Option.isNone(kin.services)) return assert.fail("Kin services missing");
       const services = kin.services.value;
       const handlersFor = (scopes: AuthenticatedSession["scopes"], kinServices = kin.services) =>
-        makeKinApprovalHandlers(
+        makeKinRetiredApprovalHandlers(
           { sessionId, subject: "browser", method: "browser-session-cookie", scopes },
           kinServices,
         );
