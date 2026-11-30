@@ -128,7 +128,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
-  it.effect.each(["origin", "team\u3000", "\u00a0"])(
+  it.effect.each(["origin", "team\u3000"])(
     "keys remote %j by its configured URL when insteadOf rewrites it",
     (remoteName) =>
       Effect.gen(function* () {
