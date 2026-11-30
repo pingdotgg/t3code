@@ -424,9 +424,7 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    await act(async () => {
-      await requireHook(hook).removeEditedRun();
-    });
+    await act(() => requireHook(hook).removeEditedRun());
 
     expect(requireHook(hook).isEditing).toBe(false);
     expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
