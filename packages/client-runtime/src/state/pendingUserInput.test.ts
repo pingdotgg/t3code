@@ -217,6 +217,9 @@ describe("formatQueuedQuestionAnswers", () => {
       result: { customAnswer: "Use the archive" },
       scope: { selectedOptionValues: ["Node.js"] },
     };
+    expect(
+      buildPendingUserInputAnswers([nativeChoiceQuestion, singleSelectQuestion], drafts),
+    ).toBeNull();
     expect(questionSetUsesCustomAnswer([nativeChoiceQuestion, singleSelectQuestion], drafts)).toBe(
       true,
     );
@@ -224,6 +227,17 @@ describe("formatQueuedQuestionAnswers", () => {
     expect(formatQueuedQuestionAnswers([nativeChoiceQuestion, singleSelectQuestion], drafts)).toBe(
       "Which result should be used?\nUse the archive\n\nWhat should the plan target first?\nNode.js",
     );
+  });
+
+  it("resolves native answers directly when questions accept custom answers", () => {
+    const drafts = {
+      scope: { selectedOptionValues: ["Node.js"] },
+      compat: { customAnswer: "Commit them to release_1.0 first" },
+    };
+    expect(buildPendingUserInputAnswers([singleSelectQuestion, compatQuestion], drafts)).toEqual({
+      scope: "Node.js",
+      compat: "Commit them to release_1.0 first",
+    });
   });
 });
 

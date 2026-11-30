@@ -605,14 +605,14 @@ export function usePendingThreadRequests(input: {
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
     if (activePendingProgress.isLastQuestion) {
+      if (activePendingResolvedAnswers) {
+        void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
+        return;
+      }
       if (
         questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingDraftAnswers)
       ) {
         void queueCustomAnswers(activePendingUserInput.requestId);
-        return;
-      }
-      if (activePendingResolvedAnswers) {
-        void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
       }
       return;
     }

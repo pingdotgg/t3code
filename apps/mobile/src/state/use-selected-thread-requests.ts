@@ -371,6 +371,7 @@ export function useSelectedThreadRequests() {
       return;
     }
     if (
+      !activePendingUserInputAnswers &&
       questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingUserInputDrafts)
     ) {
       const text = formatQueuedQuestionAnswers(
