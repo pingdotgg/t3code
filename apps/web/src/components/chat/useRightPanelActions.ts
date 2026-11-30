@@ -20,6 +20,7 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
@@ -30,7 +31,7 @@ import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import { floatPanelSurfaceOnClose } from "../preview/agentOpenedPreviews";
+import { dockBrowserSurface, floatPanelSurfaceOnClose } from "../preview/agentOpenedPreviews";
 import { getClientSettings } from "../../hooks/useSettings";
 import { browserMiniPlayerSource } from "../../previewMiniPlayerStore";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
@@ -201,6 +202,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!canOperatePreview) return;
     const activeTabId = activePreviewState.activeTabId;
     if (activeTabId) {
+      dockBrowserSurface(activeThreadRef, activeTabId);
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
     } else {
       createBrowserSurface();
@@ -211,6 +213,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
     if (surface.kind === "preview" && surface.resourceId) {
+      dockBrowserSurface(activeThreadRef, surface.resourceId);
       setActivePreviewTab(activeThreadRef, surface.resourceId);
     }
     if (surface.kind === "terminal") {
@@ -240,6 +243,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (rightPanelOpen) {
       closePreviewPanel();
       return;
+    }
+    // The closed panel reports no active surface, so read the selected one from the store.
+    const selected = selectSelectedRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    if (selected?.kind === "preview" && selected.resourceId) {
+      dockBrowserSurface(activeThreadRef, selected.resourceId);
     }
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);

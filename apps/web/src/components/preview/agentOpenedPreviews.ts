@@ -225,6 +225,12 @@ export function floatBrowserSurface(
   usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(tabId));
 }
 
+export function dockBrowserSurface(threadRef: ScopedThreadRef, tabId: string): void {
+  const miniPlayer = usePreviewMiniPlayerStore.getState();
+  const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
+  if (source?.kind === "browser" && source.tabId === tabId) miniPlayer.close(threadRef);
+}
+
 /** Floats a panel's browser or device as the panel closes, when Auto-show floating preview is on. */
 export function floatPanelSurfaceOnClose(
   threadRef: ScopedThreadRef,
