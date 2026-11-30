@@ -12,7 +12,7 @@ export interface VcsRefTarget {
 
 export type VcsRef = ContractVcsRef;
 
-export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>): VcsRef[] {
+export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
   const refs = new Map<string, VcsRef>();
   for (const page of pages) {
     for (const ref of page.refs) {
