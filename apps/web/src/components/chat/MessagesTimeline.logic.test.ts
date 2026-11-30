@@ -1915,21 +1915,42 @@ describe("deriveMessagesTimelineRows", () => {
     };
     const ticking = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
       rows.some((row) => row.kind === "working" || row.kind === "thinking");
-    const rowsFor = (
-      timelineEntries: ReadonlyArray<typeof user | typeof assistant | typeof runningCommand>,
-      turnEnded = false,
-    ) =>
+    const rowsFor = (timelineEntries: ReadonlyArray<TimelineEntry>, turnEnded = false) =>
       deriveMessagesTimelineRows({
         ...base,
         timelineEntries,
         latestRun: { ...base.latestRun, turnEnded },
       });
 
+    const runningReasoning = {
+      id: "thought",
+      kind: "work" as const,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      entry: {
+        id: "thought",
+        createdAt: "2026-01-01T00:00:03.000Z",
+        runId: "turn-1" as never,
+        label: "Thinking",
+        itemType: "reasoning" as const,
+        tone: "thinking" as const,
+        toolLifecycleStatus: "inProgress" as const,
+      },
+    };
     expect(ticking(rowsFor([user, assistant], true))).toBe(false);
     expect(ticking(rowsFor([user, assistant]))).toBe(false);
     expect(ticking(rowsFor([user]))).toBe(true);
     expect(ticking(rowsFor([user, runningCommand]))).toBe(true);
     expect(ticking(rowsFor([user, runningCommand, assistant]))).toBe(true);
+    expect(ticking(rowsFor([user, runningReasoning, assistant]))).toBe(false);
+    expect(ticking(rowsFor([user, runningReasoning]))).toBe(true);
+    expect(ticking(rowsFor([user, assistant, runningReasoning]))).toBe(true);
+    const zenRows = deriveMessagesTimelineRows({
+      ...base,
+      timelineEntries: [user, runningReasoning, assistant],
+      toolCallVisibility: "zen",
+    });
+    expect(zenRows.some((row) => row.id === "assistant-entry")).toBe(true);
+    expect(ticking(zenRows)).toBe(false);
   });
 
   it("keeps a promptless restart in one active visual response", () => {

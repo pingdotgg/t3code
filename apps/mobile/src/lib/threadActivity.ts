@@ -1743,9 +1743,18 @@ function feedActivityKeepsClock(activity: ThreadFeedActivity): boolean {
 
 /** Activity since the latest prompt. Pending approvals are not in-progress work. */
 function feedLiveWorkSample(feed: ReadonlyArray<ThreadFeedEntry>): LiveWorkClockSample {
+  // Presentation already completes reasoning that a later entry superseded.
+  const settled = feed.map((entry, index) =>
+    entry.type === "run-fold" ||
+    entry.type === "work-toggle" ||
+    entry.type === "thinking" ||
+    entry.type === "viewed-images"
+      ? entry
+      : settleSupersededReasoning(entry, index === feed.length - 1),
+  );
   let boundary = -1;
-  for (let index = feed.length - 1; index >= 0; index -= 1) {
-    const entry = feed[index]!;
+  for (let index = settled.length - 1; index >= 0; index -= 1) {
+    const entry = settled[index]!;
     if (
       (entry.type === "message" && entry.message.role === "user") ||
       (entry.type === "activity-group" &&
@@ -1758,8 +1767,8 @@ function feedLiveWorkSample(feed: ReadonlyArray<ThreadFeedEntry>): LiveWorkClock
   let replyStreaming = false;
   let workInProgress = false;
   let replyLanded = false;
-  for (let index = boundary + 1; index < feed.length; index += 1) {
-    const entry = feed[index]!;
+  for (let index = boundary + 1; index < settled.length; index += 1) {
+    const entry = settled[index]!;
     if (entry.type === "message") {
       if (entry.message.role !== "assistant") continue;
       if (entry.message.streaming) replyStreaming = true;

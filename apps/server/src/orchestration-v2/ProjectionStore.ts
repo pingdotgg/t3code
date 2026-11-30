@@ -8728,7 +8728,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND reply.run_id = activity.run_id
                       AND reply.role = 'assistant'
                       AND reply.streaming = 0
-                      AND length(trim(json_extract(reply.payload_json, '$.text'))) > 0
+                      AND length(trim(json_extract(reply.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) > 0
                       AND reply.created_at > COALESCE(boundary.created_at, '')
                   ) THEN 0
                   ELSE 1

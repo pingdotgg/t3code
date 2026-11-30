@@ -12695,6 +12695,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* command(4, "completed");
         assert.deepStrictEqual(yield* generating, [false, false]);
 
+        const assistantText = (second: number, text: string) =>
+          projectionStore.apply({
+            id: EventId.make(`event:activity-generating:assistant:${second}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: recordsAt(second),
+            payload: {
+              createdBy: "agent",
+              creationSource: "provider",
+              id: assistantMessageId,
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              role: "assistant",
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: recordsAt(3),
+              updatedAt: recordsAt(second),
+            },
+          });
+        yield* assistantText(8, "\n\t");
+        assert.deepStrictEqual(yield* generating, [true, true]);
+        yield* assistantText(9, "Done\n");
+        assert.deepStrictEqual(yield* generating, [false, false]);
+
         yield* userMessage(steerMessageId, 5, "And the list?");
         assert.deepStrictEqual(yield* generating, [true, true]);
       }),

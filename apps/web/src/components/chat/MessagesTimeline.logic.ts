@@ -1022,12 +1022,14 @@ function lastLiveWorkBoundaryIndex(timelineEntries: ReadonlyArray<TimelineEntry>
 export function timelineLiveWorkSample(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
 }): LiveWorkClockSample {
-  const boundary = lastLiveWorkBoundaryIndex(input.timelineEntries);
+  // Presentation already completes reasoning that a later entry superseded.
+  const timelineEntries = settleSupersededReasoning(input.timelineEntries);
+  const boundary = lastLiveWorkBoundaryIndex(timelineEntries);
   let replyStreaming = false;
   let workInProgress = false;
   let replyLanded = false;
-  for (let index = boundary + 1; index < input.timelineEntries.length; index += 1) {
-    const entry = input.timelineEntries[index]!;
+  for (let index = boundary + 1; index < timelineEntries.length; index += 1) {
+    const entry = timelineEntries[index]!;
     if (entry.kind === "message" && entry.message.role === "assistant") {
       if (entry.message.streaming) replyStreaming = true;
       else if (entry.message.text.trim().length > 0) replyLanded = true;

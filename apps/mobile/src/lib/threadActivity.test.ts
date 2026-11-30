@@ -1479,6 +1479,14 @@ describe("buildThreadFeed", () => {
     ).toBe(false);
     expect(ticking(present([userMessage(startedAt)]))).toBe(true);
     expect(ticking(present([userMessage(startedAt), runningCommand]))).toBe(true);
+    const runningThought = {
+      ...base("item-thought", "2026-06-20T00:00:02.000Z", 1),
+      type: "reasoning" as const,
+      status: "running" as const,
+      completedAt: null,
+      text: "Still thinking",
+      streaming: true,
+    };
     expect(
       ticking(
         present([
@@ -1488,6 +1496,45 @@ describe("buildThreadFeed", () => {
         ]),
       ),
     ).toBe(true);
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          runningThought,
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ]),
+      ),
+    ).toBe(false);
+    expect(ticking(present([userMessage(startedAt), runningThought]))).toBe(true);
+    expect(
+      ticking(
+        present([
+          userMessage(startedAt),
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+          { ...runningThought, ordinal: 3 },
+        ]),
+      ),
+    ).toBe(true);
+    const zen = deriveThreadFeedPresentation(
+      buildThreadFeed(
+        [
+          userMessage(startedAt),
+          runningThought,
+          assistantMessage("2026-06-20T00:00:03.000Z"),
+        ].map((item, index) => projected(item, index)),
+      ),
+      run,
+      new Set(),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    );
+    expect(zen.some((row) => row.type === "message" && row.message.role === "assistant")).toBe(
+      true,
+    );
+    expect(ticking(zen)).toBe(false);
   });
 
   it("hides tool calls or everything but the final answer", () => {
@@ -1928,8 +1975,12 @@ describe("subagent continued by a later turn", () => {
       ).map((entry) => entry.id);
     const settledIds = ids(false);
     const foldIndex = settledIds.indexOf(`run-fold:${run2}`);
-    expect(foldIndex).toBeGreaterThan(1);
-    expect(ids(true).indexOf(`run-fold:${run2}`)).toBe(foldIndex);
+    expect(foldIndex).toBeGreaterThan(settledIds.indexOf("plan"));
+    // The running reasoning is superseded by the reply, so the live fold stays off
+    // and the plan remains ahead of that reply.
+    const runningIds = ids(true);
+    expect(runningIds.includes(`run-fold:${run2}`)).toBe(false);
+    expect(runningIds.indexOf("plan")).toBeLessThan(runningIds.indexOf("closing"));
   });
 });
 
