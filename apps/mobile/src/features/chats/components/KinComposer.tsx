@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
+import * as Haptics from "expo-haptics";
 import { useEffect, useImperativeHandle, useState, type Ref, type RefObject } from "react";
 import { Platform, Pressable, View } from "react-native";
 
@@ -383,6 +384,8 @@ export function KinComposer({
       appendComposerDraftAttachments(draftKey, snapshot.attachments);
       return;
     }
+    // Best effort: devices without a haptics engine reject.
+    Haptics.selectionAsync().catch(() => undefined);
     scheduleUnusedComposerAttachmentCleanup(
       snapshot.attachments.map(
         ({ uploadedAttachmentId: _id, uploadEnvironmentId: _environment, ...local }) => local,

@@ -80,7 +80,7 @@ export const KinDeferralCard = memo(function KinDeferralCard(props: {
       <View
         accessible
         accessibilityLabel={deferral.accessibilityLabel}
-        className="gap-0.5 rounded-[16px] border border-border bg-card-alt px-3.5 py-2.5"
+        className="gap-0.5 rounded-[20px] border border-border bg-card-alt px-3.5 py-2.5"
       >
         {deferral.summary === undefined ? (
           <>
