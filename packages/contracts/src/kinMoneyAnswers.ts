@@ -105,6 +105,18 @@ export const KinNamedFigure = Schema.Struct({
 });
 export type KinNamedFigure = typeof KinNamedFigure.Type;
 
+/** One of the bank's newest rows, or, with no bank rows, of the money Kin recorded. */
+export const KinCashRecent = Schema.Struct({
+  key: KinRecordKey,
+  title: Schema.String,
+  line: Schema.String,
+  /** Money out is negative. */
+  money: KinSignedMoney,
+  day: KinDay,
+  state: Schema.Literals(["unexplained", "explained", "ignored", "recorded"]),
+});
+export type KinCashRecent = typeof KinCashRecent.Type;
+
 export const KinCash = Schema.Struct({
   asOf: IsoDateTime,
   today: KinDay,
@@ -129,6 +141,8 @@ export const KinCash = Schema.Struct({
   ),
   /** The host's named figures for cash and partners. Absent from older hosts. */
   figures: Schema.optional(Schema.Array(KinNamedFigure)),
+  /** At most 5, newest first. Absent from older hosts, and when there are none. */
+  recent: Schema.optional(Schema.Array(KinCashRecent)),
 });
 export type KinCash = typeof KinCash.Type;
 export const KinCashInput = Schema.Struct({ orgId: KinOrgId });

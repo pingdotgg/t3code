@@ -14,6 +14,7 @@ import {
   endOfDay,
   invoiceDue,
   iso,
+  keptEntry,
   moneyDay,
   ownerZone,
   repeatOf,
@@ -31,7 +32,9 @@ import {
   periodOf,
   sameAccounts,
 } from "./statements/bankAccounts.ts";
-import { findBankList } from "./statements/bankList.ts";
+import { directionOf, findBankList } from "./statements/bankList.ts";
+import { fieldText, parseFields } from "./lists.ts";
+import type { ListDef } from "./registers.ts";
 import { reviewOf } from "./statements/statementReview.ts";
 import type { Statement } from "./statements/statementTable.ts";
 import { DAY_MS } from "../durations.ts";
@@ -640,6 +643,110 @@ export const partnerFiguresShown = (
     };
     return [...side(true), ...side(false)];
   });
+
+const RECENT = 5;
+const BANK_STATE = { done: "explained", dropped: "ignored" } as const;
+
+/**
+ * The bank's newest rows, newest first, as Bank transactions keeps them; with no rows there, the
+ * newest money Kin recorded in and out instead. Reads the list only: never makes it.
+ */
+export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
+  orgId: KinOrgId,
+  bankList: ListDef | undefined,
+  now: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const zone = yield* ownerZone(orgId);
+  const home = yield* homeCurrency(orgId);
+  const rows =
+    bankList === undefined
+      ? []
+      : yield* sql<{
+          key: string;
+          title: string;
+          state: string;
+          minor: number;
+          currency: string | null;
+          at: number;
+          fieldsJson: string;
+        }>`SELECT r.key, r.title, r.state, r.amount_minor AS minor, r.currency,
+          ${moneyDay(sql)} AS at, r.fields_json AS "fieldsJson"
+        FROM kin_records r
+        WHERE r.org_id = ${orgId} AND r.register_id = ${bankList.id} AND ${keptEntry(sql)}
+          AND r.amount_minor IS NOT NULL
+        ORDER BY at DESC, r.key DESC LIMIT ${RECENT}`;
+  if (rows.length > 0)
+    return rows.map((row) => {
+      const fields = parseFields(row.fieldsJson);
+      const direction = directionOf(fields);
+      const size = Math.abs(row.minor);
+      return {
+        key: row.key,
+        title: row.title,
+        line: fieldText(fields, "account") ?? bankList!.name,
+        money: {
+          minor: direction === "debit" ? -size : direction === "credit" ? size : row.minor,
+          currency: row.currency ?? home,
+        },
+        day: dayIn(row.at, zone),
+        state:
+          row.state === "done" || row.state === "dropped" ? BANK_STATE[row.state] : "unexplained",
+      } as const;
+    });
+  const today = dayIn(now, zone);
+  const received = yield* sql<{
+    key: string;
+    title: string;
+    list: string;
+    minor: number;
+    currency: string;
+    day: string;
+  }>`SELECT r.key, r.title, g.name AS list, p.amount_minor AS minor, p.currency, p.paid_on AS day
+    FROM kin_record_payments p
+    JOIN kin_records r ON r.org_id = p.org_id AND r.record_id = p.record_id
+    JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
+    WHERE p.org_id = ${orgId} AND ${countedPayment(sql)} AND p.withheld = 0
+      AND r.register_id IN ('invoices', 'receipts') AND p.paid_on <= ${today}
+    ORDER BY p.paid_on DESC, r.key DESC LIMIT ${RECENT}`;
+  const spent = yield* sql<{
+    key: string;
+    title: string;
+    list: string;
+    minor: number;
+    currency: string;
+    at: number;
+    repaid: string | null;
+  }>`SELECT r.key, r.title, g.name AS list, r.amount_minor AS minor, r.currency,
+      ${moneyDay(sql)} AS at, ${partnerRepaidDay(sql)} AS repaid
+    FROM kin_records r
+    JOIN kin_registers g ON g.org_id = r.org_id AND g.register_id = r.register_id
+    WHERE r.org_id = ${orgId} AND r.register_id = 'expenses' AND r.state = 'done'
+      AND ${countedEntry(sql)} AND r.amount_minor IS NOT NULL AND ${companyCashOut(sql)}
+      AND ${moneyDay(sql)} <= ${endOfDay(today, zone)}
+    ORDER BY at DESC, r.key DESC LIMIT ${RECENT}`;
+  return [
+    ...received.map((one) => ({
+      key: one.key,
+      title: one.title,
+      line: one.list,
+      money: { minor: one.minor, currency: one.currency },
+      day: one.day,
+      state: "recorded" as const,
+    })),
+    ...spent.map((one) => ({
+      key: one.key,
+      title: one.title,
+      line: one.list,
+      money: { minor: -one.minor, currency: one.currency },
+      day: one.repaid ?? dayIn(one.at, zone),
+      state: "recorded" as const,
+    })),
+  ]
+    .filter((one) => one.day <= today)
+    .toSorted((a, b) => (a.day === b.day ? (a.key < b.key ? 1 : -1) : a.day < b.day ? 1 : -1))
+    .slice(0, RECENT);
+});
 
 type Expected = {
   readonly key: string;

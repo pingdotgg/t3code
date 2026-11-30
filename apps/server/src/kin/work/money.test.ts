@@ -7743,9 +7743,19 @@ describe("money answers", () => {
       Effect.gen(function* () {
         yield* seed;
         const now = yield* Clock.currentTimeMillis;
+        const records = yield* KinRecords.KinRecords;
         yield* hdfc("2026-11-02", 200_000_00);
         yield* bankAlert("newest", "4821", 240_000_00, now - 3_600_000);
         yield* ensureBankList(orgId, now);
+        const { row: bankRow } = yield* records.create(orgId, system, {
+          list: "bank_transactions",
+          title: "Invented cafe",
+          owner,
+          amount: inr(1_200),
+          dateAt: on("2026-11-11"),
+          originKey: "alert:invented-cafe",
+          fields: { direction: "debit", account: "HDFC Bank ••4821" },
+        });
         const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
         const label = "HDFC Bank Account ••4821";
         assert.deepStrictEqual(named(cash, "cash.balance"), [
@@ -7764,6 +7774,17 @@ describe("money answers", () => {
         // The old fields keep today's statement total and estimate for old phones.
         assert.deepStrictEqual(cash.byCurrency[0]?.total, inr(200_000));
         assert.deepStrictEqual(cash.byCurrency[0]?.estimate, inr(200_000));
+        // The bank's newest row, as the list keeps it.
+        assert.deepStrictEqual(cash.recent, [
+          {
+            key: bankRow.key,
+            title: "Invented cafe",
+            line: "HDFC Bank ••4821",
+            money: inr(-1_200),
+            day: "2026-11-11",
+            state: "unexplained",
+          },
+        ]);
         // The agent quotes the alert's balance and no estimate.
         const answer = cashAnswer(yield* cashPosition(orgId, now));
         if (!answer.known) return assert.fail(answer.note);
@@ -7809,6 +7830,14 @@ describe("money answers", () => {
       );
       assert.deepStrictEqual(named(fresh, "cash.moved_since"), []);
       assert.deepStrictEqual(named(fresh, "cash.estimate"), []);
+      // With no bank list, the newest money Kin recorded stands in for the bank's rows.
+      assert.deepStrictEqual(
+        fresh.recent?.map((one) => [one.key, one.money, one.day, one.state]),
+        [
+          [hosting.key, inr(-5_000), "2026-11-07", "recorded"],
+          [invoice.key, inr(20_000), "2026-11-06", "recorded"],
+        ],
+      );
 
       // A statement 8 days old with money recorded since: balance plus in less out, an estimate.
       yield* sql`DELETE FROM kin_bank_statements`;

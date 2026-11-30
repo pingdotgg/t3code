@@ -35,6 +35,7 @@ import {
   cashPosition,
   outlook as outlookOf,
   partnerFiguresShown,
+  recentMoney,
 } from "./moneyAnswers.ts";
 import { findBankList } from "./statements/bankList.ts";
 import type { AlertBalance } from "./statements/bankAlerts.ts";
@@ -60,8 +61,10 @@ export const cash = Effect.fn("KinMoneyAnswers.rpc.cash")(function* (
   yield* theOwner(people, input.orgId);
   const view = yield* cashPosition(input.orgId, yield* Clock.currentTimeMillis);
   const locale = yield* textLocale(input.orgId);
+  const bankList = yield* findBankList(input.orgId);
+  const recent = yield* recentMoney(input.orgId, bankList, view.asOf);
   const figures = [
-    ...bankFiguresShown(view, (yield* findBankList(input.orgId))?.id, locale),
+    ...bankFiguresShown(view, bankList?.id, locale),
     ...partnerFiguresShown(
       yield* partnersOwed(input.orgId, yield* homeCurrency(input.orgId)),
       view.asOf,
@@ -131,6 +134,7 @@ export const cash = Effect.fn("KinMoneyAnswers.rpc.cash")(function* (
           })),
         }),
     ...(figures.length === 0 ? {} : { figures }),
+    ...(recent.length === 0 ? {} : { recent }),
   };
 }, workFailure);
 const alertOf = (one: AlertBalance) => ({
