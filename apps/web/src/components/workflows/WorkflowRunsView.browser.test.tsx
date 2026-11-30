@@ -110,15 +110,24 @@ vi.mock(import("../../state/server"), async (original) => {
 // Stands in for the live list and for one run's detail, which the mocked atoms above name.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: { readonly runId?: string } | null) => ({
+  useEnvironmentQuery: ((
+    request: {
+      readonly runId?: string;
+      readonly includeRelatedRuns?: true;
+    } | null,
+  ) => ({
     data:
       request === state.live
         ? state.snapshot
         : request === null || state.detailError !== null || state.missing
           ? null
           : {
-              run: state.snapshot.runs.find((run) => run.runId === request.runId),
-              ...state.historical[request.runId ?? ""],
+              run:
+                state.snapshot.runs.find((run) => run.runId === request.runId) ??
+                state.historical[request.runId ?? ""]?.run,
+              relatedRuns: request.includeRelatedRuns
+                ? state.historical[request.runId ?? ""]?.relatedRuns
+                : undefined,
               steps: state.steps[request.runId ?? ""] ?? [],
               references: state.references[request.runId ?? ""] ?? [],
             },
@@ -770,6 +779,29 @@ describe("WorkflowRunsView", () => {
       expect(select).toHaveBeenLastCalledWith("rel");
     },
   );
+
+  it("links to a historical parent from the default run feed", async () => {
+    const parent = run({
+      runId: "rel",
+      title: "Older release",
+      status: "completed",
+      endedAt: at(4),
+    });
+    const child = run({
+      runId: "chk",
+      title: "Check web",
+      parentRunId: parent.runId,
+      parentStep: "check",
+    });
+    setup({ runs: [child], questions: [] });
+    state.historical = { chk: { run: child, relatedRuns: [parent] } };
+    const select = vi.fn();
+    await using _desktop = await desktop();
+    await using screen = await render(page(null, { select }));
+    await expect.element(screen.getByRole("heading", { name: child.title })).toBeVisible();
+    await screen.getByRole("button", { name: "Part of Older release" }).click();
+    expect(select).toHaveBeenCalledWith(parent.runId);
+  });
 
   it("switches between what is under way and everything, one workflow at a time", async () => {
     setup({

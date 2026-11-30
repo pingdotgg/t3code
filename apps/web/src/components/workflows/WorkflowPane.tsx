@@ -45,12 +45,7 @@ export default function WorkflowPane({
 }) {
   const gt = useGT();
   const detail = useEnvironmentQuery(
-    runId === null
-      ? null
-      : serverEnvironment.workflowRun({
-          environmentId,
-          input: { runId, includeRelatedRuns: true },
-        }),
+    runId === null ? null : serverEnvironment.workflowRun({ environmentId, input: { runId } }),
   );
   const openThreadPage = useOpenThreadPage();
   const openReferencePage = useOpenReferencePage(environmentId);

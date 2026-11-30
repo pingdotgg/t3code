@@ -152,6 +152,15 @@ export function listedWorkflowRuns(
   return { runs: showSkipped ? runs : runs.filter((run) => !hidden(run)), skipped };
 }
 
+/** Runs absent from the live window can still be resolved with their invocation history. */
+export function workflowRunNeedsHistory(runs: ReadonlyArray<WorkflowRun>, runId: string): boolean {
+  const run = runs.find((candidate) => candidate.runId === runId);
+  return (
+    run === undefined ||
+    (run.parentRunId !== null && !runs.some((candidate) => candidate.runId === run.parentRunId))
+  );
+}
+
 /** Live summaries take precedence over the detail's copies of the same runs. */
 export function workflowRunsWithDetail(
   runs: ReadonlyArray<WorkflowRun>,

@@ -1734,6 +1734,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:workflows:run",
       tag: WS_METHODS.workflowsGet,
       refreshTrigger: ({ environmentId, input }) => {
+        // History fills gaps in the live list. Only plain detail follows live step changes.
+        if (input.includeRelatedRuns) return undefined;
         const snapshot = liveWorkflowSnapshot(environmentId);
         return Atom.make((get) => workflowRunRefreshKey(snapshot(get), input.runId));
       },

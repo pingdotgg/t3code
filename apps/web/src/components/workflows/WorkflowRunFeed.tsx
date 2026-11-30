@@ -215,8 +215,7 @@ const AnswerDrafts = createContext<{
 export function WorkflowRunFeed({
   environmentId,
   node,
-  parent,
-  includeRelatedRuns,
+  parent: liveParent,
   shownTab,
   onSelect,
   onOpenThread,
@@ -225,7 +224,6 @@ export function WorkflowRunFeed({
   readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode;
   readonly parent: WorkflowRun | null;
-  readonly includeRelatedRuns: boolean;
   /** What shows beside the run, so the card or chip that opened it can say so. */
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
@@ -243,11 +241,20 @@ export function WorkflowRunFeed({
   // Steps already there when the run opens are simply shown; only later ones arrive with motion.
   const [openedAtMs] = useState(() => Date.now());
   const detail = useEnvironmentQuery(
-    serverEnvironment.workflowRun({
-      environmentId,
-      input: { runId: run.runId, ...(includeRelatedRuns ? { includeRelatedRuns: true } : {}) },
-    }),
+    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+  const history = useEnvironmentQuery(
+    liveParent === null && run.parentRunId !== null
+      ? serverEnvironment.workflowRun({
+          environmentId,
+          input: { runId: run.runId, includeRelatedRuns: true },
+        })
+      : null,
+  );
+  const parent =
+    liveParent ??
+    history.data?.relatedRuns?.find((related) => related.runId === run.parentRunId) ??
+    null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });

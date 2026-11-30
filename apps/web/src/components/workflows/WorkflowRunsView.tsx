@@ -37,6 +37,7 @@ import {
   workflowRunAskingKind,
   workflowRunAsksKind,
   workflowRunLists,
+  workflowRunNeedsHistory,
   workflowRunsWithDetail,
   workflowRunNow,
   workflowTriggerLine,
@@ -119,7 +120,9 @@ export function WorkflowRunsView({
   const [showSkipped, setShowSkipped] = useState(false);
   const snapshot = live.data;
   const linkedRun = useEnvironmentQuery(
-    snapshot !== null && selectedRunId !== null
+    snapshot !== null &&
+      selectedRunId !== null &&
+      workflowRunNeedsHistory(snapshot.runs, selectedRunId)
       ? serverEnvironment.workflowRun({
           environmentId,
           input: { runId: selectedRunId, includeRelatedRuns: true },
@@ -479,7 +482,6 @@ export function WorkflowRunsView({
               key={shown.run.runId}
               environmentId={environmentId}
               node={shown}
-              includeRelatedRuns={selectedRunId !== null}
               parent={all.find((node) => node.run.runId === shown.run.parentRunId)?.run ?? null}
               shownTab={shownTab}
               onSelect={onSelect}

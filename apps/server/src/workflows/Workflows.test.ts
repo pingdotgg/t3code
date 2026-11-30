@@ -2983,6 +2983,37 @@ it.effect("about keeps the waiting run when 500 newer skipped runs are about the
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a historical run retains invocation links beyond the recent run limit", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+            INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+              title, status, started_at, updated_at, ended_at, parent_run_id, parent_wait)
+            SELECT 'history-' || i, 'historic', 1, 'historic@1', 'history-' || i,
+              'Historic run ' || i, 'completed', '2026-01-01T00:00:00.000Z',
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+              CASE WHEN i = 0 THEN NULL ELSE 'history-0' END,
+              CASE WHEN i = 0 THEN NULL ELSE 'invoke-' || i END
+            FROM n
+          `,
+        ).pipe(Effect.provide(database));
+        const detail = yield* workflows.getWithRelatedRuns("history-0");
+        assert.lengthOf(detail.relatedRuns ?? [], 501);
+        assert.include(
+          detail.relatedRuns?.map((run) => run.parentStep),
+          "invoke-1",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a list by tag keeps the runs that did something apart from skipped ones", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();
