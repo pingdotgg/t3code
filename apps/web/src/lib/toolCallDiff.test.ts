@@ -194,6 +194,16 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
+  it("keeps a tab inside a quoted Claude Write filename", () => {
+    const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
+    const rendered = getRenderablePatch(
+      toolCallDiff({ fileName: "/w/name\tpart.txt", diffStr }, "/w").patch,
+    );
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files.map((file) => resolveFileDiffPath(file))).toEqual(["name\tpart.txt"]);
+    expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
+  });
+
   it("preserves a multi-file patch whose first change is an empty file", () => {
     const diffStr = [
       'diff --git "a/empty.ts" "b/empty.ts"',
