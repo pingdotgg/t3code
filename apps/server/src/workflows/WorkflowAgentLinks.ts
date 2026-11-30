@@ -291,7 +291,8 @@ export const make = Effect.gen(function* () {
       // The peer's wait follows restart continuations and returns the resolved run.
       const turnId = waited.runId ?? turn.turnId;
       let status = waited.status;
-      if (waited.runId === null || !ended.has(status)) {
+      // The peer can report interrupted for a completed or cancelled run that lost awaited work.
+      if (waited.runId === null || status === "interrupted" || !ended.has(status)) {
         const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
           threadId: turn.threadId,
           limit: 1,
