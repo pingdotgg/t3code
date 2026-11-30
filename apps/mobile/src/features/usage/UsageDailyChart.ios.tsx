@@ -25,7 +25,9 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
   );
 
   return (
-    <Host style={{ height, width: "100%" }}>
+    // A hosting view inherits the safe-area insets it overlaps (the header, the home indicator) and
+    // shifts the fixed-height chart by them, so the bars spill out of the card while scrolling.
+    <Host ignoreSafeArea="all" style={{ height, width: "100%" }}>
       <Chart
         type="bar"
         data={data}
