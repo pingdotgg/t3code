@@ -2354,6 +2354,44 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     ) => boolean
   >(() => false);
+  const handleSelectPinnedModel = (
+    pin: ModelPin,
+    resolvedSlug: string,
+    options?: { readonly focus?: boolean },
+  ) => {
+    const entry = providerInstanceEntries.find(
+      (candidate) => candidate.instanceId === pin.provider,
+    );
+    if (!entry) return;
+    if (getModelDisabledReason(pin.provider, resolvedSlug) !== null) return;
+    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    const pinCaps = getProviderModelCapabilities(
+      entry.snapshot.models,
+      resolvedSlug,
+      entry.driverKind,
+    );
+    const pinOptions = withImplicitFastModeDefault(pinCaps, pin.options);
+    const nextModelSelection = createModelSelection(pin.provider, resolvedSlug, pinOptions);
+    if (multipleModelSelections !== null) {
+      handleMultipleModelSelectionsChangeStable(null);
+    }
+    applyPinnedModelToDraft({
+      draftTarget: composerDraftTarget,
+      modelSelection: nextModelSelection,
+      driverKind: entry.driverKind,
+      // A queued message's model is its own; it never becomes the thread's remembered pick.
+      rememberAsSticky: !isEditingQueuedMessage,
+    });
+    void applyThreadModelPick(composerDraftTarget);
+    setComposerModeOverride({
+      scopeKey: composerPinModeScopeKey,
+      mode: "custom",
+    });
+    if (options?.focus !== false) {
+      scheduleComposerFocus();
+    }
+  };
+  const handleSelectPinnedModelStable = useStableCallback(handleSelectPinnedModel);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2571,44 +2609,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
-  const handleSelectPinnedModel = (
-    pin: ModelPin,
-    resolvedSlug: string,
-    options?: { readonly focus?: boolean },
-  ) => {
-    const entry = providerInstanceEntries.find(
-      (candidate) => candidate.instanceId === pin.provider,
-    );
-    if (!entry) return;
-    if (getModelDisabledReason(pin.provider, resolvedSlug) !== null) return;
-    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-    const pinCaps = getProviderModelCapabilities(
-      entry.snapshot.models,
-      resolvedSlug,
-      entry.driverKind,
-    );
-    const pinOptions = withImplicitFastModeDefault(pinCaps, pin.options);
-    const nextModelSelection = createModelSelection(pin.provider, resolvedSlug, pinOptions);
-    if (multipleModelSelections !== null) {
-      handleMultipleModelSelectionsChangeStable(null);
-    }
-    applyPinnedModelToDraft({
-      draftTarget: composerDraftTarget,
-      modelSelection: nextModelSelection,
-      driverKind: entry.driverKind,
-      // A queued message's model is its own; it never becomes the thread's remembered pick.
-      rememberAsSticky: !isEditingQueuedMessage,
-    });
-    void applyThreadModelPick(composerDraftTarget);
-    setComposerModeOverride({
-      scopeKey: composerPinModeScopeKey,
-      mode: "custom",
-    });
-    if (options?.focus !== false) {
-      scheduleComposerFocus();
-    }
-  };
-  const handleSelectPinnedModelStable = useStableCallback(handleSelectPinnedModel);
   const submitCitationAndSend = () => {
     return submitComposer(
       undefined,
