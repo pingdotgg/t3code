@@ -265,6 +265,17 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
+  it.each(["\n\n", "\n \t\n", "\r\r"])(
+    "ends an unfinished label before a blank line %j after a backslash",
+    (breaks) => {
+      expect(
+        extractMarkdownLinkHrefs(
+          "Example [unfinished\\" + breaks + "](./old/a.ts)\n\nOpen [a.ts](./new/a.ts).",
+        ),
+      ).toEqual(["./new/a.ts"]);
+    },
+  );
+
   it.each([
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
