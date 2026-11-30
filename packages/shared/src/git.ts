@@ -1,11 +1,11 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts";
-import type {
-  BranchNamingOptions,
-  VcsRef,
-  VcsStatusLocalResult,
-  VcsStatusRemoteResult,
-  VcsStatusResult,
-  VcsStatusStreamEvent,
+import {
+  trimAsciiWhitespace,
+  type BranchNamingOptions,
+  type VcsRef,
+  type VcsStatusLocalResult,
+  type VcsStatusRemoteResult,
+  type VcsStatusResult,
+  type VcsStatusStreamEvent,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
