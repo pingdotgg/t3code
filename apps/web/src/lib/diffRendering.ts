@@ -1,9 +1,20 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { parseDiffFromFile } from "@pierre/diffs";
+import {
+  getResolvedOrResolveTheme,
+  parseDiffFromFile,
+  registerCustomTheme,
+  resolveTheme,
+} from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import {
+  getAppliedThemeSyntax,
+  notifyThemeSyntaxListeners,
+  subscribeToThemeSyntax,
+} from "../themePalette";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.
@@ -12,10 +23,42 @@ export const DIFF_THEME_NAMES = {
   dark: "pierre-dark",
 } as const;
 
-export type DiffThemeName = (typeof DIFF_THEME_NAMES)[keyof typeof DIFF_THEME_NAMES];
+export type DiffThemeName = string;
 
+const registeredSyntaxThemes = new Set<string>();
+const resolvedSyntaxThemes = new Set<string>();
+
+// Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  const syntax = getAppliedThemeSyntax(theme);
+  if (!syntax) return DIFF_THEME_NAMES[theme];
+  // Highlights caches a palette by name, and a re-imported theme keeps its id.
+  const name = `t3-syntax-${theme}-${fnv1a32(JSON.stringify(syntax)).toString(36)}`;
+  if (resolvedSyntaxThemes.has(name)) return name;
+  if (!registeredSyntaxThemes.has(name)) {
+    registeredSyntaxThemes.add(name);
+    registerCustomTheme(
+      name,
+      async () => {
+        const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES[theme], "highlights");
+        if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
+        return { ...base.zed, name, style: { ...base.zed.style, syntax } };
+      },
+      "zed",
+    );
+    resolveTheme(name, "highlights").then(
+      () => {
+        resolvedSyntaxThemes.add(name);
+        notifyThemeSyntaxListeners();
+      },
+      (cause: unknown) => console.error(`Could not load the ${name} code theme.`, cause),
+    );
+  }
   return DIFF_THEME_NAMES[theme];
+}
+
+export function useDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  return useSyncExternalStore(subscribeToThemeSyntax, () => resolveDiffThemeName(theme));
 }
 
 const FNV_OFFSET_BASIS_32 = 0x811c9dc5;

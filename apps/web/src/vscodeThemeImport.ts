@@ -18,6 +18,7 @@ import {
   type ThemeColorRole,
   type ThemeDefinition,
 } from "./themePalette";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };
@@ -129,6 +130,83 @@ function contrastRatio(first: VsCodeRgb, second: VsCodeRgb): number {
 
 function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
+}
+
+// Highlights token types and the TextMate scopes that stand for them, tried in order.
+// An unmatched subtype such as `keyword.import` inherits its parent's style.
+const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
+  ["comment", "comment"],
+  ["string", "string"],
+  ["string.escape", "constant.character.escape"],
+  ["string.regex", "string.regexp"],
+  ["number", "constant.numeric"],
+  ["boolean", "constant.language.boolean", "constant.language"],
+  ["constant", "variable.other.constant", "constant"],
+  ["keyword", "keyword.control", "keyword", "storage"],
+  ["keyword.declaration", "storage.type", "storage"],
+  ["keyword.import", "keyword.control.import"],
+  ["operator", "keyword.operator"],
+  ["function", "entity.name.function", "support.function"],
+  ["type", "entity.name.type", "entity.name.class", "support.type"],
+  ["variable", "variable.other.readwrite", "variable"],
+  ["variable.parameter", "variable.parameter"],
+  ["variable.special", "variable.language"],
+  ["property", "variable.other.property", "support.type.property-name"],
+  ["punctuation", "punctuation"],
+  ["tag", "entity.name.tag"],
+  ["attribute", "entity.other.attribute-name"],
+  ["namespace", "entity.name.namespace"],
+  ["title", "markup.heading"],
+  ["emphasis", "markup.italic"],
+  ["emphasis.strong", "markup.bold"],
+  ["link_uri", "markup.underline.link"],
+  ["text.literal", "markup.inline.raw"],
+  ["diff.plus", "markup.inserted"],
+  ["diff.minus", "markup.deleted"],
+];
+
+function parseTokenColors(tokenColors: unknown, canvas: VsCodeRgb): ThemeSyntax | undefined {
+  if (!Array.isArray(tokenColors)) return undefined;
+  const rules = tokenColors.flatMap((rule) => {
+    if (!isRecord(rule) || !isRecord(rule.settings)) return [];
+    const scopes: unknown[] =
+      typeof rule.scope === "string" ? rule.scope.split(",") : [rule.scope].flat();
+    // Highlights tokens carry no parent scopes, so descendant and exclusion selectors never match.
+    const selectors = scopes.flatMap((scope) =>
+      typeof scope === "string" && /^\w[\w.-]*$/.test(scope.trim()) ? [scope.trim()] : [],
+    );
+    return [{ selectors, settings: rule.settings }];
+  });
+  // TextMate precedence: the longest matching selector wins, then the later rule.
+  const lookup = (scope: string, key: "foreground" | "fontStyle") => {
+    let value: unknown;
+    let depth = 0;
+    for (const { selectors, settings } of rules) {
+      if (settings[key] === undefined) continue;
+      for (const selector of selectors) {
+        if (scope !== selector && !scope.startsWith(`${selector}.`)) continue;
+        if (selector.split(".").length < depth) continue;
+        depth = selector.split(".").length;
+        value = settings[key];
+      }
+    }
+    return value;
+  };
+  const syntax: Record<string, ThemeSyntax[string]> = {};
+  for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
+    for (const scope of scopes) {
+      const color = parseVsCodeColor(lookup(scope, "foreground"));
+      if (!color) continue;
+      const fontStyle = String(lookup(scope, "fontStyle") ?? "");
+      syntax[tokenType] = {
+        color: flattenOver(color, canvas),
+        ...(fontStyle.includes("italic") ? { font_style: "italic" } : {}),
+        ...(fontStyle.includes("bold") ? { font_weight: 700 } : {}),
+      };
+      break;
+    }
+  }
+  return Object.keys(syntax).length > 0 ? syntax : undefined;
 }
 
 export function isVsCodeThemeFile(value: unknown): boolean {
@@ -393,13 +471,17 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
 
   const name = resolveName(value);
   const generatedId = themeIdFromName(name);
-  return parseThemeFile({
-    version: THEME_FILE_VERSION,
-    ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
-    name,
-    appearance,
-    colors: { ...derived, ...overrides },
-  });
+  const syntax = parseTokenColors(value.tokenColors, canvas);
+  return {
+    ...parseThemeFile({
+      version: THEME_FILE_VERSION,
+      ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
+      name,
+      appearance,
+      colors: { ...derived, ...overrides },
+    }),
+    ...(syntax ? { syntax: { [appearance]: syntax } } : {}),
+  };
 }
 
 export function pairVsCodeThemes(
@@ -441,17 +523,21 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
+        const syntax = { ...light.syntax, ...dark.syntax };
         paired.push({
           order: group.order,
-          theme: parseThemeFile({
-            version: THEME_FILE_VERSION,
-            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
-            name: key,
-            appearance: "light",
-            colors: light.colors,
-            variants: { dark: dark.colors },
-            css: light.css ?? dark.css,
-          }),
+          theme: {
+            ...parseThemeFile({
+              version: THEME_FILE_VERSION,
+              ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
+              name: key,
+              appearance: "light",
+              colors: light.colors,
+              variants: { dark: dark.colors },
+              css: light.css ?? dark.css,
+            }),
+            ...(Object.keys(syntax).length > 0 ? { syntax } : {}),
+          },
         });
         continue;
       } catch {}

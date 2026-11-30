@@ -440,6 +440,25 @@ describe("VS Code theme import", () => {
     expect(green).toBeGreaterThan(red);
   });
 
+  it("keeps the theme's syntax colors with TextMate precedence", () => {
+    const theme = parseVsCodeThemeFile({
+      type: "dark",
+      colors: { "editor.background": "#101820" },
+      tokenColors: [
+        { scope: "keyword", settings: { foreground: "#ff00ff" } },
+        { scope: "keyword.control", settings: { foreground: "#ff0000" } },
+        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+      ],
+    });
+    expect(theme.syntax?.dark).toMatchObject({
+      keyword: { color: "#ff0000" },
+      operator: { color: "#ff00ff" },
+      string: { color: "#00ff00" },
+      comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+    });
+  });
+
   it("pairs light and dark files from one family into dual-mode themes", () => {
     const make = (name: string, type: "light" | "dark") =>
       parseVsCodeThemeFile({
