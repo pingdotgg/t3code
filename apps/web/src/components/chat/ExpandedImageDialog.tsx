@@ -103,7 +103,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // Drawing happens in place over the current image, so the preview around it never moves.
   const [editing, setEditing] = useState(false);
   const [editStatus, setEditStatus] = useState<ImageAnnotationStatus>({
-    dirty: false,
+    blocksNavigation: false,
     saving: false,
   });
   // A saved edit replaces the draft's bytes; show them here without reopening the preview.
@@ -166,18 +166,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
   const exitEdit = () => {
     setEditing(false);
-    setEditStatus({ dirty: false, saving: false });
+    setEditStatus({ blocksNavigation: false, saving: false });
     editButtonRef.current?.focus({ preventScroll: true });
   };
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
 
+  const navigationBlocked = editing && editStatus.blocksNavigation;
   const navigateImage = (direction: -1 | 1) => {
-    if (editing) {
-      if (editStatus.dirty) return;
-      exitEdit();
-    }
+    if (navigationBlocked) return;
+    if (editing) exitEdit();
     setImageOffset((current) => current + direction);
   };
 
@@ -287,7 +286,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="left-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt("Previous media")}
-            disabled={editing && editStatus.dirty}
+            disabled={navigationBlocked}
             onClick={() => navigateImage(-1)}
           >
             <ChevronLeftIcon className="size-5" />
@@ -399,7 +398,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="right-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt("Next media")}
-            disabled={editing && editStatus.dirty}
+            disabled={navigationBlocked}
             onClick={() => navigateImage(1)}
           >
             <ChevronRightIcon className="size-5" />

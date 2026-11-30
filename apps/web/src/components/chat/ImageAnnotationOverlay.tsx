@@ -34,7 +34,7 @@ export interface ImageAnnotationTarget {
 }
 
 export interface ImageAnnotationStatus {
-  readonly dirty: boolean;
+  readonly blocksNavigation: boolean;
   readonly saving: boolean;
 }
 
@@ -145,7 +145,10 @@ export function ImageAnnotationOverlay({
 
   const showStrokes = (next: ReadonlyArray<DrawnStroke>) => {
     setStrokes(next);
-    onStatusChange({ dirty: next.length > 0, saving });
+    onStatusChange({
+      blocksNavigation: next.length > 0 || activeStrokeRef.current !== null,
+      saving,
+    });
   };
 
   const commit = (next: ReadonlyArray<DrawnStroke>) => {
@@ -168,7 +171,7 @@ export function ImageAnnotationOverlay({
     }
     setSaving(true);
     setFailed(false);
-    onStatusChange({ dirty: true, saving: true });
+    onStatusChange({ blocksNavigation: true, saving: true });
     const file = await flattenAnnotatedImage(target, strokes, naturalSize).catch(() => null);
     const edited = file ? await target.save(file).catch(() => null) : null;
     if (edited) {
@@ -177,7 +180,7 @@ export function ImageAnnotationOverlay({
     }
     setSaving(false);
     setFailed(true);
-    onStatusChange({ dirty: true, saving: false });
+    onStatusChange({ blocksNavigation: true, saving: false });
   };
 
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -251,9 +254,10 @@ export function ImageAnnotationOverlay({
       group,
       path,
     };
+    onStatusChange({ blocksNavigation: true, saving });
   };
 
-  // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
+  // Pointer moves paint straight into the SVG without re-rendering React.
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
@@ -272,7 +276,10 @@ export function ImageAnnotationOverlay({
     if (!active || active.pointerId !== event.pointerId) return;
     activeStrokeRef.current = null;
     active.group.remove();
-    if (active.geometry.points.length < 2) return;
+    if (active.geometry.points.length < 2) {
+      onStatusChange({ blocksNavigation: strokes.length > 0, saving });
+      return;
+    }
     nextStrokeIdRef.current += 1;
     commit([
       ...strokes,
@@ -313,6 +320,7 @@ export function ImageAnnotationOverlay({
         onPointerMove={onPointerMove}
         onPointerUp={finishStroke}
         onPointerCancel={finishStroke}
+        onLostPointerCapture={finishStroke}
       >
         {strokes.map((stroke) => (
           <path key={stroke.id} d={stroke.path} stroke={stroke.color} strokeWidth={stroke.width} />
