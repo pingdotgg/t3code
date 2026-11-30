@@ -77,7 +77,7 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   }
   // Node 22.16-22.18 and 23 cannot replace the default store at runtime, so hand fetch the list.
   const undici = requireUndici("undici") as typeof Undici;
-  undici.setGlobalDispatcher(new undici.Agent({ connect: { ca } }));
+  undici.setGlobalDispatcher(new undici.Agent({ allowH2: false, connect: { ca } }));
 }
 
 /**

@@ -175,11 +175,13 @@ if (calls === 0) throw new Error("fetch did not call setTypeOfService");
 describe("trustSystemCertificates", () => {
   // OpenSSL reads the Linux system store from SSL_CERT_FILE; macOS and Windows use their own APIs.
   // The second case is the path for runtimes without tls.setDefaultCACertificates (Node < 22.19).
-  for (const [name, store] of [
-    ["replaces the default store", "NodeTls"],
+  // The fallback dispatcher must also keep fetch on HTTP/1.1, as bundled undici 6/7 does.
+  for (const [name, store, version] of [
+    ["replaces the default store", "NodeTls", /^(1\.1|2\.0)$/],
     [
       "falls back to a fetch dispatcher without setDefaultCACertificates",
       "{ getCACertificates: NodeTls.getCACertificates }",
+      /^1\.1$/,
     ],
   ] as const) {
     it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
@@ -209,7 +211,7 @@ console.log(await fetchVersion());
           expect(child.exitCode, child.stderr).toBe(0);
           expect(child.stdout.trim().split("\n")).toEqual([
             "DEPTH_ZERO_SELF_SIGNED_CERT",
-            expect.stringMatching(/^(1\.1|2\.0)$/),
+            expect.stringMatching(version),
           ]);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
