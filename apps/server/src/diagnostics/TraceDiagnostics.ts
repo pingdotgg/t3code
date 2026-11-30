@@ -205,7 +205,13 @@ export function makeTraceDiagnosticsAggregator(
 
   const spansByName = new Map<
     string,
-    { count: number; failureCount: number; totalDurationMs: number; maxDurationMs: number }
+    {
+      count: number;
+      timedCount: number;
+      failureCount: number;
+      totalDurationMs: number;
+      maxDurationMs: number;
+    }
   >();
   const failuresByKey = new Map<string, ServerTraceDiagnosticsFailureSummary>();
   const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
@@ -260,22 +266,26 @@ export function makeTraceDiagnosticsAggregator(
     if (isFailure) failureCount += 1;
     if (isInterrupted) interruptionCount += 1;
 
+    // A subscription's span lasts until the client unsubscribes, so its duration is not latency.
+    const isClosedSubscription =
+      isInterrupted && STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "");
     const spanSummary = spansByName.get(name) ?? {
       count: 0,
+      timedCount: 0,
       failureCount: 0,
       totalDurationMs: 0,
       maxDurationMs: 0,
     };
     spanSummary.count += 1;
-    spanSummary.totalDurationMs += durationMs;
-    spanSummary.maxDurationMs = Math.max(spanSummary.maxDurationMs, durationMs);
+    if (!isClosedSubscription) {
+      spanSummary.timedCount += 1;
+      spanSummary.totalDurationMs += durationMs;
+      spanSummary.maxDurationMs = Math.max(spanSummary.maxDurationMs, durationMs);
+    }
     if (isFailure) spanSummary.failureCount += 1;
     spansByName.set(name, spanSummary);
 
     const spanItem = { name, durationMs, endedAt, traceId, spanId };
-    // A subscription's span lasts until the client unsubscribes, so its duration is not latency.
-    const isClosedSubscription =
-      isInterrupted && STREAMING_RPC_METHODS.has(toStringValue(attributes["rpc.method"]) ?? "");
     if (!isClosedSubscription) {
       if (durationMs >= slowSpanThresholdMs) {
         slowSpanCount += 1;
@@ -346,7 +356,7 @@ export function makeTraceDiagnosticsAggregator(
         count: span.count,
         failureCount: span.failureCount,
         totalDurationMs: span.totalDurationMs,
-        averageDurationMs: span.count > 0 ? span.totalDurationMs / span.count : 0,
+        averageDurationMs: span.timedCount > 0 ? span.totalDurationMs / span.timedCount : 0,
         maxDurationMs: span.maxDurationMs,
       }))
       .toSorted(
