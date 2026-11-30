@@ -10,7 +10,7 @@ import {
 import { useBlocker } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -92,7 +92,7 @@ function Surface({
   draft,
   offline,
   onDelete,
-  isDeleted,
+  onClose,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -106,10 +106,10 @@ function Surface({
   readonly draft?: string;
   /** The environment is away: the draft stays, and nothing is sent until it is back. */
   readonly offline: boolean;
-  /** Take the file away. Absent where that cannot be done. */
-  readonly onDelete?: (() => Promise<void>) | undefined;
-  /** Whether this file was deleted while it was open. */
-  readonly isDeleted: () => boolean;
+  /** Take the file away, saying whether it went. Absent where that cannot be done. */
+  readonly onDelete?: (() => Promise<boolean>) | undefined;
+  /** Leave the file for the list. */
+  readonly onClose: () => void;
   /** Where in the page's header the file's status and its actions go. */
   readonly actions: HTMLElement | null;
 }) {
@@ -140,6 +140,17 @@ function Surface({
   const saving = savingText !== null;
   const [savedOnce, setSavedOnce] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
+  const released = useRef(false);
+  // A delete answered after the user moved on (this editor is keyed by file) must not close what is open now.
+  const mounted = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending delete reply has to know whether this editor is still the one on screen
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const dirty = edited !== null && edited !== baseline;
@@ -195,21 +206,24 @@ function Surface({
     if (onDelete === undefined || deleting || saving) return;
     // Busy from the dialog on, so a save cannot slip in while it asks.
     setDeleting(true);
-    await onDelete();
+    const gone = await onDelete();
     setDeleting(false);
+    if (!gone || !mounted.current) return;
+    released.current = true;
+    onClose();
   };
   // Leaving with an unsaved draft, by a link in the app or by closing the tab, asks first.
   useBlocker({
     shouldBlockFn: async () =>
       dirty &&
-      !isDeleted() &&
+      !released.current &&
       !(await (requestConfirmDialog(
         gt("Leave without saving? Your changes to this file are lost."),
         {
           variant: "destructive",
         },
       ) ?? Promise.resolve(false))),
-    enableBeforeUnload: () => dirty && !isDeleted(),
+    enableBeforeUnload: () => dirty && !released.current,
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor draws markers itself and takes them only through its own method
@@ -363,34 +377,12 @@ export default function WorkflowDefinitionEditor({
   });
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
-  const editorFile = query.data ? file : null;
-  const [session, setSession] = useState({ file: editorFile });
-  if (session.file !== editorFile) setSession({ file: editorFile });
+  // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
   const [refusal, setRefusal] = useState<{
-    readonly session: typeof session;
+    readonly at: string | null;
     readonly problems: ReadonlyArray<WorkflowDefinitionProblem>;
+    readonly deleted: boolean;
   } | null>(null);
-  const [deleteWarning, setDeleteWarning] = useState<ReadonlyArray<WorkflowDefinitionProblem>>([]);
-  const openEditor = useRef<{
-    session: typeof session;
-    deleted: boolean;
-    onOpen: typeof onOpen;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delete replies need the committed session before navigating
-  useLayoutEffect(() => {
-    openEditor.current = {
-      session,
-      deleted: openEditor.current?.session === session && openEditor.current.deleted,
-      onOpen,
-    };
-  }, [session, onOpen]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replies from an unmounted environment must not navigate
-  useLayoutEffect(
-    () => () => {
-      openEditor.current = null;
-    },
-    [],
-  );
   // Data already read stays on screen through a failed refresh or a dropped connection.
   if (!query.data) {
     if (away !== null) {
@@ -417,7 +409,6 @@ export default function WorkflowDefinitionEditor({
   const { directory, single, files, problems, revision } = query.data;
   const open = (next: string | null) => {
     setRefusal(null);
-    setDeleteWarning([]);
     onOpen(next);
   };
   const begin = () => {
@@ -431,34 +422,27 @@ export default function WorkflowDefinitionEditor({
       gt("Delete {file}? The workflows it defines can no longer be started.", { file: target }),
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
+    if (!confirmed) return false;
     const result = await remove({ environmentId, input: { name: target } });
-    const current = openEditor.current;
-    if (current === null) return;
-    const sameSession = current.session === session;
     if (result._tag === "Failure") {
-      if (sameSession && !isAtomCommandInterrupted(result)) {
+      if (!isAtomCommandInterrupted(result)) {
         setRefusal({
-          session,
+          at: target,
           problems: [{ message: String(squashAtomCommandFailure(result)) }],
+          deleted: false,
         });
       }
-      return;
+      return false;
     }
-    const { changed, problems } = result.value;
-    if (changed) {
-      if (problems.length > 0 || sameSession) setDeleteWarning(problems);
-      if (sameSession) {
-        current.deleted = true;
-        setRefusal(null);
-        current.onOpen(null);
-      }
-    } else if (sameSession) {
-      setRefusal(problems.length === 0 ? null : { session, problems });
-    }
+    const { changed } = result.value;
+    setRefusal(
+      result.value.problems.length === 0
+        ? null
+        : { at: changed ? null : target, problems: result.value.problems, deleted: changed },
+    );
+    return changed;
   };
-  const refused = refusal?.session === session ? refusal : null;
-  const warning = file === null && deleteWarning.length > 0 ? deleteWarning : null;
+  const refused = refusal !== null && refusal.at === file ? refusal : null;
   const between = (
     <>
       {away === null ? null : (
@@ -474,16 +458,16 @@ export default function WorkflowDefinitionEditor({
           problems={[{ message: query.error }]}
         />
       )}
-      {problems.length === 0 && refused === null && warning === null ? null : (
+      {problems.length === 0 && refused === null ? null : (
         <ProblemList
           title={
-            warning !== null
-              ? gt("Deleted, but what runs has not caught up yet.")
-              : refused !== null
-                ? gt("Not deleted. Nothing changed on the server.")
-                : gt("These files do not fit together. What ran before keeps running.")
+            refused !== null
+              ? refused.deleted
+                ? gt("Deleted, but what runs has not caught up yet.")
+                : gt("Not deleted. Nothing changed on the server.")
+              : gt("These files do not fit together. What ran before keeps running.")
           }
-          problems={warning ?? refused?.problems ?? problems}
+          problems={refused !== null ? refused.problems : problems}
         />
       )}
     </>
@@ -506,7 +490,7 @@ export default function WorkflowDefinitionEditor({
             {...(shown === null ? { draft: NEW_FILE } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
-            isDeleted={() => openEditor.current?.session === session && openEditor.current.deleted}
+            onClose={() => onOpen(null)}
             actions={actions}
           />
         </DiffWorkerPoolProvider>
