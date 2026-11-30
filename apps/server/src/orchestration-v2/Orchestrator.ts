@@ -5865,11 +5865,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !providerSwitchPlan.instanceChanged &&
       providerSwitchPlan.releaseProviderSessionIds.length === 0
     ) {
-      const { providerThread, providerTurn } = yield* projectionStore
+      const running = yield* projectionStore
         .getRunningTurnContext(command.threadId)
         .pipe(mapDispatchError(command));
+      const providerThread =
+        running.providerTurn !== undefined
+          ? running.providerThread
+          : providerContext?.providerThreads.find(
+              (candidate) =>
+                candidate.id === thread.activeProviderThreadId &&
+                candidate.providerInstanceId === command.modelSelection.instanceId,
+            );
       const providerSessionId = providerThread?.providerSessionId;
-      if (providerThread !== undefined && providerTurn !== undefined && providerSessionId) {
+      if (providerThread !== undefined && providerSessionId) {
         const session = yield* providerSessions.get(providerSessionId).pipe(
           Effect.mapError(
             (cause) =>
@@ -5880,7 +5888,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
           ),
         );
-        if (Option.isSome(session) && session.value.applyModelSelection !== undefined) {
+        if (
+          Option.isSome(session) &&
+          session.value.applyModelSelection !== undefined &&
+          (running.providerTurn !== undefined || session.value.applyModelSelectionWhileIdle)
+        ) {
           yield* Ref.update(effects, (existing) => [
             ...existing,
             {

@@ -74,7 +74,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
   }) => Effect.Effect<void, ProviderTurnControlError>;
-  /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
+  /** Best effort for the matching live session. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -245,18 +245,32 @@ export const layer: Layer.Layer<
     return ProviderTurnControlServiceV2.of({
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
-          const { providerThread, providerTurn } = yield* projections.getRunningTurnContext(
-            input.threadId,
-          );
+          const running = yield* projections.getRunningTurnContext(input.threadId);
+          let providerThread = running.providerThread;
+          if (running.providerTurn === undefined) {
+            const context = yield* projections.getThreadProviderContext(
+              input.threadId,
+              input.modelSelection.instanceId,
+            );
+            if (context.thread.providerInstanceId !== input.modelSelection.instanceId) return;
+            providerThread = context.providerThreads.find(
+              (candidate) => candidate.id === context.thread.activeProviderThreadId,
+            );
+          }
           if (
             providerThread?.id !== input.providerThreadId ||
-            providerThread.providerSessionId !== input.providerSessionId ||
-            providerTurn === undefined
+            providerThread.providerSessionId !== input.providerSessionId
           ) {
             return;
           }
           const session = yield* sessions.get(input.providerSessionId);
-          if (Option.isNone(session) || session.value.applyModelSelection === undefined) return;
+          if (
+            Option.isNone(session) ||
+            session.value.applyModelSelection === undefined ||
+            (running.providerTurn === undefined && !session.value.applyModelSelectionWhileIdle)
+          ) {
+            return;
+          }
           yield* session.value.applyModelSelection({
             providerThread,
             modelSelection: input.modelSelection,
