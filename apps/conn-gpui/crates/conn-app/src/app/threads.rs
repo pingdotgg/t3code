@@ -16,6 +16,11 @@ use gpui_kit::Context;
 use super::ConnApp;
 use crate::chat::{ThreadOutline, TocEntry};
 
+/// One environment's read of its stored remote subagents at work.
+pub(super) type RemoteChildrenQuery = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Vec<conn_cache::RemoteChildWork>, String>> + Send>,
+>;
+
 /// How long shell changes settle before the kept sets are brought in line.
 const KEPT_DELAY: Duration = Duration::from_millis(300);
 
@@ -268,15 +273,62 @@ impl ConnApp {
         generation: Option<u64>,
         item: ThreadStreamItem,
     ) {
+        let subagents = conn_state::touches_subagents(&item);
+        let live = matches!(item, ThreadStreamItem::Synchronized(_));
         if let Some(slot) = env.and_then(|env| self.threads.engines.get_mut(env)) {
             slot.engine.handle_for(id, generation, item);
-            return;
+        } else {
+            self.threads
+                .local
+                .entry(id.to_owned())
+                .or_insert_with(|| ThreadState::new(id))
+                .apply(item);
         }
+        self.note_child_open(id, live, "server");
+        // A subagent started or ended somewhere: which machines work needs may have changed.
+        if subagents {
+            self.mark_work_demand_dirty();
+        }
+    }
+
+    /// Requests one read of the stored remote subagents still at work, for the work demand.
+    /// Every engine shares the device database, so any running engine reads all environments'
+    /// rows, a sleeping parent machine's included. The read runs on the client runtime.
+    pub(super) fn remote_children_queries(&self) -> Vec<RemoteChildrenQuery> {
         self.threads
-            .local
-            .entry(id.to_owned())
-            .or_insert_with(|| ThreadState::new(id))
-            .apply(item);
+            .engines
+            .values()
+            .take(1)
+            .map(|slot| {
+                let query = slot.engine.active_remote_children();
+                Box::pin(async move { query.await.map_err(|e| e.to_string()) })
+                    as RemoteChildrenQuery
+            })
+            .collect()
+    }
+
+    /// The remote subagents still at work in the threads held in memory: what a stream just
+    /// told, before the device has stored it.
+    pub(super) fn held_remote_children(&self) -> Vec<conn_cache::RemoteChildWork> {
+        let held = self
+            .threads
+            .engines
+            .values()
+            .flat_map(|slot| slot.engine.threads())
+            .chain(self.threads.local.iter());
+        let mut found = Vec::new();
+        for (parent, state) in held {
+            for record in state.subagents.values().filter(|record| record.live()) {
+                if let Some((environment, thread)) = &record.remote_child {
+                    found.push(conn_cache::RemoteChildWork {
+                        parent_thread_id: parent.clone(),
+                        environment_id: environment.clone(),
+                        thread_id: thread.clone(),
+                    });
+                }
+            }
+        }
+        found
     }
 
     pub(super) fn thread_stale(&mut self, env: Option<&str>, id: &str, generation: Option<u64>) {
@@ -473,6 +525,7 @@ impl ConnApp {
                         conn_client::perf::ms_since(*opened_at),
                     );
                 }
+                app.note_child_open(&id, false, "device");
                 app.sync_chat(cx);
                 cx.notify();
             });

@@ -36,6 +36,12 @@ pub struct LinkedPlanInput<'a> {
     pub instance_opt_in: &'a HashSet<String>,
     /// Servers the user switched off (Conn's per-environment switch): never connected.
     pub disabled: &'a HashSet<String>,
+    /// Work-driven Instances (Conn Desktop): the Instance servers some work needs now (a thread
+    /// of the user's still open there, a subagent running there, a thread the user opens there).
+    /// With `Some`, an Instance connects only while the user linked it (`instance_opt_in`) or it
+    /// is in here; a saved session alone is a credential, not a reason, and the connection is
+    /// released once both go. `None` keeps every saved Instance connected.
+    pub demand: Option<&'a HashSet<String>>,
     pub now_ms: i64,
 }
 
@@ -113,6 +119,12 @@ pub fn plan_linked_environments(input: &LinkedPlanInput<'_>) -> LinkedPlan {
             continue;
         }
         let id = target.server_id.as_str();
+        let chosen = input.instance_opt_in.contains(id)
+            || input.demand.is_some_and(|demand| demand.contains(id));
+        // Work-driven: an Instance nobody chose and no work needs stays unconnected.
+        if target.is_instance() && input.demand.is_some() && !chosen {
+            continue;
+        }
         if input.saved.contains(id) {
             wanted.insert(id);
             if !input.held.contains(id) {
@@ -121,9 +133,7 @@ pub fn plan_linked_environments(input: &LinkedPlanInput<'_>) -> LinkedPlan {
             continue;
         }
         // An unsaved Instance's server is the user's to connect; a Node's is paired for them.
-        if target.status != OrbitTargetStatus::Registered
-            || (target.is_instance() && !input.instance_opt_in.contains(id))
-        {
+        if target.status != OrbitTargetStatus::Registered || (target.is_instance() && !chosen) {
             continue;
         }
         wanted.insert(id);
@@ -211,6 +221,7 @@ mod tests {
             pair_attempted_at_ms: &attempts,
             instance_opt_in: &HashSet::new(),
             disabled: &HashSet::new(),
+            demand: None,
             now_ms,
         })
     }
@@ -230,8 +241,74 @@ mod tests {
             pair_attempted_at_ms: &HashMap::new(),
             instance_opt_in: &set(opt_in),
             disabled: &set(disabled),
+            demand: None,
             now_ms: 0,
         })
+    }
+
+    fn sorted(mut ids: Vec<String>) -> Vec<String> {
+        ids.sort();
+        ids
+    }
+
+    /// [`plan_with`] in work-driven mode (Conn Desktop), with the Instances work needs now.
+    fn plan_demand(
+        targets: &[OrbitServerTarget],
+        opt_in: &[&str],
+        demand: &[&str],
+        saved: &[&str],
+        held: &[&str],
+    ) -> LinkedPlan {
+        plan_linked_environments(&LinkedPlanInput {
+            targets,
+            primary_id: None,
+            saved: &set(saved),
+            held: &set(held),
+            pair_attempted_at_ms: &HashMap::new(),
+            instance_opt_in: &set(opt_in),
+            disabled: &HashSet::new(),
+            demand: Some(&set(demand)),
+            now_ms: 0,
+        })
+    }
+
+    #[test]
+    fn work_driven_instances_connect_while_needed_and_release_when_the_last_reason_goes() {
+        let fleet = [
+            node("node-a", "a"),
+            instance("inst-work", PowerState::Running),
+            instance("inst-saved", PowerState::Running),
+            instance("inst-linked", PowerState::Running),
+        ];
+        // A saved session alone is a credential: no work and no link leaves it unconnected.
+        let idle = plan_demand(&fleet, &["inst-linked"], &[], &["inst-saved"], &[]);
+        assert_eq!(idle.connect, Vec::<String>::new());
+        assert_eq!(sorted(idle.pair), ["inst-linked", "node-a"]);
+
+        // Work needs two: the saved one connects with its token, the other pairs.
+        let busy = plan_demand(
+            &fleet,
+            &["inst-linked"],
+            &["inst-saved", "inst-work"],
+            &["inst-saved"],
+            &[],
+        );
+        assert_eq!(busy.connect, vec!["inst-saved".to_owned()]);
+        assert_eq!(sorted(busy.pair), ["inst-linked", "inst-work", "node-a"]);
+
+        // The work ends: the work-only connections go, the user's own link stays.
+        let done = plan_demand(
+            &fleet,
+            &["inst-linked"],
+            &[],
+            &["inst-saved", "inst-work", "inst-linked"],
+            &["inst-saved", "inst-work", "inst-linked", "node-a"],
+        );
+        assert_eq!(
+            done.disconnect,
+            vec!["inst-saved".to_owned(), "inst-work".to_owned()]
+        );
+        assert!(done.connect.is_empty() && done.pair.is_empty());
     }
 
     #[test]

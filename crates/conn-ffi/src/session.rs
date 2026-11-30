@@ -1515,6 +1515,7 @@ impl ConnSession {
                     held: &HashSet::new(),
                     disabled: &disabled,
                     instance_opt_in: &HashSet::new(),
+                    demand: None,
                     pair_attempted_at_ms: &Default::default(),
                     now_ms: 0,
                 });

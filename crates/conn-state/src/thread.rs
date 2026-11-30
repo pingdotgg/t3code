@@ -3836,3 +3836,16 @@ mod agent_origin_tests {
         }
     }
 }
+
+/// Whether a thread stream item can change which of the thread's subagents are at work: its
+/// snapshot or a subagent update. A client that connects to the machines remote subagents run
+/// on works out again which ones it needs on these.
+#[must_use]
+pub fn touches_subagents(item: &ThreadStreamItem) -> bool {
+    match item {
+        ThreadStreamItem::Snapshot(_) => true,
+        ThreadStreamItem::Event(event) => matches!(event.event, DomainEvent::SubagentUpdated(_)),
+        ThreadStreamItem::Event2(event) => event.event.r#type == "subagent.updated",
+        ThreadStreamItem::Synchronized(_) => false,
+    }
+}

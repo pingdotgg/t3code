@@ -220,6 +220,11 @@ impl ChatView {
             .when_some(self.error_banner.as_deref(), |el, error| {
                 el.child(self.render_error_banner(error, cx))
             })
+            .when(self.error_banner.is_none(), |el| {
+                el.when_some(self.visible_notice(), |el, notice| {
+                    el.child(self.render_notice_banner(notice))
+                })
+            })
             .into_any_element()
     }
 
@@ -268,6 +273,34 @@ impl ChatView {
                     }))
                     .child(icons::icon("superhero/close.svg", 12.0, destructive)),
             )
+            .into_any_element()
+    }
+
+    /// The error banner's frame in neutral colours, for progress such as "Connecting to …".
+    pub(super) fn render_notice_banner(&self, message: &str) -> AnyElement {
+        let muted = hsla(self.tokens.muted_foreground);
+        div()
+            .id("chat-notice-banner")
+            .a11y(gpui_kit::Role::Status, "chat.notice", message.to_owned())
+            .w_full()
+            .max_w(px(CHAT_CONTENT_MAX_WIDTH_PX))
+            .mx_auto()
+            .mb(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(10.0))
+            .bg(hsla(self.tokens.shell_control))
+            .border_1()
+            .border_color(hsla(self.tokens.shell_divider_header))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(UI_FONT_PX))
+            .line_height(px(UI_LINE_HEIGHT_PX))
+            .text_color(muted)
+            .child(icons::icon("superhero/refresh.svg", 15.0, muted))
+            .child(div().flex_1().min_w_0().child(message.to_owned()))
             .into_any_element()
     }
 
@@ -956,6 +989,8 @@ impl Render for ChatView {
             );
         if let Some(error) = self.error_banner.as_deref() {
             composer_lane = composer_lane.child(self.render_error_banner(error, cx));
+        } else if let Some(notice) = self.visible_notice() {
+            composer_lane = composer_lane.child(self.render_notice_banner(notice));
         }
         let measured_width = Rc::clone(&self.sent_lane_px);
         composer_lane = composer_lane.child(

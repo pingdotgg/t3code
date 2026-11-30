@@ -321,6 +321,9 @@ pub(crate) struct ChatView {
     connected: bool,
     draft: Option<DraftViewInfo>,
     error_banner: Option<String>,
+    /// A neutral progress line above the composer (`set_notice`), with the thread open when it
+    /// was set: it shows only on that thread. An error banner hides it.
+    notice_banner: Option<(Option<String>, String)>,
     /// The live provider catalog the status banner reads.
     server_config: std::sync::Arc<conn_state::providers::ServerConfigState>,
     /// Scopes banner dismissals to one environment.
@@ -626,6 +629,7 @@ impl ChatView {
             connected: false,
             draft: None,
             error_banner: None,
+            notice_banner: None,
             server_config: std::sync::Arc::default(),
             environment_key: None,
             dismissed_provider_banners: HashSet::new(),
@@ -941,6 +945,25 @@ impl ChatView {
             self.error_banner = error;
             cx.notify();
         }
+    }
+
+    /// Displays (or clears) a neutral progress line directly above the composer, such as
+    /// "Connecting to …", on the thread open now only. An error banner takes its place while one
+    /// shows.
+    pub(crate) fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<'_, Self>) {
+        let notice = notice.map(|text| (self.thread_id.clone(), text));
+        if self.notice_banner != notice {
+            self.notice_banner = notice;
+            cx.notify();
+        }
+    }
+
+    /// The notice to show now: none on another thread or a draft than the one it was set on.
+    fn visible_notice(&self) -> Option<&str> {
+        self.notice_banner
+            .as_ref()
+            .filter(|(thread, _)| *thread == self.thread_id)
+            .map(|(_, text)| text.as_str())
     }
 
     /// Replaces the active theme tokens and triggers a repaint.

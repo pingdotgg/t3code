@@ -15,6 +15,7 @@ impl ConnApp {
         cx: &mut Context<'_, Self>,
     ) {
         let thread_id = thread_id.into();
+        self.leave_pending_child(&thread_id, cx);
         let project_id = self
             .shell
             .find_thread(&thread_id)
@@ -53,6 +54,8 @@ impl ConnApp {
         if self.thread_details.open {
             self.refresh_thread_details(cx);
         }
+        // The thread in view holds its machine; the one left behind may let it go.
+        self.sync_linked_environments(cx);
         cx.notify();
     }
 

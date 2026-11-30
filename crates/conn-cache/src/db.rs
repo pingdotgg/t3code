@@ -608,6 +608,46 @@ fn stored_row(row: &sqlx::sqlite::SqliteRow) -> Option<(Row, usize)> {
 }
 
 /// The thread list saved for `env`, as `LinkedShellSnapshot` JSON.
+/// A subagent of one of this device's threads that runs on another machine and is still at work
+/// (pending, running or waiting), from the stored `subagents` rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteChildWork {
+    /// The thread that delegated it, on this row's environment.
+    pub parent_thread_id: String,
+    /// The environment it runs in, as the parent's server named it.
+    pub environment_id: String,
+    /// Its thread there.
+    pub thread_id: String,
+}
+
+/// The remote subagents still at work that the device holds, for every environment it stored
+/// threads of: a parent whose own machine sleeps (its engine stopped) still counts. The rows
+/// persist, so this answers across a relaunch and while the child's machine is not connected.
+pub(crate) async fn active_remote_children(
+    pool: &SqlitePool,
+) -> Result<Vec<RemoteChildWork>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT thread,
+                json_extract(body, '$.remoteChild.environmentId'),
+                json_extract(body, '$.remoteChild.threadId')
+         FROM rows
+         WHERE kind = 'subagents'
+           AND json_extract(body, '$.status') IN ('pending', 'running', 'waiting')
+           AND json_extract(body, '$.remoteChild.environmentId') IS NOT NULL
+           AND json_extract(body, '$.remoteChild.threadId') IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| RemoteChildWork {
+            parent_thread_id: row.get(0),
+            environment_id: row.get(1),
+            thread_id: row.get(2),
+        })
+        .collect())
+}
+
 pub(crate) async fn read_shell(
     pool: &SqlitePool,
     env: &str,
@@ -753,5 +793,77 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}")),
             "no progress, no next pass"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn active_remote_children_lists_only_live_children_on_other_machines() {
+        let pool = open(Path::new(IN_MEMORY))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let insert = |thread: &str, id: &str, body: serde_json::Value| {
+            sqlx::query("INSERT INTO rows (env, thread, kind, id, body) VALUES ('agent', ?, 'subagents', ?, ?)")
+                .bind(thread.to_owned())
+                .bind(id.to_owned())
+                .bind(body.to_string())
+        };
+        let remote =
+            |env: &str, thread: &str| serde_json::json!({"environmentId": env, "threadId": thread});
+        for (thread, id, body) in [
+            (
+                "parent-a",
+                "s1",
+                serde_json::json!({"status": "running", "remoteChild": remote("inst-dlf", "child-1")}),
+            ),
+            (
+                "parent-b",
+                "s2",
+                serde_json::json!({"status": "waiting", "remoteChild": remote("inst-dlf", "child-2")}),
+            ),
+            (
+                "parent-a",
+                "s3",
+                serde_json::json!({"status": "completed", "remoteChild": remote("inst-dlf", "child-3")}),
+            ),
+            ("parent-a", "s4", serde_json::json!({"status": "running"})),
+        ] {
+            insert(thread, id, body)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut found = active_remote_children(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        found.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
+        let ids: Vec<(&str, &str, &str)> = found
+            .iter()
+            .map(|w| {
+                (
+                    w.parent_thread_id.as_str(),
+                    w.environment_id.as_str(),
+                    w.thread_id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("parent-a", "inst-dlf", "child-1"),
+                ("parent-b", "inst-dlf", "child-2")
+            ]
+        );
+        // Another environment's rows count too: its engine may be stopped while it sleeps.
+        sqlx::query(
+            "INSERT INTO rows (env, thread, kind, id, body) VALUES ('sleeping', 'parent-c', 'subagents', 's5', ?)",
+        )
+        .bind(
+            serde_json::json!({"status": "running", "remoteChild": remote("inst-b", "child-5")})
+                .to_string(),
+        )
+        .execute(&pool)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let all = active_remote_children(&pool).await.unwrap_or_default();
+        assert!(all.iter().any(|w| w.thread_id == "child-5"), "{all:?}");
     }
 }

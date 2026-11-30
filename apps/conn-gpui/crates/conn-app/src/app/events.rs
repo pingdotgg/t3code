@@ -318,6 +318,8 @@ impl ConnApp {
             return;
         };
         self.merge_after_primary_change(&change);
+        // A parent settled or came back, or a thread arrived: the machines work needs may move.
+        self.schedule_work_demand(cx);
         if self.shell.synchronized && std::mem::take(&mut self.perf_shell_pending) {
             conn_client::perf::shell_current();
         }
@@ -445,6 +447,7 @@ impl ConnApp {
                 let apply_start = std::time::Instant::now();
                 let env = self.server_url.clone();
                 self.apply_thread_item(env.as_deref(), &thread_id, generation, item);
+                self.refresh_work_demand_if_dirty(cx);
                 if let Some((kind, opened_at)) = perf_kind
                     && kind != "event"
                 {

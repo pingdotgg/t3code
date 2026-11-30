@@ -107,6 +107,9 @@ impl ConnApp {
         targets
             .into_iter()
             .find(|target| self.linked_server_environment_id(target) == Some(id))
+            // A saved environment whose server is not connected since launch (an asleep
+            // Instance) is found by the id its saved copy recorded.
+            .or_else(|| self.saved_environment_by_server_id(id))
             .map_or(LinkEnvironment::Unknown, LinkEnvironment::Target)
     }
 

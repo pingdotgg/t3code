@@ -156,6 +156,21 @@ impl LinkedShells {
         true
     }
 
+    /// The held environment whose server reported `configured` as its own id, live or in its
+    /// saved copy, so an id a receipt or link carries finds it before that server connects again.
+    /// The first by id when two report one id, as [`Self::environment_aliases`] picks.
+    #[must_use]
+    pub fn environment_by_configured_id(&self, configured: &str) -> Option<&str> {
+        let mut ids: Vec<&String> = self
+            .shells
+            .iter()
+            .filter(|(_, linked)| linked.configured_id.as_deref() == Some(configured))
+            .map(|(id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        ids.first().map(|id| id.as_str())
+    }
+
     /// Records the environment id the primary environment's server config reports for itself.
     /// Returns whether it changed.
     pub fn set_primary_configured_id(&mut self, configured: Option<&str>) -> bool {
@@ -2057,5 +2072,31 @@ mod tests {
         let shell = linked.merged("a", "a", &primary).shell;
         assert_eq!(shell.listed_ancestor("task"), Some("task"));
         assert!(shell.child_approval_threads("parent").is_empty());
+    }
+
+    #[test]
+    fn a_saved_environment_is_found_by_the_id_its_server_reported() {
+        let mut shells = LinkedShells::default();
+        shells.ensure("env-dlf", "dlf-leden");
+        shells.ensure("env-other", "other");
+        shells.restore(
+            "env-dlf",
+            ShellState::from_parts(Vec::new(), Vec::new(), Vec::new(), Some(1)),
+        );
+        assert!(shells.set_configured_environment_id("env-dlf", "desc-dlf"));
+        assert_eq!(
+            shells.environment_by_configured_id("desc-dlf"),
+            Some("env-dlf")
+        );
+        assert_eq!(shells.environment_by_configured_id("desc-none"), None);
+
+        // A saved copy keeps the id, so the environment is found before it connects again.
+        let snapshot = shells.snapshot("env-dlf").expect("a snapshot of env-dlf");
+        let mut restored = LinkedShells::default();
+        restored.restore_snapshot(snapshot);
+        assert_eq!(
+            restored.environment_by_configured_id("desc-dlf"),
+            Some("env-dlf")
+        );
     }
 }
