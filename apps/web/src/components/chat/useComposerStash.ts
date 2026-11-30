@@ -524,8 +524,8 @@ export function useComposerStash(input: {
       return;
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
-    // Leading whitespace can be code indentation, so only blank drafts drop it.
-    const trimmedPrompt = promptRef.current.trim() ? promptRef.current.trimEnd() : "";
+    // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
+    const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
     const endsWithChip =
       collectComposerPromptInlineTokens(promptRef.current).at(-1)?.end ===
