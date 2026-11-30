@@ -1,4 +1,6 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
+import { msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
@@ -12,9 +14,13 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
+import {
+  ProjectSearchContentsError,
+  PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
+} from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2GetTurnItemResult,
@@ -27,9 +33,11 @@ import type {
   VcsRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
+import { m, type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
@@ -43,6 +51,8 @@ const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
 const COMPOSER_PATH_SEARCH_LIMIT = 80;
 const PROJECT_CONTENT_SEARCH_DEBOUNCE_MS = 120;
 const PROJECT_CONTENT_SEARCH_LIMIT = 500;
+const PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS = 30_000;
+const isProjectSearchContentsError = Schema.is(ProjectSearchContentsError);
 const THREAD_SEARCH_DEBOUNCE_MS = 120;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
@@ -53,6 +63,7 @@ const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> =
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: EMPTY_THREAD_SEARCH_MATCHES,
   isLoading: false,
+  failed: false,
   rows: [],
 }).pipe(Atom.withLabel("web:thread-search:empty"));
 
@@ -107,6 +118,8 @@ export function useThreadSearch(
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
+  /** No environment could run the search for the current query, so an empty result is not "no matches". */
+  readonly failed: boolean;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
@@ -125,6 +138,7 @@ export function useThreadSearch(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
+  const failed = settledQuery !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
@@ -160,6 +174,7 @@ export function useThreadSearch(
     matches: visible.matches,
     query: visible.query,
     isPending,
+    failed,
   };
 }
 
@@ -188,7 +203,7 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   );
 });
 
-export function usePaginatedBranches(target: VcsRefTarget) {
+export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
   const [pagination, setPagination] = useState<{
     readonly targetKey: string | null;
@@ -210,33 +225,41 @@ export function usePaginatedBranches(target: VcsRefTarget) {
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const value of values) {
-    for (const ref of value.refs) {
-      refs.set(ref.name, ref);
-    }
-  }
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
       : {
-          refs: [...refs.values()],
+          refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
           nextCursor: last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
   const failed = results.find((result) => result._tag === "Failure");
+  const isPending = results.some((result) => result.waiting);
+  const isLoadingFirstPage = data === null && isPending && failed === undefined;
+  // A new search keeps showing the last refs from the same checkout until its first page arrives.
+  const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly results: typeof results;
+    readonly data: VcsListRefsResult;
+  } | null>(null);
+  if (data !== null && sourceKey !== null && settled?.results !== results) {
+    setSettled({ sourceKey, results, data });
+  }
+  const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
   const error =
     failed?._tag === "Failure"
       ? (() => {
           const cause = Cause.squash(failed.cause);
-          return cause instanceof Error && cause.message.trim().length > 0
-            ? cause.message
-            : "Failed to load refs.";
+          return (
+            (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
+            resolve(msg("Failed to load refs."))
+          );
         })()
       : null;
   const refresh = () => {
@@ -260,10 +283,11 @@ export function usePaginatedBranches(target: VcsRefTarget) {
   };
 
   return {
-    data,
-    refs: data?.refs ?? EMPTY_REFS,
+    data: shownData,
+    refs: shownData?.refs ?? EMPTY_REFS,
     error,
-    isPending: results.some((result) => result.waiting),
+    isPending,
+    isLoadingFirstPage,
     isFetchingNextPage,
     refresh,
     loadNext,
@@ -292,6 +316,7 @@ export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
   options?: { readonly allowEmptyQuery?: boolean },
+  resolve: MessageResolver = m,
 ) {
   const allowEmptyQuery = options?.allowEmptyQuery === true;
   const normalizedTarget = {
@@ -302,7 +327,7 @@ export function useProjectPathSearch(
     imageOnly: target.imageOnly,
   };
   const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
-  const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId);
+  const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
     debouncedTarget.environmentId !== null &&
@@ -322,29 +347,63 @@ export function useProjectPathSearch(
       : null;
   const result = useEnvironmentQuery(
     canReadFiles && searchTarget !== null ? projectEnvironment.searchEntries(searchTarget) : null,
+    resolve,
   );
   const hasTarget = searchTarget !== null;
+  // A new query keeps showing the last entries from the same folder until its answer arrives.
+  const sourceKey =
+    searchTarget === null
+      ? null
+      : JSON.stringify([
+          searchTarget.environmentId,
+          searchTarget.input.cwd,
+          debouncedTarget.kind ?? null,
+          debouncedTarget.imageOnly === true,
+        ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+    readonly target: typeof debouncedTarget;
+  } | null>(null);
+  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data, target: debouncedTarget });
+  }
+  const kept =
+    result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
+      ? settled
+      : null;
+  const shownData = kept?.data ?? result.data;
+  // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
+  const shownTarget = kept?.target ?? debouncedTarget;
 
   return {
-    entries: result.data?.entries ?? EMPTY_PROJECT_ENTRIES,
+    entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
     error:
       !hasTarget || fileAccess.isPending
         ? null
         : canReadFiles
           ? result.error
-          : (fileAccess.error ?? "This connection cannot search host files."),
+          : (fileAccess.error ?? resolve(msg("This connection cannot search host files."))),
     isPending:
       !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
       (hasTarget && (fileAccess.isPending || result.isPending)),
-    searchedTarget: debouncedTarget,
-    searchedQuery: debouncedTarget.query ?? "",
-    truncated: result.data?.truncated ?? false,
+    searchedTarget: shownTarget,
+    searchedQuery: shownTarget.query ?? "",
+    truncated: shownData?.truncated ?? false,
     refresh: result.refresh,
   };
 }
 
-export function useComposerPathSearch(target: ComposerPathSearchTarget) {
-  return useProjectPathSearch(target, COMPOSER_PATH_SEARCH_LIMIT);
+export function useComposerPathSearch(
+  target: ComposerPathSearchTarget,
+  resolve: MessageResolver = m,
+) {
+  return useProjectPathSearch(
+    target,
+    COMPOSER_PATH_SEARCH_LIMIT,
+    { allowEmptyQuery: true },
+    resolve,
+  );
 }
 
 interface ProjectContentSearchTarget {
@@ -356,21 +415,27 @@ interface ProjectContentSearchTarget {
   readonly useRegex: boolean;
 }
 
-export function useProjectContentSearch(target: ProjectContentSearchTarget) {
+export function useProjectContentSearch(
+  target: ProjectContentSearchTarget,
+  resolve: MessageResolver = m,
+) {
   const hasTarget = target.environmentId !== null && target.cwd !== null;
-  const fileAccess = useFilesystemReadAccess(target.environmentId);
+  const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
   const canReadFiles = hasTarget && fileAccess.canReadFiles;
   const isCheckingAccess = hasTarget && fileAccess.isPending;
   // Preserve query whitespace; trim only to detect blank input.
   const query = target.query;
   const hasQuery = query.trim().length > 0;
+  const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
       target.cwd !== null &&
       hasQuery &&
-      debouncedQuery.trim().length > 0
+      !queryTooLong &&
+      debouncedQuery.trim().length > 0 &&
+      debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
       ? projectContentSearch({
           environmentId: target.environmentId,
           input: {
@@ -383,24 +448,65 @@ export function useProjectContentSearch(target: ProjectContentSearchTarget) {
           },
         })
       : null,
+    resolve,
   );
+  // A longer query keeps showing the last matches for the same folder and options until it answers.
+  const sourceKey = JSON.stringify([
+    target.environmentId,
+    target.cwd,
+    target.caseSensitive,
+    target.wholeWord,
+    target.useRegex,
+  ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (result.data !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data });
+  }
+  const shownData =
+    result.data ??
+    (result.isPending && !result.error && settled?.sourceKey === sourceKey ? settled.data : null);
+  // Only once the timeout has come back: a refresh restarts a search still in flight.
+  const settledScanTimeout =
+    !result.isPending &&
+    isProjectSearchContentsError(result.failure) &&
+    result.failure.failure === "search_index_scan_timed_out"
+      ? result.failure
+      : null;
+  const { refresh } = result;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server's first scan ends
+  useEffect(() => {
+    if (settledScanTimeout === null) return;
+    const timer = window.setTimeout(refresh, PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [refresh, settledScanTimeout]);
 
   return {
     canReadFiles,
     isCheckingAccess,
-    matches: result.data?.matches ?? EMPTY_CONTENT_MATCHES,
+    matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
     error:
       !hasTarget || isCheckingAccess
         ? null
-        : canReadFiles
-          ? result.error
-          : (fileAccess.error ?? "This connection cannot search host files."),
+        : !canReadFiles
+          ? (fileAccess.error ?? resolve(msg("This connection cannot search host files.")))
+          : queryTooLong
+            ? resolve(
+                msg("Search is limited to {count} characters.", {
+                  count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
+                }),
+              )
+            : result.error,
     isPending:
       isCheckingAccess ||
-      (canReadFiles && hasQuery && (query !== debouncedQuery || result.isPending)),
+      (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
     hasQuery,
-    truncated: result.data?.truncated ?? false,
-    invalidRegex: target.useRegex && result.data?.regexFallbackError !== undefined,
+    truncated: shownData?.truncated ?? false,
+    invalidRegex: target.useRegex && shownData?.regexFallbackError !== undefined,
   };
 }
 

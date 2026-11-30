@@ -15,8 +15,13 @@ describe("gitCafeHosts", () => {
   it.each([
     ["https://staging.git.cafe/team/project.git/", "staging.git.cafe"],
     ["ssh@git.cafe:team/project.git", "git.cafe"],
+    ["ssh@git.cafe:/team/project.git", "git.cafe"],
     ["ssh://git@git.cafe/team/project.git", "git.cafe"],
+    ["ssh://git.cafe/team/project.git", "git.cafe"],
+    ["ssh://git.cafe:2222/team/project.git", "git.cafe"],
     ["git.cafe:team/project.git", "git.cafe"],
+    ["https://git.cafe/%74eam/project.git", "git.cafe"],
+    ["https://git.cafe/team/%70roject%2Egit", "git.cafe"],
   ])("reads the host and repository of %s", (url, host) => {
     assert.deepStrictEqual(GitCafeHosts.parseGitCafeRemote(url), {
       host,
@@ -26,7 +31,11 @@ describe("gitCafeHosts", () => {
 
   it.each([
     "https://evil.git.cafe/team/project.git",
+    "https://git.cafe/team%2Fproject.git",
+    "https://git.cafe/versecafe/ashlar.git%20",
+    "https://git.cafe/team/%E0%A4%A.git",
     "https://git.cafe/team/nested/project.git",
+    "git.cafe://team/project.git",
     "team/project",
   ])("is not a GitCafe repository: %s", (url) => {
     assert.isNull(GitCafeHosts.parseGitCafeRemote(url));

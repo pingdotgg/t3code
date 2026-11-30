@@ -10,7 +10,26 @@ const Url = TrimmedNonEmptyString.check(Schema.isMaxLength(PREVIEW_URL_MAX_LENGT
 export const ConfiguredLocalServerUrls = Schema.Array(Url).check(
   Schema.isMaxLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS),
 );
-const Title = Schema.String.check(Schema.isMaxLength(512));
+export const PREVIEW_TITLE_MAX_LENGTH = 512;
+export const truncatePreviewTitle = (title: string) =>
+  title.slice(0, PREVIEW_TITLE_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, "");
+
+const Title = Schema.String.check(Schema.isMaxLength(PREVIEW_TITLE_MAX_LENGTH));
+
+export const HtmlPreviewColor = Schema.String.check(
+  Schema.isMaxLength(96),
+  Schema.isPattern(
+    /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\([a-z\d.,%+ /-]+\))$/i,
+  ),
+);
+export const HtmlPreviewTheme = Schema.Struct({
+  appearance: Schema.Literals(["dark", "light"]),
+  colors: Schema.Record(
+    Schema.String.check(Schema.isPattern(/^--[a-z0-9-]{1,40}$/)),
+    HtmlPreviewColor,
+  ).check(Schema.makeFilter((colors) => Object.keys(colors).length <= 48)),
+});
+export type HtmlPreviewTheme = typeof HtmlPreviewTheme.Type;
 
 export const PreviewTabId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 export type PreviewTabId = typeof PreviewTabId.Type;
@@ -175,6 +194,8 @@ export const PreviewOpenInput = Schema.Struct({
   viewport: Schema.optional(PreviewViewportSetting),
   profileId: Schema.optional(BrowserProfileId),
   runtime: Schema.optional(PreviewRuntime),
+  colorScheme: Schema.optional(PreviewAppearancePreference),
+  zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;

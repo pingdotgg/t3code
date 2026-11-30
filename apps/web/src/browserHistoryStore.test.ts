@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  type BrowserProfileId,
   EnvironmentId,
+  INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   ProjectId,
   ThreadId,
@@ -102,6 +104,17 @@ describe("upsertHistoryEntry", () => {
     const next = upsertHistoryEntry(existing, "http://a.test/", 1000, { insertOrdered: true });
     expect(next).toEqual([{ url: "http://a.test/", lastVisitedAt: 2000 }]);
   });
+
+  it("keeps a host named local separate from localhost", () => {
+    const options = { environmentHostname: "workstation" };
+    const first = upsertHistoryEntry([], "http://localhost:3000/docs", 1, options);
+    const aliased = upsertHistoryEntry(first, "http://127.0.0.1:3000/docs", 2, options);
+    expect(aliased).toEqual([{ url: "http://localhost:3000/docs", lastVisitedAt: 2 }]);
+    expect(upsertHistoryEntry(aliased, "http://local:3000/docs", 3, options)).toEqual([
+      { url: "http://local:3000/docs", lastVisitedAt: 3 },
+      { url: "http://localhost:3000/docs", lastVisitedAt: 2 },
+    ]);
+  });
 });
 
 describe("migratePersistedBrowserHistoryState", () => {
@@ -157,7 +170,13 @@ const threadRef = {
 
 let settledAt = 0;
 
-function settle(url: string, title: string, tabId = "tab_a", ref = threadRef): void {
+function settle(
+  url: string,
+  title: string,
+  tabId = "tab_a",
+  ref = threadRef,
+  profileId?: BrowserProfileId,
+): void {
   settledAt += 1;
   const snapshot: PreviewSessionSnapshot = {
     threadId: ref.threadId,
@@ -166,6 +185,7 @@ function settle(url: string, title: string, tabId = "tab_a", ref = threadRef): v
     canGoBack: false,
     canGoForward: false,
     updatedAt: new Date(settledAt).toISOString(),
+    ...(profileId ? { profileId } : {}),
   };
   applyPreviewServerSnapshot(ref, snapshot);
 }
@@ -206,6 +226,17 @@ describe("useBrowserHistoryStore", () => {
     settle("http://a.test/", "Old", "tab_b");
     settle("http://a.test/", "New", "tab_a");
     expect(useBrowserHistoryStore.getState().byProjectKey["proj-a"]?.[0]?.title).toBe("New");
+  });
+
+  it("never titles history from an Incognito page, whichever settles first", () => {
+    useBrowserHistoryStore.getState().registerThreadProject(threadRef, "proj-a");
+    settle("http://a.test/", "Private A", "tab_incognito", threadRef, INCOGNITO_BROWSER_PROFILE_ID);
+    recordVisitForThread(threadRef, "http://a.test/", 1);
+    recordVisitForThread(threadRef, "http://b.test/", 2);
+    settle("http://b.test/", "Private B", "tab_incognito", threadRef, INCOGNITO_BROWSER_PROFILE_ID);
+    expect(
+      useBrowserHistoryStore.getState().byProjectKey["proj-a"]?.map((entry) => entry.title),
+    ).toEqual([undefined, undefined]);
   });
 
   it("keeps another thread's newer title when an unrelated tab settles", () => {
