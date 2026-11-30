@@ -320,6 +320,7 @@ import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ActiveStepsBar } from "./chat/ActiveStepsBar";
+import { GenerationSpeedBadge } from "./chat/GenerationSpeedBadge";
 import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -3717,6 +3718,13 @@ export default function ChatView(props: ChatViewProps) {
                     environmentId={activeThread.environmentId}
                     generation={generation}
                   />
+                ) : null}
+                {embedded && generation && !activeSteps?.isWorking ? (
+                  <div className="chat-composer-lane shrink-0">
+                    <div className="chat-content-lane flex justify-end">
+                      <GenerationSpeedBadge {...generation} className="mt-2" />
+                    </div>
+                  </div>
                 ) : null}
                 <ThreadTimeline
                   pendingApprovals={pendingApprovals}

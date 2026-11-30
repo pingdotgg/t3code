@@ -180,6 +180,9 @@ describe("generationSpeedAtom", () => {
       vi.advanceTimersByTime(4_000);
       expect(sample.read()).toBeNull();
       expect(vi.getTimerCount()).toBe(0);
+      sample.push([{ ...assistant, text: text + "速度".repeat(10) + "more".repeat(12) }, other]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(12);
     } finally {
       sample.dispose();
       vi.useRealTimers();
@@ -190,12 +193,15 @@ describe("generationSpeedAtom", () => {
     vi.useFakeTimers({ now: 0 });
     const sample = meter();
     try {
-      sample.push([{ ...assistant, text: assistant.text + "next".repeat(10) }]);
+      const first = assistant.text + "next".repeat(10);
+      sample.push([{ ...assistant, text: first }]);
       vi.advanceTimersByTime(1_000);
       expect(sample.read()).toBe(10);
-      sample.push([{ ...assistant, text: "replacement".repeat(10) }]);
-      vi.advanceTimersByTime(1_000);
+      sample.push([{ ...assistant, text: "" }]);
       expect(sample.read()).toBeNull();
+      sample.push([{ ...assistant, text: first }]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(10.8);
       const caughtUp = { ...assistant, text: "replacement".repeat(300) };
       sample.push([caughtUp], "synchronizing");
       sample.push([caughtUp]);

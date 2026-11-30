@@ -65,14 +65,17 @@ export function generationSpeedAtom(source: Atom.Atom<EnvironmentThreadState>, r
     }
 
     get.subscribe(streamingMessage, (next) => {
-      if (next?.id !== current?.id) {
+      const reset =
+        next?.id !== current?.id ||
+        (next !== undefined && current !== undefined && !next.text.startsWith(current.text));
+      if (reset) {
         stop();
         samples = [];
+        previousText = next?.text ?? "";
         get.setSelf(null);
       }
       current = next;
       if (next === undefined || unsubscribeTick !== undefined) return;
-      previousText = next.text;
       previousAt = lastGrowthAt = performance.now();
       unsubscribeTick = secondTick.subscribe(sample);
     });
