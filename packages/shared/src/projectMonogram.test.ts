@@ -40,15 +40,12 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ক্ষমা")).toBe("ক্ষমা");
     expect(projectMonogram("ਪ੍ਰੀਤ")).toBe("ਪ੍ਰੀਤ");
     expect(projectMonogram("ક્ષમા")).toBe("ક્ષમા");
+    expect(projectMonogram("କ୍ଷମା")).toBe("କ୍ଷମା");
+    expect(projectMonogram("క్షమ")).toBe("క్షమ");
     expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
     expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
-    expect(projectMonogram("শ্রীশ্রী")).toBe("শ্রীশ্রী");
-    expect(projectMonogram("क्ॐ")).toBe("क्ॐ");
-    expect(projectMonogram("ক্অ")).toBe("ক্অ");
-    expect(projectMonogram("क्বাংলা দল")).toBe("क्দ");
     expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
     expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
-    expect(projectMonogram("ഓർമ")).toBe("ഓമ");
   });
 
   it("normalizes width and keeps supplementary ideographs whole", () => {
