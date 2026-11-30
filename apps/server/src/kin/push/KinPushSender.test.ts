@@ -2847,6 +2847,27 @@ describe("KinPushSender", () => {
       }).pipe(Effect.provide(build(apns)));
     });
 
+    it.effect("a hold begun after the banner was claimed keeps it for that hold's end", () => {
+      const apns = makeApns();
+      const hook = sendHook();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const { widgetId } = yield* askCard(sql);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        // She marks herself away until Tuesday the moment the banner was picked.
+        hook.before.send = sql`UPDATE kin_people SET away_until = '2026-11-10'
+          WHERE person_id = ${owner}`.pipe(Effect.orDie, Effect.asVoid);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+        const [pending] = yield* sql<{ at: number }>`SELECT deliver_at AS at FROM kin_held_posts
+          WHERE person_id = ${owner} AND delivered_at IS NULL`;
+        assert.isAbove(pending!.at, monday);
+      }).pipe(Effect.provide(build(apns, undefined, hook.layer)));
+    });
+
     it.effect("a held banner a rehold moved past this sweep is not claimed by it", () => {
       const apns = makeApns();
       return Effect.gen(function* () {

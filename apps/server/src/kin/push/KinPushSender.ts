@@ -1663,8 +1663,18 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           ),
       );
+    // A hold begun since the claim wins: the batch waits, unsent, for its end (`deliverHeld`).
+    const free = Effect.fn("KinPushSender.dmPush.free")(function* (personId: KinPersonId) {
+      const until = yield* personQuietUntil(orgId, personId, yield* Clock.currentTimeMillis).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      if (until === undefined) return true;
+      yield* sql`UPDATE kin_held_posts SET delivered_at = NULL, deliver_at = ${until}
+          WHERE org_id = ${orgId} AND hold_id IN ${sql.in(holdIds)} AND delivered_at IS NOT NULL`;
+      return false;
+    });
     const ids = yield* worth(first.personId);
-    if (ids.length === 0) return undefined;
+    if (ids.length === 0 || !(yield* free(first.personId))) return undefined;
     const [reader] = (yield* chatPeople(orgId, first.chatId)).filter(
       (person) => person.personId === first.personId,
     );
@@ -1718,7 +1728,10 @@ const make = Effect.gen(function* () {
         },
       ],
       stillRings: (personId: KinPersonId) =>
-        worth(personId).pipe(Effect.map((still) => still.length > 0)),
+        worth(personId).pipe(
+          Effect.flatMap((still) => (still.length === 0 ? Effect.succeed(false) : free(personId))),
+          Effect.orElseSucceed(() => false),
+        ),
     } satisfies Push;
   });
 

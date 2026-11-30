@@ -135,9 +135,11 @@ const reholdFor = Effect.fn("KinQuiet.rehold")(function* <A, E, R>(
       WHERE org_id = ${orgId} AND person_id = ${personId} AND delivered_at IS NULL`;
     for (const row of held) {
       const at = Math.max(free, row.at > was ? row.at : now);
+      // Only as read: a row a sweep claimed or moved meanwhile is left as it now is.
       if (at !== row.at)
         yield* sql`UPDATE kin_held_posts SET deliver_at = ${at}
-          WHERE org_id = ${orgId} AND hold_id = ${row.holdId}`;
+          WHERE org_id = ${orgId} AND hold_id = ${row.holdId} AND delivered_at IS NULL
+            AND deliver_at = ${row.at}`;
     }
     // A wake of their own agent nobody asked for waited to the old rule's free minute exactly
     // (`agentQuietUntil`); a retry, a budget wait or a check-in's own minute is held otherwise.
