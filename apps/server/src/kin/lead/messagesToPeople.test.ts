@@ -451,8 +451,8 @@ const routes = (phase: Phase) =>
         const note = result.value.note;
         if (waiting === undefined || (yield* copies(chatId, expected)) > 0)
           return outcomes.push([route, `missing: ${JSON.stringify(last)}`]);
-        if (typeof note === "string" && !note.includes(`${WAKE[phase].clock} their time`))
-          return outcomes.push([route, `held, but the agent was told: ${note}`]);
+        if (typeof note === "string" && /\d:\d\d|their time|when they.re back/.test(note))
+          return outcomes.push([route, `held, but the agent was given a time: ${note}`]);
         held.push({ route, chatId, ...expected });
         return outcomes.push([route, "held"]);
       });
@@ -1053,9 +1053,9 @@ it.effect("a held message follows its reader's changed clock", () =>
         text: "The client signed.",
         sourceEventId: signed,
       });
-      assert.include(
-        String(away.value.note),
-        "Zoya Sheikh is away until 10:00 their time (Thu 19 Nov)",
+      assert.strictEqual(
+        away.value.note,
+        "Kin delivers it in Zoya Sheikh's chat with you; tell the asker it is passed on. Their answer arrives there.",
       );
       const [arrives] = yield* sql<{ body: string; when: string }>`SELECT body, when_json AS "when"
         FROM kin_messages WHERE org_id = ${orgId} AND chat_id = ${ownerChat}
@@ -1347,11 +1347,9 @@ it.effect(
           tasks: [{ key: prices, to: "Zoya Sheikh", reason: "She knows the client" }],
         });
         assert.isTrue(given.ok, JSON.stringify(given.value));
-        // The giver reads that she waits, and until when on the owner's calendar, not that she knows.
+        // The giver reads that Kin tells her, with no time, not that she knows.
         assert.deepStrictEqual(given.value, {
-          toldLater: [
-            "Zoya Sheikh is away until Thu 19 Nov, so they'll be told when they're back.",
-          ],
+          toldLater: ["Kin tells Zoya Sheikh in their chat with you."],
           tasks: [{ key: prices, to: "Zoya Sheikh" }],
         });
         const handed = yield* OwnerWork.handOver([owner], {
@@ -1367,9 +1365,9 @@ it.effect(
           text: "The client signed.",
           sourceEventId: signed,
         });
-        assert.include(
-          String(relayed.value.note),
-          "Zoya Sheikh is away until 10:00 their time (Thu 19 Nov)",
+        assert.strictEqual(
+          relayed.value.note,
+          "Kin delivers it in Zoya Sheikh's chat with you; tell the asker it is passed on. Their answer arrives there.",
         );
         yield* startAgentWakeup({
           orgId,
@@ -1621,7 +1619,7 @@ const awayThenBack = (how: "date" | "early" | "restart") =>
         ],
       });
       assert.deepStrictEqual(given.value, {
-        toldLater: ["Arjun Rao is away until Mon 23 Nov, so they'll be told when they're back."],
+        toldLater: ["Kin tells Arjun Rao in their chat with you."],
         tasks: [
           { key: optOut, to: "Arjun Rao" },
           { key: phone, to: "Arjun Rao" },

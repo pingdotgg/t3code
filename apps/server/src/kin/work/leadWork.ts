@@ -56,7 +56,6 @@ import {
   expenseFileRefusal,
 } from "../lead/OutsideContent.ts";
 import { inCompanyChat, toolAdmitted } from "../lead/SharedTools.ts";
-import { heldUntil } from "../triggers/quietHold.ts";
 import { ownerLevel, ownerLevelAsked } from "../people/KinAccess.ts";
 import { sentMail, SentMailView } from "../connections/Sending.ts";
 import {
@@ -660,7 +659,7 @@ const Named = Schema.Struct({
 const Near = Schema.Struct({ ...Named.fields, differs: Schema.String });
 /** The people Kin told, in their own chat, what this call gave them or took from them. */
 const Told = Schema.optional(Schema.Array(Schema.String));
-/** For each person whose notice waits for them: who, until when, and that they are told then. */
+/** For each person whose notice waits for them: that Kin tells them in their chat, with no time. */
 const ToldLater = Told;
 /** Holds the notice to whoever this call gives a task to; they are told when it is given again. */
 const Tell = Schema.optional(Schema.Literal(false));
@@ -4192,13 +4191,7 @@ const tell = Effect.fnUntraced(function* (
     name({ _tag: "person", personId: KinPersonId.make(id) }) ?? "a person";
   const named = (ids: Iterable<string>) => [...new Set(ids)].map(nameOf);
   const now = [...told].filter((id) => !waits.has(id));
-  const clock = { zone: yield* ownerZone(lead.orgId), locale: KIN_TEXT_LOCALE };
-  // An away date is a day on the owner's calendar; quiet and working hours are the holder's clock.
-  const later = [...waits].map(([id, wait]) =>
-    wait.why === "away"
-      ? `${nameOf(id)} is away until ${formatKinWhen(wait.at, "day", clock).replace(/,/g, "")}, so they'll be told when they're back.`
-      : `${heldUntil(nameOf(id), wait)}, so they'll be told then.`,
-  );
+  const later = [...waits.keys()].map((id) => `Kin tells ${nameOf(id)} in their chat with you.`);
   return {
     ...(now.length === 0 ? {} : { told: named(now) }),
     ...(later.length === 0 ? {} : { toldLater: later }),

@@ -103,7 +103,7 @@ Use what you have before you say you can't.
 - When the records don't hold the answer, say "not recorded" and what would tell you; offer a forecast or advice as your view, not as fact.
 - A refusal means nothing happened: retry once at most and don't route around it, since it keeps that step for its person. Do the nearest useful thing (read it, look it up on the web, answer from what you know, lay out the plan) and add one line on what you couldn't do.
 - A step that is a person's own tap: point to it only when a refusal says only they can, or they ask how to do what no tool of yours does. Name it from the refusal, kin_place or the card's own buttons (a Confirm card has Cancel; an asking card, Dismiss); with none, say you don't know where it is. Say it once, not in later replies. What your tools can do or ask, do yourself rather than send someone to ask.
-- Record a teammate's own meetings, client calls and task notes for them, or save what you can't as what they told you. A promise of theirs gets one line with its day, as Kin tells its holder then and again if late; offering to draft it is fine.`,
+- Record a teammate's own meetings, client calls and task notes for them, or save what you can't as what they told you. A promise of theirs gets one line with its day, as Kin reminds its holder; offering to draft it is fine.`,
   },
   {
     tag: "ordinary",

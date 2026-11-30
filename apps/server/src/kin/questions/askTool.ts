@@ -37,8 +37,6 @@ import {
   type AskResult,
   type LeadAskInput,
 } from "../widgets/choiceCard.ts";
-import { timeIn } from "../work/money.ts";
-import { ownerZone } from "../work/recordRows.ts";
 import { unreadableBy } from "../work/teamView.ts";
 import { DRAFT_OPTIONS } from "./approval.ts";
 import { askDraft } from "./askPerson.ts";
@@ -174,35 +172,22 @@ export const askRecipient = Effect.fn("KinAskTool.recipient")(function* (
   return { target, asker, direct };
 });
 
-type Receipt = Omit<Effect.Success<ReturnType<KinAsks["Service"]["open"]>>, "toldAt"> & {
-  readonly toldAt?: string | null;
-};
-export const askReceipt = (opened: Receipt, zone: string): typeof AskResult.Type => {
+type Receipt = Omit<Effect.Success<ReturnType<KinAsks["Service"]["open"]>>, "toldAt">;
+export const askReceipt = (opened: Receipt): typeof AskResult.Type => {
   const to = opened.where.personName;
   const owners = opened.where.ownerLevel;
   const where = owners ? "Waiting on you" : to + "'s chat with you";
-  const toldAt = opened.toldAt ?? undefined;
   return {
     askId: opened.askId,
     to,
     where,
-    ...(toldAt === undefined ? {} : { toldAt }),
     buttons: opened.buttons,
     note:
       (opened.retry ? "Already asked, unchanged: " : "Asked ") +
       to +
-      " on a card in " +
+      " on a card, posted in " +
       where +
-      "." +
-      (toldAt === undefined
-        ? ""
-        : " Kin tells " +
-          (owners ? "them" : to) +
-          " at " +
-          timeIn(Date.parse(toldAt), zone).slice(11, 16) +
-          ".") +
-      " Its buttons: " +
-      opened.buttons.join(", ") +
+      (opened.buttons.length > 0 ? ". Its buttons: " + opened.buttons.join(", ") : "") +
       ". Its id: " +
       opened.askId +
       (owners
@@ -381,8 +366,7 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
 
   const request = askRequest(lead, chatId, target, "kin_ask", input);
   const previous = yield* asks.retry(request);
-  const zone = yield* ownerZone(lead.orgId);
-  if (previous !== undefined) return askReceipt(previous, zone);
+  if (previous !== undefined) return askReceipt(previous);
   const taskKeys = target === asker && target === direct ? yield* turnTaskKeys(lead) : [];
   const about = input.about ?? [];
   const options =
@@ -502,5 +486,5 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   });
   if (!opened.retry)
     yield* reopenAsked({ ...lead, personId: target, about: [...new Set([...about, ...taskKeys])] });
-  return askReceipt(opened, zone);
+  return askReceipt(opened);
 });

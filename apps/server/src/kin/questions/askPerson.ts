@@ -40,7 +40,6 @@ import { outsideStamp, renderSource, stampEvent } from "../lead/OutsideContent.t
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
-import { heldUntil } from "../triggers/quietHold.ts";
 import { personMiss, personNamed } from "../people/personNamed.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import { AskDraftInput, choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
@@ -99,7 +98,7 @@ export const AskPersonInput = Schema.Struct({
 
 /** What the agent is told when the person has never signed in: it waits, then lapses. */
 const notSignedIn = (name: string) =>
-  `${name} hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.`;
+  `${name} hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`;
 
 /** At most this many questions asked for others wait on one person, from every agent together. */
 const ASKED_FOR_PER_PERSON = 3;
@@ -676,7 +675,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           state: seen.widgetId === null ? ("held" as const) : ("posted" as const),
           dueAt: seen.dueAt,
           retry: true,
-          note: `Already asked: it waits on ${target.name}. Their answer comes back here.`,
+          note: `Already asked: it waits on ${target.name}. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
         };
       }
       const open = yield* openFor(orgId, target.id);
@@ -870,7 +869,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           signedIn: joined,
           note: `${
             joined
-              ? `${heldUntil(target.name, posted)}: Kin posts it in their chat with you then, and this chat has been told. Their answer comes back here.`
+              ? `Kin posts it in ${target.name}'s chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
               : notSignedIn(target.name)
           }${showed}`,
         };
@@ -884,7 +883,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
         signedIn: joined,
         note: `${
           joined
-            ? `Posted in ${target.name}'s chat with you, waiting on them. Their answer comes back here.`
+            ? `Posted in ${target.name}'s chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
             : notSignedIn(target.name)
         }${showed}`,
       };

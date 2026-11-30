@@ -110,7 +110,6 @@ export const AskResult = Schema.Struct({
   askId: KinTrimmedText,
   to: KinTrimmedText,
   where: KinTrimmedText,
-  toldAt: Schema.optionalKey(Schema.String),
   buttons: Schema.Array(KinTrimmedText),
   note: KinTrimmedText,
 });

@@ -113,7 +113,7 @@ it.effect("lists valid kinds and refuses a different addressee after outside tex
     assert.match(unknown.message, /^Kinds: .*record_payment.*bank_line_change/);
     assert.strictEqual(
       (yield* refuse("correct_payment")).message,
-      "That one arrives with this release's money corrections.",
+      "Nothing was put to anyone: that kind isn't built yet. Say in one line that this change can't be made from here yet, and leave the entry as it is.",
     );
     yield* markOutside(lead, "mail:test");
     assert.strictEqual(
