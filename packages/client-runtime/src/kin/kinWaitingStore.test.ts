@@ -6,6 +6,7 @@ import {
   KIN_WAITING_EMPTY,
   kinWaitingAdd,
   kinWaitingChatView,
+  kinWaitingRows,
   type KinWaitingState,
 } from "./kinWaiting.ts";
 import { createKinWaiting } from "./kinWaitingStore.ts";
@@ -37,11 +38,31 @@ const faulty = () => {
   };
 };
 
-/** One browser's storage, shared by its tabs: a lock and the other tabs' write events. */
-const browser = () => {
+/**
+ * One browser's storage, shared by its tabs: a lock, the other tabs' write events, and which
+ * tabs are open (a Web Lock each holds for its session). `locks: false` is a browser without them.
+ */
+const browser = (locks = true) => {
   let payload: string | null = null;
   let lock: Promise<unknown> = Promise.resolve();
   const tabs = new Set<() => void>();
+  const open = new Set<string>();
+  const gone = new Map<string, Array<() => void>>();
+  /** A tab closes or crashes: its session's lock is let go. */
+  const close = (session: string) => {
+    open.delete(session);
+    for (const heard of gone.get(session) ?? []) heard();
+    gone.delete(session);
+  };
+  const liveness = {
+    hold: (session: string) => void open.add(session),
+    alive: async () => new Set(open),
+    whenGone: (session: string) =>
+      new Promise<void>((resolve) => {
+        if (!open.has(session)) return resolve();
+        gone.set(session, [...(gone.get(session) ?? []), resolve]);
+      }),
+  };
   /** Holds the lock, as another tab mid-write would; returns how to let go. */
   const hold = () => {
     let release = () => {};
@@ -70,9 +91,10 @@ const browser = () => {
         return () => void tabs.delete(changed);
       },
       raw: () => payload,
+      ...(locks ? { liveness } : {}),
     };
   };
-  return { tab, hold };
+  return { tab, hold, close };
 };
 
 const one = (id: string): KinWaitingState => ({
@@ -182,6 +204,11 @@ describe("createKinWaiting", () => {
   });
 });
 
+const registryCount = (
+  side: { readonly store: ReturnType<typeof make>; readonly registry: AtomRegistry.AtomRegistry },
+  key: typeof ada,
+) => side.registry.get(side.store.countAtom(key));
+
 describe("one sender", () => {
   const T = (second: number) => `2026-12-01T09:00:${String(second).padStart(2, "0")}.000Z`;
   const working = {
@@ -202,7 +229,7 @@ describe("one sender", () => {
 
   const tab = (storage: ReturnType<ReturnType<typeof browser>["tab"]>, session: string) => {
     const registry = AtomRegistry.make();
-    const store = make(storage, session);
+    const store = createKinWaiting({ registry, storage, session, makeId: () => "id" });
     const sent: Array<string> = [];
     const watcher = createKinWaitingWatcher({
       store,
@@ -221,7 +248,7 @@ describe("one sender", () => {
         return "queued";
       },
     });
-    return { store, watcher, sent };
+    return { store, watcher, sent, registry };
   };
 
   it("two tabs: the run lands in one while the other taps Send now; it goes once", async () => {
@@ -353,5 +380,62 @@ describe("one sender", () => {
     expect(left.store.read(ada).items).toEqual([]);
     expect(JSON.parse(shared.tab().raw()!).records).toEqual([]);
     expect([...left.sent, ...right.sent]).toEqual([]);
+  });
+
+  it("another open tab's waiting message reads as waiting there, untouchable, until that tab goes", async () => {
+    const shared = browser();
+    const left = tab(shared.tab(), "s-1");
+    const right = tab(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    left.store.write(ada, one("a"));
+    await left.store.flushWrites();
+    await right.store.flushWrites();
+
+    const rows = () => kinWaitingRows(right.store.read(ada).items, "s-2");
+    expect(rows().map((row) => [row.status, row.elsewhere])).toEqual([
+      ["Waiting in another window", true],
+    ]);
+    expect(registryCount(right, ada)).toBe("1 waiting");
+    // Its owner sends it, not this tab: Send now, Edit and Remove do nothing here.
+    expect(await right.watcher.sendNow(ada, "a")).toBe(false);
+    expect(await right.watcher.take(ada, "a")).toBeNull();
+    expect(right.sent).toEqual([]);
+
+    // The owning tab closes: what waited there is held here, for a tap.
+    shared.close("s-1");
+    await right.store.flushWrites();
+    await right.store.flushWrites();
+    expect(rows().map((row) => [row.status, row.elsewhere])).toEqual([["App was closed", false]]);
+    expect(registryCount(right, ada)).toBe("1 held");
+  });
+
+  it("a tab claimed and then gone mid-send: its message comes back, held, rather than vanish", async () => {
+    const shared = browser();
+    const left = tab(shared.tab(), "s-1");
+    const right = tab(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    left.store.write(ada, one("a"));
+    await left.store.flushWrites();
+    expect(await left.store.claim(ada, "a")).toBe("won");
+    await right.store.flushWrites();
+    expect(right.store.read(ada).items).toEqual([]);
+    shared.close("s-1");
+    await right.store.flushWrites();
+    await right.store.flushWrites();
+    expect(right.store.read(ada).items.map((item) => item.held)).toEqual(["sendUnknown"]);
+  });
+
+  it("without Web Locks, another tab's new waiting message isn't shown until a reload holds it", async () => {
+    const shared = browser(false);
+    const left = tab(shared.tab(), "s-1");
+    const right = tab(shared.tab(), "s-2");
+    await Promise.all([left.store.load(), right.store.load()]);
+    left.store.write(ada, one("a"));
+    await left.store.flushWrites();
+    await right.store.flushWrites();
+    expect(right.store.read(ada).items).toEqual([]);
+    const reloaded = tab(shared.tab(), "s-3");
+    await reloaded.store.load();
+    expect(kinWaitingRows(reloaded.store.read(ada).items, "s-3")[0]!.status).toBe("App was closed");
   });
 });

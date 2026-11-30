@@ -118,7 +118,9 @@ export function useKinWaiting(
     },
     sendAll: async () => {
       if (key === null) return;
-      for (const item of store.read(key).items) if (!(await watcher.sendNow(key, item.id))) return;
+      // Another open window's waiting ones are that window's to send.
+      for (const item of store.read(key).items)
+        if (item.elsewhere !== true && !(await watcher.sendNow(key, item.id))) return;
     },
     remove: async (id) => {
       if (key !== null) await watcher.remove(key, id);

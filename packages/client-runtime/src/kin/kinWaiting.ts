@@ -32,7 +32,9 @@ export type KinHeldReason =
   | "earlierFailed"
   | "sendFailed"
   /** This device couldn't save a change to it; it stays here, in sight. */
-  | "notSaved";
+  | "notSaved"
+  /** A window took it to send and closed before saying it went. */
+  | "sendUnknown";
 
 /** One message as this device keeps it. `held` null: waiting, if `session` is this one. */
 export interface KinWaitingItem {
@@ -44,6 +46,11 @@ export interface KinWaitingItem {
   readonly held: KinHeldReason | null;
   /** Why the ordinary send refused it, in the outbox's words. */
   readonly error: string | null;
+  /**
+   * Another open window set it to wait and will send it: this one shows it and touches nothing.
+   * Never stored; read from which windows are open.
+   */
+  readonly elsewhere?: true;
 }
 
 /** The run a chat's waiting messages are behind. Memory only: a new session has none. */
@@ -370,6 +377,8 @@ export interface KinWaitingRow {
   readonly id: string;
   readonly line: string;
   readonly waiting: boolean;
+  /** Waiting in another open window: no Send now, Edit or Remove here. */
+  readonly elsewhere: boolean;
   /** "Waiting", or why it is held. */
   readonly status: string;
   /** The ordinary send's refusal, said in full. */
@@ -383,12 +392,18 @@ export function kinWaitingRows(
   session: string,
 ): ReadonlyArray<KinWaitingRow> {
   return items.map((item) => {
-    const waiting = kinWaitingNow(item, session);
+    const elsewhere = item.elsewhere === true;
+    const waiting = elsewhere || kinWaitingNow(item, session);
     return {
       id: item.id,
       line: firstLine(item.body),
       waiting,
-      status: waiting ? KIN_WAITING_COPY.waiting : KIN_WAITING_COPY.held[item.held ?? "closed"],
+      elsewhere,
+      status: elsewhere
+        ? KIN_WAITING_COPY.elsewhere
+        : waiting
+          ? KIN_WAITING_COPY.waiting
+          : KIN_WAITING_COPY.held[item.held ?? "closed"],
       error: item.error,
     };
   });
@@ -415,6 +430,7 @@ export const KIN_WAITING_COPY = {
       : `Click to send now, ${modifier}-click or ${shortcut} to send after the reply`,
   choose: "Choose when to send",
   waiting: "Waiting",
+  elsewhere: "Waiting in another window",
   held: {
     stopped: "Stopped",
     closed: "App was closed",
@@ -426,6 +442,7 @@ export const KIN_WAITING_COPY = {
     earlierFailed: "Earlier one didn't send",
     sendFailed: "Not sent",
     notSaved: "Couldn't save",
+    sendUnknown: "May have sent",
   } satisfies Record<KinHeldReason, string>,
   countWaiting: (count: number) => `${count} waiting`,
   countHeld: (count: number) => `${count} held`,

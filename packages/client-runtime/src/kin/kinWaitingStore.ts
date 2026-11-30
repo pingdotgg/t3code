@@ -26,6 +26,17 @@ export interface KinWaitingStorage {
   readonly exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Hears another window write the payload; returns how to stop. */
   readonly onOtherWrite?: (changed: () => void) => () => void;
+  /**
+   * Which windows are open (a browser's Web Locks): each holds its session for its life, so a
+   * message another open window set to wait reads as waiting there. Without it, another window's
+   * new waiting message isn't shown, and one from before this window loaded reads as held.
+   */
+  readonly liveness?: {
+    readonly hold: (session: string) => void;
+    readonly alive: () => Promise<ReadonlySet<string>>;
+    /** Resolves once that session's window has closed or crashed. */
+    readonly whenGone: (session: string) => Promise<void>;
+  };
 }
 
 /**
@@ -52,6 +63,7 @@ const HELD_REASONS = [
   "earlierFailed",
   "sendFailed",
   "notSaved",
+  "sendUnknown",
 ] as const satisfies ReadonlyArray<KinHeldReason>;
 
 const Record_ = Schema.Struct({
@@ -139,9 +151,43 @@ export function createKinWaiting(options: {
   const writeFile = (records: ReadonlyArray<WaitingRecord>) =>
     storage.save(JSON.stringify({ version: 1, records }));
 
+  const { liveness } = storage;
+  // Without liveness: the sessions in storage when this window first read it are closed ones.
+  let closedBefore: ReadonlySet<string> | null = null;
+  const followed = new Set<string>();
+
+  const openTest = async (records: ReadonlyArray<WaitingRecord>) => {
+    if (liveness !== undefined) {
+      const open = await liveness.alive();
+      return (other: string) => other === session || open.has(other);
+    }
+    closedBefore ??= new Set(
+      records.flatMap((record) =>
+        record.claimedBy === undefined ? [record.session] : [record.session, record.claimedBy],
+      ),
+    );
+    const closed = closedBefore;
+    return (other: string) => other === session || !closed.has(other);
+  };
+
+  /** A window that took one to send and is gone: unclaimed and held, as it may have gone out. */
+  const orphansHeld = (records: Array<WaitingRecord>, isOpen: (other: string) => boolean) =>
+    records.map((record): WaitingRecord => {
+      if (record.claimedBy === undefined || isOpen(record.claimedBy)) return record;
+      const { claimedBy: _gone, ...rest } = record;
+      return { ...rest, held: "sendUnknown" };
+    });
+
   /** Runs after every queued write, alone among the windows sharing storage. */
-  const queue = <T>(work: (records: Array<WaitingRecord>) => Promise<T>): Promise<T> => {
-    const run = () => exclusive(async () => work(await readFile()));
+  const queue = <T>(
+    work: (records: Array<WaitingRecord>, isOpen: (other: string) => boolean) => Promise<T>,
+  ): Promise<T> => {
+    const run = () =>
+      exclusive(async () => {
+        const records = await readFile();
+        const isOpen = await openTest(records);
+        return work(orphansHeld(records, isOpen), isOpen);
+      });
     const next = writes.then(run, run);
     writes = next.catch((error) => warn("[kin-waiting] save failed", error));
     return next;
@@ -237,12 +283,32 @@ export function createKinWaiting(options: {
     persist(ops).catch(() => unsaved(key, named));
   };
 
+  /** Reads storage again once another window that holds something here closes. */
+  const follow = (other: string) => {
+    if (liveness === undefined || other === session || followed.has(other)) return;
+    followed.add(other);
+    void liveness.whenGone(other).then(() => {
+      followed.delete(other);
+      void reload();
+    });
+  };
+
   /** Replaces what each chat holds with storage's records; the runs being watched stay. */
-  const adopt = (records: ReadonlyArray<WaitingRecord>) => {
+  const adopt = (records: ReadonlyArray<WaitingRecord>, isOpen: (other: string) => boolean) => {
     const byChat = new Map<string, { key: KinWaitingChatKey; items: Array<KinWaitingItem> }>();
     for (const record of records) {
-      // A claimed one is on its way, from this window or another.
-      if (record.claimedBy !== undefined) continue;
+      // A claimed one is on its way, from this window or another that is still open.
+      if (record.claimedBy !== undefined) {
+        follow(record.claimedBy);
+        continue;
+      }
+      // Another open window's waiting message is that window's to send.
+      const elsewhere =
+        record.held === null && record.session !== session && isOpen(record.session);
+      if (elsewhere) {
+        if (liveness === undefined) continue;
+        follow(record.session);
+      }
       const key = {
         environmentId: record.environmentId,
         personId: record.personId,
@@ -250,7 +316,7 @@ export function createKinWaiting(options: {
       };
       const id = keyOf(key);
       const entry = byChat.get(id) ?? { key, items: [] };
-      entry.items.push(toItem(record));
+      entry.items.push(elsewhere ? { ...toItem(record), elsewhere: true } : toItem(record));
       byChat.set(id, entry);
     }
     for (const id of new Set([...chats.keys(), ...byChat.keys()])) {
@@ -267,12 +333,13 @@ export function createKinWaiting(options: {
   };
 
   const reload = () =>
-    queue(async (records) => adopt(records)).catch((error) =>
+    queue(async (records, isOpen) => adopt(records, isOpen)).catch((error) =>
       warn("[kin-waiting] load failed", error),
     );
 
   const load = (): Promise<void> =>
     (loaded ??= (async () => {
+      liveness?.hold(session);
       storage.onOtherWrite?.(() => void reload());
       await reload();
     })());
@@ -338,9 +405,12 @@ export function createKinWaiting(options: {
      */
     claim: (key: KinWaitingChatKey, id: string): Promise<KinWaitingClaim> => {
       sending.add(id);
-      return queue(async (records): Promise<KinWaitingClaim> => {
+      return queue(async (records, isOpen): Promise<KinWaitingClaim> => {
         const record = records.find((one) => one.id === id && keyOf(one) === keyOf(key));
         if (record === undefined || !ours(record)) return "lost";
+        // Still waiting in the open window that set it: that window sends it.
+        if (record.held === null && record.session !== session && isOpen(record.session))
+          return "lost";
         await writeFile(
           records.map((one) => (one === record ? { ...one, claimedBy: session } : one)),
         );

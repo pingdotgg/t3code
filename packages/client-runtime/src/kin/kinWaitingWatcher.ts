@@ -214,7 +214,8 @@ export function createKinWaitingWatcher(options: {
    */
   const takeOut = async (key: KinWaitingChatKey, id: string) => {
     const item = store.read(key).items.find((one) => one.id === id);
-    if (item === undefined || (await store.claim(key, id)) !== "won") return null;
+    if (item === undefined || item.elsewhere === true) return null;
+    if ((await store.claim(key, id)) !== "won") return null;
     const now = store.read(key);
     store.write(key, { ...now, items: now.items.filter((one) => one.id !== id) });
     await store.settle(key, item, true);
@@ -277,6 +278,8 @@ export function createKinWaitingWatcher(options: {
       const index = current.items.findIndex((item) => item.id === id);
       if (index < 0) return false;
       const item = current.items[index]!;
+      // Another open window set it to wait: that window sends it.
+      if (item.elsewhere === true) return false;
       const claimed = store.claim(key, id);
       store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
       const claim = await claimed;

@@ -31,6 +31,7 @@ export function KinWaitingRows(props: {
   const { waiting } = props;
   const [open, setOpen] = useState(false);
   const folded = kinFold(waiting.rows, KIN_WAITING_ROWS, open, KIN_WAITING_COPY);
+  const ours = waiting.rows.filter((row) => !row.elsewhere).length;
   if (waiting.rows.length === 0) return null;
   return (
     <section aria-label={KIN_WAITING_COPY.listLabel} className="flex flex-col gap-1 pb-2">
@@ -56,48 +57,53 @@ export function KinWaitingRows(props: {
             >
               {row.status}
             </span>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              aria-label={`${KIN_WAITING_COPY.sendNow}: ${row.line}`}
-              onClick={() => void waiting.sendNow(row.id)}
-            >
-              <ArrowUpIcon />
-              {/* A narrow window keeps the room for the message itself. */}
-              <span className="max-sm:hidden">{KIN_WAITING_COPY.sendNow}</span>
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`${KIN_WAITING_COPY.edit}: ${row.line}`}
-              onClick={() => {
-                // Another window may be sending it: then nothing comes back.
-                void waiting.take(row.id).then((body) => {
-                  if (body !== null) props.onEdit(body);
-                });
-              }}
-            >
-              <PencilIcon />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={`${KIN_WAITING_COPY.remove}: ${row.line}`}
-              onClick={() => void waiting.remove(row.id)}
-            >
-              <XIcon />
-            </Button>
+            {/* Another open window sends it; this one only shows it. */}
+            {row.elsewhere ? null : (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-label={`${KIN_WAITING_COPY.sendNow}: ${row.line}`}
+                  onClick={() => void waiting.sendNow(row.id)}
+                >
+                  <ArrowUpIcon />
+                  {/* A narrow window keeps the room for the message itself. */}
+                  <span className="max-sm:hidden">{KIN_WAITING_COPY.sendNow}</span>
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`${KIN_WAITING_COPY.edit}: ${row.line}`}
+                  onClick={() => {
+                    // Another window may be sending it: then nothing comes back.
+                    void waiting.take(row.id).then((body) => {
+                      if (body !== null) props.onEdit(body);
+                    });
+                  }}
+                >
+                  <PencilIcon />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={`${KIN_WAITING_COPY.remove}: ${row.line}`}
+                  onClick={() => void waiting.remove(row.id)}
+                >
+                  <XIcon />
+                </Button>
+              </>
+            )}
           </li>
         ))}
       </ol>
-      {folded.toggle === null && waiting.rows.length < 2 ? null : (
+      {folded.toggle === null && ours < 2 ? null : (
         <div className="flex items-center justify-end gap-1">
           {folded.toggle === null ? null : (
             <Button size="xs" variant="ghost-muted" onClick={() => setOpen(!open)}>
               {folded.toggle}
             </Button>
           )}
-          {waiting.rows.length < 2 ? null : (
+          {ours < 2 ? null : (
             <Button size="xs" variant="ghost-muted" onClick={() => void waiting.sendAll()}>
               {KIN_WAITING_COPY.sendAll}
             </Button>
