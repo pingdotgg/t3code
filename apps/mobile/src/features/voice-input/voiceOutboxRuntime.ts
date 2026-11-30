@@ -1,6 +1,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { File, FileMode } from "expo-file-system";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
@@ -156,6 +156,23 @@ export const voiceOutbox = new VoiceOutbox({
   },
   live: voiceLivePreview,
   warmThread: (environmentId, threadId) => void warmThreadSession(environmentId, threadId),
+  availableEnvironments: () =>
+    appAtomRegistry
+      .get(connectedEnvironmentIdsAtom)
+      .map(String)
+      .filter((id) => servers.has(id)),
+  // Ids from the recording: a retry after a crash replaces the queued copy instead of adding one.
+  sendToThread: (message) =>
+    enqueueThreadOutboxMessage({
+      environmentId: EnvironmentId.make(message.environmentId),
+      threadId: ThreadId.make(message.threadId),
+      messageId: MessageId.make(message.id),
+      commandId: CommandId.make(`${message.id}:send`),
+      text: message.text,
+      attachments: [],
+      dispatchMode: steerDispatchMode(message.steers),
+      createdAt: new Date().toISOString(),
+    }),
   newId: () => `voice-${uuidv4()}`,
   language: deviceLanguage,
   speaker: currentMessageAuthorName,

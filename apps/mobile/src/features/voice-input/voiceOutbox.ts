@@ -18,6 +18,11 @@ const UPLOAD_ALIVE_REFRESH_MS = 30_000;
 /** A refused voice URL is renewed after 2, 4, 8, 16, 32 s; past that its recordings fail. */
 const ACCESS_RENEW_BASE_MS = 2_000;
 const ACCESS_RENEW_ATTEMPTS = 5;
+/** A host that shows no progress this long is busy or gone: another host takes the recording. */
+const HOST_SILENT_MS = 45_000;
+/** Cloud tries twice with 15 s plus a quarter of the audio each, then local; past that it hangs. */
+const TRANSCRIBE_STUCK_BASE_MS = 90_000;
+const ABANDONED_CLAIM_INTERVAL_MS = 10_000;
 
 /** The T3 server refused the voice URL: it expired, or the session it was issued to is gone. */
 export class VoiceAccessDeniedError extends Schema.TaggedError<VoiceAccessDeniedError>()(
@@ -131,7 +136,19 @@ export type VoiceOutboxItem = {
    * knew only one. The job lives there, so every later call for it goes there too.
    */
   readonly environmentId?: string;
+  /**
+   * Set once a busy host's recording moved to another one: the thread lives in this environment,
+   * so the service at `environmentId` only transcribes and the phone sends the words.
+   */
+  readonly threadEnvironmentId?: string;
+  /** Hosts that had this recording; each gets it once. */
+  readonly triedEnvironmentIds?: ReadonlyArray<string>;
+  /** Hosts that may still hold the job and must be told not to send it. */
+  readonly abandonedEnvironmentIds?: ReadonlyArray<string>;
 };
+
+/** The service at `environmentId` would send into a thread that lives elsewhere. */
+export const isRelayed = (item: VoiceOutboxItem) => item.threadEnvironmentId !== undefined;
 
 export type VoiceOutboxStore = {
   list(): Promise<ReadonlyArray<VoiceOutboxItem>>;
@@ -150,6 +167,8 @@ export type VoiceServerClient = {
   retry(id: string): Promise<void>;
   /** The service sends the job; "too-late" once it started sending, "missing" before the upload. */
   handOver(id: string, target: VoiceSendTarget): Promise<"handed" | "too-late" | "missing">;
+  /** Keeps the service from sending the job; "too-late" once it sent or is sending it. */
+  claim(id: string): Promise<"claimed" | "too-late" | "missing">;
 };
 
 export type VoiceOutboxDependencies = {
@@ -179,6 +198,16 @@ export type VoiceOutboxDependencies = {
   };
   /** Starts the thread's agent session while the words are still being recorded and transcribed. */
   readonly warmThread?: (environmentId: string, threadId: string) => void;
+  /** Connected environments with a voice service, in order of preference. */
+  readonly availableEnvironments: () => ReadonlyArray<string>;
+  /** Queues the words of a relayed recording in its thread; the same id never sends twice. */
+  readonly sendToThread: (message: {
+    readonly id: string;
+    readonly environmentId: string;
+    readonly threadId: string;
+    readonly text: string;
+    readonly steers: boolean;
+  }) => Promise<void>;
   readonly newId: () => string;
   readonly language: () => string;
   readonly speaker: () => string | undefined;
@@ -208,7 +237,8 @@ export const isInFlight = (item: VoiceOutboxItem) =>
 /** Sent, and nothing else can finish it: the audio is not on the server or the phone holds the message. */
 export const needsPhone = (item: VoiceOutboxItem) =>
   isInFlight(item) &&
-  (item.heldMessage !== undefined || (item.mode === "send" && item.phase === "uploading"));
+  (item.heldMessage !== undefined ||
+    (item.mode === "send" && (item.phase === "uploading" || isRelayed(item))));
 
 /**
  * Owns every recording from the first byte until its text has arrived. Items
@@ -232,6 +262,12 @@ export class VoiceOutbox {
     string,
     { attempts: number; nextAt: number; running: boolean }
   >();
+  /** Per recording: what its host last reported, and since when; a change is a sign of life. */
+  private readonly lastChange = new Map<string, { key: string; at: number }>();
+  /** Recordings whose transcription failed once on their host and waits for its retry there. */
+  private readonly transcriptionRetrying = new Set<string>();
+  /** When the hosts a moved recording left were last told to drop it. */
+  private readonly abandonedClaimedAt = new Map<string, number>();
 
   constructor(dependencies: VoiceOutboxDependencies) {
     this.dependencies = dependencies;
@@ -502,19 +538,23 @@ export class VoiceOutbox {
 
   poll(): Promise<void> {
     return this.enqueue(async () => {
-      for (const item of [...this.items.values()].filter(isInFlight)) {
+      for (const listed of [...this.items.values()].filter(isInFlight)) {
+        const item = await this.settleAbandoned(listed);
+        if (!item) continue;
         const client = this.dependencies.getClient(item.environmentId);
         if (!client) {
           this.setProgress(item.id, { stage: "unreachable" });
-          continue;
+        } else {
+          try {
+            await this.pollItem(client, item);
+            this.accessRenewals.delete(item.environmentId ?? "");
+          } catch (error) {
+            // Offline or a busy draft store: the next poll tries the same item again.
+            if (isVoiceAccessDenied(error)) await this.accessDenied(item);
+          }
         }
-        try {
-          await this.pollItem(client, item);
-          this.accessRenewals.delete(item.environmentId ?? "");
-        } catch (error) {
-          // Offline or a busy draft store: the next poll tries the same item again.
-          if (isVoiceAccessDenied(error)) await this.accessDenied(item);
-        }
+        const after = this.items.get(item.id);
+        if (after && isInFlight(after)) await this.moveIfStuck(after, client);
       }
     });
   }
@@ -579,7 +619,7 @@ export class VoiceOutbox {
   }
 
   private async handOver(client: VoiceServerClient, item: VoiceOutboxItem): Promise<void> {
-    if (item.threadId === null) return;
+    if (item.threadId === null || isRelayed(item)) return;
     const answer = await client.handOver(item.id, {
       threadId: item.threadId,
       prefixText: item.prefixText,
@@ -611,6 +651,9 @@ export class VoiceOutbox {
           : (answer?.progress ?? null),
       );
       job = answer?.status === "receiving" ? null : answer;
+      if (job?.status === "queued" && (job.attempts ?? 0) > 0) {
+        this.transcriptionRetrying.add(item.id);
+      } else this.transcriptionRetrying.delete(item.id);
     } catch (error) {
       // A host without the voice service answers with its web page, which never parses.
       if (await this.failStalledUpload(item)) return;
@@ -628,6 +671,7 @@ export class VoiceOutbox {
     if (
       job?.mode !== undefined &&
       item.mode === "send" &&
+      !isRelayed(item) &&
       (job.mode !== "send" || job.steer !== (item.steers === true)) &&
       job.status !== "sending" &&
       !(job.status === "done" && job.mode === "send")
@@ -698,6 +742,14 @@ export class VoiceOutbox {
       );
     } else if (item.mode === "draft") {
       await this.dependencies.appendDraft(item.ownerKey, transcript);
+    } else if (item.threadEnvironmentId !== undefined && item.threadId !== null) {
+      await this.dependencies.sendToThread({
+        id: item.id,
+        environmentId: item.threadEnvironmentId,
+        threadId: item.threadId,
+        text: `${voiceMessagePrefix(item.speaker ?? job.speaker)}${withTranscript(item.prefixText, transcript)}`,
+        steers: item.steers === true,
+      });
     }
     await client.acknowledge(item.id);
     await this.forget(item.id);
@@ -747,6 +799,109 @@ export class VoiceOutbox {
     this.schedulePoll();
   }
 
+  /**
+   * A host that stops answering, stops taking the upload, or hangs in a transcription is busy
+   * or gone, so the recording moves to the next connected host that has not had it. That host
+   * only transcribes; the phone sends the words, since only a thread's own host can send into it.
+   */
+  private async moveIfStuck(
+    item: VoiceOutboxItem,
+    client: VoiceServerClient | null,
+  ): Promise<void> {
+    const from = item.environmentId;
+    if (from === undefined || !this.isStuck(item)) return;
+    const tried = new Set([...(item.triedEnvironmentIds ?? []), from]);
+    const next = this.dependencies.availableEnvironments().find((id) => !tried.has(id));
+    if (next === undefined) return;
+    // A host that answers is told first; one already sending keeps the recording.
+    if (client && item.phase === "processing") {
+      if ((await client.claim(item.id).catch(() => null)) === "too-late") return;
+    }
+    const moved: VoiceOutboxItem = {
+      ...item,
+      environmentId: next,
+      ...(item.threadId !== null && !isRelayed(item) ? { threadEnvironmentId: from } : {}),
+      triedEnvironmentIds: [...tried],
+      // A stalled upload may still land there, so the host is told until it confirms.
+      abandonedEnvironmentIds: [...new Set([...(item.abandonedEnvironmentIds ?? []), from])],
+      remoteStatus: null,
+      queuePosition: null,
+    };
+    this.lastChange.delete(item.id);
+    this.transcriptionRetrying.delete(item.id);
+    this.setProgress(item.id, null);
+    await this.persist(moved);
+    // Rewrites the upload metadata: the new host must not send into a thread it does not have.
+    await this.dependencies.store.adoptAudio(moved);
+    await this.upload(moved);
+  }
+
+  private isStuck(item: VoiceOutboxItem): boolean {
+    const progress = this.progress.get(item.id) ?? null;
+    if (item.remoteStatus === "sending" || progress?.stage === "delivery-retry") return false;
+    if (this.transcriptionRetrying.has(item.id)) return true;
+    const key = JSON.stringify([
+      item.environmentId,
+      item.phase,
+      item.remoteStatus,
+      item.queuePosition,
+      progress?.stage ?? null,
+      progress?.stage === "uploading" ? progress.fraction : null,
+    ]);
+    const now = this.dependencies.now();
+    const last = this.lastChange.get(item.id);
+    if (last?.key !== key) {
+      this.lastChange.set(item.id, { key, at: now });
+      return false;
+    }
+    const quiet = now - last.at;
+    if (progress?.stage === "transcribing") {
+      return quiet > TRANSCRIBE_STUCK_BASE_MS + progress.audioSeconds * 1_000;
+    }
+    if (item.phase === "processing" && progress?.stage !== "unreachable") {
+      return quiet > TRANSCRIBE_STUCK_BASE_MS;
+    }
+    return quiet > HOST_SILENT_MS;
+  }
+
+  /**
+   * Tells the hosts a recording left to keep it to themselves. One that sent it anyway already
+   * delivered the message, so the moved copy goes away instead of sending it twice.
+   */
+  private async settleAbandoned(item: VoiceOutboxItem): Promise<VoiceOutboxItem | null> {
+    const abandoned = item.abandonedEnvironmentIds ?? [];
+    if (abandoned.length === 0) return item;
+    const now = this.dependencies.now();
+    if (now - (this.abandonedClaimedAt.get(item.id) ?? 0) < ABANDONED_CLAIM_INTERVAL_MS) {
+      return item;
+    }
+    this.abandonedClaimedAt.set(item.id, now);
+    const left: Array<string> = [];
+    for (const environmentId of abandoned) {
+      const client = this.dependencies.getClient(environmentId);
+      const answer = client ? await client.claim(item.id).catch(() => null) : null;
+      if (answer === "claimed") {
+        await client?.acknowledge(item.id).catch(() => {});
+        continue;
+      }
+      if (answer === "too-late") {
+        await client?.acknowledge(item.id).catch(() => {});
+        if (item.mode !== "send") continue;
+        await this.dependencies
+          .getClient(item.environmentId)
+          ?.acknowledge(item.id)
+          .catch(() => {});
+        await this.forget(item.id);
+        return null;
+      }
+      left.push(environmentId);
+    }
+    if (left.length === abandoned.length) return item;
+    const settled = { ...item, abandonedEnvironmentIds: left };
+    await this.persist(settled);
+    return settled;
+  }
+
   /** Gives the user Retry and Dismiss instead of an upload that never ends; the audio stays. */
   private async failStalledUpload(item: VoiceOutboxItem): Promise<boolean> {
     const since = item.uploadingSince ?? item.createdAt;
@@ -770,6 +925,9 @@ export class VoiceOutbox {
   private async forget(id: string): Promise<void> {
     await this.dependencies.store.remove(id);
     this.items.delete(id);
+    this.lastChange.delete(id);
+    this.transcriptionRetrying.delete(id);
+    this.abandonedClaimedAt.delete(id);
     this.setProgress(id, null);
     this.publish();
   }

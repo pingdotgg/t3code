@@ -18,6 +18,7 @@ function harness(
     readonly speaker?: string;
     readonly steersActiveTurn?: VoiceHandoffTarget["steersActiveTurn"];
     readonly now?: () => number;
+    readonly availableEnvironments?: () => ReadonlyArray<string>;
   } = {},
 ) {
   const stored = new Map((options.saved ?? []).map((item) => [item.id, item]));
@@ -29,13 +30,28 @@ function harness(
     adoptAudio: async (item) => !missingAudio.has(item.sourceUri ?? ""),
   };
   const jobs = new Map<string, VoiceJob>();
-  const client = {
+  const makeClient = (hostJobs: Map<string, VoiceJob>) => ({
     enqueueUpload: vi.fn<VoiceServerClient["enqueueUpload"]>(),
-    fetchJob: vi.fn<VoiceServerClient["fetchJob"]>(async (id) => jobs.get(id) ?? null),
+    fetchJob: vi.fn<VoiceServerClient["fetchJob"]>(async (id) => hostJobs.get(id) ?? null),
     acknowledge: vi.fn<VoiceServerClient["acknowledge"]>(async () => {}),
     retry: vi.fn<VoiceServerClient["retry"]>(async () => {}),
     handOver: vi.fn<VoiceServerClient["handOver"]>(async () => "handed"),
+    claim: vi.fn<VoiceServerClient["claim"]>(async () => "claimed"),
+  });
+  const client = makeClient(jobs);
+  /** Further hosts, each with its own jobs; "env" is the host the recordings start on. */
+  const hosts = new Map<string, { jobs: Map<string, VoiceJob>; client: typeof client }>();
+  const host = (environmentId: string) => {
+    if (environmentId === "env") return { jobs, client };
+    let found = hosts.get(environmentId);
+    if (!found) {
+      const hostJobs = new Map<string, VoiceJob>();
+      found = { jobs: hostJobs, client: makeClient(hostJobs) };
+      hosts.set(environmentId, found);
+    }
+    return found;
   };
+  const sendToThread = vi.fn<VoiceOutboxDependencies["sendToThread"]>(async () => {});
   const drafts = new Map<string, string>();
   const appendDraft = vi.fn(async (ownerKey: string, text: string) => {
     drafts.set(ownerKey, `${drafts.get(ownerKey) ?? ""}${text}`);
@@ -53,7 +69,7 @@ function harness(
   const warmThread = vi.fn<NonNullable<VoiceOutboxDependencies["warmThread"]>>();
   const outbox = new VoiceOutbox({
     store,
-    getClient: () => client,
+    getClient: (environmentId) => host(environmentId ?? "env").client,
     renewAccess,
     appendDraft,
     submitDraft,
@@ -61,6 +77,8 @@ function harness(
     heldMessages,
     live,
     warmThread,
+    availableEnvironments: options.availableEnvironments ?? (() => []),
+    sendToThread,
     newId: () => `voice-${(sequence += 1)}`,
     language: () => "de",
     speaker: () => options.speaker,
@@ -117,6 +135,8 @@ function harness(
     queued,
     missingAudio,
     readDraftText: () => draftText,
+    host,
+    sendToThread,
   };
 }
 
@@ -868,5 +888,119 @@ describe("VoiceOutbox", () => {
     handoff.recordingFinished("file:///cache/a.aac", "send");
     await h.outbox.poll();
     expect(h.stored.get("voice-1")?.mode).toBe("draft");
+  });
+});
+
+describe("VoiceOutbox on a busy host", () => {
+  const clock = () => {
+    let time = 1_000;
+    return { now: () => time, advance: (ms: number) => void (time += ms) };
+  };
+
+  it("moves an upload the host never takes to the next host, which only transcribes", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
+    await h.finish("send");
+    time.advance(30_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.environmentId).toBe("env");
+
+    time.advance(20_000);
+    await h.outbox.poll();
+    const moved = h.stored.get("voice-1");
+    expect(moved).toMatchObject({
+      environmentId: "other",
+      threadEnvironmentId: "env",
+      mode: "send",
+      threadId: "thread",
+      phase: "uploading",
+      abandonedEnvironmentIds: ["env"],
+    });
+    expect(needsPhone(moved!)).toBe(true);
+    expect(h.host("other").client.enqueueUpload).toHaveBeenCalled();
+
+    // The new host transcribes into a draft; its job mode never makes the phone hand it over.
+    h.host("other").jobs.set("voice-1", h.done("hallo", { mode: "draft" }));
+    await h.outbox.poll();
+    expect(h.host("other").client.handOver).not.toHaveBeenCalled();
+    expect(h.sendToThread).toHaveBeenCalledWith({
+      id: "voice-1",
+      environmentId: "env",
+      threadId: "thread",
+      text: "[Voice message]\n\ntyped\n\nhallo",
+      steers: false,
+    });
+    expect(h.client.claim).toHaveBeenCalledWith("voice-1");
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("takes a recording back at once from a host whose transcription failed", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
+    await h.finish("draft");
+    h.jobs.set("voice-1", h.queued({ mode: "draft", attempts: 1 }));
+    await h.outbox.poll();
+    expect(h.client.claim).toHaveBeenCalledWith("voice-1");
+    expect(h.stored.get("voice-1")).toMatchObject({ environmentId: "other", phase: "uploading" });
+
+    h.host("other").jobs.set("voice-1", h.done("diktiert", { mode: "draft" }));
+    time.advance(1_000);
+    await h.outbox.poll();
+    expect(h.drafts.get("owner")).toBe("diktiert");
+    expect(h.sendToThread).not.toHaveBeenCalled();
+  });
+
+  it("leaves a recording with a host that already sends it", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
+    await h.finish("send");
+    h.jobs.set("voice-1", h.queued({ attempts: 1 }));
+    h.client.claim.mockResolvedValue("too-late");
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.environmentId).toBe("env");
+  });
+
+  it("drops the moved copy when the old host sent the message after all", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
+    await h.finish("send");
+    h.client.fetchJob.mockRejectedValue(new Error("unreachable"));
+    h.client.claim.mockRejectedValue(new Error("unreachable"));
+    await h.outbox.poll();
+    time.advance(46_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")?.environmentId).toBe("other");
+
+    h.client.claim.mockResolvedValue("too-late");
+    time.advance(11_000);
+    h.host("other").jobs.set("voice-1", h.done("hallo", { mode: "draft" }));
+    await h.outbox.poll();
+    expect(h.sendToThread).not.toHaveBeenCalled();
+    expect(h.stored.size).toBe(0);
+  });
+
+  it("waits for the host when no other one is connected", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env"] });
+    await h.finish("send");
+    time.advance(60_000);
+    await h.outbox.poll();
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({ environmentId: "env", phase: "uploading" });
+  });
+
+  it("gives every host one turn", async () => {
+    const time = clock();
+    const h = harness({ now: time.now, availableEnvironments: () => ["env", "other"] });
+    await h.finish("draft");
+    h.jobs.set("voice-1", h.queued({ mode: "draft", attempts: 1 }));
+    await h.outbox.poll();
+    h.host("other").jobs.set("voice-1", h.queued({ mode: "draft", attempts: 1 }));
+    time.advance(1_000);
+    await h.outbox.poll();
+    expect(h.stored.get("voice-1")).toMatchObject({
+      environmentId: "other",
+      triedEnvironmentIds: ["env"],
+    });
   });
 });
