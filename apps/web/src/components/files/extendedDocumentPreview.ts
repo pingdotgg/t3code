@@ -431,7 +431,7 @@ export async function openDocument(
           }
         }
         return {
-          name: table.attrs["table:name"] || undefined,
+          name: table.attrs["table:name"]?.trim() ? table.attrs["table:name"] : undefined,
           rows,
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
@@ -474,7 +474,7 @@ export async function openDocument(
   for (const page of pages) {
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
-      title: page.attrs["draw:name"] || undefined,
+      title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
       html: odfNotes.length
         ? `${html}${boundedMarkup("<hr>")}${odfNotes.splice(0).join("")}`
         : html,
@@ -711,6 +711,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (!hidden()) encoded[encodedLength++] = value;
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
+  const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
   for (let i = 0; i < source.length;) {
     const char = source[i++];
     if (char === "{") {
@@ -752,8 +753,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       if (next === "*") {
         // Shape instructions are an optional destination, but a text box keeps its text there.
-        if (!/^\*[\r\n]*\\(?:shpinst|footnote)(?![a-z])/i.test(source.slice(i, i + 16)))
-          state.skip = true;
+        keptOptionalDestination.lastIndex = i;
+        if (!keptOptionalDestination.test(source)) state.skip = true;
         i++;
         continue;
       }
