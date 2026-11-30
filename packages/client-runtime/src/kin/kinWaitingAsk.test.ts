@@ -1,5 +1,5 @@
 // @effect-diagnostics globalDate:off - Days are read on the device clock, so fixtures use local dates.
-import type { KinWaitingItem } from "@t3tools/contracts";
+import { formatKinWhen, type KinWaitingItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { kinWaitingAskInput, kinWaitingAskView } from "./kinWaitingAsk.ts";
@@ -58,6 +58,27 @@ describe("an open question in Waiting on you", () => {
     expect(view?.line).toBe("Finance won't act on this without you.");
     expect(view?.options.some((option) => option.isDefault)).toBe(false);
     expect(kinWaitingAskView(item(undefined), now)).toBeNull();
+  });
+
+  it("a waiting row says Told at 08:00", () => {
+    const now = new Date(2026, 10, 16, 11, 30).getTime();
+    const told = new Date(2026, 10, 16, 8, 0).toISOString();
+    const clock = (date: Date) => formatKinWhen(date, "time", { locale: "en-GB" });
+    const row = {
+      ...item({ agent: "Finance", default: null, by: told, revision: 1, options }),
+      askId: "ask-14",
+      toldAt: told,
+      status: "Owner or co-owner",
+    } as KinWaitingItem;
+    const view = kinWaitingAskView(row, now, clock);
+    expect(view?.toldAt).toBe("Told at 08:00");
+    expect(view?.status).toBe("Owner or co-owner");
+    expect(kinWaitingAskView(item(undefined), now)).toBeNull();
+    const plain = kinWaitingAskView(
+      item({ agent: "Finance", default: null, by: told, revision: 1, options }),
+      now,
+    );
+    expect([plain?.toldAt, plain?.status]).toEqual([null, null]);
   });
 
   it("posts an answer as the card's own tap, and Dismiss as the card's Dismiss", () => {

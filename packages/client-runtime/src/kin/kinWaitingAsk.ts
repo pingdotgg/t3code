@@ -3,6 +3,7 @@ import { formatKinWhen, KIN_CHOICE_DISMISS_ACTION } from "@t3tools/contracts";
 import type { KinWaitingItem, KinWidgetId } from "@t3tools/contracts";
 
 import { kinChoiceActInput, kinChoiceDismissInput } from "./kinChoicePresentation.ts";
+import { formatKinTime } from "./kinScreenState.ts";
 
 export interface KinWaitingAskView {
   /** What a tap names: the card it answers, as `kinChoiceActInput` takes it. */
@@ -14,6 +15,29 @@ export interface KinWaitingAskView {
     readonly label: string;
     readonly isDefault: boolean;
   }>;
+  /** "Told at 08:00": when the person was told, or is due to be; null from a host without it. */
+  readonly toldAt: string | null;
+  /** The host's one status line for the ask, as sent. */
+  readonly status: string | null;
+}
+
+const KIN_WAITING_ASK_COPY = {
+  toldAt: (time: string) => `Told at ${time}`,
+} as const;
+
+/** A waiting row's "Told at 08:00" and the host's status line. */
+function kinWaitingAskTold(
+  item: Pick<KinWaitingItem, "toldAt" | "status">,
+  nowMs: number,
+  formatTime: (date: Date, now: Date) => string = formatKinTime,
+): Pick<KinWaitingAskView, "toldAt" | "status"> {
+  return {
+    toldAt:
+      item.toldAt === undefined
+        ? null
+        : KIN_WAITING_ASK_COPY.toldAt(formatTime(new Date(item.toldAt), new Date(nowMs))),
+    status: item.status ?? null,
+  };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,7 +61,11 @@ function kinAskDay(atMs: number, nowMs: number): string {
  * An agent's open question in Waiting on you: what it does on which day unless answered, and its
  * answers to tap in place. Null for any other waiting item, or one from a host without it.
  */
-export function kinWaitingAskView(item: KinWaitingItem, nowMs: number): KinWaitingAskView | null {
+export function kinWaitingAskView(
+  item: KinWaitingItem,
+  nowMs: number,
+  formatTime?: (date: Date, now: Date) => string,
+): KinWaitingAskView | null {
   const ask = item.ask;
   if (ask === undefined || item.widgetId === null) return null;
   const by = Date.parse(ask.by);
@@ -53,6 +81,7 @@ export function kinWaitingAskView(item: KinWaitingItem, nowMs: number): KinWaiti
       label: option.label,
       isDefault: option.label === ask.default,
     })),
+    ...kinWaitingAskTold(item, nowMs, formatTime),
   };
 }
 
