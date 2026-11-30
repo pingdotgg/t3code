@@ -1933,6 +1933,18 @@ impl Inner {
             .db(move |store| -> Result<Option<String>, String> {
                 let accepted = store.receipt(&ids.0)?.is_some()
                     || store.accepted_first_message(&ids.1, &ids.2)?;
+                // T3's `resolve-project` step: a new thread never binds a project this server
+                // lacks. A replay answers from its receipt.
+                if let (false, Some(project)) = (accepted, &target.0) {
+                    let tx = store.tx()?;
+                    let found = tx.project(project);
+                    tx.rollback();
+                    if found?.is_none() {
+                        return Ok(Some(format!(
+                            "Project {project} was not found. conn_project_list lists this environment's projects."
+                        )));
+                    }
+                }
                 Ok(match (accepted, host, target) {
                     (false, Some(host), (Some(project), Some(instance)))
                         if !host.provider_instance_enabled(Some(&project), &instance) =>

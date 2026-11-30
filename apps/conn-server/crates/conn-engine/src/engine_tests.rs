@@ -13205,6 +13205,22 @@ async fn a_launch_records_the_folder_branch_and_refuses_a_disabled_instance_firs
             .await
             .is_err()
     );
+    // A project id from another environment binds no thread here.
+    let mut elsewhere = launch("t-elsewhere", "claudeAgent", json!({"type": "root"}));
+    elsewhere["projectId"] = json!("0e08963f");
+    let Err(EngineError::Rejected(error)) = engine.launch_thread(elsewhere).await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(
+        error["message"],
+        "Project 0e08963f was not found. conn_project_list lists this environment's projects."
+    );
+    assert!(
+        engine
+            .get_thread_projection(conn_contract::ThreadId::from("t-elsewhere"))
+            .await
+            .is_err()
+    );
     engine
         .launch_thread(launch("t-root", "claudeAgent", json!({"type": "root"})))
         .await
