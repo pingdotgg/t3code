@@ -233,9 +233,9 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
 it("keeps TAR member names that differ only by a leading U+FEFF distinct", async () => {
   const encode = (value: string) => new TextEncoder().encode(value);
   const entries = [
-    { type: "0", path: "﻿report.txt", contents: "ONE" },
+    { type: "0", path: "\uFEFFreport.txt", contents: "ONE" },
     { type: "0", path: "report.txt", contents: "TWO" },
-    { type: "L", path: "././@LongLink", contents: "﻿notes.txt\0" },
+    { type: "L", path: "././@LongLink", contents: "\uFEFFnotes.txt\0" },
     { type: "0", path: "notes.txt", contents: "THREE" },
   ];
   const bytes = new Uint8Array(entries.length * 1024 + 1024);
@@ -262,9 +262,9 @@ it("keeps TAR member names that differ only by a leading U+FEFF distinct", async
     });
     if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
     expect(result.entries.map(({ path }) => path)).toEqual([
-      "﻿report.txt",
+      "\uFEFFreport.txt",
       "report.txt",
-      "﻿notes.txt",
+      "\uFEFFnotes.txt",
     ]);
     const decoded = [];
     for (const { path } of result.entries) {
