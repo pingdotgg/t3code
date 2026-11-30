@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 
 import { writeFileAtomically } from "../../lib/atomic-file";
-import type { VoiceOutboxItem, VoiceOutboxStore } from "./voiceOutbox";
+import { isRelayed, type VoiceOutboxItem, type VoiceOutboxStore } from "./voiceOutbox";
 
 const OUTBOX_DIRECTORY = "voice-outbox";
 const ITEM_SUFFIX = ".json";
@@ -42,14 +42,19 @@ export const voiceOutboxFileStore: VoiceOutboxStore = {
     const audio = voiceOutboxAudioFile(item.id);
     await writeFileAtomically(
       voiceOutboxMetaFile(item.id),
-      JSON.stringify({
-        mode: item.mode,
-        threadId: item.threadId ?? "",
-        language: item.language,
-        prefixText: item.prefixText,
-        ...(item.steers ? { steer: true } : {}),
-        ...(item.speaker ? { speaker: item.speaker } : {}),
-      }),
+      JSON.stringify(
+        // A service whose thread lives elsewhere only transcribes; the phone sends the words.
+        isRelayed(item)
+          ? { mode: "draft", threadId: "", language: item.language, prefixText: "" }
+          : {
+              mode: item.mode,
+              threadId: item.threadId ?? "",
+              language: item.language,
+              prefixText: item.prefixText,
+              ...(item.steers ? { steer: true } : {}),
+              ...(item.speaker ? { speaker: item.speaker } : {}),
+            },
+      ),
     );
     // A crash may land between the move and saving the item.
     if (audio.exists) return true;

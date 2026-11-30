@@ -88,6 +88,19 @@ export async function writeVoiceServers(
   // A removed service keeps its endpoint file: uploads queued for it retry once it is back.
 }
 
+/** A busy host may take the connection and never answer; the outbox must not wait on it. */
+const ANSWER_TIMEOUT_MS = 10_000;
+
+async function fetchAnswer(url: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ANSWER_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const refuseDenied = (response: Response): Response => {
   if (response.status === 401) throw new VoiceAccessDeniedError({});
   return response;
@@ -98,7 +111,7 @@ export function createVoiceServerClient(
 ): VoiceServerClient & VoiceLiveClient {
   const post = async (id: string, action: "ack" | "retry") => {
     const response = refuseDenied(
-      await fetch(`${config.url}/v1/jobs/${id}/${action}`, { method: "POST" }),
+      await fetchAnswer(`${config.url}/v1/jobs/${id}/${action}`, { method: "POST" }),
     );
     if (!response.ok) throw new Error(`Voice server ${action} failed: ${response.status}`);
   };
@@ -112,7 +125,7 @@ export function createVoiceServerClient(
         path: `/v1/jobs/${item.id}`,
       }),
     fetchJob: async (id) => {
-      const response = refuseDenied(await fetch(`${config.url}/v1/jobs/${id}`));
+      const response = refuseDenied(await fetchAnswer(`${config.url}/v1/jobs/${id}`));
       if (response.status === 404) {
         // A service still receiving the upload says how much arrived; older ones say nothing.
         const body = (await response.json().catch(() => null)) as {
@@ -142,7 +155,7 @@ export function createVoiceServerClient(
     },
     handOver: async (id, target) => {
       const response = refuseDenied(
-        await fetch(`${config.url}/v1/jobs/${id}/send`, {
+        await fetchAnswer(`${config.url}/v1/jobs/${id}/send`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(target),
@@ -152,6 +165,19 @@ export function createVoiceServerClient(
       if (response.status === 409) return "too-late";
       if (!response.ok) throw new Error(`Voice server hand-over failed: ${response.status}`);
       return "handed";
+    },
+    claim: async (id) => {
+      const response = refuseDenied(
+        await fetchAnswer(`${config.url}/v1/jobs/${id}/claim`, { method: "POST" }),
+      );
+      if (response.status === 404) return "missing";
+      if (response.status === 409) {
+        // A failed job sends nothing until someone retries it, so it is as good as claimed.
+        const job = (await response.json().catch(() => null)) as VoiceJob | null;
+        return job?.status === "failed" ? "claimed" : "too-late";
+      }
+      if (!response.ok) throw new Error(`Voice server claim failed: ${response.status}`);
+      return "claimed";
     },
     acknowledge: (id) => post(id, "ack"),
     retry: (id) => post(id, "retry"),
