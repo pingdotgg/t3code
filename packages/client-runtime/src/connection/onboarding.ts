@@ -373,10 +373,17 @@ const registerSshConnection = Effect.fn(
     return yield* differentMachineError(registration.target.label);
   }
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  yield* registry.register(registration, {
+  const { environmentId } = registration.target;
+  const registered = yield* registry.register(registration, {
     knownAddressOnly: input.expectedEnvironmentId === undefined,
   });
-  return registration.target.environmentId;
+  if (registered) {
+    yield* registry.setCompatibility(environmentId, null);
+    yield* registry
+      .setEnabled(environmentId, true)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  }
+  return environmentId;
 });
 
 /** @public */
