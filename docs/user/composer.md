@@ -362,6 +362,9 @@ saved text context at the time of the drop; later messages and the contents of a
 are not copied. The agent can read the saved transcript after the source disconnects. Normal
 file attachment limits apply.
 
+A [Slack conversation](./slack.md) can be context too. Attach it with **Mention in composer**
+and the agent can read the conversation live from Slack when the turn runs.
+
 Type `@` and part of a model or provider name, such as `@opus`, to name that model for the
 agent, for example when delegating. It does not change the thread's model. Join words with
 `:`, `/` or `-`, as in `@opus:opencode`.

@@ -4,7 +4,8 @@
 
 Inline context references let a user message point at a typed payload from an exact position in
 its prose: an image, a file, a terminal excerpt, a picked page element, a preview annotation, a
-review comment, a file mention, or a skill. This document covers the wire contract and the pure
+review comment, a file mention, a skill, another thread, an environment, an assistant response,
+or a Slack conversation. This document covers the wire contract and the pure
 codecs. Editor, rendering, and clipboard behaviour land in later PRs and get their own sections
 here as they arrive.
 
@@ -70,6 +71,9 @@ links, so a context link is never mistaken for a mention.
 
 Attachment bytes travel on the existing attachment channel; the envelope only carries metadata.
 Text without references or citations is returned unchanged.
+
+A Slack record carries only the conversation's identity. The agent reads its messages live through
+the read-only Slack tool.
 
 ## Legacy messages
 
