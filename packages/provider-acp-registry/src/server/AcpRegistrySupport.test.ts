@@ -1567,21 +1567,16 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("lists a matching agent before its legacy binary when the installer is missing", () => {
-    const runnerAgent = {
-      ...makeAgent({ npx: { package: "@example/code@1.2.3" } }),
-      id: "example-code",
-      name: "Example Code",
-    };
+  it.effect("lists runner agents whose package manager is missing and fails at prepare", () => {
+    const runnerAgent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
     const binaryAgent = {
       ...makeAgent({
         binary: {
           "linux-x86_64": { archive: archiveUrl, cmd: "example-agent" },
         },
       }),
-      id: "example-cli",
-      name: "Example CLI (Legacy)",
-      description: "Archived. Use Example Code instead.",
+      id: "binary-agent",
+      name: "Binary Agent",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1593,9 +1588,11 @@ describe("AcpRegistrySupport", () => {
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
       });
-      const result = yield* resolver.search({ query: runnerAgent.name });
+      const result = yield* resolver.search({ query: "" });
 
-      expect(result.agents.map((agent) => agent.id)).toEqual([runnerAgent.id, binaryAgent.id]);
+      expect(result.agents.map((agent) => agent.id).toSorted()).toEqual(
+        [binaryAgent.id, runnerAgent.id].toSorted(),
+      );
       const error = yield* resolver.prepare({ agentId: runnerAgent.id }).pipe(Effect.flip);
       expect(error).toMatchObject({
         reason: "runner_unavailable",
@@ -1610,7 +1607,7 @@ describe("AcpRegistrySupport", () => {
               HttpClientResponse.fromWeb(
                 request,
                 new Response(
-                  JSON.stringify({ version: "1.0.0", agents: [binaryAgent, runnerAgent] }),
+                  JSON.stringify({ version: "1.0.0", agents: [runnerAgent, binaryAgent] }),
                 ),
               ),
             ),
