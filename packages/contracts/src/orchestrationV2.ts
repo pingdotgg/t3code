@@ -4872,6 +4872,7 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
+  emptyResponseLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   skills: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
