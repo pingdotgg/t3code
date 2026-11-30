@@ -2,21 +2,21 @@
   "mcpToolListJsonBytes": 64826,
   "kinToolListJsonBytes": 3103,
   "kinInstructionsBytes": {
-    "owner": 33416,
-    "confined": 33364
+    "owner": 33376,
+    "confined": 33324
   },
-  "kinSharedInstructionsHash": "2f52b425ffb17d3718d788edf85136c7e17d334530d8c8e87d6acedeabc6f07b",
+  "kinSharedInstructionsHash": "3d1a882d0a792ff86e93240857bff3f69253677890246643d0dbe57d886c083a",
   "kinLeadToolListJsonBytes": {
-    "engineering": 146786,
-    "engineeringBesideFinanceAndSales": 126731,
-    "finance": 125964,
-    "shared": 72045,
-    "social": 128693,
-    "socialBesideFinanceAndSales": 108638,
-    "support": 125964
+    "engineering": 146583,
+    "engineeringBesideFinanceAndSales": 126631,
+    "finance": 125761,
+    "shared": 71968,
+    "social": 128490,
+    "socialBesideFinanceAndSales": 108538,
+    "support": 125761
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
-  "kinLeadAlwaysLoadedToolBytes": 28342,
+  "kinLeadAlwaysLoadedToolBytes": 28323,
   "kinLeadToolBytes": {
     "agent_update": {
       "desc": 91,
@@ -111,7 +111,7 @@
       "schema": 422
     },
     "kin_ask": {
-      "desc": 740,
+      "desc": 721,
       "schema": 757
     },
     "kin_cancel": {
@@ -135,7 +135,7 @@
       "schema": 46
     },
     "kin_connection_call": {
-      "desc": 1073,
+      "desc": 1040,
       "schema": 178
     },
     "kin_connection_note": {
@@ -191,7 +191,7 @@
       "schema": 294
     },
     "kin_issue": {
-      "desc": 1250,
+      "desc": 1227,
       "schema": 405
     },
     "kin_journal": {
@@ -231,7 +231,7 @@
       "schema": 291
     },
     "kin_schedule": {
-      "desc": 770,
+      "desc": 745,
       "schema": 907
     },
     "kin_send": {
@@ -287,7 +287,7 @@
       "schema": 117
     },
     "money_in_check": {
-      "desc": 796,
+      "desc": 734,
       "schema": 280
     },
     "money_propose": {
@@ -315,7 +315,7 @@
       "schema": 1059
     },
     "payment_record": {
-      "desc": 1256,
+      "desc": 1252,
       "schema": 858
     },
     "people_read": {
@@ -399,7 +399,7 @@
       "schema": 105
     },
     "statement_read": {
-      "desc": 1402,
+      "desc": 1365,
       "schema": 1956
     },
     "statement_rows": {
