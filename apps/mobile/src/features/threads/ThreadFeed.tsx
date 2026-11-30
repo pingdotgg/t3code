@@ -1404,6 +1404,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   } | null>(null);
   if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
   const quoteChoices = quoteSelection?.selectors ?? [];
+  // iOS can't present the comment sheet Cite opens while this picker is still closing.
+  const [chosenQuote, setChosenQuote] = useState<(typeof quoteChoices)[number] | null>(null);
   const cite = ({ selector }: (typeof quoteChoices)[number]) => {
     if (!props.citationSource || !props.onCiteAssistantText) return;
     setQuoteSelection(null);
@@ -1467,7 +1469,15 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         models={models}
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
-        <Sheet title={gt("Choose quote source")} onClose={() => setQuoteSelection(null)}>
+        <Sheet
+          title={gt("Choose quote source")}
+          open={chosenQuote === null}
+          onClose={() => {
+            setQuoteSelection(null);
+            setChosenQuote(null);
+            if (chosenQuote) cite(chosenQuote);
+          }}
+        >
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{ padding: 20 }}
@@ -1483,7 +1493,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                     count: choice.count,
                   })}
                   description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
+                  onPress={() => setChosenQuote(choice)}
                 />
               ))}
             </ListSection>

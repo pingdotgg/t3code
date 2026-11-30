@@ -39,7 +39,7 @@ describe("threadMessageJump", () => {
 
     requestThreadMessageJump("thread-key", citation.messageId, citation);
     expect(highlightedCitation(source)).toBeNull();
-    highlightJumpedCitation("thread-key");
+    expect(highlightJumpedCitation("thread-key")).toBe(true);
     finishThreadMessageJump("thread-key");
     expect(highlightedCitation(source)).toBe(citation);
     expect(highlightedCitation({ ...source, messageId: MessageId.make("other") })).toBeNull();

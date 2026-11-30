@@ -34,7 +34,7 @@ export function Sheet(props: SheetProps) {
   );
   return (
     <FormSheet
-      isOpen={isOpen}
+      isOpen={isOpen && props.open !== false}
       detents={props.fitToContents ? "fitToContents" : [0.5, 0.9]}
       prefersGrabberVisible={false}
       preventNativeDismiss={props.dismissDisabled}

@@ -38,9 +38,12 @@ export function pendingThreadMessageJump(threadKey: string): MessageId | null {
     : null;
 }
 
-/** Call once the feed has scrolled to the message, before finishing the jump. */
-export function highlightJumpedCitation(threadKey: string): void {
-  if (pending?.threadKey !== threadKey || !pending.citation) return;
+/**
+ * Call once the feed has scrolled to the message, before finishing the jump. Returns whether a
+ * quoted passage is now highlighted.
+ */
+export function highlightJumpedCitation(threadKey: string): boolean {
+  if (pending?.threadKey !== threadKey || !pending.citation) return false;
   if (highlightTimer !== null) clearTimeout(highlightTimer);
   highlighted = pending.citation;
   highlightTimer = setTimeout(() => {
@@ -49,6 +52,7 @@ export function highlightJumpedCitation(threadKey: string): void {
     notify();
   }, CITATION_HIGHLIGHT_MS);
   notify();
+  return true;
 }
 
 /** The passage to highlight in this message, while a quote's jump to it is fresh. */

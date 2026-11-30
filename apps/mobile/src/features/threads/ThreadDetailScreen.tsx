@@ -1647,7 +1647,8 @@ function ThreadDetailBody(
                   anchorMessageId={anchorMessageId}
                   jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                   onJumpedToMessage={() => {
-                    highlightJumpedCitation(selectedThreadKey);
+                    // The keyboard would cover the passage a quote's jump just highlighted.
+                    if (highlightJumpedCitation(selectedThreadKey)) collapseComposer();
                     finishThreadMessageJump(selectedThreadKey);
                   }}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
