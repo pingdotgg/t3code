@@ -458,6 +458,26 @@ describe("ConnectionDriver", () => {
         expect(error).toBe(refused);
       }),
     );
+
+    it.effect("preserves a silent route's refusal after an earlier silent transport failure", () =>
+      Effect.gen(function* () {
+        const refusing = { target: sshTarget("silent-refusing"), profile: Option.none() };
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          { ...ENTRY, alternateRoutes: [silent, refusing] },
+          (route) =>
+            Effect.succeed<ConnectionDriver.RouteCheck>(
+              route.target === ENTRY.target ? "answered" : "silent",
+            ),
+          (route, confirmCompatibility) => {
+            if (route.target === ENTRY.target) return Effect.fail(outdated);
+            confirmCompatibility();
+            return Effect.fail(route.target === silent.target ? transport : refused);
+          },
+        ).pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toBe(refused);
+      }),
+    );
   });
 
   describe("publish-only relay", () => {

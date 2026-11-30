@@ -97,6 +97,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   let retryableDespiteMismatch: ConnectionAttemptError | undefined;
+  let retryableFromSilentRoute = false;
   // A relay refusal never ends retries, even when a silent route supplies the only transient.
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
@@ -125,15 +126,24 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
           failure.reason === "approval-pending" ||
           failure.failureCause === "tunnel_pending" ||
           failure.failureCause === "approval_pending";
-        if ((reachedHost || pending) && (check !== "silent" || blocked === undefined)) {
-          retryableDespiteMismatch ??= failure;
+        if (
+          retryableDespiteMismatch === undefined &&
+          (reachedHost || pending) &&
+          (check !== "silent" || blocked === undefined)
+        ) {
+          retryableDespiteMismatch = failure;
+          retryableFromSilentRoute = check === "silent";
         }
       }
       // Saved routes can reach different server versions.
       else if (failure.reason === "unsupported") unsupported ??= failure;
       // A T3 Connect refusal cannot explain why a direct route failed.
       else if (failure.hop === "relay" || failure.hop === "tunnel") relayRefused ??= failure;
-      else blocked ??= failure;
+      else {
+        blocked ??= failure;
+        // Whichever silent route ran first, its transport failure must not hide a refusal.
+        if (retryableFromSilentRoute) retryableDespiteMismatch = undefined;
+      }
       if (isHostCredentialRefusal(failure)) refusedRouteIds.push(connectionRouteId(route.target));
     }
     return result;
