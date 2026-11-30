@@ -107,6 +107,10 @@ export function WorktreesDirectoryRow() {
               updateSettings({ worktreesDirectory: value });
             edited.current = false;
           }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") event.currentTarget.blur();
+          }}
         />
       }
     />
