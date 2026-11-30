@@ -11,6 +11,13 @@ export const KIN_CHECK_INS = {
   edit: "Edit check-in",
   save: "Save check-in",
   runNow: "Run now",
+  /** The row's ⋯ menu, which right-click opens too. */
+  menu: (title: string) => `More for ${title}`,
+  editMenu: "Edit…",
+  changeTime: "Change time",
+  pause: "Pause",
+  resume: "Resume",
+  removeMenu: "Remove…",
   runNowPending: "Starting…",
   turnOff: "Turn off",
   turnOn: "Turn on",
@@ -166,11 +173,12 @@ export function kinClockChoices(at: string): ReadonlyArray<string> {
   return CLOCK.test(at) && !grid.includes(at) ? [...grid, at].sort() : grid;
 }
 
-export type KinBriefSheetField = "on" | "time" | "days" | "pipeline" | "runNow";
+export type KinBriefSheetField = "on" | "time" | "days" | "pipeline";
 
 /**
- * What one brief's sheet holds on the phone: on or off, the time and the days, plus Run now and the
- * weekly brief's pipeline switch for a check-in. Its name, what it's for and Remove are on the computer.
+ * What one brief's sheet holds on the phone: on or off, the time and the days, plus the weekly
+ * brief's pipeline switch for a check-in. Run now is on the row's long press, so it always runs the
+ * saved check-in. Its name, what it's for and Remove are on the computer.
  */
 export function kinBriefSheetFields(
   sheet:
@@ -188,7 +196,6 @@ export function kinBriefSheetFields(
     "time",
     "days",
     ...(kinCheckInPipeline(sheet.checkIn) === null ? [] : (["pipeline"] as const)),
-    "runNow",
   ];
 }
 

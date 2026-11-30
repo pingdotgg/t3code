@@ -98,14 +98,8 @@ describe("the phone's brief sheet", () => {
       "time",
       "days",
       "pipeline",
-      "runNow",
     ]);
-    expect(kinBriefSheetFields({ checkIn: checkIn("sched-1") })).toEqual([
-      "on",
-      "time",
-      "days",
-      "runNow",
-    ]);
+    expect(kinBriefSheetFields({ checkIn: checkIn("sched-1") })).toEqual(["on", "time", "days"]);
   });
   it("offers each half hour, keeping a time set between them", () => {
     const grid = kinClockChoices("09:30");

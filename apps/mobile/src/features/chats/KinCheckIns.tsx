@@ -25,7 +25,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
-import { ListActionRow } from "../../components/ui/ListActionRow";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
@@ -56,35 +56,70 @@ export function useCheckIns(target: Target) {
   };
 }
 
-/** Check-ins as Settings rows, each opening its sheet; adding one is on the computer. */
+/**
+ * Check-ins as Settings rows, each opening its sheet; a long press offers Run now, Change time and
+ * Pause. Adding one is on the computer.
+ */
 export function KinCheckInRows(props: Target & { readonly beyond: ReadonlyArray<KinCheckIn> }) {
   const navigation = useNavigation();
+  const act = useAtomCommand(kinClient.checkInAct, { reportFailure: false });
   const nameAgents = kinCheckInsNameAgents(props.beyond);
+  const open = (checkIn: KinCheckIn) =>
+    navigation.navigate("KinCheckInForm", {
+      environmentId: props.environmentId,
+      orgId: props.orgId,
+      checkIn: checkIn.scheduleId,
+    });
+  const tap = async (checkIn: KinCheckIn, action: KinCheckInActInput["action"]) => {
+    const done = await act({
+      environmentId: props.environmentId,
+      input: { orgId: props.orgId, scheduleId: checkIn.scheduleId, action },
+    });
+    refreshKinBriefs(props.environmentId, props.orgId);
+    if (AsyncResult.isFailure(done))
+      Dialog.alert(kinFailureText(squashAtomCommandFailure(done), KIN_CHECK_INS.failed));
+  };
   return (
     <>
       {props.beyond.map((checkIn) => (
-        <SettingsRow
-          labelWholeWords
+        <Menu
           key={checkIn.scheduleId}
-          icon={checkIn.on ? "clock" : "moon"}
-          label={checkIn.title}
-          valuePosition="below"
-          value={[
+          shouldOpenOnLongPress
+          actions={[
+            {
+              id: "run_now",
+              title: checkIn.runNowPending ? KIN_CHECK_INS.runNowPending : KIN_CHECK_INS.runNow,
+              image: "play",
+              attributes: { disabled: checkIn.runNowPending },
+            },
+            { id: "time", title: KIN_CHECK_INS.changeTime, image: "clock" },
             checkIn.on
-              ? kinCheckInLine(checkIn, nameAgents)
-              : `${KIN_CHECK_INS.off} · ${kinCheckInLine(checkIn, nameAgents)}`,
-            kinCoveredLine(checkIn),
-          ]
-            .filter((line) => line !== null)
-            .join("\n")}
-          onPress={() =>
-            navigation.navigate("KinCheckInForm", {
-              environmentId: props.environmentId,
-              orgId: props.orgId,
-              checkIn: checkIn.scheduleId,
-            })
-          }
-        />
+              ? { id: "turn_off", title: KIN_CHECK_INS.pause, image: "pause" }
+              : { id: "turn_on", title: KIN_CHECK_INS.resume, image: "play.circle" },
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            const picked = nativeEvent.event;
+            if (picked === "time") return open(checkIn);
+            if (picked === "run_now" || picked === "turn_off" || picked === "turn_on")
+              void tap(checkIn, picked);
+          }}
+        >
+          <SettingsRow
+            labelWholeWords
+            icon={checkIn.on ? "clock" : "moon"}
+            label={checkIn.title}
+            valuePosition="below"
+            value={[
+              checkIn.on
+                ? kinCheckInLine(checkIn, nameAgents)
+                : `${KIN_CHECK_INS.off} · ${kinCheckInLine(checkIn, nameAgents)}`,
+              kinCoveredLine(checkIn),
+            ]
+              .filter((line) => line !== null)
+              .join("\n")}
+            onPress={() => open(checkIn)}
+          />
+        </Menu>
       ))}
     </>
   );
@@ -216,7 +251,11 @@ function CheckInForm(
       onSave={send}
     >
       <ListSection
-        footer={[KIN_CHECK_INS.zone(result.zone), kinCoveredLine(checkIn)]
+        footer={[
+          KIN_CHECK_INS.zone(result.zone),
+          kinCoveredLine(checkIn),
+          `${KIN_CHECK_INS.agent}: ${checkIn.agentName}.`,
+        ]
           .filter((line) => line !== null)
           .join(" ")}
       >
@@ -263,14 +302,6 @@ function CheckInForm(
           />
         </ListSection>
       ) : null}
-      <ListSection footer={`${KIN_CHECK_INS.agent}: ${checkIn.agentName}`}>
-        <ListActionRow
-          icon="play"
-          label={checkIn.runNowPending ? KIN_CHECK_INS.runNowPending : KIN_CHECK_INS.runNow}
-          disabled={saving || checkIn.runNowPending}
-          onPress={() => tap("run_now")}
-        />
-      </ListSection>
     </FormShell>
   );
 }
