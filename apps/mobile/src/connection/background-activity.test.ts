@@ -1,4 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -33,7 +34,7 @@ vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
   const { void: sent } = await import("effect/Effect");
   return {
     ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
-    request: (_method: string, input: ClientActivityReportInput) => {
+    requestInSession: (_session: unknown, _method: string, input: ClientActivityReportInput) => {
       reports.push(input);
       return sent;
     },
@@ -147,15 +148,24 @@ describe("mobile background activity", () => {
   it.effect("ignores inactive and skips periodic reports while backgrounded", () =>
     Effect.gen(function* () {
       setup();
+      const connectedId = EnvironmentId.make("environment-reporter-test");
+      const offlineId = EnvironmentId.make("environment-offline-test");
       const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        new Map([
+          [connectedId, {}],
+          [offlineId, {}],
+        ]),
       );
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        run: () => {
+        runIfConnected: (
+          environmentId: EnvironmentId,
+          effect: (session: RpcSession) => Effect.Effect<void>,
+        ) => {
+          if (environmentId !== connectedId) return Effect.succeedNone;
           calls += 1;
-          return Effect.void;
+          return effect({} as RpcSession).pipe(Effect.asSome);
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({

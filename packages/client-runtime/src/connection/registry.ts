@@ -38,6 +38,7 @@ import type {
 import { ConnectionBlockedError } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import {
@@ -202,6 +203,18 @@ export class EnvironmentRegistry extends Context.Service<
     ) => Effect.Effect<
       A,
       E | EnvironmentNotRegisteredError,
+      Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
+    >;
+    /**
+     * Runs `effect` with the environment's active RPC session when connected, without
+     * acquiring its lease lock or failing when offline or disabled.
+     */
+    readonly runIfConnected: <A, E, R>(
+      environmentId: EnvironmentId,
+      effect: (session: RpcSession.RpcSession) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<
+      Option.Option<A>,
+      E,
       Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
     >;
     readonly runStream: <A, E, R>(
@@ -438,6 +451,35 @@ export const make = Effect.gen(function* () {
         effect,
         EnvironmentSupervisor.EnvironmentSupervisor,
         supervisor,
+      );
+    },
+  );
+
+  // Untraced: periodic heartbeats check every registered environment, including offline ones;
+  // the inner RPC owns its span.
+  const runIfConnected: EnvironmentRegistry["Service"]["runIfConnected"] = Effect.fnUntraced(
+    function* <A, E, R>(
+      environmentId: EnvironmentId,
+      effect: (session: RpcSession.RpcSession) => Effect.Effect<A, E, R>,
+    ) {
+      const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+      if (
+        lease === undefined ||
+        !lease.entry.enabled ||
+        lease.entry.unsupportedReason !== undefined
+      ) {
+        return Option.none<A>();
+      }
+      const session = yield* SubscriptionRef.get(lease.supervisor.session);
+      if (Option.isNone(session)) {
+        return Option.none<A>();
+      }
+      return Option.some(
+        yield* Effect.provideService(
+          effect(session.value),
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          lease.supervisor,
+        ),
       );
     },
   );
@@ -1275,6 +1317,7 @@ export const make = Effect.gen(function* () {
     state,
     stateChanges,
     run,
+    runIfConnected,
     runStream,
     followStream,
   });

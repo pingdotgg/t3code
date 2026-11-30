@@ -1,5 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { EnvironmentRpcSubscriptionObserver, request } from "@t3tools/client-runtime/rpc";
+import { EnvironmentRpcSubscriptionObserver, requestInSession } from "@t3tools/client-runtime/rpc";
 import {
   type BackgroundScope,
   type ClientActivityReportInput,
@@ -68,9 +68,8 @@ export const layerReporter = Layer.effectDiscard(
         entries.keys(),
         (environmentId) =>
           registry
-            .run(
-              environmentId,
-              request(WS_METHODS.serverReportClientActivity, {
+            .runIfConnected(environmentId, (session) =>
+              requestInSession(session, WS_METHODS.serverReportClientActivity, {
                 environmentId: environmentId as EnvironmentId,
                 clientId,
                 clientKind: "mobile",

@@ -147,6 +147,20 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     stateChanges: () => SubscriptionRef.changes(supervisor.state),
     run: (_environmentId, effect) =>
       Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    runIfConnected: (_environmentId, effect) =>
+      SubscriptionRef.get(supervisor.session).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeedNone,
+            onSome: (session) =>
+              Effect.provideService(
+                effect(session),
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ).pipe(Effect.asSome),
+          }),
+        ),
+      ),
     runStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     followStream: (_environmentId, stream) =>

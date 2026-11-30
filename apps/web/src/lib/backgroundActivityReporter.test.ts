@@ -95,9 +95,9 @@ describe("layer", () => {
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        run: () => {
+        runIfConnected: () => {
           calls += 1;
-          return calls === 1 ? Effect.failCause(Cause.interrupt()) : Effect.void;
+          return calls === 1 ? Effect.failCause(Cause.interrupt()) : Effect.succeedNone;
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
@@ -120,9 +120,9 @@ describe("layer", () => {
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        run: () => {
+        runIfConnected: () => {
           calls += 1;
-          return calls === 1 ? Effect.never : Effect.void;
+          return calls === 1 ? Effect.never : Effect.succeedNone;
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
