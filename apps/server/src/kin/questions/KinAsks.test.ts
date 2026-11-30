@@ -240,6 +240,13 @@ it.effect("a confined ask replaces only a card in its own chat, as if no other e
       about: ["JUNIPER-2"],
     });
     yield* markOutside(lead, "connection:mail");
+    // Closing it by key or by its exact question gets what an unknown ask gets, and changes nothing.
+    const unknown = yield* Effect.flip(call({ close: "NOPE-9" }));
+    for (const close of ["JUNIPER-1", "Is the van ready?"]) {
+      const refused = yield* Effect.flip(call({ close }));
+      assert.deepStrictEqual([refused.reason, refused.message], [unknown.reason, unknown.message]);
+    }
+    assert.isNull((yield* chat.readAsk([meera], away.askId)).widget.closedAt);
     // Meera's card about JUNIPER-1 is in a chat this turn can't read: it neither refuses the ask
     // nor is replaced. The card here about JUNIPER-2 is.
     const confirmed = yield* call({

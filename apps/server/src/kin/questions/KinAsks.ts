@@ -144,10 +144,6 @@ const columns = `org_id AS "orgId", ask_id AS "askId", agent_id AS "agentId",
 const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const notAllowed = new KinChatError({ reason: "not_allowed", message: "This ask is not for you." });
-export const confinedAskClose = new KinChatError({
-  reason: "not_allowed",
-  message: "This turn read outside text, so close only an ask in this chat.",
-});
 const changed = new KinChatError({
   reason: "widget_changed",
   message: "This card changed or was answered. Look at it again.",
@@ -839,6 +835,8 @@ const make = Effect.gen(function* () {
     readonly wakeupId: KinWakeupId;
     readonly by: "id" | "about" | "text";
     readonly value: string;
+    /** A confined turn's: only asks whose card is in this chat exist for it. */
+    readonly inChat?: KinChatId | undefined;
   }) {
     const selector =
       input.by === "id"
@@ -848,7 +846,8 @@ const make = Effect.gen(function* () {
           : sql`question = ${input.value}`;
     const rows = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId}
-        AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector} ORDER BY serial`;
+        AND ${input.by === "id" ? sql`1 = 1` : sql`ending IS NULL`} AND ${selector}
+        ${input.inChat === undefined ? sql`` : sql`AND chat_id = ${input.inChat}`} ORDER BY serial`;
     return yield* Effect.filter(rows, (row) =>
       input.by === "text"
         ? mayReadChat(input, row.chatId)

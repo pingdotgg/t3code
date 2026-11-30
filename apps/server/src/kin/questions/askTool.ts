@@ -41,7 +41,7 @@ import { unreadableBy } from "../work/teamView.ts";
 import { DRAFT_OPTIONS } from "./approval.ts";
 import { askDraft } from "./askPerson.ts";
 import { reopenAsked, turnTaskKeys } from "./cardTask.ts";
-import { confinedAskClose, KinAsks } from "./KinAsks.ts";
+import { KinAsks } from "./KinAsks.ts";
 import { closeQuestion, personClock, personOfChat, readQuestion } from "./openQuestions.ts";
 import { namedDue } from "./rules.ts";
 
@@ -204,8 +204,9 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
   answer: string | undefined,
 ) {
   const service = yield* KinAsks;
-  const select = (by: "id" | "about" | "text") => service.findOwn({ ...lead, by, value: selector });
   const confined = (yield* outsideStamp(lead)) !== undefined || (yield* privateTo(lead)) !== null;
+  const select = (by: "id" | "about" | "text") =>
+    service.findOwn({ ...lead, by, value: selector, inChat: confined ? chatId : undefined });
   const byId = yield* select("id");
   const byKey = byId.length > 0 ? byId : yield* select("about");
   if (byKey.length === 0) {
@@ -258,7 +259,6 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
   if (row.ending !== null)
     return yield* refuseAsk("That ask already ended; use an open id from Waiting.");
   if (answer === undefined) {
-    if (row.chatId !== chatId && confined) return yield* confinedAskClose;
     if ((yield* service.withdraw({ ...lead, askId: row.askId })) !== 1) return yield* missingAsk();
   } else {
     if (row.protected === 1 || row.chatId !== chatId || (yield* turnAsker(lead)) !== row.personId)
