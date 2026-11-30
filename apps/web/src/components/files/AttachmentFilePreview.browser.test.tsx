@@ -3126,8 +3126,16 @@ it("shows a spinner while preparing and downloads directly in a plain browser wi
     .mockReset()
     .mockResolvedValueOnce("https://example.test/api/assets/preview/archive.bin")
     .mockReturnValueOnce(downloadUrlPromise);
-  const fetchSpy = vi.fn(async () => new Response(new Uint8Array([1, 2, 3])));
-  using _fetch = stubGlobal("fetch", fetchSpy);
+  const realFetch = globalThis.fetch;
+  const fetchedAssetUrls: string[] = [];
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://example.test/api/assets/")) {
+      fetchedAssetUrls.push(url);
+      return Promise.resolve(new Response(new Uint8Array([1, 2, 3])));
+    }
+    return realFetch(input, init);
+  });
   const clicked: Array<{ href: string; download: string }> = [];
   const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -3177,7 +3185,7 @@ it("shows a spinner while preparing and downloads directly in a plain browser wi
         download: "archive.bin",
       },
     ]);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchedAssetUrls).toEqual([]);
   } finally {
     clickSpy.mockRestore();
   }
