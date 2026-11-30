@@ -5594,14 +5594,11 @@ const reviewTrigger = {
   text: "Totals are off by a paisa.",
 } as const;
 it.each([
-  [
-    "a reaction to a statement",
-    lineWith(instructions, "on a plain statement it only acknowledges"),
-  ],
-  ["another agent's answer", lineWith(instructions, "When you asked for their answer")],
+  ["a reaction to a statement", lineWith(instructions, "on a statement it acknowledges")],
+  ["another agent's answer", lineWith(instructions, "An answer you asked for comes back to you")],
   ["a trigger", lineWith(instructions, "routine activity need nothing")],
   ["a scheduled run", lineWith(instructions, "A scheduled run carries the owner's instruction")],
-  ["a check-in", lineWith(instructions, "A check-in with nothing to report")],
+  ["a check-in", lineWith(instructions, "A check-in or brief is a page")],
   ["a pulse fact", lineWith(instructions, "A turn a pulse fact woke")],
   ["a review of what it said", REVIEW_WAKE_TEXT({ who: ["Zoya"], count: 1 })],
   [
@@ -5630,9 +5627,11 @@ it("the instructions tell no agent to write a marker word", () => {
 
 it("the instructions send a triggered turn's words only through kin_send", () => {
   expect(instructions).toContain(
-    "Where the turn says a trigger started it, only kin_send posts, and the send ends the turn.",
+    "Where the turn says a trigger started it, only kin_send posts, and the send ends the turn;",
   );
-  expect(instructions).toContain("Never send only that you started, checked or found nothing.");
+  expect(instructions).toContain(
+    "end with kin_skip, as you do when all you'd say is that you started, checked or found nothing.",
+  );
   expect(instructions).not.toMatch(
     /Your plain text is posted to the chat on the "Your reply goes to" line;/,
   );
