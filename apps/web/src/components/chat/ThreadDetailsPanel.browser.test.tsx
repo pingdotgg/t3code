@@ -1,13 +1,17 @@
+import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
+  PluginCardError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type AuthSessionState,
+  type OrchestrationV2ThreadShell,
   type PluginLiveInitiative,
+  type PluginLiveState,
   type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -16,7 +20,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -34,7 +38,7 @@ const state = vi.hoisted(() => {
     refsAtom: null as unknown,
     usageNow: "",
     connectionPhase: "connected",
-    initiative: null as PluginLiveInitiative | null,
+    relationshipShells: [] as OrchestrationV2ThreadShell[],
     refresh: vi.fn(),
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -81,12 +85,14 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
   };
 });
 
-// The thread's initiative arrives through the live plugin stream; null until the read settles.
-vi.mock(import("~/pluginCards/live/liveAtoms"), async (importOriginal) => {
-  const { useSyncExternalStore } = await import("react");
+vi.mock(import("~/rpc/pluginCards"), async (importOriginal) => {
+  const actual = await importOriginal();
   return {
-    ...(await importOriginal()),
-    useThreadInitiative: () => useSyncExternalStore(state.subscribe, () => state.initiative),
+    ...actual,
+    pluginLiveStateAtomFamily: (request) =>
+      request.environmentId === threadRef.environmentId
+        ? initiativeSource
+        : actual.pluginLiveStateAtomFamily(request),
   };
 });
 
@@ -158,6 +164,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           }) as never,
     useProjects: (() => []) as never,
     useQuietThreadShell: threadShell as never,
+    useThreadRelationshipShells: () => state.relationshipShells,
     readThreadShell: threadShell as never,
     useServerConfigs: (() =>
       new Map(
@@ -253,6 +260,8 @@ const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
+type InitiativeResult = AsyncResult.AsyncResult<PluginLiveState, PluginCardError>;
+const initiativeSource = Atom.make<InitiativeResult>(AsyncResult.initial(true));
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 const linkedPullRequest: ThreadPullRequestLink = {
@@ -280,6 +289,7 @@ function setup(input: {
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
+  state.relationshipShells = [];
   state.statusAtom = input.repo
     ? Atom.make(
         AsyncResult.success({
@@ -530,13 +540,12 @@ const shownBlockIds = () =>
   [...document.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")]
     .filter((block) => block.getClientRects().length > 0)
     .map((block) => block.dataset.threadDetailsBlockId);
-const firstShownBlockId = () => shownBlockIds()[0];
 
 const usageTrigger = () => page.getByRole("button", { name: /Claude usage/ });
 // The meter is a movable block, so its drag grip takes the tab stop before it.
 async function tabToUsageTrigger() {
-  await userEvent.tab();
-  await expect.element(page.getByRole("button", { name: "Move Usage meter" })).toHaveFocus();
+  const grip = page.getByRole("button", { name: "Move Usage meter" });
+  (grip.element() as HTMLElement).focus();
   await userEvent.tab();
   await expect.element(usageTrigger()).toHaveFocus();
 }
@@ -553,7 +562,6 @@ it.each(["focus", "hover", "click"] as const)(
     for (const text of ["5h", "42%", "2h", "7d", "18%", "Tue"]) {
       await expect.element(trigger.getByText(text, { exact: true })).toBeVisible();
     }
-    expect(firstShownBlockId()).toBe("usageMeter");
     const rail = trigger.getByTestId("usage-meter-fill").elements()[0]?.parentElement;
     const track = rail?.parentElement;
     const tick = rail?.nextElementSibling;
@@ -609,7 +617,7 @@ it.each([
   [96, "compact"],
   [48, "essential"],
 ] as const)(
-  "keeps the usage meter at the top in %i px of panel space",
+  "keeps the usage meter visible in %i px of panel space",
   async (panelHeight, density) => {
     using fixture = setupUsage();
     await using _screen = await render(
@@ -620,7 +628,6 @@ it.each([
       .toHaveAttribute("data-density", density);
     const trigger = usageTrigger();
     await expect.element(trigger.getByText("42%", { exact: true })).toBeVisible();
-    expect(firstShownBlockId()).toBe("usageMeter");
   },
 );
 
@@ -855,111 +862,155 @@ const alpha: PluginLiveInitiative = {
   running: 1,
   openDecisions: 0,
   spend: { usd: null, state: "unknown" },
-  orchestratorThreadId: null,
+  orchestratorThreadId: threadRef.threadId,
   asOf: "2026-11-20T12:00:00.000Z",
   parts: [],
 };
 
+const initiativeSnapshot = (...initiatives: PluginLiveInitiative[]) =>
+  AsyncResult.success({
+    asOf: alpha.asOf,
+    initiatives,
+    children: [],
+    decisions: [],
+    waitingThreadIds: [],
+  } satisfies PluginLiveState);
+
 function setupInitiative(
-  initiative: PluginLiveInitiative | null,
+  initial: InitiativeResult = AsyncResult.initial(true),
   settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {},
 ) {
-  state.initiative = initiative;
   state.connectionPhase = "connected";
   state.usageNow = "2026-11-20T12:05";
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...settings });
   const fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  const registry = AtomRegistry.make();
+  registry.set(initiativeSource, initial);
+  state.relationshipShells = [
+    {
+      id: threadRef.threadId,
+      title: "Thread",
+      lineage: {
+        rootThreadId: threadRef.threadId,
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      forkedFrom: null,
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("parent-environment"),
+        threadId: ThreadId.make("parent-thread"),
+        title: "Parent thread",
+      },
+    } as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell,
+  ];
   const stylesheet = document.createElement("style");
   stylesheet.textContent = appCss;
   document.head.append(stylesheet);
   return {
-    ...fixture,
+    panel: (usage?: ThreadDetailsUsageInput) => (
+      <RegistryContext.Provider value={registry}>
+        <Panel fixture={fixture} usage={usage ?? emptyUsage} panelHeight={700} />
+      </RegistryContext.Provider>
+    ),
+    deliver: (result: InitiativeResult) => act(() => registry.set(initiativeSource, result)),
     [Symbol.dispose]() {
+      registry.dispose();
       stylesheet.remove();
       fixture[Symbol.dispose]();
-      state.initiative = null;
       __resetClientSettingsPersistenceForTests();
     },
   };
 }
 
 const initiativeRegion = () => page.getByRole("region", { name: "Initiative" });
-const blockIds = () =>
-  [...document.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")].map(
-    (block) => block.dataset.threadDetailsBlockId,
-  );
 
 it("shows the thread's initiative as the block after Lineage and side chats", async () => {
-  // Usage limits is on so a block follows the initiative in the default order.
-  using fixture = setupInitiative(alpha, { threadDetailsItems: { usage: true } });
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative(initiativeSnapshot(alpha), {
+    threadDetailsItems: { usage: true },
+  });
+  await using _screen = await render(fixture.panel(usageReading(liveReading)));
   await expect.element(initiativeRegion()).toBeVisible();
   await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
   await expect.element(initiativeRegion().getByText("Runs settled")).toBeVisible();
-  const ids = blockIds();
-  const ordered = ["environment", "relationships", "initiative", "usage"];
+  const ids = shownBlockIds();
+  const ordered = ["environment", "relationships", "initiative", "usage", "usageMeter"];
   expect(ids.filter((id) => id !== undefined && ordered.includes(id))).toEqual(ordered);
   expect(ids.indexOf("initiative")).toBe(ids.indexOf("relationships") + 1);
+  expect(ids[ids.indexOf("usage") + 1]).toBe("usageMeter");
 });
 
 it("puts the initiative block where the saved block order puts it", async () => {
-  using fixture = setupInitiative(alpha, { threadDetailsOrder: ["initiative", "environment"] });
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative(initiativeSnapshot(alpha), {
+    threadDetailsOrder: ["relationships", "initiative", "environment"],
+  });
+  await using _screen = await render(fixture.panel());
   await expect.element(initiativeRegion()).toBeVisible();
   expect(
-    blockIds().filter(
+    shownBlockIds().filter(
       (id) => id === "initiative" || id === "environment" || id === "relationships",
     ),
-  ).toEqual(["initiative", "environment", "relationships"]);
+  ).toEqual(["relationships", "initiative", "environment"]);
 });
 
 it("omits the initiative block when the item is turned off", async () => {
-  using fixture = setupInitiative(alpha, { threadDetailsItems: { initiative: false } });
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative(initiativeSnapshot(alpha), {
+    threadDetailsItems: { initiative: false },
+  });
+  await using _screen = await render(fixture.panel());
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect.element(initiativeRegion()).not.toBeInTheDocument();
-  expect(blockIds()).not.toContain("initiative");
+  await expect
+    .element(page.getByRole("button", { name: "Move Initiative" }))
+    .not.toBeInTheDocument();
 });
 
 it("shows nothing for the initiative until its read settles, then shows it", async () => {
-  using fixture = setupInitiative(null);
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative();
+  await using _screen = await render(fixture.panel());
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect.element(initiativeRegion()).not.toBeInTheDocument();
   expect(shownBlockIds()).not.toContain("initiative");
 
-  await act(() => {
-    state.initiative = alpha;
-    state.publish();
-  });
-  await expect.element(initiativeRegion()).toBeVisible();
+  await fixture.deliver(initiativeSnapshot(alpha));
+  await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
   expect(shownBlockIds()).toContain("initiative");
 });
 
 it("removes the initiative block when the thread no longer has one, keeping the other blocks", async () => {
-  using fixture = setupInitiative(alpha);
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative(initiativeSnapshot(alpha));
+  await using _screen = await render(fixture.panel());
   await expect.element(initiativeRegion()).toBeVisible();
 
-  await act(() => {
-    state.initiative = null;
-    state.publish();
-  });
+  await fixture.deliver(initiativeSnapshot());
   await expect.element(initiativeRegion()).not.toBeInTheDocument();
   expect(shownBlockIds()).not.toContain("initiative");
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
 });
 
+it("keeps other blocks usable when the first initiative read fails and recovers on success", async () => {
+  using fixture = setupInitiative();
+  await using _screen = await render(fixture.panel());
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+
+  await fixture.deliver(AsyncResult.fail(new PluginCardError({ reason: "source-failed" })));
+  await expect.element(initiativeRegion()).not.toBeInTheDocument();
+  expect(shownBlockIds()).not.toContain("initiative");
+  await expect.element(page.getByRole("button", { name: /Parent thread/ })).toBeEnabled();
+
+  await fixture.deliver(initiativeSnapshot(alpha));
+  await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
+});
+
 it("keeps the last shown initiative while the connection is down", async () => {
-  using fixture = setupInitiative(alpha);
-  await using _screen = await render(<Panel fixture={fixture} />);
+  using fixture = setupInitiative(initiativeSnapshot(alpha));
+  await using _screen = await render(fixture.panel());
   await expect.element(initiativeRegion()).toBeVisible();
 
-  await act(() => {
-    state.connectionPhase = "reconnecting";
-    state.publish();
-  });
+  await fixture.deliver(AsyncResult.fail(new PluginCardError({ reason: "unavailable" })));
   await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
+
+  await fixture.deliver(initiativeSnapshot());
+  await expect.element(initiativeRegion()).not.toBeInTheDocument();
 });
 
 it("shows a linked pull request in a folder that is not a git repository", async () => {

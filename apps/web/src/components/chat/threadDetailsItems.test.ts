@@ -58,6 +58,7 @@ describe("thread details items", () => {
     const meter = THREAD_DETAILS_ITEMS.find((item) => item.id === "usageMeter")!;
     expect(decodeMsg(meter.label)).toBe("Usage meter");
     expect(meter.defaultVisible).toBe(true);
+    expect(THREAD_DETAILS_ITEMS[THREAD_DETAILS_ITEMS.indexOf(usage) + 1]).toBe(meter);
     const meterHidden = { ...hidden, threadDetailsItems: { servers: false, usageMeter: false } };
     expect(setThreadDetailsItem(hidden, meter, false)).toEqual(meterHidden.threadDetailsItems);
     expect(setThreadDetailsItem(meterHidden, meter, true)).toEqual({ servers: false });
@@ -80,11 +81,11 @@ describe("thread details items", () => {
         threadDetailsOrder: ["relationships", "retired", "environment", "branch", "relationships"],
       }),
     ).toEqual([
-      "usageMeter",
       "relationships",
       "initiative",
       "tasks",
       "usage",
+      "usageMeter",
       "context",
       "machineLoad",
       "environment",
@@ -101,7 +102,6 @@ describe("thread details items", () => {
   it("saves an order equal to the default as empty", () => {
     const order = resolveThreadDetailsOrder({ threadDetailsOrder: [] });
     expect(order).toEqual([
-      "usageMeter",
       "environment",
       "openIn",
       "scripts",
@@ -114,22 +114,26 @@ describe("thread details items", () => {
       "initiative",
       "tasks",
       "usage",
+      "usageMeter",
       "context",
       "machineLoad",
     ]);
     const moved = moveThreadDetailsBlock(order, "usage", "usageMeter");
-    expect(moved[0]).toBe("usage");
+    expect(moved.slice(moved.indexOf("usageMeter"), moved.indexOf("context"))).toEqual([
+      "usageMeter",
+      "usage",
+    ]);
     expect(
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
         "usage",
-        "tasks",
+        "usageMeter",
       ),
     ).toEqual([]);
     expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 3)).toEqual([
-      "usageMeter",
       "openIn",
       "environment",
+      "scripts",
     ]);
   });
 });
