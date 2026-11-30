@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "Este dispositivo está aguardando aprovação no host.",
   "94c2caab0a9d17a6": "O ambiente não conseguiu autorizar a conexão.",
   "d084f7f88e5bf041": "{host} travou por {seconds}s",
-  "ca97b6934f016952": "A CPU está sobrecarregada (carga {load} em {cpuCount} núcleos).",
+  "08b9f06856f3c309": "A CPU está sobrecarregada (carga {load} em {cpuCount, plural, one {{cpuCount} núcleo} other {{cpuCount} núcleos}}).",
   "93e37fedae7eaa5b": "O T3 Code em {host} estava ocupado demais para responder.",
   "5c5941732d5dfac6": "Os detalhes de pareamento são inválidos.",
   "b8ca23ad7dda376e": "Esse endereço leva a {host}, outra máquina. Adicione-a como um ambiente próprio.",
@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Fechar a pré-visualização flutuante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} aba do navegador} other {Ver {count} abas do navegador}}",
   "50abaf3c0482c1fb": "Acompanhe e controle as abas do navegador abertas nesta thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nova aba",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando ao dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Acompanhe e controle os dispositivos abertos nesta thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
@@ -4909,7 +4909,7 @@
   "c6339e4d34ec73c1": "Mostra o status completo do Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre os subagentes deste turno",
-  "033b171a794d21df": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
   "8b860386e64fd37e": "Abre as mensagens da fila para enviar agora, editar ou remover",
   "9d95dabc4cf982ea": "{count, plural, one {{count} na fila} other {{count} na fila}}",
   "9073907c0a93baa1": "Rolar até o fim",
@@ -5633,7 +5633,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Anexar um merge request por URL ou número} cr {Anexar uma solicitação de alteração por URL ou número} other {Anexar um pull request por URL ou número}}",
   "a7ae53d702ca2548": "Remover desta thread",
   "ae76dd262f9f5a43": "O repositório continua rastreado pelo projeto",
-  "518ca475a032d313": "{terms} vinculados",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Atualizar status do repositório",
   "94662355bd93e456": "Não é um repositório Git",
@@ -5860,5 +5859,9 @@
   "5aa50c97d1573919": "Não foi possível iniciar a clonagem.",
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "ebf7cdb4da8f6c59": "Não há projetos disponíveis nesta máquina.",
-  "a0e0e2640219f1b0": "Escolha um projeto"
+  "a0e0e2640219f1b0": "Escolha um projeto",
+  "f8cfb0a4af931a49": "Favoritos",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
 }

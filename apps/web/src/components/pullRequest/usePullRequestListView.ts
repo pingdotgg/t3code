@@ -48,7 +48,7 @@ export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly environmentId?: EnvironmentId;
   readonly projectId?: ProjectId;
   readonly host?: string | undefined;
-  readonly repository?: string;
+  readonly repository?: string | undefined;
   readonly number?: number;
   readonly selectedProjectId?: ProjectId | undefined;
   readonly selectedHost?: string | undefined;

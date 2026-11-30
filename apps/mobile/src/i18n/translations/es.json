@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "Este dispositivo está esperando aprobación en el host.",
   "94c2caab0a9d17a6": "El entorno no pudo autorizar la conexión.",
   "d084f7f88e5bf041": "{host} se bloqueó durante {seconds} s",
-  "ca97b6934f016952": "Su CPU está sobrecargada (carga {load} en {cpuCount} núcleos).",
+  "08b9f06856f3c309": "Su CPU está sobrecargada (carga {load} en {cpuCount, plural, one {{cpuCount} núcleo} other {{cpuCount} núcleos}}).",
   "93e37fedae7eaa5b": "T3 Code en {host} estaba demasiado ocupado para responder.",
   "5c5941732d5dfac6": "Los datos de emparejamiento no son válidos.",
   "b8ca23ad7dda376e": "Esa dirección lleva a {host}, otra máquina. Añádela como un entorno propio.",
@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Cerrar la vista previa flotante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} pestaña del navegador} other {Ver {count} pestañas del navegador}}",
   "50abaf3c0482c1fb": "Mira y controla las pestañas del navegador abiertas en este hilo",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nueva pestaña",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando con el dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Mira y controla los dispositivos abiertos en este hilo",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Fallos al iniciar",
@@ -4908,7 +4908,7 @@
   "c6339e4d34ec73c1": "Muestra el estado completo de Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre los subagentes de este turno",
-  "033b171a794d21df": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
   "8b860386e64fd37e": "Abre los mensajes en cola para enviarlos ahora, editarlos o quitarlos",
   "9d95dabc4cf982ea": "{count, plural, one {{count} en cola} other {{count} en cola}}",
   "9073907c0a93baa1": "Desplazarse al final",
@@ -5633,7 +5633,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Adjuntar una merge request por URL o número} cr {Adjuntar una solicitud de cambios por URL o número} other {Adjuntar una pull request por URL o número}}",
   "a7ae53d702ca2548": "Quitar de este hilo",
   "ae76dd262f9f5a43": "El proyecto sigue haciendo seguimiento del repositorio",
-  "518ca475a032d313": "{terms} vinculadas",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Actualizar el estado del repositorio",
   "94662355bd93e456": "No es un repositorio Git",
@@ -5860,5 +5859,9 @@
   "5aa50c97d1573919": "No se pudo iniciar la clonación.",
   "38785e57e9d383b9": "Añadir proyecto y mover",
   "ebf7cdb4da8f6c59": "No hay ningún proyecto disponible en esta máquina.",
-  "a0e0e2640219f1b0": "Elige un proyecto"
+  "a0e0e2640219f1b0": "Elige un proyecto",
+  "f8cfb0a4af931a49": "Favoritos",
+  "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }
