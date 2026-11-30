@@ -358,13 +358,13 @@ describe("file search output text", () => {
 });
 
 describe("dynamic tool detail", () => {
-  it("expands a call without arguments when its fetched result has text", () => {
+  it("expands a call without arguments when its result has text", () => {
     const item = toolItem({ type: "text", text: "service ready" });
     expect(turnItemOutputText(item)).toBe("service ready");
     expect(turnItemHasDetail(item)).toBe(true);
   });
 
-  it("expands a call without arguments when its fetched result is an image", () => {
+  it("expands a call without arguments when its result is an image", () => {
     const item = toolItem([{ type: "image", mimeType: "image/png" }]);
     expect(turnItemHasDetail(item)).toBe(true);
     expect(turnItemOutputImages(item)).toEqual([
