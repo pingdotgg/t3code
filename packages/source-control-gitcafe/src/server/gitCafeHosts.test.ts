@@ -20,22 +20,14 @@ describe("gitCafeHosts", () => {
     ["ssh://git.cafe/team/project.git", "git.cafe"],
     ["ssh://git.cafe:2222/team/project.git", "git.cafe"],
     ["git.cafe:team/project.git", "git.cafe"],
+    ["https://git.cafe/%74eam/project.git", "git.cafe"],
+    ["https://git.cafe/team/%70roject%2Egit", "git.cafe"],
   ])("reads the host and repository of %s", (url, host) => {
     assert.deepStrictEqual(GitCafeHosts.parseGitCafeRemote(url), {
       host,
       repository: "team/project",
     });
   });
-
-  it.each(["https://git.cafe/%76ersecafe/ashlar.git", "https://git.cafe/versecafe/%61shlar%2Egit"])(
-    "decodes the escaped HTTPS repository path %s",
-    (url) => {
-      assert.deepStrictEqual(GitCafeHosts.parseGitCafeRemote(url), {
-        host: "git.cafe",
-        repository: "versecafe/ashlar",
-      });
-    },
-  );
 
   it.each([
     "https://evil.git.cafe/team/project.git",

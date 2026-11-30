@@ -34,6 +34,7 @@ export function parseGitCafeRemote(
     const match = pattern.exec(url.trim());
     if (!match?.[1] || !match[2]) continue;
     const host = gitCafeHost(match[1]);
+    // Only the HTTP(S) pattern is a URL path; SSH and SCP paths reach the server literally.
     const path = index === 0 ? decodeGitCafePath(match[2]) : match[2];
     const repository = path === null ? null : gitCafeRepositoryPath(path);
     return host && repository ? { host, repository } : null;
