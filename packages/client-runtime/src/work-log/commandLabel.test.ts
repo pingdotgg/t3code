@@ -32,6 +32,13 @@ describe("commandProgramName", () => {
   });
 
   it.each([
+    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
+    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
+  ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
+    expect(commandProgramName(command)).toBe("pnpm");
+  });
+
+  it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
     ["zsh -onoclobber run.sh", "zsh"],
@@ -128,6 +135,15 @@ describe("commandProgramName", () => {
     ['VAR="$(\n  # don\'t break\n  echo hi\n)" && pnpm test', "pnpm"],
     ['VAR="$(echo $# "c")" && pnpm test', "pnpm"],
     ['VAR="$(echo foo\\ # literal "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<EOF\n(\nEOF\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-don\'t}" && pnpm test', "pnpm"],
+    ['VAR="$( (echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$( (( x = 1 << 2 ))\necho hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(cat <(echo hi)# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<OUT <(cat <<IN\ninner\nIN\n)\nouter\nOUT\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO#\'"\'}" && pnpm test', "pnpm"],
+    ['VAR="$((echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$(( (1 << 2) ))" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

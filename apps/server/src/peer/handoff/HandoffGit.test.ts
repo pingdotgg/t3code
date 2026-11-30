@@ -244,6 +244,33 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("keeps the branch name when a tag has the same name", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        const branch = "topic";
+        yield* sh(laptop, ["checkout", "--quiet", "-b", branch]);
+        yield* sh(laptop, ["update-ref", `refs/tags/${branch}`, "HEAD"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tagged-branch", outDir });
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "tagged-branch",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+
+        assert.equal(yield* sh(worktree, ["symbolic-ref", "HEAD"]), `refs/heads/${branch}`);
+      }),
+    ),
+  );
+
   it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
     Effect.scoped(
       Effect.gen(function* () {

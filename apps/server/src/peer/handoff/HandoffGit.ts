@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
@@ -252,10 +253,10 @@ const make = Effect.gen(function* () {
     }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
     yield* requirePortableTree(input.cwd, tip);
-    const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+    const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "HEAD"], {
       allowNonZeroExit: true,
     });
-    const branch = branchName.exitCode === 0 ? branchName.stdout.trim() : null;
+    const branch = branchName.exitCode === 0 ? branchNameFromHeadRef(branchName.stdout) : null;
     const gitDir = yield* out(input.cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
     // The working tree as a commit on top of the tip, in a private index so

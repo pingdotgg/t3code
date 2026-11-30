@@ -38,11 +38,20 @@ describe("reading qualifiers out of a typed query", () => {
       checks: "failing",
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(
+      ["is:pr is:open is:draft", "-IS:DRAFT", "draft:false is:draft"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "", filters: { draft: "only" } },
+      { text: "", filters: { draft: "hide" } },
+      { text: "", filters: { draft: "only" } },
+    ]);
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
-    const parsed = parsePullRequestQuery("milestone:v2 draft:maybe status: parser");
-    expect(parsed.filters).toEqual({ labels: [["milestone:v2"]] });
+    const parsed = parsePullRequestQuery("scope:v2 draft:maybe status: parser");
+    expect(parsed.filters).toEqual({ labels: [["scope:v2"]] });
     expect(parsed.text).toBe("draft:maybe status: parser");
     expect(parsePullRequestQuery("review:constructor checks:__proto__ Status:toString")).toEqual({
       text: "review:constructor checks:__proto__ Status:toString",
@@ -89,6 +98,23 @@ describe("reading qualifiers out of a typed query", () => {
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
     ).toEqual({ text: "fix", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        'assignee:@me review-requested:@me base:main head:feature milestone:"v1.0" -assignee:me -base:main ASSIGNEE:@me fix',
+      ),
+    ).toEqual({ text: "fix", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        "assignee:@me -base:main author:octocat area:web -area:mobile label:milestone:v1 fix",
+      ),
+    ).toEqual({
+      text: "fix",
+      filters: {
+        author: "octocat",
+        labels: [["area:web"], ["milestone:v1"]],
+        excludedLabels: ["area:mobile"],
+      },
+    });
     expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
       parsePullRequestQuery("is:pr is:open bug"),
     );

@@ -835,15 +835,13 @@ export const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  let end = TITLE_MAX_CHARS - 1;
-  // Never cut a combining mark off its letter.
-  while (end > 0 && /\p{M}/u.test(firstLine.charAt(end))) end -= 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
+  // Never split an emoji or cut a combining mark off its letter. Read one code
+  // point at the cut: a mark outside the BMP is two code units.
+  let title = firstLine.slice(0, TITLE_MAX_CHARS - 1).replace(/[\uD800-\uDBFF]$/u, "");
+  while (title && /^\p{M}/u.test(firstLine.slice(title.length, title.length + 2))) {
+    title = Array.from(title).slice(0, -1).join("");
   }
-  return `${firstLine.slice(0, end).trimEnd()}…`;
+  return `${title.trimEnd()}…`;
 };
 
 const launchWorkspaceStrategy = (input: {
