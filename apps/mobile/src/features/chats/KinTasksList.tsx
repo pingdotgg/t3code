@@ -365,7 +365,7 @@ export function KinTasksList(
     return navigation.addListener("focus", clear);
   }, [list, navigation, resumed, search]);
   const steps = useKinTaskSteps({ environmentId, orgId });
-  const scopeTotals = kinTasksScopeTotals(unnarrowed, names.me);
+  const scopeTotals = kinTasksScopeTotals(unnarrowed, names.me, counts);
   const base = { environmentId: String(environmentId), orgId: String(orgId) };
   const filterMenu = kinWorkFilterMenu({
     overview,

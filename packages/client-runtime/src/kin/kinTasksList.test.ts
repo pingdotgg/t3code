@@ -921,6 +921,17 @@ describe("kinTaskFilter and Mine | Team", () => {
         names.me,
       ),
     ).toEqual({ mine: 7, team: 9 });
+    // Once the by-move read counts Mine's groups, Mine says how many tasks it shows.
+    expect(
+      kinTasksScopeTotals(kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names), names.me, {
+        needsYou: 2,
+        waiting: 1,
+        rest: 4,
+        doneRecently: 3,
+        noDate: 1,
+        comingUp: 2,
+      }),
+    ).toEqual({ mine: 6, team: 9 });
     // Before the reader is known there is no Mine total.
     expect(
       kinTasksScopeTotals(kinWorkOverview(summary, KIN_WORK_DEFAULT_FILTER, names), null),
