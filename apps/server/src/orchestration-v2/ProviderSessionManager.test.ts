@@ -524,7 +524,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
-    readonly beforeUnload?: Effect.Effect<void>;
+    readonly beforeUnload?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly unloads?: Queue.Queue<string>;
     readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly spawnBeforeOpen?: boolean;
@@ -726,7 +726,7 @@ function layerTest(input: {
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
-  readonly beforeUnload?: Effect.Effect<void>;
+  readonly beforeUnload?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly unloads?: Queue.Queue<string>;
   readonly archive?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly spawnBeforeOpen?: boolean;
@@ -6129,7 +6129,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const firstUnload = yield* Ref.make(true);
+      const beforeUnload = Effect.gen(function* () {
+        if (yield* Ref.getAndSet(firstUnload, false)) return yield* Effect.never;
+      });
       const effect = Effect.gen(function* () {
+        const eventStore = yield* EventStore.EventStoreV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -6192,8 +6197,14 @@ it.effect(
             threadDisposition: "reusable",
           });
           yield* subscription.events.pipe(Stream.runHead);
+          if (round === 1) yield* TestClock.adjust("500 millis");
         }
 
+        yield* TestClock.adjust("11 seconds");
+        const detaches = yield* eventStore
+          .read({ threadId, eventType: "provider-session.detached" })
+          .pipe(Stream.runCollect);
+        assert.equal(detaches.length, 1);
         yield* TestClock.adjust("1 second");
         assert.sameMembers(
           [...(yield* Ref.get(state)).unloadedNativeThreadIds],
@@ -6206,6 +6217,7 @@ it.effect(
           layerTest({
             state,
             idleTimeoutMs: 1000,
+            beforeUnload,
             // Keep the shared app-server open, as other conversations do.
             hasPendingBackgroundWork: Effect.succeed(true),
           }),
@@ -6286,11 +6298,20 @@ it.effect(
     }),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 detaches an idle-unloaded thread so later session updates skip it",
-  () =>
+it.effect.each(["succeeds immediately", "fails once", "always fails"] as const)(
+  "ProviderSessionManagerV2 detaches an idle thread so later session updates skip it when unload %s",
+  (unload) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const failUnload = yield* Ref.make(unload === "fails once");
+      const beforeUnload = Effect.gen(function* () {
+        if ((yield* Ref.getAndSet(failUnload, false)) || unload === "always fails") {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: CODEX_DRIVER,
+            detail: "Codex could not unsubscribe the thread.",
+          });
+        }
+      });
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const eventStore = yield* EventStore.EventStoreV2;
@@ -6367,8 +6388,7 @@ it.effect(
           threadDisposition: "reusable",
         });
         yield* subscription.events.pipe(Stream.runHead);
-        yield* TestClock.adjust("1 second");
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-idle-detach"]);
+        yield* TestClock.adjust(unload === "always fails" ? "1 second" : "30 seconds");
 
         // The pump persists a session update before it publishes it to subscribers.
         const updates = yield* runtime.subscribeEvents!;
@@ -6384,9 +6404,11 @@ it.effect(
             Stream.runCollect,
             Effect.map((events) => events.length),
           );
-        assert.equal(yield* count(finishedThreadId, "provider-session.detached"), 1);
-        assert.equal(yield* count(finishedThreadId, "provider-session.updated"), 0);
         assert.equal(yield* count(liveThreadId, "provider-session.updated"), 1);
+        assert.equal(yield* count(finishedThreadId, "provider-session.updated"), 0);
+        assert.equal(yield* count(finishedThreadId, "provider-session.detached"), 1);
+        const { unloadedNativeThreadIds } = yield* Ref.get(state);
+        assert.lengthOf(unloadedNativeThreadIds, unload === "always fails" ? 0 : 1);
       });
 
       yield* effect.pipe(
@@ -6395,6 +6417,7 @@ it.effect(
             state,
             idleTimeoutMs: 1000,
             hasPendingBackgroundWork: Effect.succeed(true),
+            beforeUnload,
           }),
         ),
       );
