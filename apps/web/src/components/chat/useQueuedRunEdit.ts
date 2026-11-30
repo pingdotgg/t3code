@@ -411,7 +411,7 @@ export function useQueuedRunEdit(input: {
     focusComposerSoon();
   });
   const removeEditedRun = useStableCallback(async () => {
-    if (editing === null || !canMoveEditToStash) return false;
+    if (editing === null) return false;
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return false;
     const { threadId, runId } = editing;
