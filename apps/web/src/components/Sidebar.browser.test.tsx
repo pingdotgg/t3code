@@ -622,6 +622,74 @@ describe("sidebar thread click", () => {
       expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
     );
   });
+
+  it("leaves Cmd/Ctrl-click on the title to the browser and other clicks to the row", async () => {
+    const activeProject = project("active");
+    const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: activeProject.environmentId,
+      threadId: threads[0]!.id,
+    };
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    useThreadSelectionStore.getState().clearSelection();
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const title = screen.getByRole("link", { name: "Thread 1" });
+    await expect.element(title).toHaveAttribute("href", "/local/thread-1");
+    const titleLink = title.element();
+    // Blocks the new tab without going through the spied instance method.
+    const blockTab = (event: Event) => Event.prototype.preventDefault.call(event);
+    {
+      using blocker = new DisposableStack();
+      window.addEventListener("click", blockTab, { capture: true });
+      blocker.defer(() => window.removeEventListener("click", blockTab, { capture: true }));
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifier });
+        const preventDefault = vi.spyOn(click, "preventDefault");
+        await act(() => {
+          titleLink.dispatchEvent(click);
+        });
+        expect(preventDefault).not.toHaveBeenCalled();
+      }
+    }
+    expect(navigate).not.toHaveBeenCalled();
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+
+    const shiftClick = new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true });
+    await act(() => {
+      titleLink.dispatchEvent(shiftClick);
+    });
+    expect(shiftClick.defaultPrevented).toBe(true);
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
+
+    const plainClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(() => {
+      titleLink.dispatchEvent(plainClick);
+    });
+    expect(plainClick.defaultPrevented).toBe(true);
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: "thread-1" }) }),
+    );
+  });
 });
 
 describe("sidebar settled pagination", () => {

@@ -1023,16 +1023,20 @@ function nodeClosest(node: object | null, selector: string): unknown {
   return node.closest(selector);
 }
 
+/** Marks a row's own title link, whose plain clicks the row handles like any other click. */
+export const THREAD_TITLE_LINK_ATTRIBUTE = "data-thread-title-link";
+const NESTED_LINK_SELECTOR = `a[href]:not([${THREAD_TITLE_LINK_ATTRIBUTE}])`;
+
 export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   if (target == null || typeof target !== "object") return false;
-  if (nodeClosest(target, "a[href]") !== null) return true;
+  if (nodeClosest(target, NESTED_LINK_SELECTOR) !== null) return true;
   const parent =
     "parentElement" in target &&
     target.parentElement !== null &&
     typeof target.parentElement === "object"
       ? target.parentElement
       : null;
-  return nodeClosest(parent, "a[href]") !== null;
+  return nodeClosest(parent, NESTED_LINK_SELECTOR) !== null;
 }
 
 /** The "New thread in" picker opens unless there is one open project or none; then the current context decides. */
