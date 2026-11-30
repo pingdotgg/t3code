@@ -3878,6 +3878,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "delegated_task.completion-delivery.acknowledge"
         ? "acknowledged"
         : "disposed";
+    // A read of an earlier result can race a completion wake reopening the task.
+    if (state === "acknowledged" && !isTerminalDelegatedTaskStatus(task.status)) return;
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const {
@@ -3887,11 +3889,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // A late wait can arrive after finalization held the result for its still-live spawning run.
     if (isUnobservedAcknowledgement(command)) {
-      if (
-        !isTerminalDelegatedTaskStatus(task.status) ||
-        task.completionDelivery?.state !== "pending"
-      )
-        return;
+      if (task.completionDelivery?.state !== "pending") return;
       if (parentRun !== undefined && isLiveRun(parentRun)) return;
       const records = yield* loadProjectionForCommand(
         command,
@@ -10601,25 +10599,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // is open, as it continues the original task.
     const notification = command.notification;
     const completionRunIds = command.backgroundCompletionRunIds;
-    const wakeFollowupId =
+    const wakeOwner =
       notification === undefined
         ? undefined
         : yield* Effect.gen(function* () {
-            if (completionRunIds !== undefined) {
-              const runIds = [...new Set(completionRunIds)];
-              if (runIds.length === 0 || !runIds.every((id) => id !== null)) return undefined;
+            const runIds = [...new Set(completionRunIds?.filter((id) => id !== null))];
+            if (runIds.length > 0) {
               const { runs } = yield* projectionStore
                 .getThreadRecords(command.threadId, ["runs"], { runIds })
                 .pipe(mapDispatchError(command));
-              const taskId = runs[0]?.delegatedTaskId;
-              return runs.length === runIds.length &&
-                runs.every(
-                  (owner) =>
-                    owner.providerInstanceId === run.providerInstanceId &&
-                    owner.delegatedTaskId === taskId,
-                )
-                ? taskId
-                : undefined;
+              const taskIds = new Set(
+                runs.flatMap((owner) =>
+                  owner.providerInstanceId === run.providerInstanceId &&
+                  owner.delegatedTaskId !== undefined
+                    ? [owner.delegatedTaskId]
+                    : [],
+                ),
+              );
+              if (taskIds.size > 1) return undefined;
+              const [id] = taskIds;
+              if (id !== undefined) return { id, attributed: true };
             }
             const records = yield* projectionStore
               .getThreadRecords(command.threadId, ["runs", "providerThreads"])
@@ -10636,8 +10635,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const followups = records.runs
               .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
               .toSorted((a, b) => b.ordinal - a.ordinal);
-            return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
+            const id = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
               ?.delegatedTaskId;
+            return id === undefined ? undefined : { id, attributed: false };
           });
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
@@ -10646,7 +10646,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         includeLatestExecutedRun: true,
         subagentIds: [
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
-          ...(wakeFollowupId === undefined ? [] : [wakeFollowupId]),
+          ...(wakeOwner === undefined ? [] : [wakeOwner.id]),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -10659,13 +10659,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (original === undefined || original.result === null) return;
     const owningFollowup = parent.subagents.find(
       (task) =>
-        task.id === wakeFollowupId &&
+        task.id === wakeOwner?.id &&
         task.origin === "app_owned" &&
         task.childThreadId === child.id &&
         task.cancelledRunId === undefined &&
         // An adapter may remove the command before its wake is dispatched.
         (task.result === null ||
-          (completionRunIds !== undefined && task.completionDelivery?.state !== "disposed")),
+          (wakeOwner.attributed && task.completionDelivery?.state !== "disposed")),
     );
     if (owningFollowup !== undefined) {
       const emitEvent = emit(events, command);
@@ -10702,6 +10702,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...owningFollowup,
             status,
             result: null,
+            completionDelivery: { state: "pending", observedByRunId: null },
             completedAt: null,
             updatedAt: occurredAt,
           },

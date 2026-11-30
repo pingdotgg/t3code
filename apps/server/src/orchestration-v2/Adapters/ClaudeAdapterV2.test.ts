@@ -19736,6 +19736,79 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("offers a mixed wake with the owners of its completed commands", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const start = (name: string, providerTurnOrdinal: number) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-claude-mixed-wake-${name}`),
+          text: "Run the build in the background.",
+          attachments: [],
+          providerTurnOrdinal,
+        });
+      const first = start("first", 1);
+      const later = start("later", 2);
+      const started = (taskId: string, taskType = "local_bash") =>
+        claudeSdkFrame({
+          ...wakeTaskStarted,
+          task_id: taskId,
+          tool_use_id: `toolu_${taskId}`,
+          task_type: taskType,
+          uuid: `started-${taskId}`,
+        });
+      const finished = (taskId: string) =>
+        claudeSdkFrame({
+          ...wakeNotification,
+          task_id: taskId,
+          tool_use_id: `toolu_${taskId}`,
+          uuid: `finished-${taskId}`,
+        });
+      yield* harness.runtime.startTurn(first);
+      yield* harness.offerAndWait(started("build-a"));
+      yield* harness.offerAndWait(started("build-b"));
+      yield* harness.offerAndWait(started("agent", "local_agent"));
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+
+      yield* harness.runtime.startTurn(later);
+      for (let index = 0; index < 65; index++) {
+        yield* harness.offerAndWait(started(`later-${index}`));
+      }
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "mixed-wake-later-result",
+          result: "Later commands started.",
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+
+      yield* harness.offerAndWait(finished("build-a"));
+      yield* harness.offerAndWait(finished("build-b"));
+      yield* harness.offerAndWait(finished("agent"));
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.awaitContinuation(1);
+      assert.equal(harness.continuationRequests[0]?.notification?.source.kind, "background_task");
+      assert.deepEqual(harness.continuationRequests[0]?.backgroundCompletionRunIds, [
+        first.runId,
+        first.runId,
+      ]);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["none", "before", "after", "sibling"] as const)(
     "keeps an exited background command on the roster until its wake run starts (empty level %s notification)",
     (emptyLevel) =>

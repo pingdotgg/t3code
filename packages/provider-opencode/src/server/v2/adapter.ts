@@ -1071,6 +1071,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         cursor: number;
         startedAt?: DateTime.Utc;
         recoveredRunId?: RunId | null;
+        completionRunId?: RunId;
         published?: boolean;
       }
     >();
@@ -1079,6 +1080,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       string,
       { readonly sessionId: string; readonly runId: RunId }
     >();
+
+    const retireShellBeforeReport = (
+      id: string,
+      shell: NonNullable<ReturnType<typeof shells.get>>,
+    ) => {
+      const runId = shell.completionRunId ?? shell.turn?.input.runId;
+      if (runId != null) {
+        completedShellOwners.set(id, { sessionId: shell.state.sessionId, runId });
+        const oldest = completedShellOwners.keys().next().value;
+        if (completedShellOwners.size > 128 && oldest !== undefined)
+          completedShellOwners.delete(oldest);
+      }
+      shells.delete(id);
+    };
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -2111,18 +2126,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               state.sessionScopedBackground = true;
               delete state.publishedBackgroundWork;
             }
+            const persisted = state.providerThread.pendingBackgroundTasks?.find(
+              (task) => task.taskId === info.id && task.kind === "command",
+            );
             const target = requestTurn(owner.sessionId);
+            const runId = persisted?.runId;
             shells.set(info.id, {
               state: owner,
-              ...(target === undefined
+              ...(runId === undefined ? {} : { completionRunId: runId }),
+              ...(target === undefined || (runId !== undefined && target.turn.input.runId !== runId)
                 ? {
                     recoveredRunId:
-                      owner.providerThread.lastRunOrdinal === null
+                      runId ??
+                      (owner.providerThread.lastRunOrdinal === null
                         ? null
                         : idAllocator.derive.run({
                             threadId: owner.providerThread.appThreadId ?? input.threadId,
                             ordinal: owner.providerThread.lastRunOrdinal,
-                          }),
+                          })),
                   }
                 : {
                     turn: target.turn,
@@ -2131,9 +2152,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
               command: info.command,
               awaited:
-                state.providerThread.pendingBackgroundTasks?.some(
-                  (task) => task.taskId === info.id && task.awaited === true,
-                ) === true || wakeLaunchingShell(state, info.id)?.awaited.has(info.id) === true,
+                persisted?.awaited === true ||
+                wakeLaunchingShell(state, info.id)?.awaited.has(info.id) === true,
               running: true,
               output: "",
               cursor: 0,
@@ -2152,7 +2172,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (found === undefined) {
               shell.running = false;
               yield* emitShell(id, "interrupted");
-              shells.delete(id);
+              retireShellBeforeReport(id, shell);
               return;
             }
             const info = found.data;
@@ -2172,7 +2192,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     : "failed",
               info.exit,
             );
-            if (!shell.running) shells.delete(id);
+            if (!shell.running) retireShellBeforeReport(id, shell);
           }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
@@ -3174,6 +3194,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A prompt leads only this wake, so one dropped undelivered cannot move a later boundary.
       const leading = [...state.externalPrompts].find(([, prompt]) => prompt.leads)?.[0];
       for (const prompt of state.externalPrompts.values()) prompt.leads = false;
+      const commandReports = delivered.filter((entry) => entry.report.kind === "command");
       const wake: Wake = {
         messageId:
           route === null
@@ -3182,8 +3203,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         events: [],
         running: true,
         reports: delivered.map((entry) => entry.report),
-        ...(delivered.some((entry) => entry.report.kind === "command")
-          ? { backgroundCompletionRunIds: delivered.map((entry) => entry.completionRunId ?? null) }
+        ...(commandReports.length > 0
+          ? {
+              backgroundCompletionRunIds: commandReports.map(
+                (entry) => entry.completionRunId ?? null,
+              ),
+            }
           : {}),
         detail: delivered.length === 0 ? null : delivered.map((entry) => entry.text).join("\n\n"),
         dropped: false,
@@ -3294,6 +3319,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (shell !== undefined && shell.state !== state) return;
         const completed = id === undefined ? undefined : completedShellOwners.get(id);
         const runId =
+          shell?.completionRunId ??
           shell?.turn?.input.runId ??
           (completed?.sessionId === state.sessionId ? completed.runId : undefined);
         if (id !== undefined && completed?.sessionId === state.sessionId)
@@ -3490,15 +3516,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : "failed",
           "exit" in event.data ? event.data.exit : undefined,
         );
-        const runId = shell.turn?.input.runId;
-        if (runId != null) {
-          completedShellOwners.set(event.data.id, { sessionId: shell.state.sessionId, runId });
-          for (const oldest of completedShellOwners.keys()) {
-            if (completedShellOwners.size <= 128) break;
-            completedShellOwners.delete(oldest);
-          }
-        }
-        shells.delete(event.data.id);
+        retireShellBeforeReport(event.data.id, shell);
         shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);
         return;

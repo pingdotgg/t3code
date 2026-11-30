@@ -6869,9 +6869,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Empty roster levels can precede notifications; retain tasks for wake attribution.
         const opaqueTaskKey = (nativeThreadId: string, taskId: string) =>
           `${nativeThreadId.length}:${nativeThreadId}${taskId}`;
-        const lastKnownOpaqueTasks = yield* Ref.make(
-          new Map<string, OrchestrationV2PendingBackgroundTask>(),
-        );
+        const lastKnownOpaqueTasks = yield* Ref.make<{
+          readonly tasks: ReadonlyMap<string, OrchestrationV2PendingBackgroundTask>;
+          readonly liveKeys: ReadonlySet<string>;
+        }>({ tasks: new Map(), liveKeys: new Set() });
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
         const claudeMonitors = yield* Ref.make<{
@@ -7031,17 +7032,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
         ): Effect.fn.Return<WakeReport> {
           const key = opaqueTaskKey(nativeThreadId, message.task_id);
-          const known = (yield* Ref.get(lastKnownOpaqueTasks)).get(key);
+          const known = (yield* Ref.get(lastKnownOpaqueTasks)).tasks.get(key);
           const task =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
               nativeThreadId,
             ).get(message.task_id) ?? known;
           yield* Ref.update(lastKnownOpaqueTasks, (current) => {
-            if (!current.has(key)) return current;
-            const updated = new Map(current);
-            updated.delete(key);
-            return updated;
+            if (!current.tasks.has(key)) return current;
+            const tasks = new Map(current.tasks);
+            tasks.delete(key);
+            return { ...current, tasks };
           });
           const outcome = claudeTaskOutcome(message.status);
           const label = task?.description;
@@ -7644,28 +7645,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
-        const rememberOpaqueTasks = (
+        const rememberOpaqueTasks = Effect.fnUntraced(function* (
           nativeThreadId: string,
           tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-        ) =>
-          tasks.length === 0
-            ? Effect.void
-            : Ref.update(lastKnownOpaqueTasks, (current) => {
-                const updated = new Map(current);
-                for (const task of tasks) {
-                  const key = opaqueTaskKey(nativeThreadId, task.taskId);
-                  const previous = updated.get(key);
-                  updated.set(
-                    key,
-                    previous?.runId === undefined ? task : { ...task, runId: previous.runId },
-                  );
-                }
-                for (const oldest of updated.keys()) {
-                  if (updated.size <= 64) break;
-                  updated.delete(oldest);
-                }
-                return updated;
-              });
+        ) {
+          const live = yield* Ref.get(pendingBackgroundTasksByNativeThread);
+          const liveKeys = new Set(
+            [...live].flatMap(([threadId, roster]) =>
+              [...roster.keys()].map((taskId) => opaqueTaskKey(threadId, taskId)),
+            ),
+          );
+          yield* Ref.update(lastKnownOpaqueTasks, (current) => {
+            const updated = new Map(current.tasks);
+            for (const task of tasks) {
+              const key = opaqueTaskKey(nativeThreadId, task.taskId);
+              const previous = updated.get(key);
+              updated.set(
+                key,
+                previous?.runId === undefined ? task : { ...task, runId: previous.runId },
+              );
+            }
+            for (const key of current.liveKeys) {
+              const task = updated.get(key);
+              if (liveKeys.has(key) || task === undefined) continue;
+              updated.delete(key);
+              updated.set(key, task);
+            }
+            const retired = [...updated.keys()].filter((key) => !liveKeys.has(key));
+            for (const oldest of retired.slice(0, -64)) updated.delete(oldest);
+            return { tasks: updated, liveKeys };
+          });
+        });
 
         const replacePendingBackgroundTasks =
           /* Provider events include streaming deltas; avoid a span for each update. */
@@ -7759,11 +7769,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return [true, updated] as const;
           }).pipe(
-            Effect.tap(() =>
+            Effect.tap((removed) =>
               clearTaskIdFromNativeThreadSet(
                 awaitedBackgroundTasksByNativeThread,
                 nativeThreadId,
                 taskId,
+              ).pipe(
+                Effect.andThen(removed ? rememberOpaqueTasks(nativeThreadId, []) : Effect.void),
               ),
             ),
           );
@@ -7779,6 +7791,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               updated.delete(nativeThreadId);
               return updated;
             });
+            yield* rememberOpaqueTasks(nativeThreadId, []);
             yield* clearNativeThreadTaskIdSet(awaitedBackgroundTasksByNativeThread, nativeThreadId);
             yield* endClaudeMonitorTasks((_taskId, task) => task.nativeThreadId === nativeThreadId);
           });
@@ -11258,6 +11271,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const reports = [...((yield* takeWakeReports(nativeThreadId))?.values() ?? [])].map(
             (entry) => entry.report,
           );
+          const commandReports = reports.filter((report) => report.kind === "command");
           const notification = backgroundWorkNotification(
             monitorEvent ? [{ kind: "monitor", outcome: "updated" }] : reports,
           );
@@ -11275,9 +11289,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
-            ...(reports.some((report) => report.kind === "command")
+            ...(commandReports.length > 0
               ? {
-                  backgroundCompletionRunIds: reports.map(
+                  backgroundCompletionRunIds: commandReports.map(
                     (report) => report.completionRunId ?? null,
                   ),
                 }
