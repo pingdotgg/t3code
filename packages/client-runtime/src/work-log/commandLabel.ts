@@ -347,6 +347,47 @@ type ShellQuote = '"' | "'" | "$'";
 
 const REDIRECTION_TOKEN_PREFIX = /^(?:(?:\d+|\*|\{[A-Za-z_][A-Za-z0-9_]*\})?[<>]*|&>?)$/u;
 
+// Unlike PowerShell and fish, POSIX shells keep Unicode spaces such as U+00A0 in words.
+let posixWordRules = false;
+const hasWordSeparator = (text: string) => (posixWordRules ? /[\t\n\v\f\r ]/u : /\s/u).test(text);
+
+function shellPayloadProgram(posix: boolean, script: string, depth: number, segments: number) {
+  const previous = posixWordRules;
+  posixWordRules = posix;
+  try {
+    return commandProgramNameInternal(script, depth + 1, "shell", segments);
+  } finally {
+    posixWordRules = previous;
+  }
+}
+
+function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+  const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
+  if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
+  const stack = [open === "(" ? ")" : "}"];
+  for (let i = start + 2, wordStart = true; i < text.length; i += 1) {
+    const ch = text[i]!;
+    const top = stack.at(-1)!;
+    const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
+    if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
+    else if (ch === (top === "$'" ? "'" : top)) stack.pop();
+    else if (pair === "(" || pair === "{" || (pair === "'" && top !== '"')) {
+      stack.push(pair === "(" ? ")" : pair === "{" ? "}" : "$'");
+      i += 1;
+    } else if ((ch === '"' || ch === "'") && (top === ")" || top === "}")) stack.push(ch);
+    else if (ch === "(" && top === ")") stack.push(top);
+    else if (ch === "#" && top === ")" && wordStart) {
+      const newline = text.indexOf("\n", i + 1);
+      if (newline === -1) return text.length;
+      i = newline;
+    }
+    if (stack.length === 0) return i;
+    if (ch !== "#" && !(ch === "\\" && text[i] === "\n"))
+      wordStart = pair === "(" || (top === ")" && (hasWordSeparator(ch) || ";&|(".includes(ch)));
+  }
+  return text.length;
+}
+
 function tokenizeShellCommand(command: string): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
@@ -413,7 +454,9 @@ function tokenizeShellCommand(command: string): string[] | null {
       if (character === (quote === "$'" ? "'" : quote)) {
         quote = null;
       } else {
-        current += character;
+        const end = quotedExpansionEnd(input, index, quote);
+        current += end === index ? character : input.slice(index, end + 1);
+        index = end;
       }
       tokenStarted = true;
       continue;
@@ -493,7 +536,7 @@ function tokenizeShellCommand(command: string): string[] | null {
       current = "";
       tokenHasQuotes = false;
     }
-    if (/\s/u.test(character)) {
+    if (hasWordSeparator(character)) {
       if (substitutionDepth > 0 || parameterExpansionDepth > 0) {
         current += character;
         tokenStarted = true;
@@ -670,6 +713,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       continue;
     }
     if (quote !== null) {
+      index = quotedExpansionEnd(command, index, quote);
       if (character === (quote === "$'" ? "'" : quote)) quote = null;
       continue;
     }
@@ -697,7 +741,7 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
     }
     if (
       character === "#" &&
-      (index === 0 || /\s/u.test(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
+      (index === 0 || hasWordSeparator(command[index - 1]!) || ";&|(".includes(command[index - 1]!))
     ) {
       inComment = true;
       commentStart = index;
@@ -1048,12 +1092,12 @@ function windowsShellPayloadProgramName(
     const firstToken = tokens[startIndex];
     if (!firstToken) return null;
     const payload =
-      startIndex + 1 < tokens.length && !/\s/u.test(firstToken)
+      startIndex + 1 < tokens.length && !hasWordSeparator(firstToken)
         ? `${firstToken} ${serializeShellTokens(tokens.slice(startIndex + 1))}`
         : firstToken;
     const command =
       remainingCommand && separator ? `${payload} ${separator} ${remainingCommand}` : payload;
-    return commandProgramNameInternal(command, depth + 1, "shell", segmentsRemaining);
+    return shellPayloadProgram(false, command, depth, segmentsRemaining);
   };
 
   if (shell === "cmd" || shell === "cmd.exe") {
@@ -1346,7 +1390,7 @@ function parseCommandProgramName(
   if (
     tokens.length === 1 &&
     /^\$?["']/u.test(commandSplit.firstCommand.trimStart()) &&
-    /[\s()=]/u.test(tokens[0] ?? "") &&
+    (/[()=]/u.test(tokens[0] ?? "") || hasWordSeparator(tokens[0] ?? "")) &&
     !/[\\/]/u.test(tokens[0] ?? "")
   ) {
     return commandSplit.remainingCommand
@@ -1504,7 +1548,7 @@ function parseCommandProgramName(
       if (scriptIndex !== null) {
         const script = tokens[scriptIndex];
         return script
-          ? commandProgramNameInternal(script, depth + 1, "shell", segmentsRemaining)
+          ? shellPayloadProgram(shellProgram !== "fish", script, depth, segmentsRemaining)
           : null;
       }
     }

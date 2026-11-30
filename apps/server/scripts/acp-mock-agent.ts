@@ -1384,6 +1384,22 @@ const program = Effect.gen(function* () {
           },
           {
             sessionUpdate: "tool_call_update",
+            toolCallId: "structured-padded-read",
+            title: "Read `report.txt `",
+            kind: "read",
+            status: "completed",
+            rawInput: { file_path: "/workspace/report.txt " },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-padded-location-read",
+            title: "Read `report.txt `",
+            kind: "read",
+            status: "completed",
+            locations: [{ path: "/workspace/report.txt " }],
+          },
+          {
+            sessionUpdate: "tool_call_update",
             toolCallId: "structured-search",
             title: "Grep",
             kind: "search",
