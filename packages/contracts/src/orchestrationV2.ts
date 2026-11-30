@@ -1459,6 +1459,70 @@ export function latestProviderTurnForAttempt<
   return latest;
 }
 
+const SHELL_LIVE_WORK_EXCLUDED_ITEM_TYPES = new Set([
+  "approval_request",
+  "user_input_request",
+  "user_message",
+  "assistant_message",
+]);
+
+/**
+ * Whether the activity run's latest prompt is still producing a reply.
+ * Undefined when nothing is the activity run. A finished reply with nothing
+ * still running or streaming is false. A prompt that has not been answered yet
+ * stays true, including when a previous prompt's reply already landed.
+ */
+export function shellActivityGenerating(input: {
+  readonly activityRun: { readonly id: RunId } | null;
+  readonly messages: ReadonlyArray<
+    CompactionMessageFields & {
+      readonly runId: RunId | null;
+      readonly streaming: boolean;
+      readonly createdAt: DateTime.Utc;
+    }
+  >;
+  readonly turnItems: ReadonlyArray<{
+    readonly type: string;
+    readonly status: string;
+    readonly runId: RunId | null;
+    readonly updatedAt: DateTime.Utc;
+  }>;
+}): boolean | undefined {
+  const run = input.activityRun;
+  if (run === null) return undefined;
+  let boundaryMs: number | null = null;
+  for (const message of input.messages) {
+    if (message.role !== "user" || idleCompactionOf(message) !== undefined) continue;
+    const at = DateTime.toEpochMillis(message.createdAt);
+    if (boundaryMs === null || at >= boundaryMs) boundaryMs = at;
+  }
+  const afterBoundary = (at: DateTime.Utc) =>
+    boundaryMs === null || DateTime.toEpochMillis(at) > boundaryMs;
+  let replyStreaming = false;
+  let replyLanded = false;
+  for (const message of input.messages) {
+    if (
+      message.role !== "assistant" ||
+      message.runId !== run.id ||
+      !afterBoundary(message.createdAt)
+    ) {
+      continue;
+    }
+    if (message.streaming) replyStreaming = true;
+    else if (message.text.trim().length > 0) replyLanded = true;
+  }
+  const workInProgress = input.turnItems.some(
+    (item) =>
+      item.runId === run.id &&
+      afterBoundary(item.updatedAt) &&
+      !SHELL_LIVE_WORK_EXCLUDED_ITEM_TYPES.has(item.type) &&
+      (item.status === "pending" || item.status === "running" || item.status === "waiting"),
+  );
+  if (replyStreaming || workInProgress) return true;
+  if (replyLanded) return false;
+  return true;
+}
+
 /** A queued provider thread reserves a seat for the next run; it does not own the thread yet. */
 export function isQueuedProviderThreadPlaceholder(
   providerThread: Pick<
@@ -2537,6 +2601,12 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activityRunStatus: Schema.optional(
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
+  /**
+   * False once the activity run's latest prompt has a finished reply and nothing
+   * in that prompt is still running or streaming. Absent when there is no
+   * activity run, and on shells from servers that do not send it.
+   */
+  activityGenerating: Schema.optional(Schema.Boolean),
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),

@@ -77,6 +77,7 @@ import {
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   orchestrationV2RunWorkStartedAt,
+  shellActivityGenerating,
   RunId,
   MessageId,
   RuntimeRequestId,
@@ -1299,6 +1300,7 @@ type ShellThreadRow = {
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
+  readonly activity_generating: number | null;
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
@@ -2038,6 +2040,11 @@ export function threadShellFromProjection(
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
+    ...shellActivityGeneratingField({
+      activityRun,
+      messages: projection.messages,
+      turnItems: projection.turnItems,
+    }),
     status: latestRun?.status ?? "idle",
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
@@ -2151,6 +2158,15 @@ function isBackgroundWakeRunForShell(
   );
 }
 
+function shellActivityGeneratingField(input: {
+  readonly activityRun: { readonly id: RunId } | null;
+  readonly messages: Parameters<typeof shellActivityGenerating>[0]["messages"];
+  readonly turnItems: Parameters<typeof shellActivityGenerating>[0]["turnItems"];
+}): { readonly activityGenerating: boolean } | undefined {
+  const activityGenerating = shellActivityGenerating(input);
+  return activityGenerating === undefined ? undefined : { activityGenerating };
+}
+
 function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
@@ -2178,6 +2194,7 @@ type ShellThreadState = {
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
+  readonly activityGenerating: boolean | undefined;
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
@@ -2357,6 +2374,9 @@ function shellFromState(input: {
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
+    ...(input.state.activityGenerating === undefined
+      ? {}
+      : { activityGenerating: input.state.activityGenerating }),
     status: input.state.latestRunStatus,
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
@@ -8681,6 +8701,59 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS activity_run_started_at,
               (
+                -- Mirrors shellActivityGenerating.
+                SELECT CASE
+                  WHEN activity.run_id IS NULL THEN NULL
+                  WHEN EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages reply
+                    WHERE reply.thread_id = t.thread_id
+                      AND reply.run_id = activity.run_id
+                      AND reply.role = 'assistant'
+                      AND reply.streaming = 1
+                      AND reply.created_at > COALESCE(boundary.created_at, '')
+                  ) THEN 1
+                  WHEN EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items item
+                    WHERE item.thread_id = t.thread_id
+                      AND item.run_id = activity.run_id
+                      AND item.status IN ('pending', 'running', 'waiting')
+                      AND item.type NOT IN (
+                        'approval_request', 'user_input_request', 'user_message', 'assistant_message'
+                      )
+                      AND item.updated_at > COALESCE(boundary.created_at, '')
+                  ) THEN 1
+                  WHEN EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages reply
+                    WHERE reply.thread_id = t.thread_id
+                      AND reply.run_id = activity.run_id
+                      AND reply.role = 'assistant'
+                      AND reply.streaming = 0
+                      AND length(trim(json_extract(reply.payload_json, '$.text'))) > 0
+                      AND reply.created_at > COALESCE(boundary.created_at, '')
+                  ) THEN 0
+                  ELSE 1
+                END
+                FROM (
+                  SELECT r.run_id
+                  FROM orchestration_v2_projection_runs r
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  WHERE r.thread_id = t.thread_id
+                    AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+                    AND NOT ${isSilentShellRun("r")}
+                  ORDER BY r.ordinal DESC, r.run_id DESC
+                  LIMIT 1
+                ) activity
+                LEFT JOIN (
+                  SELECT prompt.created_at
+                  FROM orchestration_v2_projection_messages prompt
+                  WHERE prompt.thread_id = t.thread_id
+                    AND prompt.role = 'user'
+                    AND NOT ${isIdleCompactionMessage("prompt")}
+                  ORDER BY prompt.created_at DESC, prompt.message_id DESC
+                  LIMIT 1
+                ) boundary ON 1
+              ) AS activity_generating,
+              (
                 SELECT json_extract(session.payload_json, '$.lastError')
                 -- Keep bindings outermost: one provider instance can hold every session.
                 FROM orchestration_v2_projection_provider_session_bindings binding
@@ -9553,6 +9626,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.activity_run_started_at === null
               ? null
               : DateTime.makeUnsafe(row.activity_run_started_at),
+          activityGenerating:
+            row.activity_generating === null ? undefined : row.activity_generating === 1,
           activityRunStatus:
             row.activity_run_status === "preparing" ||
             row.activity_run_status === "starting" ||

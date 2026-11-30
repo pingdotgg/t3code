@@ -23,7 +23,7 @@ import type {
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
-  resolveThreadWorkingStartedAt,
+  listedWorkDurationStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -1619,7 +1619,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               label: statusEntry,
               timerStartedAt:
                 status === "working"
-                  ? resolveThreadWorkingStartedAt(thread)
+                  ? listedWorkDurationStartedAt(thread)
                   : status === "waiting"
                     ? (thread.latestRun?.completedAt ?? null)
                     : null,

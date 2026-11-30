@@ -208,6 +208,11 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
+  /**
+   * False once this prompt's reply is done and nothing is still running.
+   * Absent on shells from servers that do not send it.
+   */
+  readonly activityGenerating?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -364,6 +369,9 @@ export function presentThreadShell(
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
       : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
+    ...(thread.activityGenerating === undefined
+      ? {}
+      : { activityGenerating: thread.activityGenerating }),
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
@@ -460,4 +468,32 @@ export function formatWorkingDurationLabel(
   return resolve(
     msg("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 }),
   );
+}
+
+export interface LiveWorkClockSample {
+  /** The assistant reply is still receiving tokens. */
+  readonly replyStreaming: boolean;
+  /** A tool, command, subagent, or compaction in this prompt is still in progress. */
+  readonly workInProgress: boolean;
+  /** This prompt already has a finished assistant reply. */
+  readonly replyLanded: boolean;
+}
+
+/**
+ * The live Working / Thinking row stops once this prompt's reply is done and
+ * nothing in it is still running or streaming. A command whose status is still
+ * in progress keeps the row. A prompt with no reply yet keeps it too.
+ */
+export function liveWorkClockStopped(input: LiveWorkClockSample): boolean {
+  return !input.replyStreaming && !input.workInProgress && input.replyLanded;
+}
+
+/** List rows count only while the open thread would still show Working. */
+export function listedWorkDurationStartedAt(
+  thread: Parameters<typeof resolveThreadWorkingStartedAt>[0] & {
+    readonly activityGenerating?: boolean | undefined;
+  },
+): string | null {
+  if (thread.activityGenerating === false) return null;
+  return resolveThreadWorkingStartedAt(thread);
 }
