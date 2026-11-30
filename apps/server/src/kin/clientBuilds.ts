@@ -12,13 +12,20 @@ export const seen = Effect.fn("KinClientBuilds.seen")(function* (input: {
   readonly sessionId: string;
   readonly surface: Surface;
   readonly build: string;
+  readonly os?: string;
+  readonly kinLevel?: number;
   readonly at: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO kin_client_builds (session_id, surface, build, first_seen_at, last_seen_at)
-    VALUES (${input.sessionId}, ${input.surface}, ${input.build}, ${input.at}, ${input.at})
+  const os = input.os ?? null;
+  const kinLevel = input.kinLevel ?? null;
+  yield* sql`INSERT INTO kin_client_builds
+    (session_id, surface, build, os, kin_level, first_seen_at, last_seen_at)
+    VALUES (${input.sessionId}, ${input.surface}, ${input.build}, ${os}, ${kinLevel}, ${input.at},
+      ${input.at})
     ON CONFLICT (session_id) DO UPDATE SET
-      surface = excluded.surface, build = excluded.build, last_seen_at = excluded.last_seen_at`;
+      surface = excluded.surface, build = excluded.build, os = excluded.os,
+      kin_level = excluded.kin_level, last_seen_at = excluded.last_seen_at`;
   yield* sql`DELETE FROM kin_client_builds WHERE last_seen_at < ${input.at - 90 * DAY_MS}`;
 });
 
@@ -48,4 +55,22 @@ export const olderThan = Effect.fn("KinClientBuilds.olderThan")(function* ({
     if (oldest === null || compareSemverVersions(row.build, oldest) < 0) oldest = row.build;
   }
   return { older, sessions: rows.length, oldest };
+});
+
+/** Whether a phone seen in the window runs below `level`; one from before levels counts as below. */
+export const belowLevel = Effect.fn("KinClientBuilds.belowLevel")(function* ({
+  level,
+  withinDays = 30,
+}: {
+  readonly level: number;
+  readonly withinDays?: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const cutoff = (yield* Clock.currentTimeMillis) - withinDays * DAY_MS;
+  const rows = yield* sql<{ kin_level: number | null }>`SELECT kin_level FROM kin_client_builds
+    WHERE surface = 'mobile' AND last_seen_at >= ${cutoff}`;
+  return {
+    below: rows.some((row) => row.kin_level === null || row.kin_level < level),
+    sessions: rows.length,
+  };
 });

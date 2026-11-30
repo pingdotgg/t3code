@@ -844,6 +844,7 @@ const isClientWebDeployment = Schema.is(ClientWebDeployment);
 const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
+const MAX_CLIENT_KIN_LEVEL = 1_000_000;
 
 function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   return (
@@ -907,6 +908,16 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
   };
+}
+
+// Kept out of the analytics props: only the Kin app gate and its record read it.
+function readClientKinLevel(request: HttpServerRequest.HttpServerRequest): number | undefined {
+  const raw = Option.match(requestUrl(request), {
+    onNone: () => "",
+    onSome: (url) => url.searchParams.get("clientKinLevel") ?? "",
+  });
+  const level = Number(raw);
+  return /^\d{1,7}$/.test(raw) && level >= 1 && level <= MAX_CLIENT_KIN_LEVEL ? level : undefined;
 }
 
 /**
@@ -3846,11 +3857,12 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
+        const kinLevel = readClientKinLevel(request);
         if (session.scopes.includes(AuthKinChatScope)) {
           const kin = yield* Effect.serviceOption(KinServer);
           const services = Option.flatMap(kin, (kin) => kin.services);
           if (Option.isSome(services)) {
-            const { surface, appVersion } = clientAnalyticsProps;
+            const { surface, appVersion, clientOs } = clientAnalyticsProps;
             // Stamped on Kin's clock, as `olderThan` reads it: a dev play-test's moved clock too.
             yield* Clock.currentTimeMillis.pipe(
               Effect.flatMap((at) =>
@@ -3858,6 +3870,8 @@ export const layer = Layer.unwrap(
                   sessionId: session.sessionId,
                   surface: surface === "cli" ? "unknown" : (surface ?? "unknown"),
                   build: appVersion ?? "unknown",
+                  ...(clientOs === undefined ? {} : { os: clientOs }),
+                  ...(kinLevel === undefined ? {} : { kinLevel }),
                   at,
                 }),
               ),

@@ -32,6 +32,8 @@ it.effect("a session seen twice keeps its first time and its latest build", () =
         build: "v1.2.3+42",
         first_seen_at: 100,
         last_seen_at: 200,
+        os: null,
+        kin_level: null,
       },
     ]);
   }).pipe(Effect.provide(Sqlite.layerMemory)),
@@ -76,6 +78,65 @@ it.effect(
       assert.deepStrictEqual(
         yield* ClientBuilds.olderThan({ surface: "web", build: "1.10.0", withinDays: 0 }),
         { older: false, sessions: 0, oldest: null },
+      );
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect(
+  "finds phones below a Kin app level within the window, a missing level counted below",
+  () =>
+    Effect.gen(function* () {
+      yield* runKinMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* ClientBuilds.seen({
+        sessionId: "expired",
+        surface: "mobile",
+        build: "1.0.0",
+        os: "iOS",
+        kinLevel: 1,
+        at: 0,
+      });
+      yield* TestClock.adjust("31 days");
+      const at = (yield* Clock.currentTimeMillis) - 1;
+      const below = ClientBuilds.belowLevel({ level: 3 });
+      for (const [sessionId, surface, kinLevel] of [
+        ["equal", "mobile", 3],
+        ["above", "mobile", 4],
+        ["web", "web", undefined],
+      ] as const) {
+        yield* ClientBuilds.seen({
+          sessionId,
+          surface,
+          build: "1.0.0",
+          os: "Android",
+          ...(kinLevel === undefined ? {} : { kinLevel }),
+          at,
+        });
+      }
+      assert.deepStrictEqual(yield* below, { below: false, sessions: 2 });
+      for (const [kinLevel, isBelow] of [
+        [2, true],
+        [undefined, true],
+        [3, false],
+      ] as const) {
+        yield* ClientBuilds.seen({
+          sessionId: "probe",
+          surface: "mobile",
+          build: "1.0.0",
+          ...(kinLevel === undefined ? {} : { kinLevel }),
+          at,
+        });
+        assert.deepStrictEqual(yield* below, { below: isBelow, sessions: 3 }, String(kinLevel));
+      }
+      assert.deepStrictEqual(
+        yield* sql`SELECT session_id, os, kin_level FROM kin_client_builds ORDER BY session_id`,
+        [
+          { session_id: "above", os: "Android", kin_level: 4 },
+          { session_id: "equal", os: "Android", kin_level: 3 },
+          { session_id: "expired", os: "iOS", kin_level: 1 },
+          { session_id: "probe", os: null, kin_level: 3 },
+          { session_id: "web", os: "Android", kin_level: null },
+        ],
       );
     }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
