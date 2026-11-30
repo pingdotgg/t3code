@@ -12,8 +12,10 @@ import { processOutput } from "@t3tools/source-control-testing/TestSourceControl
 import { VcsProcessSpawnError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
@@ -255,5 +257,59 @@ self-hosted.example.test
     assert.deepStrictEqual(asked, [["glab", "auth", "status", "--hostname", scenario.host]]);
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("spawns nothing while refining an unknown remote when glab is not on PATH", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "https://aur.archlinux.org/1password.git";
+    const remote = parseGitRemoteHost(remoteUrl);
+    assert.ok(remote);
+    const spawned: Array<string> = [];
+    const observedSpans: Array<string> = [];
+    const failedSpans: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          observedSpans.push(options.name);
+          if (Exit.isFailure(exit)) failedSpans.push(options.name);
+          end(endTime, exit);
+        };
+        return span;
+      },
+    });
+    const verdict = yield* refineUnknownRemoteProvider({
+      specs: [GitLabSourceControlProvider.discovery],
+      cwd: "/repo",
+      context: {
+        provider: unknownRemoteProvider(remote),
+        remoteName: "origin",
+        remoteUrl,
+      },
+      process: {
+        run: Effect.fn("VcsProcess.run")(function* (input) {
+          spawned.push(`${input.command} ${input.args.join(" ")}`);
+          return yield* new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: input.command,
+            }),
+          });
+        }),
+      },
+    }).pipe(Effect.withTracer(tracer));
+
+    assert.isNull(verdict.provider);
+    assert.strictEqual(verdict.settled, true);
+    assert.include(observedSpans, "refineUnknownRemoteProvider");
+    assert.deepStrictEqual(failedSpans, []);
+    assert.deepStrictEqual(spawned, []);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
 );

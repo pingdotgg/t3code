@@ -448,21 +448,27 @@ function refineWithSpec(input: {
   }
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
-  return Effect.service(HostProcess.Environment).pipe(
-    Effect.flatMap((environment) =>
-      input.process.run({
-        operation: "source-control.discovery.refine-unknown-remote",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      }),
+  return isExecutableOnPath(spec.executable).pipe(
+    Effect.flatMap((found) =>
+      found
+        ? Effect.service(HostProcess.Environment).pipe(
+            Effect.flatMap((environment) =>
+              input.process.run({
+                operation: "source-control.discovery.refine-unknown-remote",
+                command: spec.executable,
+                args,
+                cwd: input.cwd,
+                ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
+                allowNonZeroExit: true,
+                timeoutMs: probeTimeoutMs(spec),
+                maxOutputBytes: 8_000,
+                appendTruncationMarker: true,
+              }),
+            ),
+            Effect.catchIf(isMissingExecutable, () => Effect.void),
+          )
+        : Effect.void,
     ),
-    Effect.catchIf(isMissingExecutable, () => Effect.void),
     Effect.flatMap((auth) => {
       const provider =
         auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });

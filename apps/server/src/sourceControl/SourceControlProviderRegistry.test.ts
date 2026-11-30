@@ -188,7 +188,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       baseUrl: "https://self-hosted.example.test",
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
@@ -242,7 +242,7 @@ it.effect("refines the caller-selected remote instead of choosing another config
 
     assert.strictEqual(handle.context?.provider.kind, "gitlab");
     assert.strictEqual(handle.context?.remoteName, "upstream");
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("falls back to a non-origin remote when origin is not configured", () =>
@@ -400,7 +400,7 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again after a check that could not answer", () =>
@@ -427,7 +427,7 @@ it.effect("asks again after a check that could not answer", () =>
     yield* resolveUnknown(registry, "b");
     assert.strictEqual(asks, 2);
     assert.strictEqual(managedAsks, 2);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -3161,5 +3162,90 @@ it.effect(
       const timedOut = yield* Fiber.join(hanging);
       assert.strictEqual(timedOut.detail, "Forgejo API request timed out.");
     });
+  },
+);
+
+it.effect(
+  "spawns nothing and records no failed spans while refining an unknown remote when fj and gt are not on PATH",
+  () => {
+    const spawned: Array<string> = [];
+    return Effect.gen(function* () {
+      const observedSpans: Array<string> = [];
+      const failedSpans: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            observedSpans.push(options.name);
+            if (Exit.isFailure(exit)) failedSpans.push(options.name);
+            end(endTime, exit);
+          };
+          return span;
+        },
+      });
+      const cli = yield* ForgejoCli.make;
+      const spec = yield* ForgejoSourceControlProvider.makeDiscovery.pipe(
+        Effect.provideService(ForgejoCli.ForgejoCli, cli),
+      );
+      assert.strictEqual(spec.type, "managed-cli");
+      if (spec.type !== "managed-cli") return;
+
+      const refined = yield* spec
+        .refineUnknownRemote({
+          cwd: "/repo",
+          context: {
+            provider: {
+              kind: SourceControlProviderKind.make("unknown"),
+              name: "aur.archlinux.org",
+              baseUrl: "https://aur.archlinux.org",
+            },
+            remoteName: "origin",
+            remoteUrl: "https://aur.archlinux.org/1password.git",
+          },
+        })
+        .pipe(Effect.withTracer(tracer));
+
+      assert.isNull(refined);
+      assert.include(observedSpans, "ForgejoSourceControlProvider.refineUnknownRemote");
+      assert.deepStrictEqual(failedSpans, []);
+      assert.deepStrictEqual(spawned, []);
+    }).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, "/home/maria"),
+      Effect.provideService(SpawnExecutableResolution, () => undefined),
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () => Effect.succeed("{not-json"),
+        }),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => {
+          throw new Error("no HTTP request expected when CLIs are absent");
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: Effect.fn("VcsProcess.run")(function* (input) {
+              spawned.push(`${input.command} ${input.args.join(" ")}`);
+              return yield* new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                  pathOrDescriptor: input.command,
+                }),
+              });
+            }),
+          },
+        }),
+      ),
+    );
   },
 );
