@@ -165,9 +165,7 @@ export function niceScale(peak: number, count: number): { max: number; ticks: re
   const step = (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude;
 
   const stepCount = Math.ceil(peak / step);
-  if (!Number.isFinite(stepCount)) {
-    return { max: peak, ticks: Number.isFinite(peak) ? [0, peak] : [] };
-  }
+  if (!Number.isFinite(stepCount)) return { max: peak, ticks: [] };
   // Rounding a finite peak up to the next step can overflow past Number.MAX_VALUE.
   const max = Math.min(stepCount * step, Number.MAX_VALUE);
   const ticks = Array.from({ length: stepCount + 1 }, (_, index) => Math.min(index * step, max));
