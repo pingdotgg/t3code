@@ -138,12 +138,12 @@ KIN_PHONE_UPDATE_LINK_IOS=<TestFlight link>
 KIN_PHONE_UPDATE_LINK_ANDROID=<Android download link>
 ```
 
-Unset, there is no minimum and no link. A phone below the minimum, or from before levels, is refused everything but finding its host and reading the minimum, and offers its own OS's link. Web and the desktop app always match the host and are never turned away. A value that isn't a whole number from 1 to 1,000,000, or a link that isn't `https`, logs one warning at start and counts as unset, so a typo can't lock every phone out.
+Unset, there is no minimum and no link. A phone below the minimum, or from before levels, is refused every Kin request and every new Kin file link, except finding its host and reading the minimum, and offers its own OS's link. Three things still reach it: accepting an invite, a file or export link handed out before the restart (until it expires, within an hour), and notifications. Web and the desktop app always match the host and are never turned away. A value that isn't a whole number from 1 to 1,000,000, or a link that isn't `https`, logs one warning at start and counts as unset, so a typo can't lock every phone out.
 
 To raise it:
 
 1. Make a build carrying the new level installable from both links.
-2. Check `kin.app.builds` (owner and co-owners) for phones seen in the last 30 days that are still below it.
+2. Read `kin.app.builds` fresh (owner and co-owners); it lists the phones seen in the last 30 days. Compare each phone's level with the level you are about to set; a phone with no level counts as below. Its `below` flag compares only with the current minimum, so with none set it is false for every phone.
 3. Raise `KIN_MIN_PHONE_LEVEL` and restart.
 4. Only then delete the host code that older phones needed.
 
