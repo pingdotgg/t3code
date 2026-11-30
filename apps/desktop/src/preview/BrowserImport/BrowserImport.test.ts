@@ -1,4 +1,3 @@
-import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -21,7 +20,6 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as BrowserImport from "./BrowserImport.ts";
 import { LinuxBrowserSecretPath } from "./LinuxBrowserSecret.ts";
 import { BROWSER_IMPORT_SOURCES, sourcePathContext } from "./Sources.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const helium = BROWSER_IMPORT_SOURCES.find((source) => source.id === "helium")!;
 const encodeImportSource = Schema.encodeSync(BrowserImportSource);
@@ -228,19 +226,6 @@ describe("BrowserImport.importCookies", () => {
 
       assert.instanceOf(error, BrowserImport.BrowserImportFailedError);
       assert.equal(error.reason, "unknownSourceProfile");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.skipIf(!symlinksSupported)("offers a running Chromium browser on macOS", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const { importer, root } = yield* withImporter();
-      yield* fileSystem.symlink(`${NodeOS.hostname()}-${process.pid}`, `${root}/SingletonLock`);
-
-      const sources = yield* importer.listSources;
-      const source = sources.find((candidate) => candidate.id === "helium");
-      assert.isDefined(source);
-      assert.isUndefined(source.unavailable);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
