@@ -4,7 +4,8 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const ERASE_IN_LINE = /(?:\u001b\[|\u009b)[\d;]*K/u;
+const ERASE_IN_LINE = /(?:\u001b\0*\[|\u009b)[\d;\0]*K/u;
+const ERASES_IN_LINE = new RegExp(ERASE_IN_LINE, "gu");
 
 export function notebookStreamText(
   text: string,
@@ -17,9 +18,15 @@ export function notebookStreamText(
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
-    lines[index] = ERASE_IN_LINE.test(line)
-      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-      : stripControls(line);
+    if (!ERASE_IN_LINE.test(line)) {
+      lines[index] = stripControls(line);
+      continue;
+    }
+    // Drop NUL padding from erase commands before replaying the saved line.
+    const replay = line.includes("\0")
+      ? line.replaceAll(ERASES_IN_LINE, (erase) => erase.replaceAll("\0", ""))
+      : line;
+    lines[index] = terminalOutputReplayLineEdits(replay) ?? stripControls(replay);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }
