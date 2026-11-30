@@ -65,7 +65,11 @@ import {
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
-import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
+import {
+  fileManagerActionForPath,
+  resolveOpenInTarget,
+} from "~/components/chat/OpenInPicker.logic";
+import { useThreadPathOwnership } from "~/state/pathOwnership";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -1364,11 +1368,10 @@ function FilePreviewPanelContent({
     (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
   // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
-  const fileManagerAction = fileManagerActionForPath({
-    isFolder: relativePath === null || file.isNotFile,
-    isSettled: file.data !== null || file.error !== null,
-    canReveal: serverConfig?.shellRevealInFileManager === true,
-  });
+  const pathOwnership = useThreadPathOwnership(threadRef);
+  const viewingServerConfig = useAtomValue(
+    serverEnvironment.configValueAtom(pathOwnership.viewingEnvironmentId),
+  );
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
@@ -1550,6 +1553,19 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const openInTarget = resolveOpenInTarget({
+    environmentId,
+    path: absolutePath,
+    resolve: pathOwnership.resolve,
+  });
+  // A folder with a copy on this computer opens here, with this computer's editors.
+  const opensOnViewingMachine = openInTarget.environmentId !== environmentId;
+  const openInServerConfig = opensOnViewingMachine ? viewingServerConfig : serverConfig;
+  const fileManagerAction = fileManagerActionForPath({
+    isFolder: relativePath === null || file.isNotFile,
+    isSettled: file.data !== null || file.error !== null,
+    canReveal: openInServerConfig?.shellRevealInFileManager === true,
+  });
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave =
@@ -1666,16 +1682,21 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
-          {absolutePath &&
-          (environmentId === primaryEnvironmentId ||
+          {openInTarget.path &&
+          (opensOnViewingMachine ||
+            environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||
             remoteOpenState.mode !== "local-exec") ? (
             <OpenInPicker
-              environmentId={environmentId}
+              environmentId={openInTarget.environmentId}
               keybindings={keybindings}
-              availableEditors={availableEditors}
+              availableEditors={
+                opensOnViewingMachine
+                  ? (openInServerConfig?.availableEditors ?? [])
+                  : availableEditors
+              }
               enableShortcut={openInShortcutEnabled}
-              openInCwd={absolutePath}
+              openInCwd={openInTarget.path}
               openInCwdIsFile={file.isFile}
               compact
               fileManagerAction={fileManagerAction}

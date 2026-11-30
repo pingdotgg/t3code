@@ -13232,5 +13232,21 @@
   "9a0d4e2bbb72187d": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} solto em {target}.",
-  "f8dbc1bf18416476": "{item} voltou ao seu lugar."
+  "f8dbc1bf18416476": "{item} voltou ao seu lugar.",
+  "8fa3a985c6b54088": "(em outra máquina)",
+  "88a4b440cc65de03": "(em {machine})",
+  "adaee5c55c884a91": "Abrir no Finder",
+  "fb8e828602c8c49d": "Abrir no Explorador de Arquivos",
+  "9476599110dd07f3": "Abrir em Arquivos",
+  "aba01d5a09f22be5": "Abrir no gerenciador de arquivos",
+  "dd811999eb61c648": "Não foi possível desvincular a pasta",
+  "275ca9767b42fe37": "Desvincular a pasta {path}",
+  "af5d5a653060000a": "Desvincular",
+  "946651e277d8fafb": "Não foi possível vincular a pasta",
+  "615a43d784f52238": "Sugestão: a mesma pasta em {machine}",
+  "af18872c1c1448b3": "Vincular",
+  "d942b4d802f302c7": "Vincular pasta em outra máquina",
+  "fde92b3480b1b1ff": "Para uma cópia desta pasta em outro lugar, como uma unidade sincronizada. Os caminhos no chat passam a abrir na máquina que você está usando.",
+  "7fc043db70cdbe3f": "Máquina",
+  "3efae3f94f2af7d9": "Caminho da pasta nessa máquina"
 }

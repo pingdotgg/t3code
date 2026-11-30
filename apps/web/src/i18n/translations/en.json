@@ -13240,5 +13240,21 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "8fa3a985c6b54088": "(on another machine)",
+  "88a4b440cc65de03": "(on {machine})",
+  "adaee5c55c884a91": "Open in Finder",
+  "fb8e828602c8c49d": "Open in File Explorer",
+  "9476599110dd07f3": "Open in Files",
+  "aba01d5a09f22be5": "Open in file manager",
+  "dd811999eb61c648": "Could not unlink folder",
+  "275ca9767b42fe37": "Unlink folder {path}",
+  "af5d5a653060000a": "Unlink",
+  "946651e277d8fafb": "Could not link folder",
+  "615a43d784f52238": "Suggested: same folder on {machine}",
+  "af18872c1c1448b3": "Link",
+  "d942b4d802f302c7": "Link folder on another machine",
+  "fde92b3480b1b1ff": "For a copy of this folder elsewhere, such as a synced drive. Paths in chat then open on whichever machine you're using.",
+  "7fc043db70cdbe3f": "Machine",
+  "3efae3f94f2af7d9": "Folder path on that machine"
 }

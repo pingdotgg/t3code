@@ -13232,5 +13232,21 @@
   "9a0d4e2bbb72187d": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
-  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz."
+  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
+  "8fa3a985c6b54088": "(auf einem anderen Rechner)",
+  "88a4b440cc65de03": "(auf {machine})",
+  "adaee5c55c884a91": "Im Finder öffnen",
+  "fb8e828602c8c49d": "Im Explorer öffnen",
+  "9476599110dd07f3": "In Dateien öffnen",
+  "aba01d5a09f22be5": "Im Dateimanager öffnen",
+  "dd811999eb61c648": "Verknüpfung des Ordners konnte nicht gelöst werden",
+  "275ca9767b42fe37": "Verknüpfung von Ordner {path} lösen",
+  "af5d5a653060000a": "Verknüpfung lösen",
+  "946651e277d8fafb": "Ordner konnte nicht verknüpft werden",
+  "615a43d784f52238": "Vorschlag: derselbe Ordner auf {machine}",
+  "af18872c1c1448b3": "Verknüpfen",
+  "d942b4d802f302c7": "Ordner auf einem anderen Rechner verknüpfen",
+  "fde92b3480b1b1ff": "Für eine Kopie dieses Ordners an einem anderen Ort, etwa auf einem synchronisierten Laufwerk. Pfade im Chat öffnen sich dann auf dem Rechner, den du gerade verwendest.",
+  "7fc043db70cdbe3f": "Rechner",
+  "3efae3f94f2af7d9": "Ordnerpfad auf diesem Rechner"
 }

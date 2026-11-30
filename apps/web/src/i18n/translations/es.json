@@ -13227,5 +13227,21 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "8fa3a985c6b54088": "(en otra máquina)",
+  "88a4b440cc65de03": "(en {machine})",
+  "adaee5c55c884a91": "Abrir en Finder",
+  "fb8e828602c8c49d": "Abrir en el Explorador de archivos",
+  "9476599110dd07f3": "Abrir en Archivos",
+  "aba01d5a09f22be5": "Abrir en el gestor de archivos",
+  "dd811999eb61c648": "No se pudo desvincular la carpeta",
+  "275ca9767b42fe37": "Desvincular la carpeta {path}",
+  "af5d5a653060000a": "Desvincular",
+  "946651e277d8fafb": "No se pudo vincular la carpeta",
+  "615a43d784f52238": "Sugerencia: la misma carpeta en {machine}",
+  "af18872c1c1448b3": "Vincular",
+  "d942b4d802f302c7": "Vincular una carpeta en otra máquina",
+  "fde92b3480b1b1ff": "Para una copia de esta carpeta en otro lugar, como una unidad sincronizada. Así, las rutas del chat se abren en la máquina que estés usando.",
+  "7fc043db70cdbe3f": "Máquina",
+  "3efae3f94f2af7d9": "Ruta de la carpeta en esa máquina"
 }

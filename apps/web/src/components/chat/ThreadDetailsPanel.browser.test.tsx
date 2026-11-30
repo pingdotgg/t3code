@@ -318,6 +318,8 @@ function Panel({
         keybindings={[]}
         availableEditors={[]}
         showOpenInPicker={false}
+        openInEnvironmentId={threadRef.environmentId}
+        openInCwd={state.folder}
         openInShortcutEnabled={false}
         gitCwd={state.folder}
         workspaceMutationId={null}

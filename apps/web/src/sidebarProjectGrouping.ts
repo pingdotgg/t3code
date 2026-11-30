@@ -33,6 +33,18 @@ export function withProjectGroupingOverride(
   return next;
 }
 
+/** Joins a checkout to a project group, or with `null` parts it again. */
+export function withCheckoutLink(
+  links: Readonly<Record<string, string>> | undefined,
+  checkoutKey: string,
+  groupKey: string | null,
+): Record<string, string> {
+  const next = { ...links };
+  if (groupKey === null) delete next[checkoutKey];
+  else next[checkoutKey] = groupKey;
+  return next;
+}
+
 export type EnvironmentPresence = "local-only" | "remote-only" | "mixed";
 
 export interface SidebarProjectGroupMember extends Project {

@@ -13239,5 +13239,21 @@
   "9a0d4e2bbb72187d": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
-  "f8dbc1bf18416476": "{item} är tillbaka på sin plats."
+  "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
+  "8fa3a985c6b54088": "(på en annan dator)",
+  "88a4b440cc65de03": "(på {machine})",
+  "adaee5c55c884a91": "Öppna i Finder",
+  "fb8e828602c8c49d": "Öppna i Utforskaren",
+  "9476599110dd07f3": "Öppna i Filer",
+  "aba01d5a09f22be5": "Öppna i filhanteraren",
+  "dd811999eb61c648": "Det gick inte att ta bort länken till mappen",
+  "275ca9767b42fe37": "Ta bort länken till mappen {path}",
+  "af5d5a653060000a": "Ta bort länk",
+  "946651e277d8fafb": "Det gick inte att länka mappen",
+  "615a43d784f52238": "Förslag: samma mapp på {machine}",
+  "af18872c1c1448b3": "Länka",
+  "d942b4d802f302c7": "Länka mapp på en annan dator",
+  "fde92b3480b1b1ff": "För en kopia av den här mappen någon annanstans, till exempel på en synkroniserad enhet. Sökvägar i chatten öppnas då på den dator du använder.",
+  "7fc043db70cdbe3f": "Dator",
+  "3efae3f94f2af7d9": "Mappsökväg på den datorn"
 }

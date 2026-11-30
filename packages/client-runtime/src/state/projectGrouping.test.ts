@@ -8,10 +8,12 @@ import {
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
   pickableProjectGroups,
+  projectPathOwnershipRoots,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
   sortProjectsByGroupOrder,
+  suggestCheckoutLinks,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -505,6 +507,67 @@ describe("buildProjectGroups", () => {
     ]);
   });
 
+  it("joins a linked copy of a non-git folder on another machine, and parts it when unlinked", () => {
+    const windows = makeProject("synced-win", String.raw`G:\My Drive\Team\Folder`, {
+      repositoryIdentity: null,
+    });
+    const linux = makeProject("synced-linux", "/home/user/Drive/Team/Folder", {
+      environmentId: EnvironmentId.make("linux"),
+      repositoryIdentity: null,
+    });
+    const linked = {
+      ...settings("repository"),
+      sidebarProjectCheckoutLinks: {
+        [derivePhysicalProjectKey(linux)]: deriveLogicalProjectKeyFromSettings(
+          windows,
+          settings("repository"),
+        ),
+      },
+    };
+
+    const groups = buildProjectGroups({ projects: [windows, linux], settings: linked });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.memberProjectRefs.map((ref) => ref.projectId)).toEqual([
+      "synced-win",
+      "synced-linux",
+    ]);
+    expect(deriveLogicalProjectKeyFromSettings(linux, linked)).toBe(groups[0]!.key);
+    expect(
+      buildProjectGroups({ projects: [windows, linux], settings: settings("repository") }),
+    ).toHaveLength(2);
+  });
+
+  it("lists every machine's folders of a linked project for path ownership", () => {
+    const windows = makeProject("synced-win", String.raw`G:\My Drive\Team\Folder`, {
+      repositoryIdentity: null,
+      trackedFolders: [{ path: String.raw`G:\My Drive\Team\Folder\nested`, name: "nested" }],
+    });
+    const linux = makeProject("synced-linux", "/home/user/Drive/Team/Folder", {
+      environmentId: EnvironmentId.make("linux"),
+      repositoryIdentity: null,
+    });
+    const unrelated = makeProject("other", "/work/other", { repositoryIdentity: null });
+    const linked = {
+      ...settings("repository"),
+      sidebarProjectCheckoutLinks: {
+        [derivePhysicalProjectKey(linux)]: derivePhysicalProjectKey(windows),
+      },
+    };
+    expect(
+      projectPathOwnershipRoots({
+        project: windows,
+        projects: [windows, linux, unrelated],
+        settings: linked,
+        worktreePath: String.raw`C:\worktrees\feature`,
+      }),
+    ).toEqual([
+      { environmentId, root: windows.workspaceRoot, isCheckout: true },
+      { environmentId: "linux", root: linux.workspaceRoot, isCheckout: true },
+      { environmentId, root: String.raw`G:\My Drive\Team\Folder\nested`, isCheckout: false },
+      { environmentId, root: String.raw`C:\worktrees\feature`, isCheckout: false },
+    ]);
+  });
+
   it("dedupes stale registrations at one physical path using the freshest project", () => {
     const stale = makeProject("stale", "/work/t3code", {
       repositoryIdentity: null,
@@ -641,5 +704,46 @@ describe("groupIconFallbacks", () => {
     const web = makeProject("web", "/work/t3code/apps/web");
     const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
     expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+  });
+});
+
+describe("suggestCheckoutLinks", () => {
+  const member = makeProject("member", String.raw`G:\My Drive\Team\Folder`, {
+    repositoryIdentity: null,
+  });
+  const linux = EnvironmentId.make("linux");
+
+  it.each([
+    ["the same folder on another machine", "/home/user/Google Drive/team/folder", {}, true],
+    ["the same folder under another drive root", "/home/user/Drive/Folder", {}, true],
+    ["a different folder", "/home/user/Drive/Team/Other", {}, false],
+    ["a bare root", "/", {}, false],
+    ["a scratch project", "/home/user/Drive/Team/Folder", { isScratch: true as const }, false],
+    [
+      "an archived project",
+      "/home/user/Drive/Team/Folder",
+      { archivedAt: "2026-07-02T00:00:00.000Z" },
+      false,
+    ],
+  ])("%s", (_name, root, overrides, suggested) => {
+    const candidate = makeProject("candidate", root, {
+      environmentId: linux,
+      repositoryIdentity: null,
+      ...overrides,
+    });
+    expect(
+      suggestCheckoutLinks({ members: [member], projects: [member, candidate] }).map(
+        (project) => project.id,
+      ),
+    ).toEqual(suggested ? ["candidate"] : []);
+  });
+
+  it("skips machines the group already has a checkout on", () => {
+    const sameMachine = makeProject("same", String.raw`D:\Backup\Team\Folder`, {
+      repositoryIdentity: null,
+    });
+    expect(suggestCheckoutLinks({ members: [member], projects: [member, sameMachine] })).toEqual(
+      [],
+    );
   });
 });

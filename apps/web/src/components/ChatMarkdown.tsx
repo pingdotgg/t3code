@@ -1,9 +1,13 @@
-import { m } from "../i18n/messages";
+import { m, type MessageResolver } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
+import {
+  buildFileLinkParentSuffixByPath,
+  fileLinkLabel,
+  formatFilePathPosition,
+} from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
@@ -112,9 +116,12 @@ import { type MediaActionSource } from "./media/MediaActions";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
+  openInFileExplorerLabel,
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
+import { ForeignMachinePath } from "./chat/ForeignMachinePath";
+import { useThreadPathOwnership } from "../state/pathOwnership";
 import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
@@ -474,6 +481,18 @@ function markdownServerConfigFields(config: ServerConfig | null) {
   };
 }
 
+function fileManagerLabel(
+  kind: MarkdownServerConfigFields["revealInFileManager"],
+  action: "open" | "reveal",
+  resolve: MessageResolver,
+): string | undefined {
+  if (action === "open") return openInFileExplorerLabel(kind, resolve);
+  if (kind === undefined) return undefined;
+  return kind === "finder" || kind === "file-explorer" || kind === "files"
+    ? revealInFileExplorerLabelForKind(kind, resolve)
+    : revealInFileExplorerLabelForOs(kind, resolve);
+}
+
 function markdownServerConfigFieldsEqual(
   previous: MarkdownServerConfigFields,
   next: MarkdownServerConfigFields,
@@ -736,14 +755,19 @@ function useChatMarkdownState(
   };
   const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
     useAtomValue(markdownServerConfigFieldsAtom(environmentId));
-  const revealInFileManagerLabel =
-    revealInFileManager === undefined
-      ? undefined
-      : revealInFileManager === "finder" ||
-          revealInFileManager === "file-explorer" ||
-          revealInFileManager === "files"
-        ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
-        : revealInFileExplorerLabelForOs(revealInFileManager, messages);
+  const revealInFileManagerLabel = fileManagerLabel(revealInFileManager, "reveal", messages);
+  const pathOwnership = useThreadPathOwnership(threadRef);
+  const viewingEnvironmentId = pathOwnership.viewingEnvironmentId;
+  const canOperateViewingHost = useEnvironmentScope(
+    viewingEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const viewingConfig = useAtomValue(markdownServerConfigFieldsAtom(viewingEnvironmentId));
+  const [viewingPreferredEditor] = usePreferredEditor(viewingConfig.availableEditors);
+  const openInViewingEditor = useOpenInPreferredEditor(
+    viewingEnvironmentId,
+    viewingConfig.availableEditors,
+  );
   const projects = useProjects();
   const issueProjects = projects.filter((project) => project.environmentId === environmentId);
   // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
@@ -1007,11 +1031,95 @@ function useChatMarkdownState(
       openAt(match ?? panelPath);
     })();
   };
+  const viewingMachineFileLinkChip = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    copyMarkdown: string,
+    path: string,
+  ) => {
+    const targetPath = formatFilePathPosition({ ...fileLinkMeta, path });
+    const viewingId = viewingEnvironmentId;
+    const canOpen = viewingId !== null && canOperateViewingHost;
+    const canUseFileManager = viewingConfig.availableEditors.includes("file-manager");
+    const revealLabel = fileManagerLabel(viewingConfig.revealInFileManager, "reveal", messages);
+    return (
+      <MarkdownFileLink
+        environmentId={viewingId}
+        href={targetPath}
+        targetPath={targetPath}
+        iconPath={path}
+        workspaceRelativePath={null}
+        panelPath={null}
+        line={fileLinkMeta.line}
+        label={fileLinkLabel(
+          {
+            path: fileLinkMeta.filePath,
+            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+          },
+          fileLinkParentSuffixByPath,
+        )}
+        copyMarkdown={copyMarkdown}
+        theme={resolvedTheme}
+        threadRef={threadRef}
+        onOpen={
+          canOpen
+            ? async () => {
+                const metadata = canUseFileManager
+                  ? await getFilesystemMetadata({
+                      environmentId: viewingId,
+                      input: { paths: [path] },
+                    })
+                  : null;
+                return metadata?._tag === "Success" &&
+                  metadata.value.entries[0]?.kind === "directory"
+                  ? openInEditor({
+                      environmentId: viewingId,
+                      input: { cwd: path, editor: "file-manager" },
+                    })
+                  : openInViewingEditor(targetPath);
+              }
+            : undefined
+        }
+        onOpenInPanel={() => undefined}
+        resolveDragPath={async () => path}
+        resolveCopyPaths={async () => ({ fullPath: targetPath, relativePath: targetPath })}
+        openInEditorMenuLabel={openInEditorMenuLabel(viewingPreferredEditor, messages)}
+        directoryOpenLabel={
+          canUseFileManager
+            ? fileManagerLabel(viewingConfig.revealInFileManager, "open", messages)
+            : undefined
+        }
+        onReveal={
+          canOpen && revealLabel !== undefined
+            ? () =>
+                openInEditor({
+                  environmentId: viewingId,
+                  input: { cwd: path, editor: "file-manager", reveal: true },
+                })
+            : undefined
+        }
+        revealLabel={revealLabel}
+      />
+    );
+  };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
   ) => {
+    const ownership = pathOwnership.resolve?.(fileLinkMeta.filePath) ?? null;
+    if (ownership?.kind === "foreign") {
+      return (
+        <ForeignMachinePath
+          path={fileLinkMeta.targetPath}
+          environmentId={ownership.environmentId}
+        />
+      );
+    }
+    if (ownership !== null && ownership.environmentId !== environmentId) {
+      return viewingMachineFileLinkChip(fileLinkMeta, copyMarkdown, ownership.path);
+    }
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,

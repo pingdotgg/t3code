@@ -13240,5 +13240,21 @@
   "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
-  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce."
+  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
+  "8fa3a985c6b54088": "(na innym komputerze)",
+  "88a4b440cc65de03": "(na {machine})",
+  "adaee5c55c884a91": "Otwórz we Finderze",
+  "fb8e828602c8c49d": "Otwórz w Eksploratorze plików",
+  "9476599110dd07f3": "Otwórz w Plikach",
+  "aba01d5a09f22be5": "Otwórz w menedżerze plików",
+  "dd811999eb61c648": "Nie udało się odwiązać folderu",
+  "275ca9767b42fe37": "Odwiąż folder {path}",
+  "af5d5a653060000a": "Odwiąż",
+  "946651e277d8fafb": "Nie udało się powiązać folderu",
+  "615a43d784f52238": "Sugestia: ten sam folder na {machine}",
+  "af18872c1c1448b3": "Powiąż",
+  "d942b4d802f302c7": "Powiąż folder na innym komputerze",
+  "fde92b3480b1b1ff": "Dla kopii tego folderu w innym miejscu, np. na synchronizowanym dysku. Ścieżki z czatu otworzą się wtedy na komputerze, którego używasz.",
+  "7fc043db70cdbe3f": "Komputer",
+  "3efae3f94f2af7d9": "Ścieżka folderu na tym komputerze"
 }

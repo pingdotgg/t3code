@@ -330,7 +330,8 @@ import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
-import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
+import { resolveOpenInTarget, shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
+import { useThreadPathOwnership } from "../state/pathOwnership";
 import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
   PanelLayoutControls,
@@ -1824,7 +1825,13 @@ export default function ChatView(props: ChatViewProps) {
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
-  const openInEnvironmentId = activeThread?.environmentId ?? environmentId;
+  const pathOwnership = useThreadPathOwnership(activeThreadRef ?? undefined);
+  const openInTarget = resolveOpenInTarget({
+    environmentId: activeThread?.environmentId ?? environmentId,
+    path: gitCwd,
+    resolve: pathOwnership.resolve,
+  });
+  const openInEnvironmentId = openInTarget.environmentId;
   const availableEditors =
     useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
@@ -1841,7 +1848,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentId: openInEnvironmentId,
     keybindings,
     availableEditors,
-    openInCwd: gitCwd,
+    openInCwd: openInTarget.path,
   });
   const manualCompactionProviderAvailable = hasAvailableCompactionProvider({
     providers: providerInstanceEntries,
@@ -4191,6 +4198,8 @@ export default function ChatView(props: ChatViewProps) {
                   keybindings={keybindings}
                   availableEditors={availableEditors}
                   showOpenInPicker={showOpenInPicker}
+                  openInEnvironmentId={openInEnvironmentId}
+                  openInCwd={openInTarget.path}
                   openInShortcutEnabled={
                     !(
                       rightPanelOpen &&

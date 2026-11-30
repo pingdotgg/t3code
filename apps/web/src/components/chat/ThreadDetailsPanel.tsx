@@ -74,6 +74,9 @@ interface ThreadDetailsPanelProps extends Pick<
   showOpenInPicker: boolean;
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
+  /** This computer when the thread's folder has a copy here, else the thread's machine. */
+  openInEnvironmentId: EnvironmentId;
+  openInCwd: string | null;
   workspaceMutationId: string | null;
   isGitRepo: boolean;
   /** False when no worktree can come from this folder, so it offers no workspace modes. */
@@ -222,9 +225,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           openIn: show.openIn ? (
             <OpenInPicker
               keybindings={props.keybindings}
-              environmentId={props.environmentId}
+              environmentId={props.openInEnvironmentId}
               availableEditors={props.availableEditors}
-              openInCwd={props.gitCwd}
+              openInCwd={props.openInCwd}
               enableShortcut={props.openInShortcutEnabled}
               displayMode="panel"
             />

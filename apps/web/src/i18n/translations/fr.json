@@ -13232,5 +13232,21 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "8fa3a985c6b54088": "(sur une autre machine)",
+  "88a4b440cc65de03": "(sur {machine})",
+  "adaee5c55c884a91": "Ouvrir dans le Finder",
+  "fb8e828602c8c49d": "Ouvrir dans l’Explorateur de fichiers",
+  "9476599110dd07f3": "Ouvrir dans Fichiers",
+  "aba01d5a09f22be5": "Ouvrir dans le gestionnaire de fichiers",
+  "dd811999eb61c648": "Impossible de dissocier le dossier",
+  "275ca9767b42fe37": "Dissocier le dossier {path}",
+  "af5d5a653060000a": "Dissocier",
+  "946651e277d8fafb": "Impossible d’associer le dossier",
+  "615a43d784f52238": "Suggestion : le même dossier sur {machine}",
+  "af18872c1c1448b3": "Associer",
+  "d942b4d802f302c7": "Associer un dossier sur une autre machine",
+  "fde92b3480b1b1ff": "Pour une copie de ce dossier ailleurs, comme un disque synchronisé. Les chemins du chat s’ouvrent alors sur la machine que vous utilisez.",
+  "7fc043db70cdbe3f": "Machine",
+  "3efae3f94f2af7d9": "Chemin du dossier sur cette machine"
 }

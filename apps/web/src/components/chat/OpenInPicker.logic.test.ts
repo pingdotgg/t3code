@@ -1,7 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { resolvePathOwnership, type PathOwnershipRoot } from "@t3tools/shared/pathOwnership";
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileManagerActionForPath, shouldShowOpenInPicker } from "./OpenInPicker.logic";
+import {
+  fileManagerActionForPath,
+  resolveOpenInTarget,
+  shouldShowOpenInPicker,
+} from "./OpenInPicker.logic";
 
 describe("shouldShowOpenInPicker", () => {
   it("shows both local environments when the primary has a separate WSL home", () => {
@@ -35,5 +40,42 @@ describe("fileManagerActionForPath", () => {
     ] as const) {
       expect(fileManagerActionForPath({ isFolder, isSettled, canReveal })).toBe(action);
     }
+  });
+});
+
+describe("resolveOpenInTarget", () => {
+  const windows = EnvironmentId.make("windows");
+  const linux = EnvironmentId.make("linux");
+  const windowsRoot = String.raw`G:\My Drive\Team Folder`;
+  const linuxRoot = "/home/user/Google Drive/Team Folder";
+  const resolveFrom = (roots: ReadonlyArray<PathOwnershipRoot<EnvironmentId>>) => (path: string) =>
+    resolvePathOwnership({
+      path,
+      threadEnvironmentId: windows,
+      threadOs: "windows",
+      viewingEnvironmentId: linux,
+      viewingOs: "linux",
+      roots,
+    });
+
+  it.each([
+    ["no resolver keeps the thread's machine", null, { environmentId: windows, path: windowsRoot }],
+    [
+      "a linked copy on this computer opens here",
+      resolveFrom([
+        { environmentId: windows, root: windowsRoot, isCheckout: true },
+        { environmentId: linux, root: linuxRoot, isCheckout: true },
+      ]),
+      { environmentId: linux, path: linuxRoot },
+    ],
+    [
+      "without a copy here it stays on the thread's machine",
+      resolveFrom([{ environmentId: windows, root: windowsRoot, isCheckout: true }]),
+      { environmentId: windows, path: windowsRoot },
+    ],
+  ] as const)("%s", (_name, resolve, expected) => {
+    expect(resolveOpenInTarget({ environmentId: windows, path: windowsRoot, resolve })).toEqual(
+      expected,
+    );
   });
 });
