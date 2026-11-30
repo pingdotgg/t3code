@@ -353,7 +353,7 @@ it.effect(
       const paired = yield* sessions.verify(second.accessToken);
       yield* exercise(paired, "co_owner");
       assert.deepStrictEqual((yield* sessions.verify(second.accessToken)).scopes, paired.scopes);
-    }).pipe(Effect.provide(MemoryChanges.layer), Effect.provide(layer)),
+    }).pipe(Effect.provide(MemoryChanges.layer.pipe(Layer.provideMerge(layer)))),
 );
 
 it.effect("a teammate links, lists and removes only their own devices", () =>
