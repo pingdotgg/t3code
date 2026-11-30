@@ -113,6 +113,35 @@ impl ConnApp {
         }
     }
 
+    /// A page in browser tab `from` asked to open `url` in a new tab. The tab joins `from`'s
+    /// thread: a thread that is not shown gets it in its parked panel, where its agent can
+    /// drive it, and the shown panel stays as the user left it.
+    pub(crate) fn open_browser_tab_from(
+        &mut self,
+        url: String,
+        background: bool,
+        from: Option<conn_state::BrowserTabId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let parked_owner = from
+            .and_then(|id| {
+                self.thread_panels
+                    .owner_of_browser(id, &self.right_panel_tabs)
+            })
+            .filter(|owner| self.thread_panels.owner() != Some(owner));
+        let Some(owner) = parked_owner else {
+            self.open_browser_tab(url, background, cx);
+            return;
+        };
+        let id =
+            self.thread_panels
+                .open_parked_browser(&owner, background, &mut self.right_panel_tabs);
+        self.right_panel
+            .update(cx, |panel, _| panel.queue_browser_url(id, url));
+        self.save_thread_panels(cx);
+        self.sync_preview_host(cx);
+    }
+
     /// Opens `url` in a new browser tab (`openUrlInPreview`): it shows, unless `background`
     /// keeps the tab behind the active one.
     pub(crate) fn open_browser_tab(
@@ -292,8 +321,36 @@ impl ConnApp {
         } else {
             RightPanelTab::Tasks
         };
-        self.thread_panels
-            .prepare(owner, tab, &mut self.right_panel_tabs);
+        // A named tab is one of this thread's desktop tabs: it shows when the thread does,
+        // not the tab the thread showed last.
+        let named = match (&request.tab_id, request.panel) {
+            (Some(record), AgentPanelKind::Browser) => {
+                let id = self
+                    .preview_host
+                    .browser_tab_of(&owner.environment, record)
+                    .filter(|id| {
+                        self.thread_panels
+                            .owner_of_browser(*id, &self.right_panel_tabs)
+                            .as_ref()
+                            == Some(owner)
+                    });
+                match id {
+                    Some(id) => Some(id),
+                    None => {
+                        return Some(format!("Conn has no browser tab {record} for this thread."));
+                    }
+                }
+            }
+            _ => None,
+        };
+        match named {
+            Some(id) => self
+                .thread_panels
+                .prepare_browser(owner, id, &mut self.right_panel_tabs),
+            None => self
+                .thread_panels
+                .prepare(owner, tab, &mut self.right_panel_tabs),
+        }
         self.save_thread_panels(cx);
         // The server waits for a new Browser tab to register; without it the agent falls back
         // to the server's own browser, which cannot reach this Mac's local sites.

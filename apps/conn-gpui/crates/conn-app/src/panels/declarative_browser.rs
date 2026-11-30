@@ -85,7 +85,8 @@ pub(crate) enum DeclarativeBrowserEvent {
     TitleChanged,
     AddressChanged,
     NavChanged,
-    OpenTab(NewTabRequest),
+    /// A page asked for a new tab; the second field is the asking page's tab.
+    OpenTab(NewTabRequest, Option<BrowserTabId>),
     Annotation(AnnotationAction),
     #[cfg(feature = "panel-laravel-toolbar")]
     OpenDatabaseQuery(String),
@@ -692,7 +693,11 @@ impl DeclarativeBrowserPanel {
                         cx.emit(DeclarativeBrowserEvent::NavChanged);
                     }
                     BrowserTabEvent::OpenTab(request) => {
-                        cx.emit(DeclarativeBrowserEvent::OpenTab(request.clone()));
+                        let from = this
+                            .tab_surfaces
+                            .iter()
+                            .find_map(|(tab, sid)| (sid == &sid_tab).then_some(*tab));
+                        cx.emit(DeclarativeBrowserEvent::OpenTab(request.clone(), from));
                     }
                 }
                 this.sync_surface_state_if_changed(&sid_tab, cx);
@@ -2992,7 +2997,7 @@ mod tests {
                     DeclarativeBrowserEvent::TitleChanged => "title",
                     DeclarativeBrowserEvent::AddressChanged => "address",
                     DeclarativeBrowserEvent::NavChanged => "nav",
-                    DeclarativeBrowserEvent::OpenTab(_) => "open_tab",
+                    DeclarativeBrowserEvent::OpenTab(..) => "open_tab",
                     DeclarativeBrowserEvent::Annotation(_) => "annotation",
                     #[cfg(feature = "panel-laravel-toolbar")]
                     DeclarativeBrowserEvent::OpenDatabaseQuery(_) => "open_db_query",

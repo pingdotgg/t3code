@@ -280,6 +280,50 @@ impl ThreadPanels {
     /// Opens a tab of kind `tab` on a thread that is not shown, so it is there when the thread
     /// shows (`preparePanel`). `shown` is the shown thread's tabs, which share the id range.
     pub fn prepare(&mut self, owner: &PanelOwner, tab: RightPanelTab, shown: &mut RightPanelTabs) {
+        self.update_parked(owner, shown, |tabs| {
+            tabs.open(tab);
+        });
+        self.mark_open(owner);
+    }
+
+    /// Shows browser tab `id`, one of thread `owner`'s, when that thread shows next.
+    pub fn prepare_browser(
+        &mut self,
+        owner: &PanelOwner,
+        id: BrowserTabId,
+        shown: &mut RightPanelTabs,
+    ) {
+        self.update_parked(owner, shown, |tabs| {
+            tabs.activate(PanelSurface::Browser(id));
+        });
+        self.mark_open(owner);
+    }
+
+    /// Adds a browser tab to a thread that is not shown, as a link on one of its pages asks
+    /// (`openUrlInPreview`): shown next unless `background`.
+    pub fn open_parked_browser(
+        &mut self,
+        owner: &PanelOwner,
+        background: bool,
+        shown: &mut RightPanelTabs,
+    ) -> BrowserTabId {
+        self.update_parked(owner, shown, |tabs| {
+            if background {
+                tabs.new_background_browser()
+            } else {
+                tabs.new_browser()
+            }
+        })
+    }
+
+    /// Changes the tabs of thread `owner`, which is not shown. Browser ids stay unique across
+    /// threads: `shown` shares their range.
+    fn update_parked<R>(
+        &mut self,
+        owner: &PanelOwner,
+        shown: &mut RightPanelTabs,
+        change: impl FnOnce(&mut RightPanelTabs) -> R,
+    ) -> R {
         debug_assert_ne!(
             self.owner.as_ref(),
             Some(owner),
@@ -287,11 +331,17 @@ impl ThreadPanels {
         );
         let panel = self.parked.entry(owner.clone()).or_default();
         panel.tabs.next_browser = self.next_browser.max(shown.next_browser);
-        panel.tabs.open(tab);
-        panel.open = true;
+        let out = change(&mut panel.tabs);
         self.next_browser = panel.tabs.next_browser;
         shown.next_browser = self.next_browser;
         self.touch(owner);
+        out
+    }
+
+    fn mark_open(&mut self, owner: &PanelOwner) {
+        if let Some(panel) = self.parked.get_mut(owner) {
+            panel.open = true;
+        }
     }
 
     /// A draft became thread `thread` on the same environment: its panel goes with it.
@@ -791,6 +841,33 @@ mod tests {
             .collect();
         assert_eq!(forgotten, [b1]);
         assert!(panels.forget(&"env:b".into()).is_empty());
+    }
+
+    #[test]
+    fn a_parked_thread_shows_the_browser_tab_asked_for() {
+        let mut panels = ThreadPanels::default();
+        let mut shown = ThreadPanel::default();
+        panels.switch(Some("env:a".into()), &mut shown);
+        let PanelSurface::Browser(a1) = shown.tabs.add(RightPanelTab::Browser) else {
+            panic!("a browser tab")
+        };
+        shown.tabs.add(RightPanelTab::Browser);
+        panels.switch(Some("env:b".into()), &mut shown);
+
+        // An agent names A's first tab, though A showed its second last.
+        panels.prepare_browser(&"env:a".into(), a1, &mut shown.tabs);
+        // A link on one of A's pages opens a tab behind it, then one in front.
+        let behind = panels.open_parked_browser(&"env:a".into(), true, &mut shown.tabs);
+        assert!(shown.tabs.tabs().is_empty(), "B's panel does not change");
+        panels.switch(Some("env:a".into()), &mut shown);
+        assert_eq!(shown.tabs.active(), Some(&PanelSurface::Browser(a1)));
+        assert!(shown.tabs.browser_ids().any(|id| id == behind));
+
+        panels.switch(Some("env:b".into()), &mut shown);
+        let front = panels.open_parked_browser(&"env:a".into(), false, &mut shown.tabs);
+        assert_ne!(front, behind, "ids never repeat");
+        panels.switch(Some("env:a".into()), &mut shown);
+        assert_eq!(shown.tabs.active(), Some(&PanelSurface::Browser(front)));
     }
 
     #[test]

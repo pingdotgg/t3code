@@ -85,6 +85,49 @@ fn closing_the_opener_keeps_a_background_tabs_link(cx: &mut TestAppContext) {
     assert_eq!(target.as_deref(), Some(LINK));
 }
 
+/// A link on a page of a thread that is not shown (its agent clicked it) opens its tab in that
+/// thread's panel, where the agent can drive it. The shown thread's panel does not change.
+#[gpui_kit::test]
+fn a_parked_pages_link_opens_its_tab_in_the_pages_thread(cx: &mut TestAppContext) {
+    use conn_state::PanelSurface;
+    const LINK: &str = "https://docs.example/";
+    let (window, app) = mount_two_thread_app(cx);
+    let (opener, _) = open_thread_browser(cx, window, &app, "thread-selected");
+    let (shown, _) = open_thread_browser(cx, window, &app, "thread-other");
+    let shown_tabs =
+        |cx: &mut TestAppContext| cx.update(|cx| app.read(cx).right_panel_tabs().tabs().to_vec());
+    let before = shown_tabs(cx);
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.open_browser_tab_from(LINK.into(), false, Some(opener), cx)
+        })
+    });
+    render_frames(cx, window);
+    assert_eq!(shown_tabs(cx), before, "the shown thread keeps its tabs");
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).right_panel_tabs().active(),
+            Some(&PanelSurface::Browser(shown))
+        );
+    });
+
+    cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
+    render_frames(cx, window);
+    let (tabs, active) = cx.update(|cx| {
+        let app = app.read(cx);
+        (
+            app.right_panel_tabs().browser_ids().collect::<Vec<_>>(),
+            app.right_panel_tabs().active().cloned(),
+        )
+    });
+    assert_eq!(tabs.len(), 2, "the link's tab joined the opener's thread");
+    let link_tab = tabs[1];
+    assert_eq!(active, Some(PanelSurface::Browser(link_tab)));
+    let target = cx.update(|cx| app.read(cx).browser_target_for_test(link_tab, cx));
+    assert_eq!(target.as_deref(), Some(LINK));
+}
+
 /// Each thread has its own browser tabs (`rightPanelStore.byThreadKey`). A tab that does not
 /// show keeps its browser, so its page (scroll, form values) is still there when it shows
 /// again, after a thread switch or a sibling tab's close. A deleted thread's browsers go.

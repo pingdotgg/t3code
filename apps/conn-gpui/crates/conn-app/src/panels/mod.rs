@@ -199,6 +199,8 @@ pub(crate) enum RightPanelEvent {
     OpenBrowserTab {
         url: String,
         background: bool,
+        /// The browser tab whose page asked, so the new tab joins that tab's thread.
+        from: Option<BrowserTabId>,
     },
     /// A browser tab's title changed, so the tab strip shows it.
     BrowserTitleChanged,
@@ -391,6 +393,7 @@ impl RightPanel {
                     cx.emit(RightPanelEvent::OpenBrowserTab {
                         url: url.clone(),
                         background: false,
+                        from: None,
                     });
                 }
             },
@@ -483,6 +486,14 @@ impl RightPanel {
         self.load_browser(id, url, Navigation::User, cx);
     }
 
+    /// Gives new tab `id` of a thread that is not shown the address it loads once its page is
+    /// made, for the agent or when the thread shows. Loading now would file it under the shown
+    /// thread.
+    pub fn queue_browser_url(&mut self, id: BrowserTabId, url: String) {
+        self.pending_browser_urls.retain(|(tab, ..)| *tab != id);
+        self.pending_browser_urls.push((id, url, Navigation::User));
+    }
+
     /// Loads the saved address of browser tab `id` at startup. Nothing is recorded in the history:
     /// the address is where the page ended up, not something the user opened.
     pub fn restore_browser(&mut self, id: BrowserTabId, url: String, cx: &mut Context<'_, Self>) {
@@ -558,10 +569,11 @@ impl RightPanel {
                 declarative_browser::DeclarativeBrowserEvent::NavChanged => {
                     cx.emit(RightPanelEvent::BrowserNavChanged);
                 }
-                declarative_browser::DeclarativeBrowserEvent::OpenTab(request) => {
+                declarative_browser::DeclarativeBrowserEvent::OpenTab(request, from) => {
                     cx.emit(RightPanelEvent::OpenBrowserTab {
                         url: request.url.clone(),
                         background: request.background,
+                        from: *from,
                     });
                 }
                 declarative_browser::DeclarativeBrowserEvent::Annotation(action) => {
@@ -720,15 +732,19 @@ impl RightPanel {
             },
         )
         .detach();
-        cx.subscribe(&browser, |_, _, event: &BrowserTabEvent, cx| match event {
-            BrowserTabEvent::TitleChanged => cx.emit(RightPanelEvent::BrowserTitleChanged),
-            BrowserTabEvent::AddressChanged => cx.emit(RightPanelEvent::BrowserAddressChanged),
-            BrowserTabEvent::NavChanged => cx.emit(RightPanelEvent::BrowserNavChanged),
-            BrowserTabEvent::OpenTab(request) => cx.emit(RightPanelEvent::OpenBrowserTab {
-                url: request.url.clone(),
-                background: request.background,
-            }),
-        })
+        cx.subscribe(
+            &browser,
+            move |_, _, event: &BrowserTabEvent, cx| match event {
+                BrowserTabEvent::TitleChanged => cx.emit(RightPanelEvent::BrowserTitleChanged),
+                BrowserTabEvent::AddressChanged => cx.emit(RightPanelEvent::BrowserAddressChanged),
+                BrowserTabEvent::NavChanged => cx.emit(RightPanelEvent::BrowserNavChanged),
+                BrowserTabEvent::OpenTab(request) => cx.emit(RightPanelEvent::OpenBrowserTab {
+                    url: request.url.clone(),
+                    background: request.background,
+                    from: Some(id),
+                }),
+            },
+        )
         .detach();
         // "Open in Database" on a query of the debug bar.
         #[cfg(feature = "panel-laravel-toolbar")]
