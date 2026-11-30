@@ -11869,65 +11869,72 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("measures a model outside the catalog against the window Claude reports", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const modelSelection = {
-        instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
-        model: "gateway-model",
-      } satisfies ModelSelection;
-      assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), undefined);
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-reported-context-window"),
-          text: "Continue.",
-          attachments: [],
-          modelSelection,
-        }),
-      );
-      const usage = { ...zeroUsage, input_tokens: 9_667, output_tokens: 2 };
-      const frames = [
-        usageStreamFrame({ type: "message_start", message: { id: "msg_gateway", usage } }),
-        makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000680",
-          result: "OK",
-          modelUsage: {
-            "gateway-model": {
-              inputTokens: 9_667,
-              outputTokens: 2,
-              cacheReadInputTokens: 0,
-              cacheCreationInputTokens: 0,
-              webSearchRequests: 0,
-              costUSD: 0,
-              contextWindow: 1_048_576,
-              maxOutputTokens: 32_000,
+  it.effect.each([
+    { model: "gateway-model", reportedAs: "gateway-model" },
+    { model: "gateway-model[1m]", reportedAs: "gateway-model[1m]" },
+    // Claude Code drops `[1m]` from a Claude model id before sending it and reports usage under that id.
+    { model: "gateway/claude-opus-5-5[1m]", reportedAs: "gateway/claude-opus-5-5" },
+  ] as const)(
+    "measures $model outside the catalog against the window Claude reports",
+    ({ model, reportedAs }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+          model,
+        } satisfies ModelSelection;
+        assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), undefined);
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-reported-context-window"),
+            text: "Continue.",
+            attachments: [],
+            modelSelection,
+          }),
+        );
+        const usage = { ...zeroUsage, input_tokens: 9_667, output_tokens: 2 };
+        const frames = [
+          usageStreamFrame({ type: "message_start", message: { id: "msg_gateway", usage } }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000680",
+            result: "OK",
+            modelUsage: {
+              [reportedAs]: {
+                inputTokens: 9_667,
+                outputTokens: 2,
+                cacheReadInputTokens: 0,
+                cacheCreationInputTokens: 0,
+                webSearchRequests: 0,
+                costUSD: 0,
+                contextWindow: 1_048_576,
+                maxOutputTokens: 32_000,
+              },
             },
-          },
-        }),
-      ];
-      for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
-      const terminal = yield* Queue.take(harness.terminalReceipts);
-      assert.equal(terminal.status, "completed");
-      const windows = harness.events.flatMap((event) =>
-        event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
-          ? [event.providerTurn.tokenUsage.maxTokens]
-          : [],
-      );
-      assert.deepEqual(windows, [null, 1_048_576]);
-      assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), 1_048_576);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+          }),
+        ];
+        for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "completed");
+        const windows = harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+            ? [event.providerTurn.tokenUsage.maxTokens]
+            : [],
+        );
+        assert.deepEqual(windows, [null, 1_048_576]);
+        assert.strictEqual(harness.runtime.getModelContextWindow?.(modelSelection), 1_048_576);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
@@ -14844,6 +14851,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ["quoted_computed_timer", 'sleep "$((29 * 60))"; date', true],
           ["expanded_timer", 'sleep "${DELAY:-60}"; date', true],
           ["unit_timer", 'sleep 5m && echo "Time to check the build"', true],
+          ["fractional_timer", "sleep .5m; date", true],
+          ["single_quoted_fractional_timer", "sleep '.5m'; date", true],
           ["quoted_note_timer", 'sleep 60 && echo "Timer finished; check build"', true],
           ["endless_sleep", "sleep infinity", false],
           ["delayed_server", "sleep 5 && npm run dev", false],

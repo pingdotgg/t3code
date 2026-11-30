@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Cerrar la vista previa flotante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} pestaña del navegador} other {Ver {count} pestañas del navegador}}",
   "50abaf3c0482c1fb": "Mira y controla las pestañas del navegador abiertas en este hilo",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nueva pestaña",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Conectando con el dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Mira y controla los dispositivos abiertos en este hilo",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Fallos al iniciar",
@@ -4907,7 +4907,7 @@
   "c6339e4d34ec73c1": "Muestra el estado completo de Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre los subagentes de este turno",
-  "033b171a794d21df": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
   "8b860386e64fd37e": "Abre los mensajes en cola para enviarlos ahora, editarlos o quitarlos",
   "9d95dabc4cf982ea": "{count, plural, one {{count} en cola} other {{count} en cola}}",
   "9073907c0a93baa1": "Desplazarse al final",
@@ -5632,7 +5632,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Adjuntar una merge request por URL o número} cr {Adjuntar una solicitud de cambios por URL o número} other {Adjuntar una pull request por URL o número}}",
   "a7ae53d702ca2548": "Quitar de este hilo",
   "ae76dd262f9f5a43": "El proyecto sigue haciendo seguimiento del repositorio",
-  "518ca475a032d313": "{terms} vinculadas",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Actualizar el estado del repositorio",
   "94662355bd93e456": "No es un repositorio Git",
