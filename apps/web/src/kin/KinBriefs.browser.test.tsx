@@ -74,13 +74,13 @@ describe("Settings → Briefs", () => {
     setup([{ kind: "morning", at: "08:00", days: weekdays, around: false, on: true, page: true }]);
     await using _screen = await render(setting());
     await expect.element(page.getByText("Morning page")).toBeVisible();
-    await expect.element(page.getByText("08:00 · Weekdays")).toBeVisible();
+    await expect.element(page.getByText("8:00 AM · Weekdays")).toBeVisible();
     await expect.element(page.getByText(/Times are in/)).toBeVisible();
 
     // The switch says on or off; the line keeps saying when.
     await userEvent.click(page.getByRole("switch", { name: "Morning page: On" }));
     await expect.element(page.getByRole("switch", { name: "Morning page: Off" })).not.toBeChecked();
-    await expect.element(page.getByText("08:00 · Weekdays", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("8:00 AM · Weekdays", { exact: true })).toBeVisible();
     await userEvent.click(page.getByRole("switch", { name: "Morning page: Off" }));
     await expect.element(page.getByRole("switch", { name: "Morning page: On" })).toBeChecked();
     expect(host.saves.map((save) => [save.on, save.changed])).toEqual([
@@ -95,7 +95,7 @@ describe("Settings → Briefs", () => {
     await userEvent.click(sheet.getByRole("button", { name: "Fri" }));
     await userEvent.click(sheet.getByRole("button", { name: "Save check-in" }));
     await expect.element(sheet).not.toBeInTheDocument();
-    await expect.element(page.getByText("07:15 · Mon, Tue, Wed, Thu")).toBeVisible();
+    await expect.element(page.getByText("7:15 AM · Mon, Tue, Wed, Thu")).toBeVisible();
     expect(host.saves.at(-1)).toEqual({
       kind: "morning",
       at: "07:15",
@@ -109,7 +109,7 @@ describe("Settings → Briefs", () => {
     setup([{ kind: "morning", at: "09:30", days: [0, 1, 2, 3, 4, 5, 6], around: true, on: true }]);
     await using _screen = await render(setting());
     await expect.element(page.getByText("Morning brief")).toBeVisible();
-    await expect.element(page.getByText("Around 09:30 · Every day")).toBeVisible();
+    await expect.element(page.getByText("Around 9:30 AM · Every day")).toBeVisible();
     expect(page.getByRole("switch").elements()).toHaveLength(0);
   });
 });
