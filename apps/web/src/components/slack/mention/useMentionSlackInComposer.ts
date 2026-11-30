@@ -114,6 +114,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       [record],
     );
     const toastId = toastManager.add({
+      id: `slack-mention:${target.environmentId}:${target.threadId}`,
       type: "success",
       title: gt("Added to composer in {thread}", { thread: thread.title }),
       data: { actionVariant: "outline" },
