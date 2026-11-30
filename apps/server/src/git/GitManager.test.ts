@@ -4842,6 +4842,36 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("matches a same-repo PR when the remote URL still uses a renamed repository slug", () =>
+    Effect.sync(() => {
+      // origin is https://github.com/octo/old-name; GitHub lists the PR under the current name.
+      const headContext = {
+        headBranch: "feature/renamed",
+        headRepositoryNameWithOwner: "octo/old-name",
+        headRepositoryOwnerLogin: "octo",
+        isCrossRepository: false,
+      };
+
+      expect(
+        GitManager.matchesBranchHeadContext(
+          {
+            number: 169,
+            title: "Draft PR",
+            url: "https://github.com/octo/new-name/pull/169",
+            baseRefName: "main",
+            headRefName: "feature/renamed",
+            state: "open",
+            updatedAt: Option.none(),
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "octo/new-name",
+            headRepositoryOwnerLogin: "octo",
+          },
+          headContext,
+        ),
+      ).toBe(true);
+    }),
+  );
+
   it.effect("accepts fork PR metadata when origin is the fork checkout remote", () =>
     Effect.sync(() => {
       const headContext = {
