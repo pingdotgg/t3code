@@ -14,6 +14,7 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerSelfUpdateOutcome,
   WS_METHODS,
+  CALM_HOST_PRESSURE,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -109,6 +110,7 @@ function session(client: WsRpcProtocolClient): RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
 }
@@ -576,6 +578,51 @@ describe("server state projection", () => {
       }),
   );
 
+  it.effect("saves provider check stamps at most every five minutes", () =>
+    Effect.gen(function* () {
+      const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+      const checked = (checkedAt: string, enabled = true) =>
+        snapshotEvent({
+          ...CONFIG,
+          providers: [
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              enabled,
+              checkedAt,
+              usageLimits: { checkedAt },
+            } as unknown as ServerConfig["providers"][number],
+          ],
+        });
+      const savedStamps = Effect.map(Ref.get(saved), (configs) =>
+        configs.map((config) => config.providers[0]?.checkedAt),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* makeConfigPersistenceHarness((_id, config) =>
+            Ref.update(saved, (values) => [...values, config]),
+          );
+          yield* h.send(checked("2026-11-28T00:00:00.000Z"));
+          yield* TestClock.adjust("10 seconds");
+          yield* h.send(checked("2026-11-28T00:00:10.000Z"));
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* savedStamps).toEqual(["2026-11-28T00:00:00.000Z"]);
+
+          yield* h.send(checked("2026-11-28T00:00:20.000Z", false));
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* savedStamps).toEqual([
+            "2026-11-28T00:00:00.000Z",
+            "2026-11-28T00:00:20.000Z",
+          ]);
+
+          yield* TestClock.adjust("5 minutes");
+          yield* h.send(checked("2026-11-28T00:05:40.000Z", false));
+          yield* TestClock.adjust("10 seconds");
+          expect((yield* savedStamps).at(-1)).toBe("2026-11-28T00:05:40.000Z");
+        }),
+      );
+    }),
+  );
+
   it.effect("saves once across transient themes, usage sources and stall updates", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
@@ -849,6 +896,18 @@ describe("server state projection", () => {
       stage: "resuming",
       fromVersion: "0.0.30",
       targetVersion: "0.0.31",
+    });
+    expect(
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "complete",
+        result: { targetVersion: "0.0.31", method: "boot-service", updateId: "update-1" },
+      }),
+    ).toEqual({
+      status: "running",
+      stage: "resuming",
+      fromVersion: "0.0.30",
+      targetVersion: "0.0.31",
+      updateId: "update-1",
     });
     expect(
       serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
@@ -1465,7 +1524,11 @@ describe("server state projection", () => {
           yield* Queue.offer(events, {
             version: 1,
             type: "snapshot",
-            config: { ...CONFIG, lastEventLoopStall },
+            config: {
+              ...CONFIG,
+              lastEventLoopStall,
+              hostPressure: { ...CALM_HOST_PRESSURE, memory: "severe" },
+            },
           });
           const projected = yield* SubscriptionRef.changes(state).pipe(
             Stream.filter((value) =>
@@ -1483,7 +1546,10 @@ describe("server state projection", () => {
       );
 
       // Cached, it would read as a fresh freeze on the next launch.
-      expect(yield* Queue.take(savedConfigs)).not.toHaveProperty("lastEventLoopStall");
+      const saved = yield* Queue.take(savedConfigs);
+      expect(saved).not.toHaveProperty("lastEventLoopStall");
+      // Never read back, and changes every sample while memory is short.
+      expect(saved).not.toHaveProperty("hostPressure");
     }),
   );
 });
