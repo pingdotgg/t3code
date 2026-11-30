@@ -1599,6 +1599,101 @@ it.layer(
     }),
   );
 
+  it.effect.each([
+    ["zsh", "\r\x1b[0m\x1b[27m\x1b[24m\x1b[J% \x1b[K", "\x1b[?1h\x1b=\x1b[?2004h"],
+    ["bash", "\x1b[?2004h", "$ "],
+    ["bash with a colored prompt", "\x1b[?2004h\x1b[0", "m$ "],
+    ["bash with a window title", "\x1b[?2004h\x1b]0;~", "\x07$ "],
+  ] as const)(
+    "closes a successful %s setup shell whose prompt redraw ends in a separate write",
+    ([, firstWrite, lastWrite]) =>
+      Effect.gen(function* () {
+        // An idle check that starts before the last write sees it arrive during the check.
+        let duringCheck: Effect.Effect<void> = Effect.void;
+        const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
+          shellResolver: () => "/bin/zsh",
+          subprocessPollIntervalMs: 60_000,
+          subprocessInspector: () =>
+            Effect.suspend(() => duringCheck).pipe(
+              Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+            ),
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        const written = yield* Deferred.make<void>();
+        const redrawSeen = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === lastWrite
+            ? Deferred.succeed(redrawSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const runner = yield* ProjectSetupScriptRunner.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                TerminalManager.TerminalManager,
+                TerminalManager.TerminalManager.of({
+                  ...manager,
+                  write: (input) =>
+                    manager
+                      .write(input)
+                      .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
+                }),
+              ),
+              Layer.mock(ProjectService.ProjectService)({}),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadShell: () => Effect.succeed(null),
+              }),
+              ServerSettings.layerTest(),
+            ),
+          ),
+        );
+        const result = yield* runner.runForThread({
+          threadId: "thread-1",
+          worktreePath: baseDir,
+          project: {
+            id: ProjectId.make("project-setup"),
+            workspaceRoot: baseDir,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "echo setup-ready",
+                icon: "play",
+                runOnWorktreeCreate: true,
+              },
+            ],
+          },
+          observeCompletion: {},
+        });
+        if (result.status !== "started" || !result.completion) {
+          return yield* Effect.die("setup did not start an observed run");
+        }
+        const shell = ptyAdapter.processes[0]!;
+        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        shell.emitData(`${firstWrite}${lastWrite}`);
+        yield* Deferred.await(written);
+        const sentinel = String(shell.writes[0]).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        let redrawEnded = false;
+        const endRedraw = Effect.suspend(() => {
+          if (redrawEnded) return Effect.void;
+          redrawEnded = true;
+          shell.emitData(lastWrite);
+          return Deferred.await(redrawSeen);
+        });
+        duringCheck = endRedraw;
+        shell.emitData(`\x1b[?2004l\r\n\r\n${sentinel}0\r\n`);
+        shell.emitData(firstWrite);
+        const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("500 millis");
+        yield* endRedraw;
+        // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
+        yield* TestClock.adjust("250 millis");
+
+        expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
+        expect(shell.killed).toBe(true);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(3);

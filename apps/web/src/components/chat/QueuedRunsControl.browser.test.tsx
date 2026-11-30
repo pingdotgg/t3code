@@ -186,12 +186,12 @@ it.each([false, true])(
   },
 );
 
-it("previews assistant quotes as readable text and preserves the citation when editing", async () => {
+it("links queued assistant quotes to their source and preserves the citation when editing", async () => {
   setup();
   const quotedText = "Cache the parsed config per worktree.";
-  const quote = serializeAssistantCitation({
+  const citation = {
     version: 1,
-    environmentId: EnvironmentId.make("environment:test"),
+    environmentId: EnvironmentId.make("environment:linked"),
     threadId: ThreadId.make("thread:test"),
     messageId: MessageId.make("message:assistant"),
     text: quotedText,
@@ -199,8 +199,11 @@ it("previews assistant quotes as readable text and preserves the citation when e
     end: quotedText.length,
     prefix: "",
     suffix: "",
-  });
-  const quoteAndText = `${quote}\n\nWhy per worktree?`;
+  } as const;
+  const quote = serializeAssistantCitation(citation);
+  const comment = "What happens when a worktree is removed?";
+  const commentedQuote = serializeAssistantCitation({ ...citation, comment });
+  const quoteAndText = `About this decision:\n\n${commentedQuote}\n\nWhy per worktree?`;
   const inlineImage = formatComposerContextReference({
     kind: "image",
     contextId: toComposerContextId("header"),
@@ -210,11 +213,6 @@ it("previews assistant quotes as readable text and preserves the citation when e
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
-      {
-        run: { id: "run:quote-only", userMessageId: "message:quote-only" },
-        text: quote,
-        attachments: [],
-      },
       {
         run: { id: "run:quote-and-text", userMessageId: "message:quote-and-text" },
         text: quoteAndText,
@@ -228,11 +226,20 @@ it("previews assistant quotes as readable text and preserves the citation when e
     ],
   };
   const onEditQueuedRun = vi.fn();
-  await using _screen = await renderQueue({ onEditQueuedRun });
+  await using _screen = await renderQueue({
+    onEditQueuedRun,
+    optimisticMessages: [
+      { id: MessageId.make("message:pending"), inputIntent: "queued_turn", text: quote },
+    ],
+  });
 
-  await expect.element(page.getByText(quotedText, { exact: true })).toBeVisible();
+  const commentedChip = page.getByRole("link", { name: `View cited assistant text: ${comment}` });
+  await expect.element(commentedChip).toBeVisible();
+  expect(commentedChip.element().getAttribute("href")).toMatch(
+    /^\/environment%3Alinked\/thread%3Atest#assistant-citation=/,
+  );
   await expect
-    .element(page.getByText(`${quotedText} Why per worktree?`, { exact: true }))
+    .element(page.getByRole("link", { name: `View cited assistant text: ${quotedText}` }))
     .toBeVisible();
   await expect
     .element(
@@ -240,7 +247,7 @@ it("previews assistant quotes as readable text and preserves the citation when e
     )
     .toBeVisible();
 
-  await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(1).click();
+  await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(0).click();
   expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: quoteAndText }),
   );
