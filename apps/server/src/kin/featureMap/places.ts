@@ -560,6 +560,10 @@ export const KIN_PLACES = [
   {
     "id": "agent-create",
     "name": "Create or edit an agent",
+    "synonyms": [
+      "Add an agent",
+      "Add a Dispatch agent"
+    ],
     "web": [
       "home",
       "menu:New",
@@ -602,6 +606,9 @@ export const KIN_PLACES = [
   {
     "id": "standing-rules",
     "name": "Standing rules, the text every agent follows",
+    "synonyms": [
+      "Standing rules"
+    ],
     "web": [
       "settings",
       "section:Standing rules"
@@ -983,6 +990,9 @@ export const KIN_PLACES = [
   {
     "id": "bills-add",
     "name": "Add many bills at once, as photos or PDFs",
+    "synonyms": [
+      "Add bills"
+    ],
     "web": [
       "money",
       "menu:Add",
@@ -1005,6 +1015,10 @@ export const KIN_PLACES = [
   {
     "id": "bills-review",
     "name": "Review bills added at once, keeping each or every one read cleanly",
+    "synonyms": [
+      "See bills",
+      "Review bills"
+    ],
     "web": [
       "money",
       "?bills"
@@ -1509,6 +1523,14 @@ export const KIN_PLACES = [
   {
     "id": "sections-settings",
     "name": "Switch off or remove sections such as Clients, Deals, Money, and Invoices and quotes; rename Clients",
+    "synonyms": [
+      "Remove a section",
+      "Remove the Sales section",
+      "Remove the Archive section",
+      "Rename a section",
+      "Turn off a section",
+      "Turn off the Money section"
+    ],
     "web": [
       "settings",
       "section:Sections"
@@ -1798,6 +1820,9 @@ export const KIN_PLACES = [
   {
     "id": "list-settings",
     "name": "List settings, set who can see a list",
+    "synonyms": [
+      "Change who can see a list"
+    ],
     "web": [
       "docs",
       "?list",
@@ -1839,6 +1864,10 @@ export const KIN_PLACES = [
   {
     "id": "company",
     "name": "Company details, country, brand and templates",
+    "synonyms": [
+      "Set the country",
+      "Set the company country"
+    ],
     "web": [
       "settings",
       "section:Company details"
@@ -1855,6 +1884,30 @@ export const KIN_PLACES = [
     },
     "note": "The phone reads one screen (legal name and address, tax, bank, time zone, Stop all agents) and takes the phone's country in one tap while a new company has none; editing, brand, templates and the data export are on the computer.",
     "form": true
+  },
+  {
+    "id": "company-export",
+    "name": "Download everything in the company's data",
+    "synonyms": [
+      "Export my data",
+      "Download everything",
+      "Back up our data",
+      "Download company data"
+    ],
+    "web": [
+      "settings",
+      "section:Company details",
+      "button:Download everything"
+    ],
+    "phone": [],
+    "roles": {
+      "owner": "web",
+      "co_owner": "web",
+      "lead": "none",
+      "member": "none"
+    },
+    "note": "",
+    "form": false
   },
   {
     "id": "bank-alert-addresses",
@@ -1923,6 +1976,9 @@ export const KIN_PLACES = [
   {
     "id": "daily-limit",
     "name": "Time zone and the daily spending limit",
+    "synonyms": [
+      "Set the daily limit"
+    ],
     "web": [
       "settings",
       "section:Company details",
@@ -1993,6 +2049,12 @@ export const KIN_PLACES = [
   {
     "id": "check-ins",
     "name": "Add, change or pause a check-in",
+    "synonyms": [
+      "Add a check-in",
+      "Pause a check-in",
+      "Pause the afternoon check-in",
+      "Change the check-in"
+    ],
     "web": [
       "settings",
       "section:Check-ins",
@@ -2100,6 +2162,10 @@ export const KIN_PLACES = [
   {
     "id": "own-mailbox",
     "name": "Connect your own mailbox",
+    "synonyms": [
+      "Connect a mailbox",
+      "Add a mailbox"
+    ],
     "web": [
       "settings",
       "section:Connections",
@@ -2206,6 +2272,10 @@ export const KIN_PLACES = [
   {
     "id": "connection-add",
     "name": "Connect a company mailbox",
+    "synonyms": [
+      "Connect a mailbox",
+      "Add a mailbox"
+    ],
     "web": [
       "settings",
       "section:Connections",
@@ -2228,6 +2298,9 @@ export const KIN_PLACES = [
   {
     "id": "connection-service-add",
     "name": "Connect an external service",
+    "synonyms": [
+      "Connect a service"
+    ],
     "web": [
       "settings",
       "section:Connections",
@@ -2290,6 +2363,10 @@ export const KIN_PLACES = [
   {
     "id": "github-review-settings",
     "name": "Turn on GitHub reviews for a repo",
+    "synonyms": [
+      "Turn on GitHub reviews",
+      "Enable GitHub reviews"
+    ],
     "web": [
       "settings",
       "section:Connections",
@@ -2327,7 +2404,11 @@ export const KIN_PLACES = [
   },
   {
     "id": "team",
-    "name": "The team",
+    "name": "See the team and remove a teammate",
+    "synonyms": [
+      "Remove a teammate",
+      "Take someone off the team"
+    ],
     "web": [
       "settings",
       "section:Team"
@@ -2348,6 +2429,10 @@ export const KIN_PLACES = [
   {
     "id": "invite",
     "name": "Add or invite a teammate",
+    "synonyms": [
+      "Add a teammate",
+      "Invite a teammate"
+    ],
     "web": [
       "settings",
       "section:Team",
@@ -2413,10 +2498,18 @@ export const KIN_PLACES = [
   {
     "id": "linked-devices",
     "name": "Link and remove your own devices",
+    "synonyms": [
+      "Pair my phone",
+      "Link a device",
+      "Add a device",
+      "Remove a device",
+      "Remove my phone"
+    ],
     "web": [
-      "home",
-      "sheet:Profile",
-      "section:Your devices"
+      "settings",
+      "section:Profile",
+      "section:Your devices",
+      "dialog:Link a device"
     ],
     "phone": [
       "SettingsKin",
@@ -2430,6 +2523,30 @@ export const KIN_PLACES = [
       "member": "both"
     },
     "note": "The owner pairs devices through T3 Code's Sharing & access, so a link is a teammate's. Removing a device signs out every device linked from it; the owner removes a teammate's devices from the teammate's sheet.",
+    "form": true
+  },
+  {
+    "id": "owner-linked-devices",
+    "name": "Link and remove the owner's own devices",
+    "synonyms": [
+      "Pair my phone",
+      "Link a device",
+      "Add a device",
+      "Remove a device",
+      "Remove my phone"
+    ],
+    "web": [
+      "settings",
+      "section:Sharing & access"
+    ],
+    "phone": [],
+    "roles": {
+      "owner": "web",
+      "co_owner": "none",
+      "lead": "none",
+      "member": "none"
+    },
+    "note": "On the host computer, T3 Code creates pairing links and revokes paired sessions under Authorized clients.",
     "form": false
   },
   {
@@ -2492,6 +2609,9 @@ export const KIN_PLACES = [
   {
     "id": "profile",
     "name": "Change your profile, name, time zone, hours and how to talk to you",
+    "synonyms": [
+      "Change my name"
+    ],
     "web": [
       "settings",
       "section:Profile"
@@ -2551,6 +2671,10 @@ export const KIN_PLACES = [
   {
     "id": "coding-agent-keys",
     "name": "Coding agent keys that act as you",
+    "synonyms": [
+      "Remove a coding agent key",
+      "Revoke a coding agent key"
+    ],
     "web": [
       "home",
       "sheet:Profile",
@@ -2569,6 +2693,10 @@ export const KIN_PLACES = [
   {
     "id": "teammate-coding-agent-keys",
     "name": "See and remove a teammate's coding agent keys",
+    "synonyms": [
+      "Remove a teammate's coding agent key",
+      "Revoke a teammate's coding agent key"
+    ],
     "web": [
       "home",
       "sheet:Profile",

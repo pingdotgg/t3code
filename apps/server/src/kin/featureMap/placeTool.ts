@@ -41,11 +41,6 @@ export const placeWords = (steps: ReadonlyArray<string>) =>
     })
     .join(" › ");
 
-const STOP_WORDS = new Set(
-  "a an am and are be can could do does for from how i in is it me my of on or our please should that the this to turn up was what when where which who will with would you your find".split(
-    " ",
-  ),
-);
 const SYNONYMS: Readonly<Record<string, string>> = {
   email: "mailbox",
   gmail: "mailbox",
@@ -58,24 +53,28 @@ const SYNONYMS: Readonly<Record<string, string>> = {
   create: "add",
   new: "add",
   delete: "remove",
-  off: "pause",
+  pair: "link",
   stripe: "service",
 };
-const ACTIONS = new Set(["add", "connect", "invite", "pause", "remove", "rename", "set"]);
-const NAME_ACTIONS = new Set(["add", "connect", "invite", "pause", "remove"]);
-const tokens = (text: string) =>
-  new Set(
-    (
-      text
-        .toLowerCase()
-        .replace(/\bget rid of\b/g, "remove")
-        .replace(/\bcheck-ins?\b/g, "checkin")
-        .match(/[\p{L}\p{N}]+/gu) ?? []
-    )
-      .filter((word) => !STOP_WORDS.has(word))
-      .map((word) => word.replace(/(.{3}[^su])s$/, "$1"))
-      .map((word) => (Object.hasOwn(SYNONYMS, word) ? SYNONYMS[word]! : word)),
-  );
+const ARTICLES = new Set(["a", "an", "the", "my", "our", "your"]);
+const intentOf = (text: string) => {
+  const words = (
+    text
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:please\s+|(?:how|where)(?: (?:do|can|should) i| to)?\s+)+/, "")
+      .replace(/\bget rid of\b/g, "remove")
+      .replace(/\b(?:switch|turn) off\b/g, "pause")
+      .replace(/^turn (.+) off[?!.]*$/, "pause $1")
+      .replace(/\bcheck-ins?\b/g, "checkin")
+      .replace(/['’]s\b/g, "")
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+    .filter((word) => !ARTICLES.has(word))
+    .map((word) => word.replace(/(.{3}[^su])s$/, "$1"))
+    .map((word) => (Object.hasOwn(SYNONYMS, word) ? SYNONYMS[word]! : word));
+  return words.filter((word, index) => word !== words[index - 1]).join(" ");
+};
 
 const Match = Schema.Struct({
   id: Schema.String,
@@ -92,17 +91,34 @@ const PlaceResult = Schema.Struct({
 
 const NO_PLACE = {
   matches: [],
+  note: "Kin's map has no place for that. If the person asked where something is, say you don't know where it is in Kin. Otherwise don't mention this lookup.",
+} as const;
+const CARD_BUTTON = {
+  matches: [],
   note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
 } as const;
 
 const CANDIDATES_NOTE =
-  "Candidates from Kin's map. Use one only when its name is what the person asked for; otherwise say you don't know where that is in Kin.";
+  "Candidates from Kin's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Kin and do not name these.";
 const GENERIC_PATHS = new Set(["", "Chats", ...Object.values(RECORD_STEPS)]);
 
 type Place = (typeof KIN_PLACES)[number];
 
-function sayPlace(place: Place, query: ReadonlySet<string>) {
-  const adding = query.has("add") || query.has("invite");
+const placesByIntent = new Map<string, Place[]>();
+for (const place of KIN_PLACES) {
+  const synonyms = "synonyms" in place ? place.synonyms : [];
+  for (const intent of new Set([place.name, ...synonyms].map(intentOf))) {
+    const existing = placesByIntent.get(intent);
+    if (existing === undefined) placesByIntent.set(intent, [place]);
+    else existing.push(place);
+  }
+}
+
+const opensForm = (action: string | undefined) =>
+  action === "add" || action === "invite" || action === "link";
+
+function sayPlace(place: Place, action: string | undefined) {
+  const adding = opensForm(action);
   const last = place.web.at(-1);
   const steps =
     place.form && !adding && last !== undefined && /^(?:dialog|sheet):/.test(last)
@@ -110,9 +126,16 @@ function sayPlace(place: Place, query: ReadonlySet<string>) {
       : place.web;
   const path = placeWords(steps);
   if (place.id !== "check-ins" || adding) return path;
-  if (query.has("pause")) return `${path}. Use the check-in's Turn off switch.`;
-  if (query.has("set")) return `${path}. Open the check-in to edit it; its switch is Turn off.`;
+  if (action === "pause") return `${path}. Use the check-in's Turn off switch.`;
+  if (action === "set") return `${path}. Open the check-in to edit it; its switch is Turn off.`;
   return path;
+}
+
+function phonePlace(place: Place, action: string | undefined) {
+  if (place.id === "linked-devices")
+    return `On the phone: Settings › This phone › Your devices${opensForm(action) ? " › Link a device" : ""}.`;
+  if (place.web[0] === "settings" && place.id !== "owner-linked-devices")
+    return "On the phone, Settings is the gear on Chats.";
 }
 
 export function findPlaces(about: string, role: Role): typeof PlaceResult.Type {
@@ -121,51 +144,38 @@ export function findPlaces(about: string, role: Role): typeof PlaceResult.Type {
     (/\b(?:cards?|buttons?)\b/i.test(about) &&
       /\b(?:cancel(?:l?ed|l?ing)?|confirm(?:ed|ing)?|approv(?:e|ed|ing))\b/i.test(about))
   )
-    return NO_PLACE;
-  const query = tokens(about);
-  const words = [...query];
-  const topics = words.filter((word) => !ACTIONS.has(word));
-  const actions = words.filter((word) => NAME_ACTIONS.has(word));
-  const candidates = KIN_PLACES.flatMap((place) => {
-    if (place.id === "join" && !query.has("join")) return [];
+    return CARD_BUTTON;
+  const intent = intentOf(about);
+  const [action] = intent.split(" ", 1);
+  const candidates = (placesByIntent.get(intent) ?? []).flatMap((place) => {
     const ownerOnly = place.roles[role] === "none";
     const reach = ownerOnly ? place.roles.owner : place.roles[role];
     if (reach !== "both" && reach !== "web") return [];
-    const say = sayPlace(place, query);
-    if (GENERIC_PATHS.has(say)) return [];
-    const name = tokens(place.name);
-    if (!topics.some((word) => name.has(word)) || !actions.every((word) => name.has(word)))
-      return [];
-    if (query.has("remove")) {
-      const nameWords = [...name];
-      if (!topics.includes(nameWords[nameWords.indexOf("remove") + 1] ?? "")) return [];
-    }
-    const note = tokens(place.note);
-    const overlap = words.filter((word) => name.has(word) || note.has(word)).length;
-    if (overlap * 2 < words.length) return [];
-    const inName = words.filter((word) => name.has(word)).length;
-    return [{ place, ownerOnly, say, score: overlap + inName }];
-  }).sort((a, b) => b.score - a.score);
+    const say = sayPlace(place, action);
+    return GENERIC_PATHS.has(say) ? [] : [{ place, ownerOnly, say }];
+  });
+  const own = candidates.some(({ ownerOnly }) => !ownerOnly);
   const matches = candidates
-    .filter(({ score }) => score === candidates[0]?.score)
+    .filter(({ ownerOnly }) => !own || !ownerOnly)
     .slice(0, 3)
-    .map(({ place, ownerOnly, say }) => ({
-      id: place.id,
-      name: place.name,
-      say,
-      ...(place.web[0] === "settings"
-        ? { phone: "On the phone, Settings is the gear on Chats." }
-        : {}),
-      reach: ownerOnly ? ("owner" as const) : ("yes" as const),
-      ...(ownerOnly
-        ? {
-            note:
-              place.roles.co_owner === "none"
-                ? "The owner does this."
-                : "The owner or a co-owner does this.",
-          }
-        : {}),
-    }));
+    .map(({ place, ownerOnly, say }) => {
+      const phone = phonePlace(place, action);
+      return {
+        id: place.id,
+        name: place.name,
+        say,
+        ...(phone === undefined ? {} : { phone }),
+        reach: ownerOnly ? ("owner" as const) : ("yes" as const),
+        ...(ownerOnly
+          ? {
+              note:
+                place.roles.co_owner === "none"
+                  ? "The owner does this."
+                  : "The owner or a co-owner does this.",
+            }
+          : {}),
+      };
+    });
   return matches.length > 0 ? { matches, note: CANDIDATES_NOTE } : NO_PLACE;
 }
 

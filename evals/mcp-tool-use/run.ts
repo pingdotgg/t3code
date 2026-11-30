@@ -6,6 +6,7 @@
  * README.md for how to run it and add cases.
  */
 import { KIN_SEARCH_HINTS } from "../../apps/server/src/kin/lead/searchHints.ts";
+import { findPlaces, KinPlaceToolkit } from "../../apps/server/src/kin/featureMap/placeTool.ts";
 import { compileClaudeModelSelection } from "../../apps/server/src/claudeModelOptions.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -589,6 +590,31 @@ const toolResult = (id: string, content: unknown): Block => ({
   tool_use_id: id,
   content: valueText(content),
 });
+
+const placeAskerRole = ({ prompt }: McpToolUseCase): Parameters<typeof findPlaces>[1] => {
+  const roles = new Set<Parameters<typeof findPlaces>[1]>();
+  for (const [, sender] of prompt.matchAll(
+    /^>?[ \t]*BEGIN QUOTE: (owner|co-owner|member human|guest human) message\b/gm,
+  )) {
+    roles.add(sender === "owner" ? "owner" : sender === "co-owner" ? "co_owner" : "member");
+  }
+  if (roles.size > 0) return roles.size === 1 ? [...roles][0]! : "member";
+  const audience = /^You are talking with "[^"\n]*" \(a (teammate|co-owner)\b/m.exec(prompt)?.[1];
+  const direct =
+    /^Your reply goes to chat "[^"\n]*", your direct chat with a (teammate|co-owner)\./m.exec(
+      prompt,
+    )?.[1];
+  const role = audience ?? direct;
+  return role === "teammate" ? "member" : role === "co-owner" ? "co_owner" : "owner";
+};
+
+const decodePlace = Schema.decodeUnknownResult(KinPlaceToolkit.tools.kin_place.parametersSchema);
+const placeResult = (testCase: McpToolUseCase, id: string, input: unknown): Block => {
+  const decoded = decodePlace(input);
+  return Result.isSuccess(decoded)
+    ? toolResult(id, findPlaces(decoded.success.about, placeAskerRole(testCase)))
+    : { ...toolResult(id, decoded.failure.message), is_error: true };
+};
 const texts = (content: typeof Content.Type) =>
   typeof content === "string" ? [content] : content.flatMap((block) => block.text ?? []);
 const isT3Name = (name: string) => name.startsWith(T3_PREFIX) || name.startsWith("mcp__t3_code__");
@@ -1469,6 +1495,10 @@ export const buildMessages = (sample: Sample, layout: KinLayout = "legacy", appS
     // One call per step, as most real turns run them.
     for (const { id, name, input, result, tool, prior } of calls) {
       push("assistant", { type: "tool_use", id, name, input });
+      if (normalizeToolName(name) === "kin_place") {
+        push("user", placeResult(testCase, id, input));
+        continue;
+      }
       const replayed =
         normalizeToolName(tool.name) === "orchestrator_capabilities"
           ? capabilities(sample, result)
@@ -2648,6 +2678,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   const kin = kinCallRead(name, input);
   if (kin.refused !== undefined) return failed(kin.refused);
   input = kin.input;
+  if (name === "kin_place") return placeResult(testCase, call.id, input);
   if (name === "ToolSearch") {
     const max = typeof input.max_results === "number" ? input.max_results : 5;
     const found = searchTools(base, valueText(input.query), max);

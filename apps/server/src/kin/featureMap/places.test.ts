@@ -10,9 +10,10 @@ describe("Kin places", () => {
       KIN_PLACES,
       "Regenerate with: node apps/server/scripts/kin-feature-map.ts --places src/kin/featureMap/places.ts",
     ).toEqual(
-      loadFeatureMap().features.map(({ id, name, web, phone, roles, note, form }) => ({
+      loadFeatureMap().features.map(({ id, name, web, phone, roles, note, form, synonyms }) => ({
         id,
         name,
+        ...(synonyms === undefined ? {} : { synonyms }),
         web: web ?? [],
         phone: phone ?? [],
         roles,
