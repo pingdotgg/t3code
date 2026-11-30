@@ -350,6 +350,46 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
+export const DesktopLiveBuildInfoSchema = Schema.Struct({
+  id: Schema.String,
+  createdAt: Schema.String,
+  /** Short commit of the source checkout the build came from; null when git could not say. */
+  sourceCommit: Schema.NullOr(Schema.String),
+  /** The checkout had uncommitted changes when it was built. */
+  sourceDirty: Schema.Boolean,
+});
+export type DesktopLiveBuildInfo = typeof DesktopLiveBuildInfoSchema.Type;
+
+/** A build made from the source checkout, which the installed app runs in place of its bundled copy. */
+export const DesktopLiveBuildStateSchema = Schema.Struct({
+  /** False unless this is a packaged app that recorded its source checkout. */
+  available: Schema.Boolean,
+  sourceRoot: Schema.NullOr(Schema.String),
+  status: Schema.Literals(["idle", "building", "restart-required", "restarting"]),
+  /** The build the app runs now; null is the copy bundled in the app. */
+  active: Schema.NullOr(DesktopLiveBuildInfoSchema),
+  /** A finished build whose server code differs; it applies with a backend restart. */
+  pending: Schema.NullOr(DesktopLiveBuildInfoSchema),
+  /** The desktop shell's own sources changed since packaging; those need a reinstall. */
+  shellOutdated: Schema.Boolean,
+  /** Why the last build, restart or start failed. */
+  message: Schema.NullOr(Schema.String),
+});
+export type DesktopLiveBuildState = typeof DesktopLiveBuildStateSchema.Type;
+
+export const DesktopLiveBuildResultSchema = Schema.Struct({
+  outcome: Schema.Literals([
+    "applied",
+    "unchanged",
+    "restart-required",
+    "failed",
+    "busy",
+    "unavailable",
+  ]),
+  state: DesktopLiveBuildStateSchema,
+});
+export type DesktopLiveBuildResult = typeof DesktopLiveBuildResultSchema.Type;
+
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
@@ -1182,6 +1222,14 @@ export interface DesktopBridge {
     install: () => Promise<DesktopCliCommandState>;
     uninstall: () => Promise<DesktopCliCommandState>;
     addToPath: () => Promise<DesktopCliCommandState>;
+  };
+  liveBuild: {
+    getState: () => Promise<DesktopLiveBuildState>;
+    /** Builds the source checkout and applies it; a server change waits for `restart`. */
+    upgrade: () => Promise<DesktopLiveBuildResult>;
+    /** Restarts the backend onto the pending build. */
+    restart: () => Promise<DesktopLiveBuildResult>;
+    onState: (listener: (state: DesktopLiveBuildState) => void) => () => void;
   };
   webLinks: {
     setReady: (ready: boolean) => Promise<void>;

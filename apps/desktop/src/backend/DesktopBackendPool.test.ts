@@ -25,6 +25,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as DesktopLiveBuild from "../liveBuild/DesktopLiveBuild.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
@@ -121,6 +122,7 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly rejectLiveBuild?: (reason: string) => Effect.Effect<boolean>;
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
   return DesktopBackendPool.layer.pipe(
@@ -195,6 +197,9 @@ function layerPool(
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
         DesktopAppSettings.layerTest(),
         DesktopState.layer,
+        DesktopLiveBuild.layerTest(
+          options.rejectLiveBuild ? { rejectActive: options.rejectLiveBuild } : {},
+        ),
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
@@ -519,6 +524,80 @@ describe("DesktopBackendPool", () => {
         Effect.provide(
           layerPool(Ref.makeUnsafe("WSL"), {
             resolvePrimary,
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+                const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                  Effect.asVoid,
+                );
+                yield* Effect.addFinalizer(() => exit);
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Deferred.await(exited),
+                  isRunning: Effect.succeed(true),
+                  kill: () => exit,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                });
+              }),
+            ),
+            httpClient: HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+              ),
+            ),
+            onMainContentsCommand: (command) => Effect.sync(() => void events.push(command)),
+            onReady: Effect.sync(() => void events.push("ready")).pipe(
+              Effect.andThen(Deferred.succeed(ready, undefined)),
+              Effect.asVoid,
+            ),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("restarts onto what ran before when a live build's backend cannot start", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      const liveBuildEntryPath = "/live-build/builds/one/apps/server/dist/bin.mjs";
+      let liveBuildActive = true;
+      const ready = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        // Three failed starts, with the restart delays between them.
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* Deferred.await(ready);
+
+        assert.deepEqual(events, [
+          `rejected: The server could not start (missing server entry at ${liveBuildEntryPath}).`,
+          "reload",
+          "ready",
+        ]);
+        assert.deepEqual(
+          Option.map(yield* primary.currentConfig, (config) => config.entryPath),
+          Option.some(runningConfig.entryPath),
+        );
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("Local"), {
+            resolvePrimary: Effect.sync(() =>
+              liveBuildActive ? { ...runningConfig, entryPath: liveBuildEntryPath } : runningConfig,
+            ),
+            fileSystem: { exists: (path) => Effect.succeed(path !== liveBuildEntryPath) },
+            rejectLiveBuild: (reason) =>
+              Effect.sync(() => {
+                events.push(`rejected: ${reason}`);
+                const rejected = liveBuildActive;
+                liveBuildActive = false;
+                return rejected;
+              }),
             spawner: ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
                 const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();

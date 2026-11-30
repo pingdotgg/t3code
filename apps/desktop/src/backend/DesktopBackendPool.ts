@@ -31,6 +31,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopLiveBuild from "../liveBuild/DesktopLiveBuild.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -126,6 +127,7 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    const liveBuild = yield* DesktopLiveBuild.DesktopLiveBuild;
     const { primaryBackendStartup } = yield* DesktopState.DesktopState;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -221,7 +223,18 @@ export const layer = Layer.effect(
       },
     );
 
-    const primary = yield* DesktopBackendManager.makeBackendInstance({
+    // A live build that cannot start gives way to what ran before it (the previous live build, or
+    // the bundled copy) before the user sees a failure.
+    // Forked: this runs inside the failing run, which the stop below has to end.
+    const restartOntoFallbackBuild: Effect.Effect<void> = Effect.suspend(() => {
+      // The window may still show the rejected build's client.
+      reloadMainOnReady = true;
+      return primary
+        .stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT })
+        .pipe(Effect.andThen(primary.start), Effect.forkIn(layerScope), Effect.asVoid);
+    });
+
+    const primary: DesktopBackendInstance = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
@@ -240,7 +253,15 @@ export const layer = Layer.effect(
           ),
         ),
       onStartupFailure: (failure) =>
-        SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
+        liveBuild
+          .rejectActive(failure.reason)
+          .pipe(
+            Effect.flatMap((rejected) =>
+              rejected
+                ? restartOntoFallbackBuild
+                : SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
+            ),
+          ),
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),

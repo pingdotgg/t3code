@@ -12343,5 +12343,20 @@
   "59b9cba556120d6f": "Delad vy med ny tråd",
   "218bbdb2babfc1c0": "Ändra storlek på delad vy",
   "62ce49f2099538d7": "Visa sida vid sida",
-  "849e340389ee8502": "Den här nya tråden har inga meddelanden än."
+  "849e340389ee8502": "Den här nya tråden har inga meddelanden än.",
+  "72e787b86af3972c": "Ändringar i skrivbordsskalet (apps/desktop) kräver fortfarande ominstallation.",
+  "45a744e7cb423570": "Uppgraderingen misslyckades",
+  "8689bb8b903733a9": "Uppgraderad till det senaste bygget",
+  "bbf61a933cc27d41": "Appen kör redan det senaste bygget av sin källkod.",
+  "91cdfdc0d2791a30": "En uppgradering pågår redan",
+  "18a78492f0eefcf7": "Uppgraderingen är byggd",
+  "ca2b0b00d6fdac3c": "Den börjar gälla när backenden har startats om. Uppgradera igen när du är redo.",
+  "a7d59ac87082b648": "Bygger den senaste källkoden…",
+  "fa5eed3f3d997f05": "Startar om backenden…",
+  "b43cc3bbbfa1f7c8": "Uppgradera från källkod",
+  "9b4f012cae3c20e3": "En byggd uppgradering väntar på att backenden startas om.",
+  "4497719afac7e505": "Kör bygget från {time}.",
+  "583327367351a966": "Kör den medföljande versionen.",
+  "f41f62ee1f9fc38b": "Det nya bygget ändrar backenden. Starta om backenden nu?",
+  "264e4751dfa53877": "Pågående uppgifter avbryts."
 }

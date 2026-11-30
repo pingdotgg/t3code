@@ -12331,5 +12331,20 @@
   "59b9cba556120d6f": "Vista dividida con un hilo nuevo",
   "218bbdb2babfc1c0": "Cambiar tamaño de la vista dividida",
   "62ce49f2099538d7": "Mostrar lado a lado",
-  "849e340389ee8502": "Este hilo nuevo aún no tiene mensajes."
+  "849e340389ee8502": "Este hilo nuevo aún no tiene mensajes.",
+  "72e787b86af3972c": "Los cambios en el shell de escritorio (apps/desktop) aún requieren reinstalar.",
+  "45a744e7cb423570": "Error al actualizar",
+  "8689bb8b903733a9": "Actualizado a la compilación más reciente",
+  "bbf61a933cc27d41": "La app ya ejecuta la compilación más reciente de su código fuente.",
+  "91cdfdc0d2791a30": "Ya hay una actualización en curso",
+  "18a78492f0eefcf7": "La actualización está compilada",
+  "ca2b0b00d6fdac3c": "Se aplicará tras reiniciar el backend. Vuelve a actualizar cuando quieras.",
+  "a7d59ac87082b648": "Compilando el código fuente más reciente…",
+  "fa5eed3f3d997f05": "Reiniciando el backend…",
+  "b43cc3bbbfa1f7c8": "Actualizar desde el código fuente",
+  "9b4f012cae3c20e3": "Una actualización compilada espera el reinicio del backend.",
+  "4497719afac7e505": "Se ejecuta la compilación del {time}.",
+  "583327367351a966": "Se ejecuta la versión incluida.",
+  "f41f62ee1f9fc38b": "La nueva compilación cambia el backend. ¿Reiniciar el backend ahora?",
+  "264e4751dfa53877": "Las tareas en curso se interrumpirán."
 }
