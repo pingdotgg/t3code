@@ -24,7 +24,7 @@ describe("orchestrator MCP contracts", () => {
       },
     };
     expect(Schema.encodeSync(schema)(request)).toEqual(request);
-    expect(Schema.decodeUnknownSync(schema)(request)).toEqual(request);
+    expect(Schema.decodeSync(schema)(request)).toEqual(request);
   });
 
   it("decodes cross-provider delegated task requests and durable results", () => {
