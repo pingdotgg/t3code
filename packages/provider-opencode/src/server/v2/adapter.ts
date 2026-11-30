@@ -1960,6 +1960,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       settled = false,
     ) {
       let { cursor, output } = snapshot;
+      let jumpedToTail = false;
       // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
       for (let page = 0; page < (settled ? 5 : 4); page++) {
         const { data } = yield* client.shell.output({
@@ -1968,7 +1969,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           cursor,
           limit: 65536,
         });
-        output += data.output;
+        let pageOutput = data.output;
+        if (jumpedToTail && pageOutput.startsWith("\uFFFD")) {
+          // Independent UTF-8 decoding expands each stray continuation byte into a
+          // three-byte replacement character. A split at the page end can add up to two bytes.
+          const endExpansion = data.cursor < data.size && pageOutput.endsWith("\uFFFD") ? 2 : 0;
+          const extraBytes = Buffer.byteLength(pageOutput) - (data.cursor - cursor) - endExpansion;
+          const splitBytes = Math.min(3, Math.floor(extraBytes / 2));
+          const leadingReplacements = pageOutput.match(/^\uFFFD{1,3}/u)?.[0].length ?? 0;
+          pageOutput = pageOutput.slice(Math.max(0, Math.min(splitBytes, leadingReplacements)));
+        }
+        jumpedToTail = false;
+        output += pageOutput;
         const start = Math.max(0, output.length - 262144);
         output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
         const previous = cursor;
@@ -1977,6 +1989,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (settled && data.size - data.cursor > 262144) {
           cursor = data.size - 262144;
           output = "";
+          jumpedToTail = true;
         }
       }
       return { cursor, output };
