@@ -3373,25 +3373,25 @@ it.effect("a teammate's drafts are cards of their own, and Send to raises one Ap
       });
       yield* sql`UPDATE kin_records SET state = 'open' WHERE org_id = ${orgId}
         AND key = ${posts[1]!.key}`;
-      // In the owner's quiet hours, a while after she last wrote there, it waits, as the agent's
-      // own send-up would, and says so.
+      // In the owner's quiet hours, a while after she last wrote there, it goes up all the same,
+      // as the agent's own send-up would: only its ring waits for her hours' end.
       yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"11:00","to":"13:00"}'
         WHERE person_id = ${team.owner.personId}`;
       yield* TestClock.adjust("40 minutes");
       assert.deepStrictEqual(yield* press("zoya", cards[1]!.widgetId), {
         to: "Rhea Rao",
-        held: true,
+        held: false,
       });
       assert.strictEqual(yield* ups, 3);
       const waiting = yield* team.widgetOf(cards[1]!.widgetId);
       assert.deepInclude((waiting.state as { draft: { sent: object } }).draft.sent, {
         name: "Rhea Rao",
-        held: true,
       });
-      const [held] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
+      assert.notProperty((waiting.state as { draft: { sent: object } }).draft.sent, "held");
+      const [quiet] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
         FROM kin_questions WHERE org_id = ${orgId} AND draft_json IS NOT NULL
         ORDER BY asked_at DESC, question_id LIMIT 1`;
-      assert.isNull(held!.widgetId);
+      assert.isNotNull(quiet!.widgetId);
       // Marked private, her card is refreshed for open chats and carries none of the draft.
       const before = (yield* team.widgetOf(cards[2]!.widgetId)).revision;
       yield* OwnerDocs.label([team.owner], { orgId, key: posts[2]!.key, sensitive: true });
@@ -3958,14 +3958,14 @@ it.effect("a long draft goes up as its opening and is approved only at the versi
       yield* tap(owner, bandAgain.questionId, "option-1", "rhea-band");
       yield* handEdit(band.key, long(1803, 900));
       assert.strictEqual((yield* made(bandAgain.questionId))[0]!.body.trim(), long(1802, 900));
-      // Held for her quiet hours and posted after: still bound to what went up.
+      // Up in her quiet hours, only its ring held: still bound to what went up.
       const held = yield* file("Held", long(1900, 1000));
       yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"00:00","to":"23:59"}'
         WHERE person_id = ${owner.personId}`;
       yield* TestClock.adjust("40 minutes");
-      assert.deepInclude(yield* press((yield* cardOf(held.key)).widgetId), { held: true });
+      assert.deepInclude(yield* press((yield* cardOf(held.key)).widgetId), { held: false });
       const heldUp = yield* openFor(held.key);
-      assert.isNull((yield* team.cardOf(heldUp.questionId)).widgetId);
+      assert.isNotNull((yield* team.cardOf(heldUp.questionId)).widgetId);
       yield* handEdit(held.key, long(1950, 1000));
       yield* sql`UPDATE kin_people SET quiet_hours_json = NULL WHERE person_id = ${owner.personId}`;
       yield* settle(orgId, (yield* Clock.currentTimeMillis) + 60_000);
@@ -4676,7 +4676,9 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
   ),
 );
 
-it.effect("withdrawing a question its person never saw says so", () =>
+// Asked in her quiet hours, the card is in her chat at once (only its ring waits), so withdrawing
+// it says nothing of whether she saw it.
+it.effect("withdrawing a question asked in its person's quiet hours claims nothing of seeing", () =>
   Effect.andThen(
     TestClock.setTime(IST_MON_1130),
     Effect.gen(function* () {
@@ -4686,9 +4688,9 @@ it.effect("withdrawing a question its person never saw says so", () =>
         WHERE org_id = ${orgId} AND person_id = ${owner.personId}`;
       const zoyaChat = yield* chiefChat("zoya");
       const turn = yield* wakeOn("chief", "zoya", zoyaChat, "Ask Rhea about the shoot.");
-      const held = yield* askFor("chief", turn, { to: "Rhea" });
-      assert.strictEqual(held.state, "held");
-      assert.isNull((yield* cardOf(held.questionId)).widgetId);
+      const quiet = yield* askFor("chief", turn, { to: "Rhea" });
+      assert.strictEqual(quiet.state, "posted");
+      assert.isNotNull((yield* cardOf(quiet.questionId)).widgetId);
       const close = (question: string, outcome: "answered" | "withdrawn") =>
         callAs("chief", "kin_ask_close", { question, outcome });
       assert.deepInclude((yield* close("missing-question", "withdrawn")).value, {
@@ -4696,12 +4698,9 @@ it.effect("withdrawing a question its person never saw says so", () =>
         message:
           "No such open question of yours; your seat lists them. A card that asks someone and isn't your question has its own Dismiss for them; a Confirm card has its own Cancel.",
       });
-      const withdrawn = yield* close(held.questionId, "withdrawn");
+      const withdrawn = yield* close(quiet.questionId, "withdrawn");
       assert.isTrue(withdrawn.ok, JSON.stringify(withdrawn.value));
-      assert.strictEqual(
-        withdrawn.value.note,
-        "Rhea never saw it. If you ask again, ask as the first they hear of it.",
-      );
+      assert.notProperty(withdrawn.value, "note");
 
       yield* sql`UPDATE kin_people SET quiet_hours_json = NULL
         WHERE org_id = ${orgId} AND person_id = ${owner.personId}`;
@@ -4795,10 +4794,10 @@ it.effect(
     ),
 );
 
-// Dev is away: nothing reaches him, and Rhea's chat says when it will. The first pass after he is
-// back posts the card, its day counted from then; at that day it is raised once more, once.
-// Restricted after it was held or asked: a held relay is dropped and its asker told, a held
-// question or one due to be raised closes, and nothing reaches the pair.
+// Dev is away: his card is in his chat at once and only its ring waits; it is never raised while
+// he is away, and past its day, once he is back, it is raised once more, once.
+// Restricted after it was held or asked: a held relay is dropped and its asker told, an open
+// question closes, and nothing more reaches the pair.
 it.effect("what waits for a pair restricted since goes nowhere, and the asker hears so", () =>
   Effect.andThen(
     TestClock.setTime(IST_MON_1130),
@@ -4831,8 +4830,9 @@ it.effect("what waits for a pair restricted since goes nowhere, and the asker he
         at: IST_MON_1130,
         agentId: KinAgentId.make("chief"),
       });
+      // Away, Dev's card is in his chat at once; only its ring waits for his return.
       const held = yield* askFor("chief", rhea, { to: "Dev" });
-      assert.strictEqual(held.state, "held");
+      assert.strictEqual(held.state, "posted");
       const posted = yield* askFor("chief", rhea, { to: "Zoya", intent: "props" });
       assert.strictEqual(posted.state, "posted");
       yield* restrict("dev");
@@ -4841,19 +4841,27 @@ it.effect("what waits for a pair restricted since goes nowhere, and the asker he
       // He is back: what waited for him is due now.
       yield* sql`UPDATE kin_people SET away_until = NULL WHERE person_id = 'dev'`;
       assert.strictEqual(yield* deliverHeld(org, chats), 0);
-      assert.deepStrictEqual(yield* agentPosts(devChat), []);
-      assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts WHERE chat_id = ${devChat}`, 0);
-      yield* settle(orgId, Date.UTC(2026, 10, 20, 5));
-      assert.strictEqual((yield* questionRow(sql, held.questionId)).state, "withdrawn");
-      assert.strictEqual((yield* questionRow(sql, posted.questionId)).state, "withdrawn");
+      // Only the card, posted when asked; the held relay went nowhere.
+      assert.deepStrictEqual(yield* agentPosts(devChat), [{ body: "" }]);
       assert.lengthOf(
-        yield* sql`SELECT 1 FROM kin_widgets WHERE chat_id = ${devChat} AND type = 'choice'`,
+        yield* sql`SELECT 1 FROM kin_held_posts WHERE chat_id = ${devChat}
+          AND substr(kind, 1, 10) = 'kin-relay:'`,
         0,
       );
-      const card = yield* team.widgetOf((yield* team.cardOf(posted.questionId)).widgetId!);
-      assert.deepInclude(card.state, {
-        outcome: { title: "Closed", text: "You and Chief of staff can't message each other here." },
-      });
+      // At their days, Dev's counted from his return, each closes rather than being raised.
+      yield* settle(orgId, Date.UTC(2026, 10, 24, 5));
+      assert.strictEqual((yield* questionRow(sql, held.questionId)).state, "withdrawn");
+      assert.strictEqual((yield* questionRow(sql, posted.questionId)).state, "withdrawn");
+      for (const question of [held, posted]) {
+        const card = yield* team.widgetOf((yield* team.cardOf(question.questionId)).widgetId!);
+        assert.isNotNull(card.closedAt);
+        assert.deepInclude(card.state, {
+          outcome: {
+            title: "Closed",
+            text: "You and Chief of staff can't message each other here.",
+          },
+        });
+      }
       assert.lengthOf(
         yield* sql`SELECT 1 FROM kin_widgets WHERE chat_id = ${zoyaChat} AND type = 'choice'`,
         1,
@@ -4875,7 +4883,7 @@ it.effect("what waits for a pair restricted since goes nowhere, and the asker he
   ),
 );
 
-it.effect("a question asked for someone away waits for them, then is raised once", () =>
+it.effect("a question asked for someone away is in their chat at once, then is raised once", () =>
   Effect.andThen(
     TestClock.setTime(IST_MON_1130),
     Effect.gen(function* () {
@@ -4896,26 +4904,24 @@ it.effect("a question asked for someone away waits for them, then is raised once
       const stampOf = (key: string) => storedStamp(KinOrgId.make(orgId), key);
       const asked = yield* askFor("chief", rhea, { to: "Dev" });
       assert.strictEqual(stampKey((yield* stampOf(asked.questionId)) ?? ""), "mail-connection");
-      assert.strictEqual(asked.state, "held");
+      assert.strictEqual(asked.state, "posted");
       assert.strictEqual(
         asked.note,
         "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer comes back here.",
       );
-      assert.isNull((yield* team.cardOf(asked.questionId)).widgetId);
-      assert.lengthOf(yield* cardsFor(devChat), 0);
-      const [arrives] = yield* team.kinLines(chatOf("chief"));
-      assert.match(arrives!, /^Dev Malhotra is away: it arrives at .+\.$/);
-
-      // Passes while he is away post nothing, and it is never raised before it reached him.
-      assert.strictEqual(yield* settle(orgId, Date.UTC(2026, 10, 18, 6)), 0);
-      assert.lengthOf(yield* cardsFor(devChat), 0);
-      // He is back early: the next pass posts it, due from that minute.
-      yield* sql`UPDATE kin_people SET away_until = NULL WHERE person_id = 'dev'`;
-      const back = Date.UTC(2026, 10, 18, 7);
-      yield* settle(orgId, back);
-      const cards = yield* cardsFor(devChat);
+      // Away, his card is in his chat now; only its ring waits, for the morning he is back, and
+      // its day counts from then.
+      const [ring] = yield* sql<{ at: number }>`SELECT deliver_at AS at FROM kin_held_posts
+        WHERE chat_id = ${devChat} AND person_id = 'dev' AND substr(kind, 1, 12) = 'kin-dm-news:'
+          AND delivered_at IS NULL`;
+      assert.isAbove(ring!.at, Date.UTC(2026, 10, 18, 18));
+      const [row] = yield* sql<{ dueAt: number; actAt: number; widgetId: string | null }>`SELECT
+          due_at AS "dueAt", act_at AS "actAt", widget_id AS "widgetId"
+        FROM kin_questions WHERE question_id = ${asked.questionId}`;
+      assert.isNotNull(row!.widgetId);
+      assert.strictEqual(row!.dueAt, defaultDue(ring!.at, "Asia/Kolkata"));
       // Asked after that read, the card says so, by kind alone for a teammate.
-      assert.deepStrictEqual(cards, [
+      assert.deepStrictEqual(yield* cardsFor(devChat), [
         {
           askedBy: "Rhea Rao asks, through Chief of staff.",
           question: "Does the shoot move to Friday?",
@@ -4923,17 +4929,14 @@ it.effect("a question asked for someone away waits for them, then is raised once
             "Rhea Rao asks, through Chief of staff.\n\nAsked after reading: a connected service",
         },
       ]);
-      const [row] = yield* sql<{ dueAt: number; widgetId: string | null }>`SELECT due_at AS "dueAt",
-          widget_id AS "widgetId" FROM kin_questions WHERE question_id = ${asked.questionId}`;
-      assert.isNotNull(row!.widgetId);
-      assert.strictEqual(row!.dueAt, defaultDue(back, "Asia/Kolkata"));
-      yield* settle(orgId, back + 60_000);
-      assert.lengthOf(yield* cardsFor(devChat), 1);
-
-      // At its day nobody answers for him, signed in by now: it is raised once more, saying still
-      // who asks.
+      assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), []);
       yield* team.signIn("dev");
-      const raiseAt = Date.UTC(2026, 10, 20, 5);
+
+      // Passes while he is away raise nothing: its day is not yet.
+      assert.strictEqual(yield* settle(orgId, Date.UTC(2026, 10, 18, 6)), 0);
+      assert.lengthOf(yield* cardsFor(devChat), 1);
+      // Back, and at its day nobody answers for him: it is raised once more, saying still who asks.
+      const raiseAt = row!.actAt;
       assert.strictEqual(yield* settle(orgId, raiseAt), 1);
       assert.strictEqual(yield* settle(orgId, raiseAt + 86_400_000), 0);
       const raised = yield* cardsFor(devChat);
@@ -4949,11 +4952,11 @@ it.effect("a question asked for someone away waits for them, then is raised once
       // Rhea is told once that it ran past its day; raised again, as a restore does, Kin adds nothing.
       const runOut =
         "Dev Malhotra hasn't answered “Does the shoot move to Friday?” by its day; Kin asked Dev Malhotra once more.";
-      assert.deepStrictEqual((yield* team.kinLines(chatOf("chief"))).slice(1), [runOut]);
+      assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [runOut]);
       yield* sql`UPDATE kin_questions SET raised_at = NULL, act_at = ${raiseAt}
         WHERE question_id = ${asked.questionId}`;
       assert.strictEqual(yield* settle(orgId, raiseAt + 2 * 86_400_000), 1);
-      assert.deepStrictEqual((yield* team.kinLines(chatOf("chief"))).slice(1), [runOut]);
+      assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [runOut]);
 
       // His tap on the raised card answers it; the turn that answer wakes has read outside text.
       const card = yield* team.widgetOf((yield* questionRow(sql, asked.questionId)).raiseWidget!);

@@ -454,7 +454,10 @@ const waitingColumns = `${waitingBaseColumns},
  (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', a.told_at / 1000.0, 'unixepoch') FROM kin_asks a
     WHERE a.org_id = kin_waiting.org_id AND a.widget_id = kin_waiting.widget_id) AS "toldAt",
  (SELECT CASE WHEN a.recipient = 'owner_level' THEN 'Owner or co-owner'
-    WHEN a.due_woken_at IS NOT NULL THEN 'Due' ELSE 'Waiting' END FROM kin_asks a
+    WHEN a.due_woken_at IS NOT NULL THEN 'Due'
+    -- Told later ("Told at 08:00"), the card's own status line says when, on their clock.
+    ELSE COALESCE((SELECT json_extract(g.state_json, '$.blocks.status.text') FROM kin_widgets g
+      WHERE g.org_id = a.org_id AND g.widget_id = a.widget_id), 'Waiting') END FROM kin_asks a
     WHERE a.org_id = kin_waiting.org_id AND a.widget_id = kin_waiting.widget_id) AS "status", (SELECT json_extract(g.state_json, '$.question') FROM kin_widgets g WHERE g.widget_id = kin_waiting.widget_id) AS "question",
  COALESCE((SELECT json_object('agent', COALESCE(l.name, a.display_name, q.agent_id),
    'default', CASE WHEN q.safe = 1 THEN q.default_label END,

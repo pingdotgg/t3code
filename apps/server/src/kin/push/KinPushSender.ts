@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  KinAgentId,
   KinChatId,
   KinMemberId,
   KinOrgId,
@@ -33,7 +34,6 @@ import {
   kinThreadLinksAsWords,
   kinWhenParts,
 } from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -51,8 +51,15 @@ import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads, visibleToPeople } from "../chat/sharing.ts";
 import { MemoryCache } from "../memory/MemoryCache.ts";
 import { isHolderNotice } from "../pulse/holderNotice.ts";
-import { DM_NEWS, HELD_ID } from "../triggers/heldDelivery.ts";
-import { answerRings, personHoldNow, personQuietUntil } from "../triggers/quietHold.ts";
+import { HELD_ID } from "../triggers/heldDelivery.ts";
+import * as Reach from "../lead/Reach.ts";
+import {
+  answerRings,
+  DM_NEWS,
+  personHoldNow,
+  personQuietUntil,
+  ringLater,
+} from "../triggers/quietHold.ts";
 import { taskNewsBanner } from "../work/assignNotices.ts";
 import { KinApnsTransport } from "./Apns.ts";
 import { KinFcmTransport } from "./Fcm.ts";
@@ -927,6 +934,12 @@ const make = Effect.gen(function* () {
     const people = yield* chatPeople(orgId, row.chat_id);
     const turn = row.turn_id === null ? undefined : yield* turnOf(orgId, row.turn_id);
     const now = yield* Clock.currentTimeMillis;
+    // Whom Kin tells of this card later (`ringLater`): until then it is only listed, quietly.
+    const toldLater = new Set<string>(
+      (yield* sql<{ personId: string }>`SELECT person_id AS "personId" FROM kin_held_posts
+        WHERE org_id = ${orgId} AND kind = ${`${DM_NEWS}${row.message_id}`}
+          AND delivered_at IS NULL`).map((one) => one.personId),
+    );
     const recipients: Array<Recipient> = [];
     for (const person of people) {
       if (person.joinedSeq > row.seq || !awaiting.has(person.personId)) continue;
@@ -938,18 +951,20 @@ const make = Effect.gen(function* () {
       recipients.push(
         person.muted || row.silent === 1 || held === "away"
           ? { personId: person.personId, delivery: "badge", subject }
-          : held === "quiet"
-            ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
-              ? {
-                  personId: person.personId,
-                  delivery: "ring",
-                  capped: { since: turn?.startedAt ?? now, spent: "quiet" },
-                  subject,
-                }
-              : { personId: person.personId, delivery: "quiet", subject }
-            : held === "off" && asked === undefined
-              ? { personId: person.personId, delivery: "quiet", subject }
-              : { personId: person.personId, delivery: "ring", subject },
+          : toldLater.has(person.personId)
+            ? { personId: person.personId, delivery: "quiet", subject }
+            : held === "quiet"
+              ? asked !== undefined && (yield* quietAnswerRings(orgId, person.personId, asked))
+                ? {
+                    personId: person.personId,
+                    delivery: "ring",
+                    capped: { since: turn?.startedAt ?? now, spent: "quiet" },
+                    subject,
+                  }
+                : { personId: person.personId, delivery: "quiet", subject }
+              : held === "off" && asked === undefined
+                ? { personId: person.personId, delivery: "quiet", subject }
+                : { personId: person.personId, delivery: "ring", subject },
       );
     }
     const cardKind =
@@ -1637,6 +1652,35 @@ const make = Effect.gen(function* () {
       ORDER BY held_at, rowid`;
     const first = held[0];
     if (first === undefined) return undefined;
+    // A card Kin told them of later rings now, as its own push, while it still waits on them;
+    // answered, withdrawn or closed by then, or their pair with its agent restricted since, it
+    // rings nothing.
+    const [card] = yield* sql<{
+      widgetId: KinWidgetId;
+      agentId: KinAgentId | null;
+      waits: number;
+    }>`SELECT
+        w.widget_id AS "widgetId", m.author_agent_id AS "agentId",
+        (w.closed_at IS NULL AND EXISTS (SELECT 1
+          FROM json_each(w.awaiting_json) WHERE value = ${first.personId})) AS waits
+      FROM kin_widgets w JOIN kin_messages m ON m.org_id = w.org_id AND m.message_id = w.message_id
+      WHERE w.org_id = ${orgId} AND w.message_id IN ${sql.in(held.filter((row) => row.chatId === first.chatId).map((row) => row.messageId))}
+      ORDER BY waits DESC, m.seq LIMIT 1`;
+    if (card !== undefined) {
+      const reaches =
+        card.agentId === null ||
+        (yield* Reach.mayReach(orgId, Reach.person(first.personId), Reach.agent(card.agentId)).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        )) === "allowed";
+      const push =
+        card.waits === 1 && reaches ? yield* widgetPush(orgId, card.widgetId, []) : undefined;
+      const told = push?.recipients.find((one) => one.personId === first.personId);
+      if (push === undefined || told === undefined) return undefined;
+      return {
+        ...push,
+        recipients: [{ ...told, delivery: told.delivery === "badge" ? "badge" : "ring" }],
+      } satisfies Push;
+    }
     const [reader] = (yield* chatPeople(orgId, first.chatId)).filter(
       (person) => person.personId === first.personId,
     );
@@ -1692,13 +1736,9 @@ const make = Effect.gen(function* () {
       Effect.provideService(SqlClient.SqlClient, sql),
     );
     if (at === undefined) return;
-    const kind = `${DM_NEWS}${messageId}`;
-    yield* sql`INSERT INTO kin_held_posts (hold_id, org_id, chat_id, person_id, kind, body,
-        audience, held_at, deliver_at)
-      SELECT ${SecureRandom.uuidV4Unsafe()}, ${orgId}, ${chatId}, ${personId}, ${kind},
-        ${messageId}, 'chat', ${now}, ${at}
-      WHERE NOT EXISTS (SELECT 1 FROM kin_held_posts WHERE org_id = ${orgId}
-        AND person_id = ${personId} AND kind = ${kind})`;
+    yield* ringLater({ orgId, personId, chatId, messageId, at }).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+    );
   });
 
   const devicePush = Effect.fn("KinPushSender.devicePush")(function* (

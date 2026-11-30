@@ -338,6 +338,63 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "an ask to Rhea at 23:00 posts its card now, sends a quiet push now and one ring at 08:00, and says told at 08:00",
+  () =>
+    Effect.gen(function* () {
+      const { open, asks, chat, direct, sql } = yield* seed();
+      // Rhea keeps the company's clock, and her quiet hours are 21:00 to 08:00.
+      yield* sql`INSERT INTO kin_trigger_settings (org_id, time_zone, morning_brief,
+          evening_summary, dream, full_rebuild_weekday, owner_check_weekday, owner_check,
+          quiet_hours_json)
+        VALUES (${orgId}, 'Etc/UTC', '08:00', '18:00', '03:00', 0, 1, '09:00',
+          '{"from":"22:00","to":"07:00"}')`;
+      yield* sql`UPDATE kin_people SET quiet_hours_json = '{"from":"21:00","to":"08:00"}'
+        WHERE org_id = ${orgId} AND person_id = ${rhea.personId}`;
+      yield* TestClock.setTime(Date.parse("2026-11-27T23:00:00.000Z"));
+      const result = yield* open({ to: rhea.personId });
+      const told = "2026-11-28T08:00:00.000Z";
+      assert.strictEqual(result.toldAt, told);
+      assert.strictEqual(result.told, "Kin tells Rhea at 08:00 (Etc/UTC).");
+      // The card is in her chat now, open; only its ring waits, once, for the end of her night.
+      const { widget, chatId } = yield* chat.readAsk([rhea], result.askId);
+      assert.strictEqual(chatId, direct.chatId);
+      assert.isNull(widget.closedAt);
+      assert.deepStrictEqual(
+        yield* sql`SELECT person_id AS "personId", chat_id AS "chatId", kind,
+            deliver_at AS "deliverAt" FROM kin_held_posts WHERE org_id = ${orgId}`,
+        [
+          {
+            personId: rhea.personId,
+            chatId: direct.chatId,
+            kind: `kin-dm-news:${widget.messageId}`,
+            deliverAt: Date.parse(told),
+          },
+        ],
+      );
+      // Waiting says when, as the company's people read a time (this one's clock is 12-hour).
+      const [row] = yield* asks.waiting(rhea);
+      assert.include(row, { askId: result.askId, toldAt: told, status: "Told at 8:00 am" });
+      // A retry reads the same; an ask in her day is told now and says nothing of it.
+      assert.deepStrictEqual(yield* open({ to: rhea.personId }), result);
+      yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
+      const day = yield* open({ to: rhea.personId, clientId: "daytime" });
+      assert.strictEqual(day.toldAt, "2026-11-28T12:00:00.000Z");
+      assert.notProperty(day, "told");
+      assert.lengthOf(yield* sql`SELECT 1 FROM kin_held_posts`, 1);
+      // Zoya, away until the 10th, is told that morning: her ask's day and end count from then.
+      yield* sql`UPDATE kin_people SET away_until = '2026-12-10'
+        WHERE org_id = ${orgId} AND person_id = ${zoya.personId}`;
+      const away = yield* open({ clientId: "away" });
+      const [days] = yield* sql<{ toldAt: number; dueAt: number; expiresAt: number }>`SELECT
+          told_at AS "toldAt", due_at AS "dueAt", expires_at AS "expiresAt"
+        FROM kin_asks WHERE ask_id = ${away.askId}`;
+      assert.isAtLeast(days!.toldAt, Date.parse("2026-12-10T00:00:00.000Z"));
+      assert.isAbove(days!.dueAt, days!.toldAt);
+      assert.strictEqual(days!.expiresAt, days!.dueAt + 7 * DAY_MS);
+    }).pipe(Effect.provide(layer)),
+);
+
 it.effect("refuses an agent turn after it reads outside text, even on a retry", () =>
   Effect.gen(function* () {
     const { open, sql, asks } = yield* seed();

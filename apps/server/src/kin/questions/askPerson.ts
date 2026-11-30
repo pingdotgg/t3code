@@ -40,7 +40,7 @@ import { outsideStamp, renderSource, stampEvent } from "../lead/OutsideContent.t
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { signedIn } from "../people/signedIn.ts";
-import { heldUntil } from "../triggers/quietHold.ts";
+import { heldUntil, holdFor } from "../triggers/quietHold.ts";
 import { personMiss, personNamed } from "../people/personNamed.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import { choiceCardState, DETAIL_MAX } from "../widgets/choiceCard.ts";
@@ -757,7 +757,17 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
       const named =
         input.by === undefined ? undefined : namedDue(input.by, now, clock.zone, clock.work);
       if (named !== undefined && "refused" in named) return yield* refuse(named.refused);
-      const dueAt = named?.at ?? defaultDue(now, clock.zone, clock.work);
+      // Posted now in their quiet hours or away days, its day counts from when Kin tells them.
+      const told = (yield* holdFor({
+        orgId,
+        personId: target.id,
+        chatId: direct.chatId,
+        unasked: true,
+      }))?.at;
+      const dueAt = Math.max(
+        named?.at ?? defaultDue(now, clock.zone, clock.work),
+        told === undefined ? 0 : defaultDue(told, clock.zone, clock.work),
+      );
       // A long draft goes up as its opening, bound to its version (`isLongDraft`, by the caller);
       // how much of it the card has room for sets only the opening's length.
       if (sentUp !== undefined && bound !== undefined) {

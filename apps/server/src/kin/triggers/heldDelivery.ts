@@ -25,6 +25,7 @@ import { heldGivenBody, isGivenHeld, TASK_NEWS } from "../work/assignNotices.ts"
 import {
   ANSWERS_WITHIN_MS,
   cancelHeld,
+  DM_NEWS,
   personQuietUntil,
   relayWakeup,
   sameAsk,
@@ -32,11 +33,6 @@ import {
 
 /** A delivered held line's message id is this before its first hold's id. */
 export const HELD_ID = "kin-held:";
-/**
- * A teammate's direct message that reached someone in their quiet hours without ringing: its id
- * follows. Posted already, so it is never a chat line; their banner waits for the hours' end.
- */
-export const DM_NEWS = "kin-dm-news:";
 const decodeRelay = Schema.decodeUnknownOption(Schema.fromJsonString(KinMessageRelay));
 
 /**

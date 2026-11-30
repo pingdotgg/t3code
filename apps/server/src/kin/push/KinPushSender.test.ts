@@ -48,6 +48,8 @@ import { KinPushPresence } from "./KinPushPresence.ts";
 import * as Devices from "./KinPushDevices.ts";
 import { layerTrusting, watcher } from "./KinPushPresence.testkit.ts";
 import { deliverHeld } from "../triggers/heldDelivery.ts";
+import * as Reach from "../lead/Reach.ts";
+import { ringLater } from "../triggers/quietHold.ts";
 import { tellOnTasks } from "../work/assignNotices.ts";
 import { byId } from "../work/recordRows.ts";
 import * as Sender from "./KinPushSender.ts";
@@ -282,6 +284,37 @@ const postWidget = (
         revision, state_json, awaiting_json, updated_at)
       VALUES (${widgetId}, 'org_01', 'chat_team', ${messageId}, 'native', ${type}, 3,
         ${JSON.stringify(state)}, ${JSON.stringify(awaiting)}, ${T})`;
+    return widgetId;
+  });
+
+/**
+ * A question card for the owner in their own chat with Finance, posted in their quiet hours:
+ * its one ring held to `at`, as an ask holds it (`ringLater`).
+ */
+const heldAskCard = (sql: SqlClient.SqlClient, at: number) =>
+  Effect.gen(function* () {
+    const messageId = yield* postMessage(sql, { agentMemberId: "m_fin_dm" }, "posted", {
+      chatId: "chat_dm",
+      body: "",
+    });
+    const widgetId = KinWidgetId.make(`w_${messageId}`);
+    yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class, type,
+        revision, state_json, awaiting_json, updated_at)
+      VALUES (${widgetId}, 'org_01', 'chat_dm', ${messageId}, 'native', 'choice', 1,
+        ${JSON.stringify({
+          question: "Is the Juniper shipment still on for Monday?",
+          detail: null,
+          options: [
+            { optionId: "option-1", label: "Yes" },
+            { optionId: "option-2", label: "No" },
+          ],
+          answer: null,
+        })}, ${JSON.stringify([owner])}, ${T})`;
+    yield* sql`INSERT INTO kin_questions (question_id, org_id, agent_id, person_id, chat_id,
+        kind, widget_id, question, safe, asked_at, due_at, act_at, state)
+      VALUES (${`q_${messageId}`}, 'org_01', 'lead_fin', ${owner}, 'chat_dm', 'card', ${widgetId},
+        'Juniper on Monday?', 0, ${NOW}, ${NOW}, ${NOW}, 'open')`;
+    yield* ringLater({ orgId, personId: owner, chatId: KinChatId.make("chat_dm"), messageId, at });
     return widgetId;
   });
 
@@ -2432,6 +2465,123 @@ describe("KinPushSender", () => {
         [{ title: "Finance · Reply", body: "Two invoices, ₹47,200 in all." }],
       );
     }).pipe(Effect.provide(build(apns)));
+  });
+
+  describe("an ask posted in your quiet hours", () => {
+    const night = Date.parse("2026-11-08T04:00:00Z"); // 23:00 in New York
+    const morning = Date.parse("2026-11-08T13:00:00Z"); // 08:00 there, her hours' end
+    const heard = (apns: ReturnType<typeof makeApns>) =>
+      apns.sent
+        .filter((push) => push.token === ownerPhone)
+        .map((push) => {
+          const { aps } = push.payload as { aps: { category: string; sound?: string } };
+          return { category: aps.category, sound: aps.sound ?? null };
+        });
+    const delivering = (sender: Sender.KinPushSender["Service"]) =>
+      deliverHeld(
+        orgId,
+        {
+          notice: () => Effect.die("a held ring is no chat line"),
+          dismissArrival: () => Effect.die("No arrival note"),
+        },
+        { notify: (notification) => sender.notify(notification).pipe(Effect.tap(Fiber.join)) },
+      );
+
+    it.effect("is listed quietly now and rings once at 08:00", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const widgetId = yield* heldAskCard(sql, morning);
+        apns.sent.length = 0;
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        assert.deepStrictEqual(heard(apns), [{ category: "kin.choice", sound: null }]);
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning - 60_000);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        yield* delivering(sender);
+        assert.deepStrictEqual(heard(apns), [{ category: "kin.choice", sound: "default" }]);
+        const [ring] = apns.sent.filter((push) => push.token === ownerPhone);
+        assert.deepNestedInclude(ring?.payload, {
+          "aps.alert": {
+            title: "Finance · Question",
+            body: "Is the Juniper shipment still on for Monday?\n1 · Yes\n2 · No",
+          },
+          "body.widgetId": widgetId,
+        });
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("an ask answered before 08:00 sends no ring at 08:00", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, notify, sql } = yield* seed;
+        yield* TestClock.setTime(night);
+        const widgetId = yield* heldAskCard(sql, morning);
+        yield* notify({ _tag: "widget", orgId, widgetId });
+        yield* sql`UPDATE kin_widgets SET closed_at = ${T}, awaiting_json = '[]'
+          WHERE widget_id = ${widgetId}`;
+        apns.sent.length = 0;
+        yield* TestClock.setTime(morning);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+        assert.lengthOf(
+          yield* sql`SELECT 1 FROM kin_held_posts WHERE delivered_at IS NULL`,
+          0,
+          "its ring is spent, not left to ring another night",
+        );
+      }).pipe(Effect.provide(build(apns)));
+    });
+
+    it.effect("an ask whose pair is restricted before its ring rings nothing", () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { sender, sql } = yield* seed;
+        yield* sql`UPDATE kin_people SET access = 'owner' WHERE person_id = ${owner}`;
+        // Priya's own chat with Finance, and a card for her in it, its ring held to Monday.
+        yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+          VALUES ('chat_priya_dm', 'org_01', 'direct', 'h_member:lead_fin', 0, ${T})`;
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+            person_id, role, joined_at)
+          VALUES ('m_priya_dm', 'org_01', 'chat_priya_dm', 'person', ${member}, 'owner', ${T})`;
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+            agent_id, role, joined_at)
+          VALUES ('m_fin_priya', 'org_01', 'chat_priya_dm', 'agent', 'lead_fin', 'member', ${T})`;
+        yield* TestClock.setTime(night);
+        const messageId = yield* postMessage(sql, { agentMemberId: "m_fin_priya" }, "posted", {
+          chatId: "chat_priya_dm",
+          body: "",
+        });
+        yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class,
+            type, revision, state_json, awaiting_json, updated_at)
+          VALUES ('w_priya', 'org_01', 'chat_priya_dm', ${messageId}, 'native', 'choice', 1,
+            ${JSON.stringify({ question: "Van booked?", detail: null, options: [], answer: null })},
+            ${JSON.stringify([member])}, ${T})`;
+        const monday = Date.parse("2026-11-09T16:00:00Z"); // 11:00 in New York
+        yield* ringLater({
+          orgId,
+          personId: member,
+          chatId: KinChatId.make("chat_priya_dm"),
+          messageId,
+          at: monday,
+        });
+        const limited = yield* Reach.setLimit({
+          orgId,
+          by: owner,
+          a: Reach.person(member),
+          b: Reach.agent(KinAgentId.make("lead_fin")),
+          restricted: true,
+        });
+        assert.strictEqual(limited._tag, "changed");
+        apns.sent.length = 0;
+        yield* TestClock.setTime(monday);
+        yield* delivering(sender);
+        assert.deepStrictEqual(apns.sent, []);
+      }).pipe(Effect.provide(build(apns)));
+    });
   });
 
   it.effect(
