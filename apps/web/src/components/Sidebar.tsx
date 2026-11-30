@@ -70,6 +70,7 @@ import {
 
 import {
   CheckIcon,
+  ListChecksIcon,
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -1038,6 +1039,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [selectingThreads, setSelectingThreads] = useState(false);
+  const selectedKeys = useThreadSelectionStore((s) => s.selectedThreadKeys);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1649,6 +1652,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
         ? routeRowThreadKey
         : null;
+    if (selectingThreads) {
+      event.preventDefault();
+      if (
+        !settledThreadKeys.has(threadKey) &&
+        serverConfigs.has(threadRef.environmentId) &&
+        threadTriagePermitted(threadRef.environmentId)
+      ) {
+        toggleThreadSelection(threadKey);
+      }
+      return;
+    }
     if (isModClick) {
       event.preventDefault();
       toggleThreadSelection(threadKey, openThreadKey);
@@ -3133,6 +3147,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const settleSelection = [...selectedKeys].flatMap((key) => {
+    const thread = threadByKey.get(key);
+    return thread && !settledThreadKeys.has(key) && serverConfigs.has(thread.environmentId)
+      ? [thread]
+      : [];
+  });
+  const endSelection = () => {
+    clearSelection();
+    setSelectingThreads(false);
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3148,6 +3173,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
+              selectionControl={
+                !isSearchingThreads &&
+                !selectingThreads && (
+                  <SidebarHeaderIconButton
+                    label={gt("Select threads")}
+                    onClick={() => setSelectingThreads(true)}
+                  >
+                    <ListChecksIcon />
+                  </SidebarHeaderIconButton>
+                )
+              }
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <Combobox
@@ -3404,6 +3440,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {
+                if (selectingThreads) endSelection();
                 setThreadSearchQuery(value);
                 setSearchHighlightKey(null);
               }}
@@ -3413,6 +3450,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {selectingThreads && (
+              <div className="flex items-center justify-end gap-1 px-1">
+                <Button size="xs" variant="ghost" onClick={endSelection}>
+                  {gt("Cancel")}
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={!settleSelection.length || !canOperateThreads(settleSelection, true)}
+                  onClick={() => {
+                    if (!checkThreadOperations(settleSelection, true)) return;
+                    settleThreads(settleSelection.map(threadShellKey));
+                    endSelection();
+                  }}
+                >
+                  {gt("Settle ({count})", { count: settleSelection.length })}
+                </Button>
+              </div>
+            )}
           </SidebarGroup>
         }
       >
@@ -3597,6 +3652,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            selectingThreads ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3616,6 +3672,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : section === "settled"
                                 ? "unsettle"
                                 : "settle"
+                          }
+                          showSelectionCheckbox={
+                            selectingThreads &&
+                            !settledThreadKeys.has(threadKey) &&
+                            serverConfigs.has(thread.environmentId) &&
+                            threadTriagePermitted(thread.environmentId)
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}

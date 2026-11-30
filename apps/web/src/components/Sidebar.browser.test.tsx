@@ -31,7 +31,12 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import {
+  readEnvironmentServerConfigLoaded,
+  useProjects,
+  useServerConfigs,
+  useQuietThreadShells,
+} from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
@@ -632,6 +637,37 @@ describe("sidebar thread menu on a phone", () => {
 });
 
 describe("sidebar selection menu", () => {
+  it("settles checked threads from the sidebar header", async () => {
+    const activeProject = project("active");
+    const threads = [0, 1, 2].map((i) => threadShell(activeProject.id, i));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[activeProject.environmentId, {} as EnvironmentServerConfig]]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    const dispatch = vi.fn().mockResolvedValue({ _tag: "Success" });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Select threads" }));
+    await expect.element(screen.getByRole("button", { name: "Settle (0)" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 0" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Thread 2" }));
+    await userEvent.click(screen.getByRole("button", { name: "Settle (2)" }));
+    expect(dispatch.mock.calls.map(([command]) => command.input.threadId)).toEqual([
+      threads[0]!.id,
+      threads[2]!.id,
+    ]);
+    await expect
+      .element(screen.getByRole("button", { name: "Select threads" }))
+      .toBeInTheDocument();
+  });
+
   it("counts only the selected threads Settle will settle", async () => {
     const activeProject = project("active");
     const activeThread = threadShell(activeProject.id, 0);
