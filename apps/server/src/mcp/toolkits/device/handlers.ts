@@ -361,7 +361,9 @@ const handlers = {
         quickStart: [
           ...(holders.length > 0
             ? [
-                `Thread ${holders.join(", ")} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`,
+                holders.length === 1
+                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
+                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
               ]
             : []),
           agentDeviceQuickStart(

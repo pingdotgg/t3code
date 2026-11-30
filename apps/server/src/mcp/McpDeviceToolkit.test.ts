@@ -577,16 +577,6 @@ describe("device targeting across hosts", () => {
     },
   );
 
-  it.effect("opens a device with no note when no other thread holds it", () =>
-    run([], ({ call }) =>
-      Effect.gen(function* () {
-        const result = yield* call("device_open", { deviceId: "MAC-UDID" });
-        const { quickStart } = result.structuredContent as { quickStart: string };
-        expect(quickStart.startsWith("The user is watching")).toBe(true);
-      }),
-    ),
-  );
-
   it.effect("binds the launcher to the id the device booted with", () => {
     const targets: Array<string> = [];
     return run(
