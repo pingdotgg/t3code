@@ -16,7 +16,9 @@ import {
   kinDirectory,
   kinInboxNotice,
   kinInboxScreenState,
+  kinLoadPhase,
   kinOwnedLeadAgentId,
+  KIN_SLOW_LOAD_MS,
   kinPreviewText,
   kinTableWiderThan,
   kinReconnectStep,
@@ -152,6 +154,12 @@ describe("kinInboxScreenState", () => {
     expect(
       kinInboxScreenState(host({ _tag: "error", message: "timeout", transient: true }), null),
     ).toEqual({ _tag: "error", message: "Couldn't reach Kin.", retry: "orgs" });
+  });
+
+  it("a load says it's taking long after ten seconds", () => {
+    expect(kinLoadPhase(0, 9_999)).toBe("loading");
+    expect(kinLoadPhase(0, KIN_SLOW_LOAD_MS)).toBe("slow");
+    expect(kinLoadPhase(5_000, 15_000)).toBe("slow");
   });
 });
 
