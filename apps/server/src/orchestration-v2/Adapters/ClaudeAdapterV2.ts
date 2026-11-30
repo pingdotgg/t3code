@@ -14222,12 +14222,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return existing;
           }
           // A changed folder list alone must not end background work; a later process picks it up.
+          // A moved checkout is not that: the live process still runs in the old directory.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.queryPolicyKeyWithoutWorkspace === queryPolicyKeyWithoutWorkspace &&
+            existing.settingsCwd === turnInput.runtimePolicy.cwd &&
             (yield* liveProcessRunsBackgroundWork(existing))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
