@@ -493,7 +493,7 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 
 export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
   // The file may not exist until the call runs, and an open row never retries a failed asset URL.
-  return entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress"
+  return entry.toolLifecycleStatus !== undefined && entry.toolLifecycleStatus !== "completed"
     ? null
     : viewedImagePathOf(entry);
 }
@@ -535,10 +535,11 @@ export function workEntriesViewedImages(
 ): ViewedImage[] {
   const pendingByPath = new Map<string, boolean>();
   for (const entry of entries) {
-    if (entry.toolLifecycleStatus === "failed") continue;
+    const status = entry.toolLifecycleStatus;
+    if (status !== undefined && status !== "completed" && status !== "inProgress") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
-    const pending = entry.toolLifecycleStatus === "inProgress";
+    const pending = status === "inProgress";
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
