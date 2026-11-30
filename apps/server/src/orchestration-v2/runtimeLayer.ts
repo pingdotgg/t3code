@@ -68,6 +68,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as FyiWakeWorker from "../fork/fyi/FyiWakeWorker.ts";
+import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as UserView from "../fork/userView/UserView.ts";
 import * as SubThreads from "../fork/subThreads/SubThreads.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -470,6 +471,15 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   FyiWakeWorker.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+  TransientFailureRecoveryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+      ),
+    ),
+  ),
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

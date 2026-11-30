@@ -207,6 +207,10 @@ import {
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import type { ShownKey } from "../fork/shownHistory/ShownHistory.ts";
 import { fyiAlreadyPosted, fyiPostRefusal, fyiWakeGate, waitingFyi } from "../fork/fyi/Fyi.ts";
+import {
+  isStaleTransientRetry,
+  isTransientRetry,
+} from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -7689,6 +7693,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
             )),
       )
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
+    // The command read leaves out stop requests, so one landing since the sweep's read is read here.
+    const retriedRun = isTransientRetry(command) ? latestExecutedRun(projection.runs) : null;
+    if (
+      isStaleTransientRetry(command, projection, DateTime.toEpochMillis(yield* DateTime.now)) ||
+      (retriedRun !== null && (yield* stopReachedRun(command, command.threadId, retriedRun.id)))
     ) {
       yield* emit(
         events,
