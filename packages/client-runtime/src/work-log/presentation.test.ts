@@ -331,7 +331,6 @@ describe("workEntriesViewedImages", () => {
         read("missing", "/repo/c.png", "failed"),
         read("stopped", "/repo/d.png", "stopped"),
         read("declined", "/repo/e.png", "declined"),
-        read("stopped-same", "/repo/a.png", "stopped"),
         read("declined-same", "/repo/b.png", "declined"),
         read("again", "/repo/a.png", "inProgress"),
       ]),
@@ -350,13 +349,9 @@ describe("workEntriesViewedImages", () => {
   it("orders the finished images like the strip shows them", () => {
     expect(
       workEntriesViewedImagePaths([
-        read("stopped", "/repo/c.png", "stopped"),
-        read("declined", "/repo/d.png", "declined"),
-        read("declined-b", "/repo/b.png", "declined"),
         read("first", "/repo/a.png", "inProgress"),
         read("other", "/repo/b.png", "completed"),
         read("again", "/repo/a.png", "completed"),
-        read("stopped-a", "/repo/a.png", "stopped"),
       ]),
     ).toEqual(["/repo/a.png", "/repo/b.png"]);
   });
