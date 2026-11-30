@@ -581,6 +581,11 @@ describe("Kin migrations", () => {
           ["next_run_at", "org_id", "trigger_id"].map((name) => ({ name })),
         );
         assert.deepStrictEqual(
+          yield* sql`SELECT name FROM pragma_index_info('idx_kin_reference_rates_currency')
+            ORDER BY seqno`,
+          ["source", "currency", "day"].map((name) => ({ name })),
+        );
+        assert.deepStrictEqual(
           yield* sql`SELECT name FROM pragma_index_info('kin_workers_owner_review') ORDER BY seqno`,
           ["org_id", "ended_at", "worker_id"].map((name) => ({ name })),
         );
@@ -656,6 +661,7 @@ describe("Kin migrations", () => {
           { name: "idx_kin_records_repo" },
           { name: "idx_kin_records_state_due" },
           { name: "idx_kin_records_title" },
+          { name: "idx_kin_reference_rates_currency" },
           { name: "idx_kin_shadow_entries_promotion" },
           { name: "idx_kin_shadow_entries_review" },
           { name: "idx_kin_social_groups_party" },
