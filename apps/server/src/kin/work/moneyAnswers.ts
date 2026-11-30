@@ -21,7 +21,7 @@ import {
 } from "./recordRows.ts";
 import { nextDates, repeatsBetween } from "./repeat.ts";
 import { companyCashOut, partnerRepaidDay, repaidDay } from "./reimbursement.ts";
-import { fundable, partnersOwed, partnersUnsaid } from "./partnersOwed.ts";
+import { fundable, partnersOwed, type PartnersOwed, partnersUnsaid } from "./partnersOwed.ts";
 import { alertsBeside, type AlertBalance } from "./statements/bankAlerts.ts";
 import { bankKnown } from "./statements/bankKnown.ts";
 import {
@@ -591,6 +591,54 @@ export const bankFiguresShown = (
             },
           ]),
     ];
+  });
+
+/**
+ * Each named partner's balance as figures of its own, read as the outlook reads them: one for
+ * what they are owed back, one for refunds paid to them they hold. Never netted across partners;
+ * an address no person matches waits in the outlook for the owner's word.
+ */
+export const partnerFiguresShown = (
+  partners: PartnersOwed,
+  asOf: number,
+  zone: string,
+  locale: string,
+) =>
+  partners.flatMap((partner) => {
+    if (partner.personId === null) return [];
+    const side = (owed: boolean) => {
+      const values = partner.owed.flatMap((money) =>
+        owed
+          ? money.minor > 0
+            ? [money]
+            : []
+          : money.minor < 0
+            ? [{ minor: -money.minor, currency: money.currency }]
+            : [],
+      );
+      if (values.length === 0) return [];
+      const currencies = new Set(values.map((one) => one.currency));
+      const entries = partner.entries.filter((one) => currencies.has(one.money.currency));
+      const counted = entries.filter((one) => (owed ? one.money.minor > 0 : one.money.minor < 0));
+      const line = owed
+        ? `${counted.length === 1 ? "1 expense" : `${counted.length} expenses`} they paid, since ${shortDay(dayIn(counted[0]!.at, zone), locale)}`
+        : counted.length === 1
+          ? "a refund paid to them"
+          : `${counted.length} refunds paid to them`;
+      return [
+        {
+          name: owed ? "partners.owed" : "partners.holds",
+          label: partner.name,
+          values,
+          asOf: iso(asOf),
+          basis: "recorded" as const,
+          source: "recorded in Kin",
+          line,
+          behind: entriesBehind(entries.map((one) => one.key)),
+        },
+      ];
+    };
+    return [...side(true), ...side(false)];
   });
 
 type Expected = {

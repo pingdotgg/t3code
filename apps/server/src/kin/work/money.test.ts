@@ -7848,6 +7848,79 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("partner totals are their own figures", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES ('meera', ${orgId}, 'meera', 'Meera Iyer', ${at}, 'co_owner'),
+          ('zoya', ${orgId}, 'zoya', 'Zoya Rao', ${at}, 'member')`;
+      yield* defined(3, { template: "expenses" });
+      const records = yield* KinRecords.KinRecords;
+      const spend = (key: string, day: string, rupees: number, by: string) =>
+        records.create(orgId, system, {
+          owner,
+          originKey: key,
+          list: "expenses",
+          title: `Invented ${key}`,
+          state: "done",
+          amount: inr(rupees),
+          dateAt: on(day),
+          fields: { fundedBy: `person:${by}` },
+        });
+      const { row: domain } = yield* spend("domain", "2026-10-02", 4_200, "meera");
+      const { row: fonts } = yield* spend("fonts", "2026-10-05", 1_800, "meera");
+      const { row: refund } = yield* spend("refund", "2026-10-07", -3_000, "zoya");
+      const now = yield* Clock.currentTimeMillis;
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      const shared = {
+        asOf: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        basis: "recorded" as const,
+      };
+      assert.deepStrictEqual(named(cash, "partners.owed"), [
+        {
+          name: "partners.owed",
+          label: "Meera Iyer",
+          values: [inr(6_000)],
+          ...shared,
+          source: "recorded in Kin",
+          line: "2 expenses they paid, since 2 Oct",
+          behind: { _tag: "entries", keys: [domain.key, fonts.key], more: 0 },
+        },
+      ]);
+      assert.deepStrictEqual(named(cash, "partners.holds"), [
+        {
+          name: "partners.holds",
+          label: "Zoya Rao",
+          values: [inr(3_000)],
+          ...shared,
+          source: "recorded in Kin",
+          line: "a refund paid to them",
+          behind: { _tag: "entries", keys: [refund.key], more: 0 },
+        },
+      ]);
+      // The outlook's own partner rows, which old phones read, are as they were.
+      assert.deepStrictEqual((yield* OwnerMoneyAnswers.outlook(people, { orgId })).owedToPartners, [
+        {
+          personId: KinPersonId.make("meera"),
+          name: "Meera Iyer",
+          address: null,
+          owed: [inr(6_000)],
+          expenses: 2,
+          oldest: "2026-10-02",
+        },
+        {
+          personId: KinPersonId.make("zoya"),
+          name: "Zoya Rao",
+          address: null,
+          owed: [inr(-3_000)],
+          expenses: 1,
+          oldest: "2026-10-07",
+        },
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("the old estimate field is still filled", () =>
     Effect.gen(function* () {
       yield* seed;

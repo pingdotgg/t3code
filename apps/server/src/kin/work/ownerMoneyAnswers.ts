@@ -34,6 +34,7 @@ import {
   cashEstimate,
   cashPosition,
   outlook as outlookOf,
+  partnerFiguresShown,
 } from "./moneyAnswers.ts";
 import { findBankList } from "./statements/bankList.ts";
 import type { AlertBalance } from "./statements/bankAlerts.ts";
@@ -41,7 +42,7 @@ import { KinRecords, requestHashOf } from "./KinRecords.ts";
 import { answeredByHand } from "./bills.ts";
 import { dueMillis, ownFiles, ownerWriter, theOwner } from "./ownerWork.ts";
 import { iso, notFound, type RecordRow, workFailure } from "./recordRows.ts";
-import { matchPartner as matchPartnerOf } from "./partnersOwed.ts";
+import { matchPartner as matchPartnerOf, partnersOwed } from "./partnersOwed.ts";
 import { listDef, listOrPreset, presetList } from "./registers.ts";
 
 /** Money's answers as the owner's apps read them: the agent's own figures, never re-added here. */
@@ -58,11 +59,16 @@ export const cash = Effect.fn("KinMoneyAnswers.rpc.cash")(function* (
 ) {
   yield* theOwner(people, input.orgId);
   const view = yield* cashPosition(input.orgId, yield* Clock.currentTimeMillis);
-  const figures = bankFiguresShown(
-    view,
-    (yield* findBankList(input.orgId))?.id,
-    yield* textLocale(input.orgId),
-  );
+  const locale = yield* textLocale(input.orgId);
+  const figures = [
+    ...bankFiguresShown(view, (yield* findBankList(input.orgId))?.id, locale),
+    ...partnerFiguresShown(
+      yield* partnersOwed(input.orgId, yield* homeCurrency(input.orgId)),
+      view.asOf,
+      view.timeZone,
+      locale,
+    ),
+  ];
   return {
     asOf: iso(view.asOf),
     today: view.today,
