@@ -451,8 +451,8 @@ function RightPanelEmptyState(props: {
     ...(props.onAddSlack
       ? [
           {
-            label: "Slack",
-            description: "Read the Slack messages that need you.",
+            label: msg("Slack"),
+            description: msg("Read the Slack messages that need you."),
             icon: Slack,
             shortcut: "K",
             available: true,
@@ -648,6 +648,7 @@ function surfaceTitle(
     case "pull-requests":
       return resolve(msg("Linked items"));
     case "slack":
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       return "Slack";
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
@@ -1355,7 +1356,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddSlack
       ? [
           {
-            label: "Slack",
+            label: msg("Slack"),
             icon: Slack,
             shortcut: "K",
             available: true,

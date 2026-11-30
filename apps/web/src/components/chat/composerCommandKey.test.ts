@@ -58,6 +58,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     setComposerDraftPrompt: vi.fn(),
     setComposerDraftThreadContexts: vi.fn(),
     setComposerDraftEnvironmentContexts: vi.fn(),
+    setComposerDraftSlackContexts: vi.fn(),
     setComposerCursor: vi.fn(),
     setComposerTrigger: vi.fn(),
     setComposerHighlightedItemId: vi.fn(),

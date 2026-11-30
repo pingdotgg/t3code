@@ -45,7 +45,3 @@ export function withUniqueKeys<A>(
 export function shortSha(sha: string | null): string | null {
   return sha === null ? null : sha.slice(0, 7);
 }
-
-export function countLabel(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
-}

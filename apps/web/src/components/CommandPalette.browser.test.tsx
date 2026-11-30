@@ -512,7 +512,8 @@ describe("sidebar inbox and utility pages", () => {
     await expect.element(screen.getByRole("button", { name: "Slack", exact: true })).toBeVisible();
     await act(() => registry.set(unseenCount, 2));
     const slack = screen.getByRole("button", { name: "Slack, 2 new", exact: true });
-    await expect.element(slack).toHaveTextContent(/^2$/);
+    await expect.element(slack).toBeVisible();
+    expect(slack.element().textContent).toBe("2");
     await act(() => registry.set(unseenCount, 0));
     const cleared = screen.getByRole("button", { name: "Slack", exact: true });
     await expect.element(cleared).toBeVisible();

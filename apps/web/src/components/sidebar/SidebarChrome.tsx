@@ -198,6 +198,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
+      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
       <T3Wordmark aria-label="Ru" className="h-[1.32cap] w-auto shrink-0" />
       <span
         className={cn(
@@ -263,6 +264,7 @@ const SidebarSlackItem = memo(function SidebarSlackItem({
   return (
     <SidebarUtilityItem
       icon={<SlackIcon />}
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       label="Slack"
       count={
         count > 0

@@ -1,4 +1,5 @@
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { SquareIcon } from "lucide-react";
 
 import { useNowSecond } from "~/hooks/useNowSecond";
@@ -20,11 +21,15 @@ export function LivecheckProgressCard({
   card,
   threadRef,
 }: PluginCardRendererProps<"livecheck.progress">) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = card.data;
-  const stepMeta = progressMeta(data);
+  const stepMeta = progressMeta(data, messages);
   const steps =
     data.steps.length === 0 ? (
-      <p className="px-1 py-1 text-sm text-muted-foreground">Starting</p>
+      <p className="px-1 py-1 text-sm text-muted-foreground">
+        {gt("Starting", { $context: "a live check that has no steps yet" })}
+      </p>
     ) : (
       data.steps.map((step) => (
         <PluginCardStep
@@ -33,7 +38,7 @@ export function LivecheckProgressCard({
           label={step.label}
           trailing={
             step.state === "stale"
-              ? "no heartbeat"
+              ? gt("no heartbeat")
               : step.durationMs === null
                 ? null
                 : formatDuration(step.durationMs)
@@ -44,19 +49,24 @@ export function LivecheckProgressCard({
 
   return (
     <PluginCardShell
-      label="Live check in progress"
+      label={gt("Live check in progress")}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
-          <span className="shrink-0">Checking</span>
+          <span className="shrink-0">
+            {gt("Checking", { $context: "title of a live check under way, before its target" })}
+          </span>
           <span className="min-w-0 truncate font-normal">{data.target}</span>
           {stepMeta === null && data.heartbeatAt === null ? null : (
             <span className="shrink-0 font-normal text-muted-foreground">
               {stepMeta}
               {stepMeta !== null && data.heartbeatAt !== null ? " · " : null}
               {data.heartbeatAt === null ? null : (
-                <>
-                  heartbeat <HeartbeatAge iso={data.heartbeatAt} />
-                </>
+                <T>
+                  heartbeat{" "}
+                  <Var>
+                    <HeartbeatAge iso={data.heartbeatAt} />
+                  </Var>
+                </T>
               )}
             </span>
           )}
@@ -82,7 +92,7 @@ export function LivecheckProgressCard({
               threadRef={threadRef}
               cardId={card.id}
               assetId={data.latestAssetId}
-              caption="Latest"
+              caption={gt("Latest", { $context: "the most recent screenshot" })}
               failed={false}
             />
           </div>

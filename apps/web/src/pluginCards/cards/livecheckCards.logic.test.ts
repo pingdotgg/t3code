@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   expandableImages,
   progressMeta,
@@ -84,5 +85,20 @@ describe("progressMeta", () => {
 
   it("has nothing before the first step", () => {
     expect(progressMeta({ currentStep: null, totalSteps: 0 })).toBeNull();
+  });
+});
+
+describe("livecheck card copy", () => {
+  const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+  it("takes its own words from the resolver and leaves livecheck's summary as written", () => {
+    expect(verdictPresentation("error", marked).label).toBe("⟦Error⟧");
+    expect(resultSummary({ verdict: "error", summary: "" }, marked)).toBe(
+      "⟦The run ended without a result⟧",
+    );
+    expect(resultSummary({ verdict: "fail", summary: "Total is off" }, marked)).toBe(
+      "Total is off",
+    );
+    expect(progressMeta({ currentStep: 4, totalSteps: 4 }, marked)).toBe("⟦step 4⟧");
   });
 });

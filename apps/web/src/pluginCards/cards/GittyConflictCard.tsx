@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -7,16 +8,17 @@ import type { PluginCardRendererProps } from "../core/types";
 import { PluginCardActionButton } from "./shared/PluginCardActionButton";
 
 export function GittyConflictCard({ card, threadRef }: PluginCardRendererProps<"gitty.conflict">) {
+  const gt = useGT();
   const data = card.data;
   const file = splitPath(data.file);
   return (
     <PluginCardShell
-      label="Merge conflict"
+      label={gt("Merge conflict")}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span className="inline-flex shrink-0 items-center gap-1.5 text-warning-foreground">
             <CircleAlertIcon aria-hidden className="size-3.5" />
-            Conflict
+            {gt("Conflict", { $context: "noun, a merge conflict" })}
           </span>
           <Tooltip>
             <TooltipTrigger render={<span className="flex min-w-0 font-mono font-normal" />}>
@@ -31,7 +33,9 @@ export function GittyConflictCard({ card, threadRef }: PluginCardRendererProps<"
       }
     >
       {data.sides.length === 0 && data.resolutions.length === 0 ? (
-        <p className="px-3 pb-2.5 text-xs text-muted-foreground">Resolve it in your editor</p>
+        <p className="px-3 pb-2.5 text-xs text-muted-foreground">
+          <T>Resolve it in your editor</T>
+        </p>
       ) : (
         <div className="px-3 pb-2.5">
           {data.sides.length === 0 ? null : (

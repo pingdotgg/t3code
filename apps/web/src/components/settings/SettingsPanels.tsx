@@ -896,7 +896,7 @@ export function GeneralSettingsPanel() {
           resetAction={
             settings.claudeTerminalSessions !== null ? (
               <SettingResetButton
-                label={gt("Claude terminal sessions")}
+                ariaLabel={gt("Reset Claude terminal sessions to default")}
                 onClick={() => updateSettings({ claudeTerminalSessions: null })}
               />
             ) : null

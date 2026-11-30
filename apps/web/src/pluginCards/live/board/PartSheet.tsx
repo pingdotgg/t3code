@@ -5,7 +5,7 @@ import type {
   PluginInitiativePhase,
   PluginInitiativeWave,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { msg, useGT } from "gt-react";
 import { GitBranchIcon } from "lucide-react";
 
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -135,7 +135,13 @@ export function PartSheet({
 }) {
   const gt = useGT();
   const statusText = usePartStatusText()(part);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: "branch" });
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "branch name",
+      unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
+      failureMessage: msg("Failed to copy branch name to the clipboard."),
+    },
+  });
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { branch, mergeRequest, gate, phases, status } = part;
   const mrUrl = mergeRequest?.url;

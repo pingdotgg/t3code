@@ -150,11 +150,14 @@ export function useUsageLimitsPanel(input: {
   if (!explicitPanelVisible && provider !== undefined) {
     const usage = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
     const account = usage?.accounts.find((entry) => entry.instanceId === provider.instanceId);
-    meterModel = usageMeterModel({
-      limits: account?.limits ?? provider.usageLimits,
-      environmentConnected,
-      now,
-    });
+    meterModel = usageMeterModel(
+      {
+        limits: account?.limits ?? provider.usageLimits,
+        environmentConnected,
+        now,
+      },
+      messages,
+    );
   }
   const nearLimit = composerUsageFallback({
     model: meterModel,

@@ -1,3 +1,4 @@
+import { useGT, useMessages } from "gt-react";
 import { CheckIcon, CircleAlertIcon, RotateCcwIcon, WrenchIcon, XIcon } from "lucide-react";
 import { use, useRef } from "react";
 
@@ -38,11 +39,13 @@ export function LivecheckResultCard({
   card,
   threadRef,
 }: PluginCardRendererProps<"livecheck.result">) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = card.data;
   const { onImageExpand } = use(TimelineRowCtx);
   const loadedUrls = useRef(new Map<string, string>());
-  const verdict = verdictPresentation(data.verdict);
-  const summary = resultSummary(data);
+  const verdict = verdictPresentation(data.verdict, messages);
+  const summary = resultSummary(data, messages);
   const VerdictIcon = VERDICT_ICONS[verdict.icon];
   const shots = data.steps.flatMap((step) =>
     step.assetId === null ? [] : [{ step, assetId: step.assetId }],
@@ -64,7 +67,7 @@ export function LivecheckResultCard({
 
   return (
     <PluginCardShell
-      label="Live check result"
+      label={gt("Live check result")}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span

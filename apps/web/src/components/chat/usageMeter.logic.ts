@@ -7,6 +7,8 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 
+import { m, type MessageResolver } from "~/i18n/messages";
+
 export type UsageMeterFreshness = "live" | "stale" | "unavailable";
 export type UsageMeterTone = "error" | "warning" | null;
 
@@ -58,14 +60,17 @@ function meterWindow(window: ServerProviderUsageWindow, now: number): UsageMeter
 }
 
 /** Returns null when the provider reports no limits object, so no meter row renders. */
-export function usageMeterModel(input: {
-  readonly limits: ServerProviderUsageLimits | undefined;
-  readonly environmentConnected: boolean;
-  readonly now: number;
-}): UsageMeterModel | null {
+export function usageMeterModel(
+  input: {
+    readonly limits: ServerProviderUsageLimits | undefined;
+    readonly environmentConnected: boolean;
+    readonly now: number;
+  },
+  resolve: MessageResolver = m,
+): UsageMeterModel | null {
   const { limits, environmentConnected, now } = input;
   if (limits === undefined) return null;
-  const notice = limitsNotice(limits);
+  const notice = limitsNotice(limits, resolve);
   if (notice !== null) {
     return { freshness: "unavailable", staleReason: null, notice, header: [], rows: [] };
   }

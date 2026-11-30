@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   isOpenablePage,
   mergeRequestLabel,
@@ -156,5 +157,23 @@ describe("splitPath", () => {
 
   it("has no folder for a bare file name", () => {
     expect(splitPath("README.md")).toEqual({ folder: "", name: "README.md" });
+  });
+});
+
+describe("iter8 and gitty card copy", () => {
+  const marked = ((message, variables) => `⟦${m(message, variables)}⟧`) as MessageResolver;
+
+  it("takes its own words from the resolver and leaves note authors and anchors as written", () => {
+    expect(noteMeta({ id: "N3", author: "ana", anchor: "#total" }, marked)).toEqual([
+      "⟦Note N3⟧",
+      "ana",
+      "#total",
+    ]);
+    expect(pushSummary({ batches: [] }, marked)).toMatchObject({
+      verb: "⟦Push⟧",
+      label: "⟦Nothing to push yet⟧",
+    });
+    expect(pipelineLabel("running", marked)).toBe("⟦Pipeline running⟧");
+    expect(pipelineLabel("none", marked)).toBeNull();
   });
 });

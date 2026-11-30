@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { msg, useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import {
@@ -96,7 +96,11 @@ function DropInitiativeDialogPopup({
       environment === null
         ? { command: abandonPairCommand(slug, dropReason), runsOnThisMachine: false }
         : commandForEnvironment(abandonPairCommand(slug, dropReason), environment.entry);
-    const copied = await writeTextToClipboard(command, "command").then(
+    const copied = await writeTextToClipboard(command, {
+      target: "command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
+      failureMessage: msg("Failed to copy command to the clipboard."),
+    }).then(
       () => true,
       () => false,
     );

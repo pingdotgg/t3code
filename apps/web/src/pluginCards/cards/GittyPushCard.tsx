@@ -1,4 +1,5 @@
 import type { GittyPushCardData } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react";
 import { CheckIcon, CircleDashedIcon, XIcon } from "lucide-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -21,15 +22,17 @@ const PIPELINE_DISPLAY = {
 } as const;
 
 export function GittyPushCard({ card, threadRef }: PluginCardRendererProps<"gitty.push">) {
+  const gt = useGT();
+  const messages = useMessages();
   const data = card.data;
   const openLink = useOpenLink(threadRef);
-  const summary = pushSummary(data);
+  const summary = pushSummary(data, messages);
 
   const openUrl = (url: string) => {
     openLink(url).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: "Could not open the link",
+        title: gt("Could not open the link"),
         description: error instanceof Error ? error.message : undefined,
       });
     });
@@ -37,7 +40,7 @@ export function GittyPushCard({ card, threadRef }: PluginCardRendererProps<"gitt
 
   return (
     <PluginCardShell
-      label="Push in batches"
+      label={gt("Push in batches")}
       title={
         <span className="inline-flex min-w-0 items-center gap-x-3">
           <span className="shrink-0">{summary.verb}</span>
@@ -60,7 +63,7 @@ export function GittyPushCard({ card, threadRef }: PluginCardRendererProps<"gitt
                   trailing={
                     sha === null ? undefined : (
                       <>
-                        {batch.state === "pending" ? "not pushed " : null}
+                        {batch.state === "pending" ? `${gt("not pushed")} ` : null}
                         <span className="font-mono">{sha}</span>
                       </>
                     )
@@ -85,12 +88,15 @@ function MergeRequestRow({
   mergeRequest: NonNullable<GittyPushCardData["mergeRequest"]>;
   onOpen: (url: string) => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const number = mergeRequestLabel(mergeRequest);
-  const pipeline = pipelineLabel(mergeRequest.pipeline);
+  const pipeline = pipelineLabel(mergeRequest.pipeline, messages);
+  const draft = gt("Draft", { $context: "merge request state" });
   const url = mergeRequest.url;
   const display = mergeRequest.pipeline === "none" ? null : PIPELINE_DISPLAY[mergeRequest.pipeline];
   const reference =
-    number ?? (url === null ? null : mergeRequest.draft ? "Draft" : "Merge request");
+    number ?? (url === null ? null : mergeRequest.draft ? draft : gt("Merge request"));
   const StateGlyph = mergeRequest.draft ? PullRequestGlyph.draft : PullRequestGlyph.pullRequest;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 pt-2.5 text-xs">
@@ -98,7 +104,7 @@ function MergeRequestRow({
         <>
           <StateGlyph aria-hidden className="size-3.5 text-muted-foreground" />
           {mergeRequest.draft && number !== null ? (
-            <span className="text-foreground/80">Draft</span>
+            <span className="text-foreground/80">{draft}</span>
           ) : null}
           {url === null ? (
             <span className="text-foreground/80">{reference}</span>

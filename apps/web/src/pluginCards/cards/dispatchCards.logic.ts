@@ -5,8 +5,10 @@ import type {
   PluginCheckState,
 } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
+import { msg } from "gt-react";
 
-import { cardAction, countLabel } from "./shared/cardFormat.logic";
+import { m, type MessageResolver } from "~/i18n/messages";
+import { cardAction } from "./shared/cardFormat.logic";
 
 type PlanPhase = DispatchPlanCardData["phases"][number];
 
@@ -32,10 +34,18 @@ export function phasesByWave(
     }));
 }
 
-export function planSummary(data: { readonly phases: ReadonlyArray<PlanPhase> }): string {
-  if (data.phases.length === 0) return "No phases yet";
+export function planSummary(
+  data: { readonly phases: ReadonlyArray<PlanPhase> },
+  resolve: MessageResolver = m,
+): string {
+  if (data.phases.length === 0) return resolve(msg("No phases yet"));
   const waves = new Set(data.phases.map((phase) => phase.wave)).size;
-  return `${countLabel(data.phases.length, "phase", "phases")} in ${countLabel(waves, "wave", "waves")}`;
+  return resolve(
+    msg(
+      "{phases, plural, one {{phases} phase} other {{phases} phases}} in {waves, plural, one {{waves} wave} other {{waves} waves}}",
+      { phases: data.phases.length, waves },
+    ),
+  );
 }
 
 export function tierLabel(tier: string): string {
@@ -46,7 +56,10 @@ export function isDraftPlan(data: { readonly status: string }): boolean {
   return data.status === "draft";
 }
 
-export function phaseStatus(status: string): {
+export function phaseStatus(
+  status: string,
+  resolve: MessageResolver = m,
+): {
   icon: CheckIconName;
   tone: CardTone;
   label: string;
@@ -54,14 +67,22 @@ export function phaseStatus(status: string): {
   switch (status) {
     case "done":
     case "complete":
-      return { icon: "check", tone: "success", label: "Done" };
+      return {
+        icon: "check",
+        tone: "success",
+        label: resolve(msg("Done", { $context: "status of a check, phase or run" })),
+      };
     case "failed":
-      return { icon: "x", tone: "destructive", label: "Failed" };
+      return {
+        icon: "x",
+        tone: "destructive",
+        label: resolve(msg("Failed", { $context: "status of a check, phase or run" })),
+      };
     case "running":
     case "executing":
-      return checkTone("running");
+      return checkTone("running", resolve);
     case "pending":
-      return checkTone("pending");
+      return checkTone("pending", resolve);
     default:
       return { icon: "minus", tone: "muted", label: status };
   }
@@ -73,32 +94,65 @@ export function hasPlanFooter(card: {
   return cardAction(card, "request-changes") !== null || cardAction(card, "approve") !== null;
 }
 
-export function checkTone(state: PluginCheckState): {
+export function checkTone(
+  state: PluginCheckState,
+  resolve: MessageResolver = m,
+): {
   icon: CheckIconName;
   tone: CardTone;
   label: string;
 } {
   switch (state) {
     case "pass":
-      return { icon: "check", tone: "success", label: "Pass" };
+      return {
+        icon: "check",
+        tone: "success",
+        label: resolve(msg("Pass", { $context: "status of a check, phase or run" })),
+      };
     case "fail":
-      return { icon: "x", tone: "destructive", label: "Fail" };
+      return {
+        icon: "x",
+        tone: "destructive",
+        label: resolve(msg("Fail", { $context: "status of a check, phase or run" })),
+      };
     case "stale":
-      return { icon: "history", tone: "warning", label: "Stale" };
+      return {
+        icon: "history",
+        tone: "warning",
+        label: resolve(msg("Stale", { $context: "status of a check, phase or run" })),
+      };
     case "running":
-      return { icon: "dashed", tone: "muted", label: "Running" };
+      return {
+        icon: "dashed",
+        tone: "muted",
+        label: resolve(msg("Running", { $context: "status of a check, phase or run" })),
+      };
     case "pending":
-      return { icon: "circle", tone: "muted", label: "Pending" };
+      return {
+        icon: "circle",
+        tone: "muted",
+        label: resolve(msg("Pending", { $context: "status of a check, phase or run" })),
+      };
     case "skipped":
-      return { icon: "minus", tone: "muted", label: "Skipped" };
+      return {
+        icon: "minus",
+        tone: "muted",
+        label: resolve(msg("Skipped", { $context: "status of a check, phase or run" })),
+      };
   }
 }
 
 export function runSummary(
   data: Pick<DispatchRunProgressCardData, "phases" | "phasesTotal" | "costUsd">,
+  resolve: MessageResolver = m,
 ): string {
   const done = data.phases.filter((phase) => phase.state === "done").length;
-  const progress = `${done} of ${countLabel(data.phasesTotal, "phase", "phases")}`;
+  const progress = resolve(
+    msg("{done} of {total, plural, one {{total} phase} other {{total} phases}}", {
+      done,
+      total: data.phasesTotal,
+    }),
+  );
   return data.costUsd === null ? progress : `${progress} · ${formatUsd(data.costUsd)}`;
 }
 
@@ -106,16 +160,16 @@ type RunOutcome = DispatchRunProgressCardData["outcome"];
 
 // A card with an outcome this build does not know reads as Aborted: showing Running would
 // hide a run that has already ended.
-export function outcomeLabel(outcome: RunOutcome): string {
+export function outcomeLabel(outcome: RunOutcome, resolve: MessageResolver = m): string {
   switch (outcome) {
     case "running":
-      return "Running";
+      return resolve(msg("Running", { $context: "status of a check, phase or run" }));
     case "passed":
-      return "Passed";
+      return resolve(msg("Passed", { $context: "status of a check, phase or run" }));
     case "failed":
-      return "Failed";
+      return resolve(msg("Failed", { $context: "status of a check, phase or run" }));
     default:
-      return "Aborted";
+      return resolve(msg("Aborted", { $context: "status of a check, phase or run" }));
   }
 }
 
@@ -140,14 +194,18 @@ export function settledReason(
   return reason === "" ? null : reason;
 }
 
-export function attemptLabel(attempt: number | null): string | null {
-  return attempt !== null && attempt > 1 ? `attempt ${attempt}` : null;
+export function attemptLabel(attempt: number | null, resolve: MessageResolver = m): string | null {
+  return attempt !== null && attempt > 1 ? resolve(msg("attempt {attempt}", { attempt })) : null;
 }
 
 export function runStepTrailing(
   phase: Pick<DispatchRunProgressCardData["phases"][number], "state" | "attempt">,
+  resolve: MessageResolver = m,
 ): string | null {
-  const parts = [phase.state === "stale" ? "no heartbeat" : null, attemptLabel(phase.attempt)];
+  const parts = [
+    phase.state === "stale" ? resolve(msg("no heartbeat")) : null,
+    attemptLabel(phase.attempt, resolve),
+  ];
   const label = parts.filter((part) => part !== null).join(" · ");
   return label === "" ? null : label;
 }

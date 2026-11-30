@@ -410,14 +410,11 @@ it.each([
     composerDraftTarget: target,
     attachmentDraftTarget: target,
     attachmentTargetKey: target,
-    attachmentTargetKeyRef: { current: target },
     questionAttachmentTarget: question ? target : null,
     pendingUserInputs: [],
     composerContextRecords: new Map(),
     composerImages: [],
-    composerFilesRef: { current: [] },
     pendingThreadImportsRef: { current: new Map() },
-    promptRef: { current: "Review" },
     addComposerFilesToDraft: () => [],
   };
   const ready = (value: Importer) => {
@@ -532,14 +529,11 @@ it.each([
         composerDraftTarget: target,
         attachmentDraftTarget: target,
         attachmentTargetKey: target,
-        attachmentTargetKeyRef: { current: target },
         questionAttachmentTarget: null,
         pendingUserInputs: [],
         composerContextRecords: new Map(),
         composerImages: [],
-        composerFilesRef: { current: [] },
         pendingThreadImportsRef: { current: new Map() },
-        promptRef: { current: "" },
         addComposerFilesToDraft: () => [],
       }}
       ready={(value) => {

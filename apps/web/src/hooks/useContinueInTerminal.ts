@@ -3,7 +3,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 
 import { cliSessionRefusal } from "../components/cliSession.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -43,7 +43,11 @@ export function useContinueInTerminal() {
       return;
     }
     const { command } = result.value;
-    const copied = await writeTextToClipboard(command, "command").then(
+    const copied = await writeTextToClipboard(command, {
+      target: "command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
+      failureMessage: msg("Failed to copy command to the clipboard."),
+    }).then(
       () => true,
       () => false,
     );

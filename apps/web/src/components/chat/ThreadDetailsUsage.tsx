@@ -169,7 +169,7 @@ export function ThreadDetailsUsageMeter({
   const triggerId = useId();
   const popupRef = useRef<HTMLDivElement>(null);
   const { provider, account, limits } = threadUsageAccount(usage, now);
-  const model = usageMeterModel({ limits, environmentConnected, now });
+  const model = usageMeterModel({ limits, environmentConnected, now }, m);
   if (model === null || provider === undefined) return null;
 
   const providerName = providerClients.get(provider.driver)?.label ?? String(provider.driver);

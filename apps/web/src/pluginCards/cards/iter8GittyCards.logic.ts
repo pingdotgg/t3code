@@ -1,14 +1,18 @@
 import type { GittyPushCardData, Iter8RoundCardData } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
-import { countLabel } from "./shared/cardFormat.logic";
+import { m, type MessageResolver } from "~/i18n/messages";
 
 type Note = Iter8RoundCardData["notes"][number];
 type MergeRequest = NonNullable<GittyPushCardData["mergeRequest"]>;
 type Pipeline = MergeRequest["pipeline"];
 
-export function noteMeta(note: Pick<Note, "id" | "author" | "anchor">): ReadonlyArray<string> {
+export function noteMeta(
+  note: Pick<Note, "id" | "author" | "anchor">,
+  resolve: MessageResolver = m,
+): ReadonlyArray<string> {
   return [
-    `Note ${note.id}`,
+    resolve(msg("Note {id}", { id: note.id })),
     ...(note.author ? [note.author] : []),
     ...(note.anchor ? [note.anchor] : []),
   ];
@@ -33,10 +37,13 @@ export function pageUrl(page: string, pagePath: string | null): string {
   return pagePath.startsWith("/") ? `${origin}${pagePath}` : `${origin}/${pagePath}`;
 }
 
-export function pushSummary(card: Pick<GittyPushCardData, "batches">): {
+export function pushSummary(
+  card: Pick<GittyPushCardData, "batches">,
+  resolve: MessageResolver = m,
+): {
   readonly done: number;
   readonly total: number;
-  readonly verb: "Push" | "Pushing" | "Pushed";
+  readonly verb: string;
   readonly label: string;
 } {
   const total = card.batches.length;
@@ -47,9 +54,21 @@ export function pushSummary(card: Pick<GittyPushCardData, "batches">): {
   return {
     done,
     total,
-    verb: total === 0 ? "Push" : pushing ? "Pushing" : "Pushed",
+    verb:
+      total === 0
+        ? resolve(msg("Push", { $context: "title of a branch push that has not started" }))
+        : pushing
+          ? resolve(msg("Pushing", { $context: "title of a branch push under way" }))
+          : resolve(msg("Pushed", { $context: "title of a finished branch push" })),
     label:
-      total === 0 ? "Nothing to push yet" : `${done} of ${countLabel(total, "batch", "batches")}`,
+      total === 0
+        ? resolve(msg("Nothing to push yet"))
+        : resolve(
+            msg("{done} of {total, plural, one {{total} batch} other {{total} batches}}", {
+              done,
+              total,
+            }),
+          ),
   };
 }
 
@@ -65,15 +84,15 @@ export function mergeRequestLabel(mr: Pick<MergeRequest, "url" | "number">): str
   return `${mr.url?.includes("merge_requests") ? "!" : "#"}${mr.number}`;
 }
 
-export function pipelineLabel(state: Pipeline): string | null {
+export function pipelineLabel(state: Pipeline, resolve: MessageResolver = m): string | null {
   switch (state) {
     case "none":
       return null;
     case "running":
-      return "Pipeline running";
+      return resolve(msg("Pipeline running"));
     case "passed":
-      return "Pipeline passed";
+      return resolve(msg("Pipeline passed"));
     case "failed":
-      return "Pipeline failed";
+      return resolve(msg("Pipeline failed"));
   }
 }

@@ -1,8 +1,10 @@
 import type { PluginCard, ScopedThreadRef } from "@t3tools/contracts";
+import { msg } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 
 import { usePostPluginCardMessage, useRunPluginCardAction } from "../../core/usePluginCards";
 import { cardAction } from "./cardFormat.logic";
@@ -40,7 +42,7 @@ export function PluginCardActionButton({
       .catch((error: unknown) => {
         toastManager.add({
           type: "error",
-          title: `Could not ${action.label.toLowerCase()}`,
+          title: m(msg("Could not {action}", { action: action.label.toLowerCase() })),
           description: error instanceof Error ? error.message : undefined,
         });
       })

@@ -1,5 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
+import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 
 import { ThreadDetailsControl } from "~/components/chat/ThreadDetailsControl";
@@ -23,6 +24,8 @@ export function InitiativeDetailsSection({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const initiative = useThreadInitiative(environmentId, threadId);
   const nowMinute = useNowMinute();
   if (initiative === null) return null;
@@ -30,10 +33,10 @@ export function InitiativeDetailsSection({
   return (
     <ThreadDetailsSection
       headingId="thread-details-initiative-heading"
-      title="Initiative"
+      title={gt("Initiative", { $context: "a multi-part plan an agent runs" })}
       actions={
         <span className="text-3xs leading-none text-muted-foreground">
-          {formatAsOf(initiative.asOf, `${nowMinute}:00Z`)}
+          {formatAsOf(initiative.asOf, `${nowMinute}:00Z`, messages)}
         </span>
       }
     >
@@ -48,7 +51,7 @@ export function InitiativeDetailsSection({
           <ChevronRightIcon className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} aria-hidden />
         </ThreadDetailsControl>
         <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-          {initiativeMetrics(initiative).map((metric) => (
+          {initiativeMetrics(initiative, messages).map((metric) => (
             <UsageRow
               key={metric.label}
               label={metric.label}

@@ -4,7 +4,6 @@ import {
   agoLabel,
   agoLabelToMinute,
   cardAction,
-  countLabel,
   shortSha,
   withUniqueKeys,
 } from "./cardFormat.logic";
@@ -72,17 +71,6 @@ describe("shortSha", () => {
 
   it("keeps a sha shorter than 7 characters whole", () => {
     expect(shortSha("abc")).toBe("abc");
-  });
-});
-
-describe("countLabel", () => {
-  it.each([
-    [0, "0 notes"],
-    [1, "1 note"],
-    [2, "2 notes"],
-    [3, "3 notes"],
-  ])("labels %i as %s", (count, label) => {
-    expect(countLabel(count, "note", "notes")).toBe(label);
   });
 });
 

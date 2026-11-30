@@ -6,6 +6,7 @@ import {
   type PluginLiveState,
   type PluginThreadCards,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -160,7 +161,7 @@ it("keeps the placeholder until the image loads and revokes its URL when the ren
   const asset = Promise.withResolvers<{ mediaType: string; bytes: Uint8Array }>();
   using read = vi
     .spyOn(pluginCardsRpc.readPluginCardAsset, "run")
-    .mockReturnValue(asset.promise.then((value) => AsyncResult.success(value)));
+    .mockReturnValue(Effect.promise(() => asset.promise));
   // The card renders outside navigation.
   const cardId = "livecheck.result:loads";
   await using screen = await render(<AssetCard cardId={cardId} />, { router: false });
@@ -192,10 +193,8 @@ it("keeps the placeholder until the image loads and revokes its URL when the ren
 it("reads an asset once across remounts, and again after the cache evicts it", async () => {
   using read = vi
     .spyOn(pluginCardsRpc.readPluginCardAsset, "run")
-    .mockImplementation(() =>
-      Promise.resolve(
-        AsyncResult.success({ mediaType: "image/png", bytes: new Uint8Array(4 * 1024 * 1024) }),
-      ),
+    .mockReturnValue(
+      Effect.succeed({ mediaType: "image/png", bytes: new Uint8Array(4 * 1024 * 1024) }),
     );
   const show = async (cardId: string) => {
     // The card renders outside navigation.
@@ -216,7 +215,7 @@ it("keeps the failed asset placeholder without retrying on rerender", async () =
   const error = new PluginCardError({ reason: "unknown-asset" });
   using read = vi
     .spyOn(pluginCardsRpc.readPluginCardAsset, "run")
-    .mockResolvedValue(AsyncResult.fail(error));
+    .mockReturnValue(Effect.fail(error));
 
   // The card renders outside navigation.
   const cardId = "livecheck.result:failed";
@@ -229,9 +228,10 @@ it("keeps the failed asset placeholder without retrying on rerender", async () =
 });
 
 it("does not allocate an object URL when the asset arrives after unmount", async () => {
-  const asset =
-    Promise.withResolvers<AsyncResult.Success<{ mediaType: string; bytes: Uint8Array }>>();
-  using _read = vi.spyOn(pluginCardsRpc.readPluginCardAsset, "run").mockReturnValue(asset.promise);
+  const asset = Promise.withResolvers<{ mediaType: string; bytes: Uint8Array }>();
+  using _read = vi
+    .spyOn(pluginCardsRpc.readPluginCardAsset, "run")
+    .mockReturnValue(Effect.promise(() => asset.promise));
 
   // The card renders outside navigation.
   await using screen = await render(<AssetCard cardId="livecheck.result:late" />, {
@@ -241,7 +241,7 @@ it("does not allocate an object URL when the asset arrives after unmount", async
   await expect.element(screen.getByText("Loading screenshot")).toBeVisible();
   await screen.unmount();
   await act(async () => {
-    asset.resolve(AsyncResult.success({ mediaType: "image/png", bytes: new Uint8Array([1]) }));
+    asset.resolve({ mediaType: "image/png", bytes: new Uint8Array([1]) });
     await asset.promise;
   });
   expect(createUrl).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ it("queues a card message through the same start-turn command as the composer", 
   await using screen = await render(<PostMessage />, { router: false });
   using startTurn = vi
     .spyOn(threadEnvironment.startTurn, "run")
-    .mockResolvedValue(AsyncResult.success({ sequence: 1 }));
+    .mockReturnValue(Effect.succeed({ sequence: 1 }));
   await screen.getByRole("button", { name: "Post message" }).click();
   await expect(sent.promise).resolves.toBe(true);
   expect(startTurn).toHaveBeenCalledExactlyOnceWith(expect.anything(), {

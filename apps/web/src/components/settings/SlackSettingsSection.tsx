@@ -127,7 +127,7 @@ function SlackCommandRow() {
       resetAction={
         shown !== "" ? (
           <SettingResetButton
-            label={title}
+            ariaLabel={gt("Reset CLI command to default")}
             onClick={() => updateSettings({ slack: { command: SLACK_DEFAULT_COMMAND } })}
           />
         ) : null

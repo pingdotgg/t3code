@@ -180,12 +180,6 @@ export function ChatMarkdownImageFallback(props: {
 // again for media the user already loaded. Not persisted: a reload starts gated.
 const approvedRemoteMedia = new Set<string>();
 
-const REMOTE_MEDIA_LABEL = {
-  image: "Image",
-  video: "Video",
-  audio: "Audio",
-} as const;
-
 const REMOTE_MEDIA_ICON = {
   image: ImageIcon,
   video: VideoIcon,
@@ -217,6 +211,7 @@ export function ChatMarkdownRemoteMedia(props: {
   readonly copyMarkdown: string | undefined;
   readonly children: ReactNode;
 }) {
+  const gt = useGT();
   const [approved, setApproved] = useState(() => approvedRemoteMedia.has(props.src));
   const insideLink = use(MarkdownLinkContext);
   const focusAfterApproval = useRef(false);
@@ -237,7 +232,20 @@ export function ChatMarkdownRemoteMedia(props: {
     );
   }
   const Icon = REMOTE_MEDIA_ICON[props.kind];
-  const label = REMOTE_MEDIA_LABEL[props.kind];
+  const host = props.host;
+  const source =
+    props.kind === "audio"
+      ? gt("Audio from {host}", { host })
+      : props.kind === "video"
+        ? gt("Video from {host}", { host })
+        : gt("Image from {host}", { host });
+  const loadLabel =
+    props.kind === "audio"
+      ? gt("Load audio from {host}", { host })
+      : props.kind === "video"
+        ? gt("Load video from {host}", { host })
+        : gt("Load image from {host}", { host });
+  const load = gt("Load", { $context: "verb, fetches remote media into the chat" });
   const approve = (event: ReactMouseEvent) => {
     // The placeholder can sit inside a link that wraps the image.
     event.preventDefault();
@@ -257,7 +265,7 @@ export function ChatMarkdownRemoteMedia(props: {
         ? {
             onClick: approve,
             role: "group",
-            "aria-label": `Load ${label.toLowerCase()} from ${props.host}`,
+            "aria-label": loadLabel,
             [REMOTE_MEDIA_GATE_ATTRIBUTE]: "",
           }
         : {})}
@@ -265,9 +273,7 @@ export function ChatMarkdownRemoteMedia(props: {
       <span className="inline-flex max-w-full items-center gap-1.5">
         <Icon aria-hidden className="size-3.5 shrink-0" />
         <Tooltip>
-          <TooltipTrigger render={<span className="min-w-0 truncate" />}>
-            {`${label} from ${props.host}`}
-          </TooltipTrigger>
+          <TooltipTrigger render={<span className="min-w-0 truncate" />}>{source}</TooltipTrigger>
           <TooltipPopup className="break-all">{props.src}</TooltipPopup>
         </Tooltip>
         {props.alt ? <span className="min-w-0 truncate">{` · ${props.alt}`}</span> : null}
@@ -276,16 +282,11 @@ export function ChatMarkdownRemoteMedia(props: {
             aria-hidden
             className="shrink-0 rounded-md border border-border px-1.5 text-foreground"
           >
-            Load
+            {load}
           </span>
         ) : (
-          <Button
-            variant="outline"
-            size="xs"
-            aria-label={`Load ${label.toLowerCase()} from ${props.host}`}
-            onClick={approve}
-          >
-            Load
+          <Button variant="outline" size="xs" aria-label={loadLabel} onClick={approve}>
+            {load}
           </Button>
         )}
       </span>
@@ -400,7 +401,9 @@ export function ChatMarkdownImage(props: {
       >
         <span className="inline-flex max-w-full items-center gap-1.5">
           <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{`Loading image from ${props.remoteHost}`}</span>
+          <span className="min-w-0 truncate">
+            {gt("Loading image from {host}", { host: props.remoteHost })}
+          </span>
         </span>
         <img
           ref={markLoadedIfComplete}
@@ -451,7 +454,7 @@ export function ChatMarkdownImage(props: {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-                  Loading image
+                  {gt("Loading image")}
                 </span>
               </span>
             ) : null}
