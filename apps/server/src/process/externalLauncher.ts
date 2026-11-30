@@ -13,6 +13,7 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
+  type ResolvedFileManager,
 } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -32,7 +33,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import {
+  detectLinuxFileManager,
+  fileManagerFromSetting,
+  resolveUserTerminal,
+  terminalLaunchArgv,
+  type FileManagerChoice,
+} from "./fileManagerDetection.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -52,6 +61,23 @@ interface EditorLaunch {
   readonly args: ReadonlyArray<string>;
   readonly detached?: boolean;
   readonly waitForExit?: boolean;
+  /** Ask the session's FileManager1 service to select the target before launching this. */
+  readonly revealOverDbus?: boolean;
+}
+
+interface FileManagerSetting {
+  readonly command: string;
+  readonly runsInTerminal: boolean;
+}
+
+/** The stock app a platform opens folders with, or an app chosen by name. */
+type FileManagerResolution =
+  | { readonly type: "platform"; readonly command: string }
+  | { readonly type: "app"; readonly choice: FileManagerChoice };
+
+interface EditorDiscovery {
+  readonly editors: ReadonlyArray<EditorId>;
+  readonly fileManager: ResolvedFileManager | undefined;
 }
 
 interface ProcessLaunch {
@@ -123,8 +149,17 @@ const CommandLookupEnvConfig = Config.all({
   "ProgramFiles(x86)": Config.String("ProgramFiles(x86)").pipe(Config.option),
 }).pipe(Config.map(compactEnv));
 
+const FileManagerEnvConfig = Config.all({
+  TERMINAL: Config.String("TERMINAL").pipe(Config.option),
+  XDG_CONFIG_HOME: Config.String("XDG_CONFIG_HOME").pipe(Config.option),
+  XDG_DATA_DIRS: Config.String("XDG_DATA_DIRS").pipe(Config.option),
+  XDG_CURRENT_DESKTOP: Config.String("XDG_CURRENT_DESKTOP").pipe(Config.option),
+  HYPRLAND_INSTANCE_SIGNATURE: Config.String("HYPRLAND_INSTANCE_SIGNATURE").pipe(Config.option),
+}).pipe(Config.map(compactEnv));
+
 const readBrowserLaunchEnv = BrowserLaunchEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
+const readFileManagerEnv = FileManagerEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
 function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAndPosition> {
   const match = TARGET_WITH_POSITION_PATTERN.exec(target);
@@ -285,16 +320,16 @@ function fileManagerCommandForPlatform(
 // Bound xdg-mime below discovery's timeout so a hung probe drops only the file manager.
 const LINUX_DIRECTORY_HANDLER_PROBE_TIMEOUT = "2 seconds";
 
-const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinuxDirectoryHandler")(
+const queryLinuxDirectoryHandler = Effect.fn("externalLauncher.queryLinuxDirectoryHandler")(
   function* (
     env: NodeJS.ProcessEnv,
   ): Effect.fn.Return<
-    boolean,
+    string | undefined,
     never,
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   > {
     if (!(yield* isCommandAvailable("xdg-mime", { env }))) {
-      return false;
+      return undefined;
     }
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -311,10 +346,12 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
             concurrency: "unbounded",
           }),
         ),
-        Effect.map(([stdout, exitCode]) => exitCode === 0 && stdout.trim().length > 0),
+        Effect.map(([stdout, exitCode]) =>
+          exitCode === 0 && stdout.trim().length > 0 ? stdout.trim() : undefined,
+        ),
         Effect.scoped,
         Effect.timeout(LINUX_DIRECTORY_HANDLER_PROBE_TIMEOUT),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => undefined),
       );
   },
 );
@@ -331,33 +368,41 @@ const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManag
     if (!(yield* isCommandAvailable(command, { env }))) {
       return false;
     }
-    return command !== "xdg-open" || (yield* hasUsableLinuxDirectoryHandler(env));
+    return command !== "xdg-open" || (yield* queryLinuxDirectoryHandler(env)) !== undefined;
   },
 );
 
-// WSL may lack Explorer on PATH or a distro name while WSLg still offers a Linux file manager.
-const resolveUsableFileManagerCommand = Effect.fn(
-  "externalLauncher.resolveUsableFileManagerCommand",
-)(function* (
+// The explicit setting wins. Linux desktops detect the user's file manager, and WSL may lack
+// Explorer on PATH or a distro name while WSLg still offers a Linux one.
+const resolveFileManager = Effect.fn("externalLauncher.resolveFileManager")(function* (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
+  setting: FileManagerSetting | undefined,
 ): Effect.fn.Return<
-  string | undefined,
+  FileManagerResolution | undefined,
   never,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
+  const chosen = setting === undefined ? undefined : fileManagerFromSetting(setting, platform);
+  if (chosen !== undefined) return { type: "app", choice: chosen };
+
   const command = fileManagerCommandForPlatform(platform, env);
-  if (command !== undefined && (yield* isUsableFileManagerCommand(command, env))) {
-    return command;
-  }
   if (
-    shouldUseWindowsHostFromWsl(platform, env) &&
-    hasGraphicalLinuxSession(env) &&
-    (yield* isUsableFileManagerCommand("xdg-open", env))
+    command !== undefined &&
+    command !== "xdg-open" &&
+    (yield* isCommandAvailable(command, { env }))
   ) {
-    return "xdg-open";
+    return { type: "platform", command };
   }
-  return undefined;
+  if (platform === "darwin" || platform === "win32" || !hasGraphicalLinuxSession(env)) {
+    return undefined;
+  }
+  const choice = yield* detectLinuxFileManager({
+    env,
+    home: env.HOME ?? (yield* HostProcess.HomeDirectory),
+    directoryHandler: yield* queryLinuxDirectoryHandler(env),
+  });
+  return choice === undefined ? undefined : { type: "app", choice };
 });
 
 // Reveal uses PowerShell on Windows/WSL, so probe it separately from Explorer availability.
@@ -464,27 +509,32 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
 ): Effect.fn.Return<
-  ReadonlyArray<EditorId>,
+  EditorDiscovery,
   never,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
-  const available: EditorId[] = [];
+  const editors: EditorId[] = [];
+  let fileManager: ResolvedFileManager | undefined;
 
   for (const editor of EDITORS) {
     if (editor.commands === null) {
-      if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
-        available.push(editor.id);
+      const resolved = yield* resolveFileManager(platform, env, undefined);
+      if (resolved !== undefined) {
+        editors.push(editor.id);
+        if (resolved.type === "app") {
+          fileManager = { name: resolved.choice.name, source: resolved.choice.source };
+        }
       }
       continue;
     }
 
     const command = yield* resolveEditorCommand(editor, env);
     if (Option.isSome(command)) {
-      available.push(editor.id);
+      editors.push(editor.id);
     }
   }
 
-  return available;
+  return { editors, fileManager };
 });
 
 const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(function* (
@@ -498,11 +548,15 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 // Editors and the file manager open on the desktop session, so a boot-started
 // server discovers and launches them with that session's display.
 const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
-  const env = { ...(yield* readBrowserLaunchEnv), ...(yield* readCommandLookupEnv) };
+  const env = {
+    ...(yield* readBrowserLaunchEnv),
+    ...(yield* readCommandLookupEnv),
+    ...(yield* readFileManagerEnv),
+  };
   return hasGraphicalLinuxSession(env) ? env : { ...env, ...(yield* readGraphicalSessionEnv()) };
 });
 
-const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
+const resolveEditorDiscovery = Effect.fn("externalLauncher.resolveEditorDiscovery")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
   return yield* buildAvailableEditors(platform, env);
@@ -524,6 +578,8 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveAvailableEditors: () => Effect.Effect<ReadonlyArray<EditorId>>;
     /** Requires file-manager in resolveAvailableEditors; Linux relies on its directory-handler probe. */
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
+    /** The app "file-manager" opens; undefined for stock Finder and File Explorer. */
+    readonly resolveFileManager: () => Effect.Effect<ResolvedFileManager | undefined>;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
   }
@@ -531,6 +587,7 @@ export class ExternalLauncher extends Context.Service<
 
 const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   input: LaunchEditorInput,
+  fileManagerSetting: FileManagerSetting | undefined,
 ): Effect.fn.Return<
   EditorLaunch,
   ExternalLauncherError,
@@ -590,8 +647,8 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
 
-  const command = yield* resolveUsableFileManagerCommand(platform, env);
-  if (command === undefined) {
+  const fileManager = yield* resolveFileManager(platform, env, fileManagerSetting);
+  if (fileManager === undefined) {
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
 
@@ -603,8 +660,27 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     if (!exists) {
       return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
     }
-    return yield* resolveFileManagerRevealLaunch(target, platform, env, command);
+    if (fileManager.type === "platform") {
+      return yield* resolveFileManagerRevealLaunch(target, platform, env, fileManager.command);
+    }
+    const path = yield* Path.Path;
+    return {
+      ...(yield* resolveFileManagerAppLaunch(
+        fileManager.choice,
+        path.dirname(target),
+        platform,
+        env,
+      )),
+      target,
+      // A detected app defers to the session's FileManager1 service; a chosen one is final.
+      revealOverDbus: platform === "linux" && fileManager.choice.source !== "setting",
+    };
   }
+
+  if (fileManager.type === "app") {
+    return yield* resolveFileManagerAppLaunch(fileManager.choice, target, platform, env);
+  }
+  const command = fileManager.command;
 
   if (platform === "win32") {
     // ShellExecute honours replacement folder handlers that explorer.exe bypasses.
@@ -628,6 +704,39 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         : [target],
   };
 });
+
+// Paths stay single argv elements, and the app starts in the server's cwd, never the folder.
+const resolveFileManagerAppLaunch = Effect.fn("externalLauncher.resolveFileManagerAppLaunch")(
+  function* (
+    choice: FileManagerChoice,
+    folder: string,
+    platform: NodeJS.Platform,
+    env: NodeJS.ProcessEnv,
+  ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
+    const program = [...choice.argv, folder];
+    if (!choice.terminal) {
+      return {
+        editor: "file-manager",
+        target: folder,
+        command: program[0]!,
+        args: program.slice(1),
+      };
+    }
+    const terminal = yield* resolveUserTerminal(
+      env,
+      env.HOME ?? (yield* HostProcess.HomeDirectory),
+      platform,
+    );
+    if (terminal === undefined) {
+      return yield* new ExternalLauncherCommandNotFoundError({
+        editor: "file-manager",
+        command: "$TERMINAL",
+      });
+    }
+    const [command, ...args] = terminalLaunchArgv(terminal, program);
+    return { editor: "file-manager", target: folder, command: command!, args };
+  },
+);
 
 // Replacement managers can register under Directory, Drive, or Folder. Explorer
 // needs its /select argument passed verbatim through PowerShell because Node's
@@ -819,23 +928,24 @@ const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(functi
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
   hasStockFolderVerb: Effect.Effect<boolean>,
+  fileManagerSetting: FileManagerSetting | undefined,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
-  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
+  const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot }, fileManagerSetting);
   if (input.editor === "file-manager" && input.reveal === true) {
     const platform = yield* HostProcess.Platform;
     if (
       platform === "linux" &&
-      launch.command === "xdg-open" &&
+      (launch.command === "xdg-open" || launch.revealOverDbus === true) &&
       (yield* tryRevealLinuxItem(launch.target))
     ) {
       return;
     }
-    if (platform === "win32" && (yield* hasStockFolderVerb)) {
+    if (platform === "win32" && fileManagerSetting === undefined && (yield* hasStockFolderVerb)) {
       return yield* revealWindowsItem(launch.target);
     }
   }
@@ -1007,6 +1117,26 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Optional so a launcher built without settings, as the CLI's is, still detects one.
+  const settings = yield* Effect.serviceOption(ServerSettingsService);
+  const readFileManagerSetting: Effect.Effect<FileManagerSetting | undefined> = Option.match(
+    settings,
+    {
+      onNone: () => Effect.undefined,
+      onSome: (service) =>
+        service.getSettings.pipe(
+          Effect.map((current) =>
+            current.fileManagerCommand.length > 0
+              ? {
+                  command: current.fileManagerCommand,
+                  runsInTerminal: current.fileManagerRunsInTerminal,
+                }
+              : undefined,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    },
+  );
 
   const provideCommandResolutionServices = <A, E, R>(
     effect: Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path>,
@@ -1016,8 +1146,8 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  const cachedAvailableEditors = yield* makeStaleWhileRevalidate(
-    provideCommandResolutionServices(resolveAvailableEditors()).pipe(
+  const cachedEditorDiscovery = yield* makeStaleWhileRevalidate(
+    provideCommandResolutionServices(resolveEditorDiscovery()).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
     EDITOR_DISCOVERY_CACHE_TTL,
@@ -1037,11 +1167,30 @@ export const make = Effect.gen(function* () {
 
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
+    // Discovery is cached; the setting is read on every call so a change applies at once.
     resolveAvailableEditors: Effect.fnUntraced(function* () {
-      return yield* cachedAvailableEditors;
+      const { editors } = yield* cachedEditorDiscovery;
+      if (editors.includes("file-manager") || (yield* readFileManagerSetting) === undefined) {
+        return editors;
+      }
+      return EDITORS.flatMap((editor) =>
+        editor.id === "file-manager" || editors.includes(editor.id) ? [editor.id] : [],
+      );
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
-      return yield* cachedFileManagerRevealKind;
+      const kind = yield* cachedFileManagerRevealKind;
+      if (kind !== undefined || (yield* readFileManagerSetting) === undefined) return kind;
+      const platform = yield* HostProcess.Platform;
+      return platform === "darwin" ? "finder" : platform === "win32" ? "file-explorer" : "files";
+    }),
+    resolveFileManager: Effect.fnUntraced(function* () {
+      const setting = yield* readFileManagerSetting;
+      const chosen =
+        setting === undefined
+          ? undefined
+          : fileManagerFromSetting(setting, yield* HostProcess.Platform);
+      if (chosen !== undefined) return { name: chosen.name, source: chosen.source };
+      return (yield* cachedEditorDiscovery).fileManager;
     }),
     launchBrowser: Effect.fnUntraced(
       function* (target) {
@@ -1052,7 +1201,7 @@ export const make = Effect.gen(function* () {
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedStockWindowsFolderVerb),
+          launchEditor(input, cachedStockWindowsFolderVerb, yield* readFileManagerSetting),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

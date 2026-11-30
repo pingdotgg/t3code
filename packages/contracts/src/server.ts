@@ -22,7 +22,12 @@ import {
   KeybindingWhen,
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
-import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
+import {
+  EditorId,
+  FileManagerRevealKind,
+  RemoteOpenTarget,
+  ResolvedFileManager,
+} from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -772,6 +777,8 @@ export const ServerConfig = Schema.Struct({
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
+  /** The app "file-manager" opens. Absent for stock Finder and File Explorer, and on older servers. */
+  fileManager: Schema.optionalKey(ResolvedFileManager),
   threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /** Send window fields only when advertised. */
   threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),

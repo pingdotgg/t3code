@@ -936,6 +936,22 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("base directory folder browser path home")],
   },
   {
+    id: "file-manager-command",
+    title: msg("Open folders with"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("file manager explorer finder nautilus dolphin reveal open folder command hyprland"),
+    ],
+  },
+  {
+    id: "file-manager-terminal",
+    title: msg("Runs in a terminal"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("file manager terminal tui yazi ranger lf nnn")],
+  },
+  {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
     to: "/settings/threads",

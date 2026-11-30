@@ -20,6 +20,7 @@ import { EDITORS } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 
@@ -66,6 +67,7 @@ const layerTest = (input: {
   readonly onUnref?: () => void;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
   readonly existingPaths?: ReadonlyArray<string>;
+  readonly fileManagerSetting?: { readonly command: string; readonly runsInTerminal?: boolean };
 }) => {
   const layerSpawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -93,6 +95,12 @@ const layerTest = (input: {
           NodeServices.layer,
           layerSpawner,
           input.path ? Layer.succeed(Path.Path, input.path) : Layer.empty,
+          input.fileManagerSetting === undefined
+            ? Layer.empty
+            : ServerSettingsService.layerTest({
+                fileManagerCommand: input.fileManagerSetting.command,
+                fileManagerRunsInTerminal: input.fileManagerSetting.runsInTerminal ?? false,
+              }),
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
             FileSystem.FileSystem,
@@ -1667,4 +1675,178 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
       ),
     );
   }),
+);
+
+const stubCommands = Effect.fn(function* (binDir: string, names: ReadonlyArray<string>) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of names) {
+    const filePath = path.join(binDir, name);
+    yield* fileSystem.writeFileString(filePath, "#!/bin/sh\n");
+    yield* fileSystem.chmod(filePath, 0o755);
+  }
+});
+
+const openWithFileManager = Effect.fn(function* (
+  layer: ReturnType<typeof layerTest>,
+  target: string,
+  reveal: boolean,
+) {
+  return yield* Effect.gen(function* () {
+    const launcher = yield* ExternalLauncher.ExternalLauncher;
+    yield* launcher.launchEditor({ editor: "file-manager", cwd: target, reveal });
+    return {
+      editors: yield* launcher.resolveAvailableEditors(),
+      fileManager: yield* launcher.resolveFileManager(),
+    };
+  }).pipe(Effect.provide(layer));
+});
+
+for (const platform of ["linux", "darwin", "win32"] as const) {
+  it.effect.skipIf(windowsHost && platform !== "win32")(
+    `an explicit file manager setting overrides detection on ${platform}`,
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+        const folder =
+          platform === "win32"
+            ? "C:/Users/t3/Synced Folder/Проект ü"
+            : "/home/t3/Synced Folder/Проект ü";
+        const file = `${folder}/out file.pdf`;
+        if (platform === "win32") {
+          for (const name of ["explorer.EXE", "flea.EXE"]) {
+            yield* fileSystem.writeFileString(path.join(binDir, name), "");
+          }
+        } else {
+          yield* stubCommands(binDir, [
+            "open",
+            "xdg-open",
+            "xdg-mime",
+            "gdbus",
+            "nautilus",
+            "flea",
+          ]);
+        }
+
+        for (const reveal of [false, true]) {
+          const spawned: ChildProcess.StandardCommand[] = [];
+          const result = yield* openWithFileManager(
+            layerTest({
+              platform,
+              env: {
+                PATH: binDir,
+                PATHEXT: ".COM;.EXE",
+                SYSTEMROOT: "C:\\Windows",
+                WAYLAND_DISPLAY: "wayland-1",
+              },
+              existingPaths: [file],
+              fileManagerSetting: { command: "flea --gui" },
+              onSpawn: (command) => spawned.push(command),
+            }),
+            reveal ? file : folder,
+            reveal,
+          );
+
+          assert.deepEqual(result.fileManager, { name: "flea", source: "setting" });
+          assert.include(result.editors, "file-manager");
+          // No Finder, Explorer, PowerShell, registry probe or D-Bus reveal runs instead.
+          assert.equal(spawned.length, 1, spawned.map((command) => command.command).join());
+          const [launch] = spawned;
+          assert.match(launch!.command, /flea(\.EXE)?$/);
+          assert.deepEqual(launch!.args.slice(-2), ["--gui", folder]);
+          assert.equal(launch!.options.cwd, undefined);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+}
+
+it.effect.skipIf(windowsHost)(
+  "runs a terminal file manager inside the user's terminal pointed at the folder",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+      yield* stubCommands(binDir, ["alacritty", "yazi"]);
+      const folder = "/home/t3/Synced Folder/Проект ü";
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* openWithFileManager(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, WAYLAND_DISPLAY: "wayland-1", TERMINAL: "alacritty" },
+          fileManagerSetting: { command: "yazi" },
+          onSpawn: (command) => spawned.push(command),
+        }),
+        folder,
+        false,
+      );
+
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0]!.command, "alacritty");
+      assert.deepEqual(spawned[0]!.args, ["-e", "yazi", folder]);
+      assert.equal(spawned[0]!.options.cwd, undefined);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "opens folders in the file manager Hyprland binds rather than a terminal default handler",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-hypr-" });
+      const binDir = path.join(home, "bin");
+      yield* fileSystem.makeDirectory(path.join(home, ".config", "hypr"), { recursive: true });
+      yield* fileSystem.makeDirectory(binDir);
+      yield* fileSystem.writeFileString(
+        path.join(home, ".config", "hypr", "hyprland.conf"),
+        "source = ~/.config/hypr/bindings.conf\n",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(home, ".config", "hypr", "bindings.conf"),
+        "$fileManager = uwsm app -- flea\nbind = SUPER, F, exec, $fileManager\n",
+      );
+      yield* stubCommands(binDir, ["xdg-open", "xdg-mime", "foot", "flea"]);
+      const folder = "/home/t3/Synced Folder/Проект ü";
+      const spawned: ChildProcess.StandardCommand[] = [];
+      const result = yield* openWithFileManager(
+        layerTest({
+          platform: "linux",
+          env: { PATH: binDir, HOME: home, WAYLAND_DISPLAY: "wayland-1" },
+          onSpawn: (command) => spawned.push(command),
+          spawnResult: (command) =>
+            command.command === "xdg-mime" ? { stdout: "foot.desktop\n" } : undefined,
+        }),
+        folder,
+        false,
+      );
+
+      assert.deepEqual(result.fileManager, { name: "flea", source: "compositor" });
+      const launches = spawned.filter((command) => command.command !== "xdg-mime");
+      assert.deepEqual(
+        launches.map((command) => [command.command, ...command.args]),
+        [["flea", folder]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("names no app for the stock Windows file manager", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-editors-" });
+    yield* fileSystem.writeFileString(path.join(binDir, "explorer.EXE"), "");
+    const result = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return {
+        editors: yield* launcher.resolveAvailableEditors(),
+        fileManager: yield* launcher.resolveFileManager(),
+      };
+    }).pipe(
+      Effect.provide(layerTest({ platform: "win32", env: { PATH: binDir, PATHEXT: ".COM;.EXE" } })),
+    );
+    assert.include(result.editors, "file-manager");
+    assert.equal(result.fileManager, undefined);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

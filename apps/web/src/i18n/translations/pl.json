@@ -13240,5 +13240,21 @@
   "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
-  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce."
+  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
+  "c75ffbd6b7ed5d1a": "Pokaż w {app}",
+  "f418078742a77b14": "skrótach klawiszowych pulpitu",
+  "03c3ed3292a40c5d": "domyślnej aplikacji systemu dla folderów",
+  "454384d119621fc7": "zainstalowanych aplikacjach",
+  "eb49bd0c6c6231ba": "Otwiera foldery w {app}, wykrytym w {source}. Wpisz polecenie, aby użyć innej aplikacji; folder jest przekazywany jako ostatni argument.",
+  "e73e03337594dbc2": "Polecenie, które otwiera foldery na tym komputerze, np. nautilus lub \"C:\\Tools\\Files.exe\". Folder jest przekazywany jako ostatni argument. Zostaw puste, aby go wykryć.",
+  "289e73adb5581971": "Menedżer plików",
+  "838bb92dcdf2c56f": "Przywróć wykryty menedżer plików",
+  "43db6c2c65135fb2": "Wykryty",
+  "8374e58b1fa7e0fc": "Polecenie menedżera plików",
+  "f5ac3b39a7e4b1bb": "Otwiera powyższe polecenie w terminalu tego komputera, dla terminalowych menedżerów plików, takich jak yazi.",
+  "9ab7eb2d2360b92e": "Przywróć domyślne uruchamianie w terminalu",
+  "52b12f0427880e07": "Uruchamiaj w terminalu",
+  "6e4a7b37f8e47a12": "Otwieraj foldery w",
+  "76e85ad17026e77f": "menedżer plików eksplorator finder nautilus dolphin pokaż otwórz folder polecenie hyprland",
+  "ee63c385e278eeef": "menedżer plików terminal tui yazi ranger lf nnn"
 }

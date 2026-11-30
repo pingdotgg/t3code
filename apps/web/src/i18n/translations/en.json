@@ -13240,5 +13240,21 @@
   "9a0d4e2bbb72187d": "To pick up a block, press Space or Enter. Use the arrow keys to move it, Space or Enter to drop it, and Escape to cancel.",
   "e4ed2fe1630d8098": "{item} is over {target}.",
   "b0fd34adb523d69c": "Dropped {item} at {target}.",
-  "f8dbc1bf18416476": "{item} is back in its place."
+  "f8dbc1bf18416476": "{item} is back in its place.",
+  "c75ffbd6b7ed5d1a": "Reveal in {app}",
+  "f418078742a77b14": "your desktop's keyboard shortcuts",
+  "03c3ed3292a40c5d": "the system default for folders",
+  "454384d119621fc7": "the installed apps",
+  "eb49bd0c6c6231ba": "Opens folders in {app}, found in {source}. Enter a command to use another app; the folder is passed as its last argument.",
+  "e73e03337594dbc2": "Command that opens folders on this machine, such as nautilus or \"C:\\Tools\\Files.exe\". The folder is passed as its last argument. Leave empty to detect it.",
+  "289e73adb5581971": "File manager",
+  "838bb92dcdf2c56f": "Reset file manager to detected",
+  "43db6c2c65135fb2": "Detected",
+  "8374e58b1fa7e0fc": "File manager command",
+  "f5ac3b39a7e4b1bb": "Open the command above inside this machine's terminal, for terminal file managers such as yazi.",
+  "9ab7eb2d2360b92e": "Reset runs in a terminal to default",
+  "52b12f0427880e07": "Runs in a terminal",
+  "6e4a7b37f8e47a12": "Open folders with",
+  "76e85ad17026e77f": "file manager explorer finder nautilus dolphin reveal open folder command hyprland",
+  "ee63c385e278eeef": "file manager terminal tui yazi ranger lf nnn"
 }

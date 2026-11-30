@@ -154,6 +154,21 @@ export type EditorId = typeof EditorId.Type;
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 
+/** Where a server found the app it opens folders with. */
+export const FileManagerSource = Schema.Literals([
+  "setting",
+  "compositor",
+  "os-default",
+  "fallback",
+]);
+export type FileManagerSource = typeof FileManagerSource.Type;
+
+export const ResolvedFileManager = Schema.Struct({
+  name: Schema.String,
+  source: FileManagerSource,
+});
+export type ResolvedFileManager = typeof ResolvedFileManager.Type;
+
 export const LaunchEditorInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   editor: EditorId,

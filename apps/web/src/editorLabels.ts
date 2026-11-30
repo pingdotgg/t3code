@@ -7,13 +7,15 @@ import { m, type MessageResolver } from "./i18n/messages";
 
 const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
 
+/** `fileManagerName` is the app the server names, which wins over the platform's stock one. */
 export function editorLabelForPlatform(
   editorId: EditorId,
   platform: string,
   resolve: MessageResolver = m,
+  fileManagerName: string | null = null,
 ): string {
   if (editorId === "file-manager") {
-    return getLocalFileManagerName(platform, resolve);
+    return fileManagerName ?? getLocalFileManagerName(platform, resolve);
   }
 
   return (

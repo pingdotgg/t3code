@@ -124,6 +124,7 @@ import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
+import { FileManagerSettingsSection } from "./FileManagerSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
@@ -633,6 +634,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt("Clone into host folders")]
       : []),
+    ...(settings.fileManagerCommand !== DEFAULT_UNIFIED_SETTINGS.fileManagerCommand
+      ? [gt("Open folders with")]
+      : []),
+    ...(settings.fileManagerRunsInTerminal !== DEFAULT_UNIFIED_SETTINGS.fileManagerRunsInTerminal
+      ? [gt("Runs in a terminal")]
+      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? [gt("Unpin confirmation")]
       : []),
@@ -757,6 +764,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
+      fileManagerCommand: DEFAULT_UNIFIED_SETTINGS.fileManagerCommand,
+      fileManagerRunsInTerminal: DEFAULT_UNIFIED_SETTINGS.fileManagerRunsInTerminal,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
@@ -2054,6 +2063,8 @@ export function ThreadsSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {!isProjectScope ? <FileManagerSettingsSection /> : null}
 
       <ProjectDefaultsSettings category="general" />
 

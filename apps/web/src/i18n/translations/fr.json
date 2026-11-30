@@ -13232,5 +13232,21 @@
   "9a0d4e2bbb72187d": "Pour saisir un bloc, appuie sur Espace ou Entrée. Déplace-le avec les flèches, dépose-le avec Espace ou Entrée, et annule avec Échap.",
   "e4ed2fe1630d8098": "{item} est au-dessus de {target}.",
   "b0fd34adb523d69c": "{item} déposé sur {target}.",
-  "f8dbc1bf18416476": "{item} est revenu à sa place."
+  "f8dbc1bf18416476": "{item} est revenu à sa place.",
+  "c75ffbd6b7ed5d1a": "Afficher dans {app}",
+  "f418078742a77b14": "les raccourcis clavier de ton bureau",
+  "03c3ed3292a40c5d": "l’application par défaut du système pour les dossiers",
+  "454384d119621fc7": "les apps installées",
+  "eb49bd0c6c6231ba": "Ouvre les dossiers dans {app}, trouvé dans {source}. Saisis une commande pour utiliser une autre app ; le dossier est passé en dernier argument.",
+  "e73e03337594dbc2": "Commande qui ouvre les dossiers sur cette machine, comme nautilus ou \"C:\\Tools\\Files.exe\". Le dossier est passé en dernier argument. Laisse vide pour le détecter.",
+  "289e73adb5581971": "Gestionnaire de fichiers",
+  "838bb92dcdf2c56f": "Rétablir le gestionnaire de fichiers détecté",
+  "43db6c2c65135fb2": "Détecté",
+  "8374e58b1fa7e0fc": "Commande du gestionnaire de fichiers",
+  "f5ac3b39a7e4b1bb": "Ouvre la commande ci-dessus dans le terminal de cette machine, pour les gestionnaires de fichiers en terminal comme yazi.",
+  "9ab7eb2d2360b92e": "Rétablir s’exécute dans un terminal par défaut",
+  "52b12f0427880e07": "S’exécute dans un terminal",
+  "6e4a7b37f8e47a12": "Ouvrir les dossiers avec",
+  "76e85ad17026e77f": "gestionnaire de fichiers explorateur finder nautilus dolphin afficher ouvrir dossier commande hyprland",
+  "ee63c385e278eeef": "gestionnaire de fichiers terminal tui yazi ranger lf nnn"
 }

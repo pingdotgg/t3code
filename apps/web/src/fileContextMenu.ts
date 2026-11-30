@@ -13,6 +13,7 @@ import { resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
+  revealInNamedFileManagerLabel,
 } from "~/components/preview/fileExplorerLabel";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
@@ -135,9 +136,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
       isLocalExec &&
       serverConfig?.shellRevealInFileManager === true &&
       serverConfig.availableEditors.includes("file-manager")
-        ? serverConfig.shellRevealInFileManagerKind === undefined
-          ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
-          : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
+        ? serverConfig.fileManager !== undefined
+          ? revealInNamedFileManagerLabel(serverConfig.fileManager.name, resolve)
+          : serverConfig.shellRevealInFileManagerKind === undefined
+            ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
+            : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
         : undefined,
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,

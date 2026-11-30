@@ -114,6 +114,7 @@ import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
+  revealInNamedFileManagerLabel,
 } from "./preview/fileExplorerLabel";
 import {
   resolveExternalWebLinkHost,
@@ -471,6 +472,7 @@ function markdownServerConfigFields(config: ServerConfig | null) {
       config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
         ? (config.shellRevealInFileManagerKind ?? config.environment.platform.os)
         : undefined,
+    fileManagerName: config?.fileManager?.name,
   };
 }
 
@@ -483,6 +485,7 @@ function markdownServerConfigFieldsEqual(
     previous.issuesEnabled === next.issuesEnabled &&
     previous.isMacOS === next.isMacOS &&
     previous.revealInFileManager === next.revealInFileManager &&
+    previous.fileManagerName === next.fileManagerName &&
     previous.availableEditors.length === next.availableEditors.length &&
     previous.availableEditors.every((editor, index) => editor === next.availableEditors[index])
   );
@@ -734,16 +737,24 @@ function useChatMarkdownState(
       },
     );
   };
-  const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
-    useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const {
+    pullRequestsEnabled,
+    issuesEnabled,
+    availableEditors,
+    revealInFileManager,
+    fileManagerName,
+    isMacOS,
+  } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
   const revealInFileManagerLabel =
     revealInFileManager === undefined
       ? undefined
-      : revealInFileManager === "finder" ||
-          revealInFileManager === "file-explorer" ||
-          revealInFileManager === "files"
-        ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
-        : revealInFileExplorerLabelForOs(revealInFileManager, messages);
+      : fileManagerName !== undefined
+        ? revealInNamedFileManagerLabel(fileManagerName, messages)
+        : revealInFileManager === "finder" ||
+            revealInFileManager === "file-explorer" ||
+            revealInFileManager === "files"
+          ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
+          : revealInFileExplorerLabelForOs(revealInFileManager, messages);
   const projects = useProjects();
   const issueProjects = projects.filter((project) => project.environmentId === environmentId);
   // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.

@@ -222,6 +222,7 @@ it.effect("resends late editors without rolling back updates already sent", () =
         resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
         resolveFileManagerRevealKind: () =>
           Deferred.await(settingsSent).pipe(Effect.as("file-explorer" as const)),
+        resolveFileManager: () => Effect.undefined,
       },
       { resolveTargets: () => Effect.succeed([]) },
       { resolve: () => Effect.succeed([]) },
@@ -244,6 +245,49 @@ it.effect("resends late editors without rolling back updates already sent", () =
   }),
 );
 
+it.effect("resends the file manager a settings change picks", () =>
+  Effect.gen(function* () {
+    const lateSent = yield* Deferred.make<void>();
+    let fileManager: { name: string; source: "setting" } | undefined;
+    const events = yield* withLateConfigDiscovery(
+      // No reveal kind yet, so the late discovery sends a snapshot before the setting lands.
+      snapshotConfig({ availableEditors: ["file-manager"] }),
+      Stream.fromEffect(
+        Deferred.await(lateSent).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              fileManager = { name: "flea", source: "setting" };
+            }),
+          ),
+          Effect.as(settingsUpdated({ fileManagerCommand: "flea" })),
+        ),
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
+        resolveFileManagerRevealKind: () => Effect.succeed("files"),
+        resolveFileManager: () => Effect.sync(() => fileManager),
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+    ).pipe(
+      Stream.tap((event) =>
+        event.type === "snapshot" ? Deferred.succeed(lateSent, undefined) : Effect.void,
+      ),
+      Stream.runCollect,
+    );
+
+    const [late, settings, chosen] = Array.from(events);
+    assert.equal(events.length, 3);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") assert.equal(late.config.fileManager, undefined);
+    assert.equal(settings?.type, "settingsUpdated");
+    assert.equal(chosen?.type, "snapshot");
+    if (chosen?.type === "snapshot") {
+      assert.deepEqual(chosen.config.fileManager, { name: "flea", source: "setting" });
+    }
+  }),
+);
+
 it.effect("resends a reveal kind and remote targets that outlast the snapshot timeout", () =>
   Effect.gen(function* () {
     const targets = [{ kind: "mdns" as const, host: "test.local" }];
@@ -254,6 +298,7 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
       {
         resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
         resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+        resolveFileManager: () => Effect.undefined,
       },
       { resolveTargets: () => Deferred.await(finishDiscovery) },
       { resolve: () => Effect.succeed([]) },
@@ -294,6 +339,7 @@ it.effect("runs editor, remote open target and direct endpoint discovery side by
     const discovery = yield* resolveOpenDiscoveryForConfig({
       editors: startThenAwait(editorsStarted, ["file-manager" as const]),
       fileManagerRevealKind: Effect.succeed("finder" as const),
+      fileManager: Effect.undefined,
       remoteOpenTargets: startThenAwait(targetsStarted, []),
       directEndpoints: startThenAwait(endpointsStarted, []),
     });
@@ -1138,6 +1184,7 @@ it.effect.each([
               Effect.as([]),
             ),
           resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveFileManager: () => Effect.undefined,
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([]),
@@ -1515,6 +1562,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.mock(ExternalLauncher.ExternalLauncher)({
         resolveAvailableEditors: () => Effect.succeed([]),
         resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveFileManager: () => Effect.undefined,
       }),
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.sync(() => registryProviders),

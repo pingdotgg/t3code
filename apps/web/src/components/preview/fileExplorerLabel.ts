@@ -20,6 +20,10 @@ export function revealInFileExplorerLabelForOs(
   return resolve(msg("Reveal in Files"));
 }
 
+export function revealInNamedFileManagerLabel(name: string, resolve: MessageResolver = m): string {
+  return resolve(msg("Reveal in {app}", { app: name }));
+}
+
 export function revealInFileExplorerLabelForKind(
   kind: FileManagerRevealKind,
   resolve: MessageResolver = m,

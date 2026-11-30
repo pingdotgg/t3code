@@ -13232,5 +13232,21 @@
   "9a0d4e2bbb72187d": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
-  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz."
+  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
+  "c75ffbd6b7ed5d1a": "In {app} zeigen",
+  "f418078742a77b14": "den Tastenkürzeln deines Desktops",
+  "03c3ed3292a40c5d": "dem Systemstandard für Ordner",
+  "454384d119621fc7": "den installierten Apps",
+  "eb49bd0c6c6231ba": "Öffnet Ordner in {app}, gefunden in {source}. Gib einen Befehl ein, um eine andere App zu nutzen; der Ordner wird als letztes Argument übergeben.",
+  "e73e03337594dbc2": "Befehl, der Ordner auf diesem Rechner öffnet, etwa nautilus oder \"C:\\Tools\\Files.exe\". Der Ordner wird als letztes Argument übergeben. Leer lassen, um ihn zu erkennen.",
+  "289e73adb5581971": "Dateimanager",
+  "838bb92dcdf2c56f": "Dateimanager auf den erkannten zurücksetzen",
+  "43db6c2c65135fb2": "Erkannt",
+  "8374e58b1fa7e0fc": "Dateimanager-Befehl",
+  "f5ac3b39a7e4b1bb": "Den Befehl oben im Terminal dieses Rechners öffnen, für Terminal-Dateimanager wie yazi.",
+  "9ab7eb2d2360b92e": "Im Terminal ausführen auf Standard zurücksetzen",
+  "52b12f0427880e07": "Im Terminal ausführen",
+  "6e4a7b37f8e47a12": "Ordner öffnen mit",
+  "76e85ad17026e77f": "dateimanager explorer finder nautilus dolphin zeigen ordner öffnen befehl hyprland",
+  "ee63c385e278eeef": "dateimanager terminal tui yazi ranger lf nnn"
 }
