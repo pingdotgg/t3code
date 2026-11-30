@@ -212,7 +212,7 @@ const make = Effect.gen(function* () {
         reason: "Choose the destination project for this thread.",
       } as const;
     }
-    const matches: Array<ThreadHandoffProjectChoice> = [];
+    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
@@ -226,10 +226,13 @@ const make = Effect.gen(function* () {
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) matches.push({ id, title, workspaceRoot });
+        if (repositoryIdentity?.canonicalKey === key) {
+          matchesById.set(id, { id, title, workspaceRoot });
+        }
       }
       cursor = page.nextCursor;
     }
+    const matches = [...matchesById.values()];
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
     return {
       projectId: null,
