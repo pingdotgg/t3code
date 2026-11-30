@@ -211,6 +211,7 @@ import { openKinSettings } from "./kinSettingsAddress";
 import { useKinProfiles } from "./kinPictures";
 import { kinDraftAtom, kinDraftKey, restoreDraft } from "./kinDraft";
 import { kinWaiting } from "./kinWaiting";
+import { kinWaitingWatcher } from "./kinWaitingWatcher";
 import { KinSendChoiceMenu, KinWaitingRows } from "./KinWaitingRows";
 import {
   KIN_WAITING_COPY,
@@ -219,10 +220,8 @@ import {
   type KinSendChoice,
   type KinWaitingChat,
 } from "@t3tools/client-runtime/kin/kinWaiting";
-import {
-  useKinWaiting,
-  type KinWaitingSendResult,
-} from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import { useKinWaiting } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import type { KinWaitingSendResult } from "@t3tools/client-runtime/kin/kinWaitingWatcher";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { kinPickPhotosAtom } from "@t3tools/client-runtime/kin/kinDraft";
@@ -256,6 +255,7 @@ export function KinChatView(props: {
   readonly message?: string | undefined;
 }) {
   startKinOutbox();
+  kinWaitingWatcher.start();
   // The route's host, not the saved one: every Kin host uses the same org id.
   const host = useKinHostAt(props.environmentId);
   const chatId = Option.getOrNull(decodeChatId(props.chatId));
@@ -796,7 +796,7 @@ function KinChatFeed(props: {
   const [markDone, setMarkDone] = useState<string | null>(null);
 
   const { stopLead } = props;
-  const waiting = useKinWaiting(kinWaiting, {
+  const waiting = useKinWaiting(kinWaiting, kinWaitingWatcher, {
     key:
       props.viewer.personId === null
         ? null
@@ -809,7 +809,6 @@ function KinChatFeed(props: {
     live: props.connected && props.chat.live,
     presence: props.presence,
     messages: props.chat.value.messages,
-    send: (body) => sendBody(body),
   });
   const setStopState = (wakeupId: string, state: KinStopState) =>
     setStops((current) => new Map(current).set(wakeupId, state));

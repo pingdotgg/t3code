@@ -2,7 +2,14 @@
 import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
-import { KIN_WAITING_EMPTY, type KinHeldReason, type KinWaitingState } from "./kinWaiting.ts";
+import {
+  KIN_WAITING_EMPTY,
+  kinWaitingCount,
+  kinWaitingRows,
+  type KinHeldReason,
+  type KinWaitingItem,
+  type KinWaitingState,
+} from "./kinWaiting.ts";
 
 /**
  * Where this device keeps a chat's messages that wait for the agent's reply: one payload in the
@@ -12,6 +19,13 @@ import { KIN_WAITING_EMPTY, type KinHeldReason, type KinWaitingState } from "./k
 export interface KinWaitingStorage {
   readonly load: () => Promise<string | null>;
   readonly save: (payload: string) => Promise<void>;
+  /**
+   * Runs `work` alone among every window sharing this storage (a browser's tabs). A single-window
+   * app leaves it out.
+   */
+  readonly exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** Hears another window write the payload; returns how to stop. */
+  readonly onOtherWrite?: (changed: () => void) => () => void;
 }
 
 /** Whose chat on which host: one person's waiting messages are never another's. */
@@ -27,7 +41,8 @@ const HELD_REASONS = [
   "offline",
   "noReply",
   "unfinished",
-  "left",
+  "offscreen",
+  "away",
   "earlierFailed",
   "sendFailed",
 ] as const satisfies ReadonlyArray<KinHeldReason>;
@@ -40,8 +55,11 @@ const Record_ = Schema.Struct({
   body: Schema.String,
   createdAt: Schema.String,
   session: Schema.String,
-  held: Schema.NullOr(Schema.Literals(HELD_REASONS)),
+  // Round one's "left the chat" reads as away.
+  held: Schema.NullOr(Schema.Literals([...HELD_REASONS, "left"])),
   error: Schema.NullOr(Schema.String),
+  /** The session sending it right now; no other window may send or change it. */
+  claimedBy: Schema.optional(Schema.String),
 });
 type WaitingRecord = typeof Record_.Type;
 const decodeRecord = Schema.decodeUnknownOption(Record_);
@@ -53,7 +71,22 @@ const decodeFile = Schema.decodeUnknownOption(
 
 const keyOf = (key: KinWaitingChatKey) =>
   `${key.environmentId}\u0000${key.personId}\u0000${key.chatId}`;
-const keyOfRecord = (record: WaitingRecord) => keyOf(record);
+
+const toItem = ({
+  environmentId: _e,
+  personId: _p,
+  chatId: _c,
+  claimedBy: _claimed,
+  held,
+  ...item
+}: WaitingRecord): KinWaitingItem => ({ ...item, held: held === "left" ? "away" : held });
+
+/** A change to the stored records, applied to what storage holds when it is written. */
+type Op =
+  | { readonly kind: "add"; readonly record: WaitingRecord }
+  | { readonly kind: "update"; readonly record: WaitingRecord }
+  | { readonly kind: "remove"; readonly id: string }
+  | { readonly kind: "drop"; readonly matches: (record: WaitingRecord) => boolean };
 
 export function createKinWaiting(options: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -63,24 +96,31 @@ export function createKinWaiting(options: {
   readonly makeId: () => string;
   readonly warn?: (message: string, error: unknown) => void;
 }) {
+  const { session, storage } = options;
   const warn = options.warn ?? ((message, error) => console.warn(message, error));
+  const exclusive = storage.exclusive ?? (<T>(work: () => Promise<T>) => work());
   const chatAtom = Atom.family((_key: string) =>
     Atom.make<KinWaitingState>(KIN_WAITING_EMPTY).pipe(
       Atom.keepAlive,
       Atom.withLabel("kin:waiting:chat"),
     ),
   );
+  // What a Chats list row says in place of its preview: "2 waiting" or "2 held". The row knows
+  // the host and chat; one person per host keeps messages here (see `keepPerson`).
+  const countAtom = Atom.family((_rowKey: string) =>
+    Atom.make<string | null>(null).pipe(Atom.keepAlive, Atom.withLabel("kin:waiting:count")),
+  );
+  const rowKeyOf = (key: { readonly environmentId: string; readonly chatId: string }) =>
+    `${key.environmentId}\u0000${key.chatId}`;
   const chats = new Map<string, { readonly key: KinWaitingChatKey; state: KinWaitingState }>();
-  // Another tab saves to the same place: its chats are kept on save unless this one touched them
-  // or dropped them since.
-  const touched = new Set<string>();
-  const drops: Array<(record: WaitingRecord) => boolean> = [];
-  const kept = new Map<string, string | null>();
+  const listeners = new Set<() => void>();
+  // Taken out to send: storage keeps them, claimed, until the send settles.
+  const sending = new Set<string>();
   let loaded: Promise<void> | null = null;
-  let writes: Promise<void> = Promise.resolve();
+  let writes: Promise<unknown> = Promise.resolve();
 
-  const readFile = async (): Promise<ReadonlyArray<WaitingRecord>> => {
-    const payload = await options.storage.load().catch(() => null);
+  const readFile = async (): Promise<Array<WaitingRecord>> => {
+    const payload = await storage.load().catch(() => null);
     if (payload === null) return [];
     const file = decodeFile(payload);
     if (file._tag === "None") return [];
@@ -89,74 +129,187 @@ export function createKinWaiting(options: {
       return record._tag === "Some" ? [record.value] : [];
     });
   };
+  const writeFile = (records: ReadonlyArray<WaitingRecord>) =>
+    storage.save(JSON.stringify({ version: 1, records }));
 
-  const persist = (): Promise<void> => {
-    const save = async () => {
-      const others = (await readFile()).filter(
-        (record) => !touched.has(keyOfRecord(record)) && !drops.some((dropped) => dropped(record)),
-      );
-      const mine = [...chats.values()].flatMap(({ key, state }) =>
-        state.items.map((item) => ({ ...key, ...item })),
-      );
-      await options.storage.save(JSON.stringify({ version: 1, records: [...others, ...mine] }));
-    };
-    writes = writes.then(save, save);
-    return writes.catch((error) => warn("[kin-waiting] save failed", error));
+  /** Runs after every queued write, alone among the windows sharing storage. */
+  const queue = <T>(work: (records: Array<WaitingRecord>) => Promise<T>): Promise<T> => {
+    const run = () => exclusive(async () => work(await readFile()));
+    const next = writes.then(run, run);
+    writes = next.catch((error) => warn("[kin-waiting] save failed", error));
+    return next;
+  };
+
+  // Another window is sending it: it is theirs until that send settles.
+  const ours = (record: WaitingRecord) =>
+    record.claimedBy === undefined || record.claimedBy === session;
+
+  const apply = (records: Array<WaitingRecord>, ops: ReadonlyArray<Op>) => {
+    let next = records;
+    for (const op of ops) {
+      if (op.kind === "add") {
+        if (!next.some((record) => record.id === op.record.id)) next = next.concat([op.record]);
+      } else if (op.kind === "update") {
+        // Gone means sent or removed elsewhere.
+        next = next.map((record) =>
+          record.id === op.record.id && ours(record) ? op.record : record,
+        );
+      } else if (op.kind === "remove") {
+        next = next.filter((record) => record.id !== op.id || !ours(record));
+      } else {
+        next = next.filter((record) => !op.matches(record));
+      }
+    }
+    return next;
+  };
+
+  const persist = (ops: ReadonlyArray<Op>) =>
+    queue(async (records) => {
+      await writeFile(apply(records, ops));
+    });
+
+  const publish = (id: string, key: KinWaitingChatKey) => {
+    options.registry.set(chatAtom(id), chats.get(id)?.state ?? KIN_WAITING_EMPTY);
+    const row = rowKeyOf(key);
+    const items = [...chats.values()].flatMap((entry) =>
+      rowKeyOf(entry.key) === row ? entry.state.items : [],
+    );
+    options.registry.set(countAtom(row), kinWaitingCount(kinWaitingRows(items, session)));
+  };
+  const notify = () => {
+    for (const listener of listeners) listener();
   };
 
   const read = (key: KinWaitingChatKey): KinWaitingState =>
     chats.get(keyOf(key))?.state ?? KIN_WAITING_EMPTY;
 
-  const write = (key: KinWaitingChatKey, state: KinWaitingState, save = true) => {
+  const recordOf = (key: KinWaitingChatKey, item: KinWaitingItem): WaitingRecord => ({
+    ...key,
+    ...item,
+  });
+
+  /** Replaces a chat's state; its messages' changes are saved as changes, not as a copy. */
+  const write = (key: KinWaitingChatKey, state: KinWaitingState) => {
     const id = keyOf(key);
-    const before = chats.get(id)?.state.items;
+    const before = chats.get(id)?.state.items ?? [];
     chats.set(id, { key, state });
-    touched.add(id);
-    options.registry.set(chatAtom(id), state);
-    if (save && before !== state.items) void persist();
+    publish(id, key);
+    if (before !== state.items) {
+      const ops: Array<Op> = [];
+      for (const item of before)
+        if (!sending.has(item.id) && !state.items.some((one) => one.id === item.id))
+          ops.push({ kind: "remove", id: item.id });
+      for (const item of state.items) {
+        if (sending.has(item.id)) continue;
+        const was = before.find((one) => one.id === item.id);
+        if (was === undefined) ops.push({ kind: "add", record: recordOf(key, item) });
+        else if (was !== item) ops.push({ kind: "update", record: recordOf(key, item) });
+      }
+      if (ops.length > 0) void persist(ops);
+    }
+    notify();
   };
 
+  /** Replaces what each chat holds with storage's records; the runs being watched stay. */
+  const adopt = (records: ReadonlyArray<WaitingRecord>) => {
+    const byChat = new Map<string, { key: KinWaitingChatKey; items: Array<KinWaitingItem> }>();
+    for (const record of records) {
+      // A claimed one is on its way, from this window or another.
+      if (record.claimedBy !== undefined) continue;
+      const key = {
+        environmentId: record.environmentId,
+        personId: record.personId,
+        chatId: record.chatId,
+      };
+      const id = keyOf(key);
+      const entry = byChat.get(id) ?? { key, items: [] };
+      entry.items.push(toItem(record));
+      byChat.set(id, entry);
+    }
+    for (const id of new Set([...chats.keys(), ...byChat.keys()])) {
+      const current = chats.get(id);
+      const found = byChat.get(id);
+      const key = found?.key ?? current!.key;
+      chats.set(id, {
+        key,
+        state: { ...(current?.state ?? KIN_WAITING_EMPTY), items: found?.items ?? [] },
+      });
+      publish(id, key);
+    }
+    notify();
+  };
+
+  const reload = () =>
+    queue(async (records) => adopt(records)).catch((error) =>
+      warn("[kin-waiting] load failed", error),
+    );
+
   const load = (): Promise<void> =>
-    (loaded ??= readFile()
-      .then((records) => {
-        const byChat = new Map<string, Array<WaitingRecord>>();
-        for (const record of records) {
-          const list = byChat.get(keyOfRecord(record)) ?? [];
-          list.push(record);
-          byChat.set(keyOfRecord(record), list);
-        }
-        for (const [id, list] of byChat) {
-          const [{ environmentId, personId, chatId }] = list as [WaitingRecord];
-          const key = { environmentId, personId, chatId };
-          const current = chats.get(id)?.state ?? KIN_WAITING_EMPTY;
-          const known = new Set(current.items.map((item) => item.id));
-          const items = list
-            .filter((record) => !known.has(record.id))
-            .map(({ environmentId: _e, personId: _p, chatId: _c, ...item }) => item);
-          chats.set(id, { key, state: { ...current, items: [...items, ...current.items] } });
-          options.registry.set(chatAtom(id), chats.get(id)!.state);
-        }
-      })
-      .catch((error) => warn("[kin-waiting] load failed", error)));
+    (loaded ??= (async () => {
+      storage.onOtherWrite?.(() => void reload());
+      await reload();
+    })());
 
   const dropWhere = (matches: (key: KinWaitingChatKey) => boolean) => {
-    drops.push(matches);
     for (const [id, { key }] of chats) {
       if (!matches(key)) continue;
       chats.delete(id);
-      options.registry.set(chatAtom(id), KIN_WAITING_EMPTY);
+      publish(id, key);
     }
-    return persist();
+    notify();
+    return persist([{ kind: "drop", matches }]);
   };
+  const kept = new Map<string, string | null>();
 
   return {
-    session: options.session,
+    session,
     makeId: options.makeId,
     load,
     chatAtom: (key: KinWaitingChatKey) => chatAtom(keyOf(key)),
+    /** A Chats list row's count, by host and chat. */
+    countAtom: (row: { readonly environmentId: string; readonly chatId: string }) =>
+      countAtom(rowKeyOf(row)),
     read,
-    /** Replaces a chat's state; saves when its messages changed. */
     write,
+    /** Every chat holding messages, with its key. */
+    chats: () =>
+      [...chats.values()].filter(
+        (entry) => entry.state.items.length > 0 || entry.state.watch !== null,
+      ),
+    /** Hears every change, from this window or another. */
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    /**
+     * Takes the message for this session to send, in storage first: false when it is gone or
+     * another window has it, and then this one does nothing. Call before taking it out of `items`.
+     */
+    claim: (key: KinWaitingChatKey, id: string): Promise<boolean> => {
+      sending.add(id);
+      return queue(async (records) => {
+        const record = records.find((one) => one.id === id && keyOf(one) === keyOf(key));
+        if (
+          record === undefined ||
+          (record.claimedBy !== undefined && record.claimedBy !== session)
+        )
+          return false;
+        await writeFile(
+          records.map((one) => (one === record ? { ...one, claimedBy: session } : one)),
+        );
+        return true;
+      }).then((won) => {
+        if (!won) sending.delete(id);
+        return won;
+      });
+    },
+    /** A claimed message's send ended: gone when sent, back as held with the refusal otherwise. */
+    settle: (key: KinWaitingChatKey, item: KinWaitingItem, sent: boolean) => {
+      sending.delete(item.id);
+      return persist([
+        sent ? { kind: "remove", id: item.id } : { kind: "update", record: recordOf(key, item) },
+      ]);
+    },
     /** The chat was cleared: what waited in it goes. */
     clearChat: (environmentId: string, chatId: string) =>
       dropWhere((key) => key.environmentId === environmentId && key.chatId === chatId),
@@ -171,7 +324,7 @@ export function createKinWaiting(options: {
       return dropWhere((key) => key.environmentId === environmentId && key.personId !== personId);
     },
     /** Resolves once every queued save has reached storage. */
-    flushWrites: () => writes.catch(() => undefined),
+    flushWrites: () => writes.then(() => undefined),
   };
 }
 

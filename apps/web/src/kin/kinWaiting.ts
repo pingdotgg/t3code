@@ -19,6 +19,18 @@ export const kinWaiting = createKinWaiting({
     save: async (payload) => {
       window.localStorage.setItem(WAITING_KEY, payload);
     },
+    // Tabs share it: one at a time reads and writes, so only one claims a message to send.
+    exclusive: (work) =>
+      typeof navigator !== "undefined" && navigator.locks !== undefined
+        ? navigator.locks.request(WAITING_KEY, work)
+        : work(),
+    onOtherWrite: (changed) => {
+      const heard = (event: StorageEvent) => {
+        if (event.key === WAITING_KEY || event.key === null) changed();
+      };
+      window.addEventListener("storage", heard);
+      return () => window.removeEventListener("storage", heard);
+    },
   },
   // A reload is a new session: what waited reads as held.
   session: randomUUID(),

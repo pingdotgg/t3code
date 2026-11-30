@@ -227,11 +227,9 @@ import {
 import { KinWorkingSheet, useKinWorkingStop } from "./components/KinWorkingSheet";
 import { KinWaitingSheet } from "./components/KinWaitingSheet";
 import { kinWaiting } from "./state/kinWaiting";
+import { kinWaitingWatcher } from "./state/kinWaitingWatcher";
 import { kinWaitingChat, type KinWaitingChat } from "@t3tools/client-runtime/kin/kinWaiting";
-import {
-  useKinWaiting,
-  type KinWaitingSendResult,
-} from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import { useKinWaiting } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import { KinChatPinsStrip, useKinChatPins } from "./components/KinChatPins";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
@@ -1222,7 +1220,7 @@ function KinChatFeed(props: {
   const [sentAt, setSentAt] = useState<number | null>(null);
   const markSent = () => setSentAt(kinNowMs());
   const { stopLead } = props;
-  const waiting = useKinWaiting(kinWaiting, {
+  const waiting = useKinWaiting(kinWaiting, kinWaitingWatcher, {
     key:
       props.viewer.personId === null
         ? null
@@ -1235,7 +1233,6 @@ function KinChatFeed(props: {
     live: props.connected && props.chat.live,
     presence: props.presence,
     messages: props.chat.value.messages,
-    send: (body) => sendWaiting(body),
   });
   const [waitingOpen, setWaitingOpen] = useState(false);
   // The sheet opens from the pill and closes with its last row.
@@ -1555,21 +1552,6 @@ function KinChatFeed(props: {
   const onLinkPress = (href: string) => {
     const url = kinLinkToOpen(href);
     if (url !== null) void openLink(url);
-  };
-
-  // A waiting message goes as an ordinary message, through the outbox like Send.
-  const sendWaiting = async (body: string): Promise<KinWaitingSendResult> => {
-    const queued = await kinOutbox.enqueue({
-      environmentId: props.environmentId,
-      chatId: props.chatId,
-      body,
-      mentions: kinMentionsIn(body, props.mentionable ?? []),
-    });
-    if (queued._tag !== "queued") return queued._tag;
-    markSent();
-    jumpToEnd();
-    void deliverKinOutbox();
-    return "queued";
   };
 
   const sendingSample = useRef(false);

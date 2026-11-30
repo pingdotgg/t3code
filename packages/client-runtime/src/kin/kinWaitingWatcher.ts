@@ -1,0 +1,268 @@
+// @effect-diagnostics globalTimers:off globalDate:off - One timer per watched chat, outside an Effect runtime.
+import type { KinMessage, KinPresence } from "@t3tools/contracts";
+import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+
+import type { KinInboxState } from "./kinInboxModel.ts";
+import { KIN_COMPOSER_COPY, KIN_MESSAGE_MAX_LENGTH } from "./kinOutbox.ts";
+import { kinNowMs } from "./kinNow.ts";
+import type { KinSynced } from "./kinStreams.ts";
+import {
+  KIN_WAITING_EMPTY,
+  kinWaitingAway,
+  kinWaitingChat,
+  kinWaitingChatView,
+  kinWaitingListView,
+  kinWaitingNow,
+  kinWaitingSendFailed,
+  kinWaitingStep,
+  type KinWaitingChat,
+  type KinWaitingItem,
+  type KinWaitingView,
+} from "./kinWaiting.ts";
+import type { KinWaitingChatKey, KinWaitingStore } from "./kinWaitingStore.ts";
+
+/** What the ordinary send made of a message: the outbox's own answers. */
+export type KinWaitingSendResult = "queued" | "full" | "too_long";
+
+const refusal = (result: KinWaitingSendResult): string | null =>
+  result === "queued"
+    ? null
+    : result === "full"
+      ? KIN_COMPOSER_COPY.tooMany
+      : `Too long to send: over ${KIN_MESSAGE_MAX_LENGTH} characters.`;
+
+/** What an open chat shows of its runs, from its own stream. */
+interface KinWaitingOpenChat {
+  readonly chat: KinWaitingChat;
+  /** The chat's stream is connected and caught up. */
+  readonly live: boolean;
+  readonly presence: ReadonlyArray<KinPresence>;
+  readonly messages: ReadonlyArray<KinMessage>;
+}
+
+type InboxResult = AsyncResult.AsyncResult<KinSynced<KinInboxState>, unknown>;
+
+/** Newest messages a list row showed, kept per chat while something waits there. */
+const SEEN_MAX = 50;
+
+const idOf = (key: KinWaitingChatKey) =>
+  `${key.environmentId}\u0000${key.personId}\u0000${key.chatId}`;
+
+/**
+ * The app's one sender of waiting messages. It watches each chat where this session has
+ * something waiting: from the open chat's stream while it is on screen, otherwise from the Chats
+ * list row the app already streams for the badge. It never opens a stream or asks the host.
+ */
+export function createKinWaitingWatcher(options: {
+  readonly store: KinWaitingStore;
+  readonly registry: AtomRegistry.AtomRegistry;
+  /** The Chats list stream the app already holds for each host. */
+  readonly inbox: (environmentId: string) => Atom.Atom<InboxResult>;
+  /** Whether the app is connected to the host now. */
+  readonly connected: (environmentId: string) => Atom.Atom<boolean>;
+  /** The ordinary send: the outbox, as Send uses it. */
+  readonly send: (key: KinWaitingChatKey, body: string) => Promise<KinWaitingSendResult>;
+}) {
+  const { store, registry } = options;
+  const { session } = store;
+  const open = new Map<string, KinWaitingOpenChat>();
+  const seen = new Map<string, ReadonlyArray<KinMessage>>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const hosts = new Map<string, () => void>();
+  let foreground = true;
+
+  const keyFor = (id: string) => store.chats().find((entry) => idOf(entry.key) === id)?.key;
+
+  const listView = (key: KinWaitingChatKey): { view: KinWaitingView | null; drop: boolean } => {
+    const id = idOf(key);
+    const result = registry.get(options.inbox(key.environmentId));
+    // Nothing read yet: there is nothing to judge by.
+    if (result._tag !== "Success") return { view: null, drop: false };
+    const summary = result.value.value.chats.find((chat) => chat.chatId === key.chatId);
+    const chat = kinWaitingChat(summary);
+    if (chat?.kind === "other") return { view: null, drop: true };
+    const last = summary?.lastMessage ?? null;
+    if (last !== null) {
+      const known = seen.get(id) ?? [];
+      const rest = known.filter((one) => one.messageId !== last.messageId);
+      seen.set(id, [...rest, last].slice(-SEEN_MAX));
+    }
+    if (summary === undefined || chat === null) return { view: null, drop: false };
+    return {
+      view: kinWaitingListView({
+        session,
+        live: result.value.live && registry.get(options.connected(key.environmentId)),
+        agentId: chat.agentId,
+        summary,
+        seen: seen.get(id) ?? [],
+        now: kinNowMs(),
+      }),
+      drop: false,
+    };
+  };
+
+  const deliver = async (
+    key: KinWaitingChatKey,
+    item: KinWaitingItem,
+    claimed: Promise<boolean>,
+  ) => {
+    if (!(await claimed)) return;
+    const refused = refusal(await options.send(key, item.body));
+    if (refused === null) return void store.settle(key, item, true);
+    const failed = { ...item, held: "sendFailed" as const, error: refused };
+    store.write(key, kinWaitingSendFailed(store.read(key), session, item, refused));
+    void store.settle(key, failed, false);
+  };
+
+  const step = (id: string) => {
+    const key = keyFor(id);
+    if (key === undefined || !foreground) return;
+    const current = store.read(key);
+    const shown = open.get(id);
+    let view: KinWaitingView | null = null;
+    if (shown !== undefined) {
+      if (shown.chat?.kind === "other") return store.write(key, { ...current, items: [] });
+      if (shown.chat?.kind === "direct")
+        view = kinWaitingChatView({
+          session,
+          live: shown.live,
+          agentId: shown.chat.agentId,
+          presence: shown.presence,
+          messages: shown.messages,
+          now: kinNowMs(),
+        });
+    } else {
+      const list = listView(key);
+      if (list.drop) return store.write(key, { ...current, items: [] });
+      view = list.view;
+    }
+    if (view === null) return;
+    const next = kinWaitingStep(current, view);
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    if (next.send !== null) {
+      // Claimed in storage before it leaves `items`, so no other window can take it too.
+      const claimed = store.claim(key, next.send.id);
+      store.write(key, next.state);
+      void deliver(key, next.send, claimed);
+    } else if (next.state !== current) store.write(key, next.state);
+    if (next.wakeAt !== null)
+      timers.set(
+        id,
+        setTimeout(() => step(id), Math.max(0, next.wakeAt - kinNowMs())),
+      );
+  };
+
+  const stepHost = (environmentId: string) => {
+    for (const { key } of store.chats())
+      if (key.environmentId === environmentId && !open.has(idOf(key))) step(idOf(key));
+  };
+
+  // A host is watched only while something of this session waits on it, and the app is in front.
+  const followHosts = () => {
+    const needed = new Set(
+      foreground
+        ? store
+            .chats()
+            .filter(({ state }) => state.items.some((item) => kinWaitingNow(item, session)))
+            .map(({ key }) => key.environmentId)
+        : [],
+    );
+    for (const [environmentId, stop] of hosts)
+      if (!needed.has(environmentId)) {
+        stop();
+        hosts.delete(environmentId);
+      }
+    for (const environmentId of needed) {
+      if (hosts.has(environmentId)) continue;
+      const stopInbox = registry.subscribe(options.inbox(environmentId), () =>
+        stepHost(environmentId),
+      );
+      const stopLink = registry.subscribe(options.connected(environmentId), () =>
+        stepHost(environmentId),
+      );
+      hosts.set(environmentId, () => {
+        stopInbox();
+        stopLink();
+      });
+    }
+  };
+
+  const stopTimers = () => {
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+  };
+
+  let stop: (() => void) | null = null;
+  return {
+    /** Reads saved messages and follows them; returns how to stop. Idempotent. */
+    start: () => {
+      if (stop === null) {
+        const unsubscribe = store.subscribe(followHosts);
+        void store.load();
+        stop = () => {
+          unsubscribe();
+          foreground = false;
+          followHosts();
+          stopTimers();
+          foreground = true;
+          stop = null;
+        };
+      }
+      return () => stop?.();
+    },
+    /** An open chat's view of its runs; it is watched from it until `hide`. */
+    show: (key: KinWaitingChatKey, chat: KinWaitingOpenChat) => {
+      open.set(idOf(key), chat);
+      step(idOf(key));
+    },
+    /** The chat left the screen: its list row watches on, from the newest messages it held. */
+    hide: (key: KinWaitingChatKey) => {
+      const id = idOf(key);
+      const shown = open.get(id);
+      open.delete(id);
+      if (shown !== undefined) seen.set(id, shown.messages.slice(-SEEN_MAX));
+      step(id);
+    },
+    /** The app went to the background: nothing sends, and on return an unseen end holds. */
+    pause: () => {
+      if (!foreground) return;
+      foreground = false;
+      stopTimers();
+      for (const { key, state } of store.chats()) store.write(key, kinWaitingAway(state));
+      followHosts();
+    },
+    resume: () => {
+      if (foreground) return;
+      foreground = true;
+      followHosts();
+      for (const { key } of store.chats()) step(idOf(key));
+    },
+    /** The person's Send now: claimed in storage first, then the ordinary send. */
+    sendNow: async (key: KinWaitingChatKey, id: string) => {
+      const current = store.read(key);
+      const index = current.items.findIndex((item) => item.id === id);
+      if (index < 0) return false;
+      const item = current.items[index]!;
+      const claimed = store.claim(key, id);
+      store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
+      if (!(await claimed)) return false;
+      const refused = refusal(await options.send(key, item.body));
+      if (refused === null) {
+        await store.settle(key, item, true);
+        return true;
+      }
+      const failed = { ...item, held: "sendFailed" as const, error: refused };
+      const now = store.read(key);
+      const items = [...now.items];
+      items.splice(Math.min(index, items.length), 0, failed);
+      store.write(key, { ...now, items });
+      await store.settle(key, failed, false);
+      return false;
+    },
+    /** Empties a chat that is no longer one to wait in. */
+    clear: (key: KinWaitingChatKey) => store.write(key, KIN_WAITING_EMPTY),
+  };
+}
+
+export type KinWaitingWatcher = ReturnType<typeof createKinWaitingWatcher>;

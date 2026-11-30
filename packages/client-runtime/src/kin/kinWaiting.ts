@@ -27,7 +27,8 @@ export type KinHeldReason =
   | "offline"
   | "noReply"
   | "unfinished"
-  | "left"
+  | "offscreen"
+  | "away"
   | "earlierFailed"
   | "sendFailed";
 
@@ -44,7 +45,7 @@ export interface KinWaitingItem {
 }
 
 /** The run a chat's waiting messages are behind. Memory only: a new session has none. */
-export type KinWaitingWatch =
+export type KinWaitingWatch = (
   | {
       readonly kind: "run";
       readonly turn: KinFaceTurn;
@@ -56,7 +57,11 @@ export type KinWaitingWatch =
       readonly kind: "next";
       readonly sentAt: number;
       readonly ended: KinFaceTurn;
-    };
+    }
+) & {
+  /** The app was in the background since this was last looked at. */
+  readonly unseen?: true;
+};
 
 export interface KinWaitingState {
   readonly items: ReadonlyArray<KinWaitingItem>;
@@ -83,29 +88,100 @@ export function kinWaitingChat(summary: KinChatSummary | undefined): KinWaitingC
   return agents.length === 1 ? { kind: "direct", agentId: agents[0]! } : { kind: "other" };
 }
 
-/** What the device sees of the chat's runs right now. */
+/** A run as one source shows it; the Chats list knows its wake-up but not when it began. */
+interface KinWaitingRunLine {
+  readonly agentId: string;
+  readonly wakeupId: string | null;
+  readonly startedAt: string | null;
+}
+
+/**
+ * What the device sees of the chat's runs right now: from the open chat (`chat`), or from the
+ * Chats list row the client already holds for a chat that isn't open (`list`).
+ */
 export interface KinWaitingView {
+  readonly source: "chat" | "list";
   readonly session: string;
-  /** The chat's stream is connected and caught up; otherwise its working lines may be stale. */
+  /** The stream this comes from is connected and caught up; otherwise it may be stale. */
   readonly live: boolean;
   readonly agentId: string;
-  readonly presence: ReadonlyArray<KinPresence>;
+  readonly runs: ReadonlyArray<KinWaitingRunLine>;
+  /** The row says an agent works here but names no wake-up for this one: it can't be told. */
+  readonly unnamed: boolean;
+  /** The chat's feed; off screen, every newest message its row has shown since the run began. */
   readonly messages: ReadonlyArray<KinMessage>;
+  /** Off screen, the newest message's time: a run first seen there began no earlier. */
+  readonly since: string | null;
   readonly now: number;
 }
 
 const going = (line: KinPresence) => line.state !== "seen" && line.state !== "deferred";
 
-/** The agent's run in this chat that is visibly going, if any. */
-export function kinWaitingRun(
-  presence: ReadonlyArray<KinPresence>,
-  agentId: string,
-): KinFaceTurn | null {
-  const line = presence.find((one) => one.agentId === agentId && going(one));
-  return line === undefined
-    ? null
-    : { agentId: line.agentId, wakeupId: line.wakeupId, startedAt: line.startedAt };
+/** The open chat's view, from its working lines and feed. */
+export function kinWaitingChatView(input: {
+  readonly session: string;
+  readonly live: boolean;
+  readonly agentId: string;
+  readonly presence: ReadonlyArray<KinPresence>;
+  readonly messages: ReadonlyArray<KinMessage>;
+  readonly now: number;
+}): KinWaitingView {
+  return {
+    source: "chat",
+    session: input.session,
+    live: input.live,
+    agentId: input.agentId,
+    runs: input.presence
+      .filter(going)
+      .map(({ agentId, wakeupId, startedAt }) => ({ agentId, wakeupId, startedAt })),
+    unnamed: false,
+    messages: input.messages,
+    since: null,
+    now: input.now,
+  };
 }
+
+/** A chat that isn't open, from its Chats list row and the newest messages the row has shown. */
+export function kinWaitingListView(input: {
+  readonly session: string;
+  readonly live: boolean;
+  readonly agentId: string;
+  readonly summary: Pick<KinChatSummary, "working" | "activeWakeups" | "lastMessage">;
+  readonly seen: ReadonlyArray<KinMessage>;
+  readonly now: number;
+}): KinWaitingView {
+  const runs = (input.summary.activeWakeups ?? []).map(({ agentId, wakeupId }) => ({
+    agentId,
+    wakeupId,
+    startedAt: null,
+  }));
+  return {
+    source: "list",
+    session: input.session,
+    live: input.live,
+    agentId: input.agentId,
+    runs,
+    unnamed: input.summary.working === true && !runs.some((run) => run.agentId === input.agentId),
+    messages: input.seen,
+    since: input.summary.lastMessage?.createdAt ?? null,
+    now: input.now,
+  };
+}
+
+/** The agent's run that is visibly going, if any. */
+function runOf(view: KinWaitingView): KinFaceTurn | null {
+  const line = view.runs.find((one) => one.agentId === view.agentId);
+  if (line === undefined) return null;
+  // A run first seen on the list began after the newest message the row showed then.
+  return {
+    agentId: line.agentId,
+    wakeupId: line.wakeupId,
+    startedAt: line.startedAt ?? view.since ?? "",
+  };
+}
+
+/** Whether the agent's run is going: the waiting choice is offered only then. */
+export const kinWaitingRunGoing = (view: KinWaitingView) => view.live && runOf(view) !== null;
 
 const sameTurn = (a: KinFaceTurn, b: KinFaceTurn) =>
   a.agentId === b.agentId && a.wakeupId === b.wakeupId && a.startedAt === b.startedAt;
@@ -150,7 +226,7 @@ export function kinWaitingAdd(
   view: KinWaitingView,
   message: { readonly id: string; readonly body: string; readonly createdAt: string },
 ): KinWaitingState | null {
-  const run = view.live ? kinWaitingRun(view.presence, view.agentId) : null;
+  const run = view.live ? runOf(view) : null;
   const waiting = state.items.some((item) => kinWaitingNow(item, view.session));
   if (run === null && !(waiting && state.watch?.kind === "next")) return null;
   const item: KinWaitingItem = { ...message, session: view.session, held: null, error: null };
@@ -172,9 +248,9 @@ export function kinWaitingStopped(
   };
 }
 
-/** The chat was left, or this view stopped watching it: nothing waits unwatched. */
-export const kinWaitingLeft = (state: KinWaitingState, session: string): KinWaitingState =>
-  holdWaiting(state, session, "left");
+/** The app went to the background: on return, a run that ended unseen holds what waited on it. */
+export const kinWaitingAway = (state: KinWaitingState): KinWaitingState =>
+  state.watch === null ? state : { ...state, watch: { ...state.watch, unseen: true } };
 
 /**
  * One look at the chat. Returns the next state, the message to send now (already out of
@@ -198,27 +274,51 @@ export function kinWaitingStep(
     wakeAt: null,
   });
   const { watch } = state;
-  if (watch === null) return hold("left");
+  // Waiting with nothing watched: this session lost track of it.
+  if (watch === null) return hold("away");
+  const run = view.live ? runOf(view) : null;
+  // Back from the background: only the run still going keeps them waiting.
+  if (watch.unseen === true) {
+    // The phone usually drops its connection in the background: that holds, as any drop does.
+    if (!view.live) return hold("offline");
+    const goes =
+      run !== null &&
+      (watch.kind === "run"
+        ? watch.turn.wakeupId === null || run.wakeupId === watch.turn.wakeupId
+        : run.wakeupId !== watch.ended.wakeupId);
+    if (!goes) return hold("away");
+    const { unseen: _unseen, ...seen } = watch;
+    return kinWaitingStep({ ...state, watch: seen }, view);
+  }
   if (!view.live) return hold("offline");
-  const run = kinWaitingRun(view.presence, view.agentId);
+  const unknown = view.source === "chat" ? "noReply" : "offscreen";
 
   if (watch.kind === "next") {
-    if (run !== null && !sameTurn(run, watch.ended))
+    const fresh =
+      run !== null &&
+      (run.wakeupId === null
+        ? run.startedAt !== watch.ended.startedAt
+        : run.wakeupId !== watch.ended.wakeupId);
+    if (fresh)
       return {
         ...calm,
         state: { ...state, watch: { kind: "run", turn: run, endedAt: null } },
       };
     const until = watch.sentAt + KIN_WAITING_NEXT_RUN_MS;
-    return view.now >= until ? hold("noReply") : { ...calm, wakeAt: until };
+    return view.now >= until ? hold(unknown) : { ...calm, wakeAt: until };
   }
 
   const { turn } = watch;
   if (noticeFor(view.messages, turn, stoppedNotice)) return hold("stopped");
   // A queued line has no wake-up yet; the run that starts from it takes its place.
   if (run !== null && (turn.wakeupId === null || run.wakeupId === turn.wakeupId)) {
-    if (sameTurn(run, turn) && watch.endedAt === null) return calm;
-    return { ...calm, state: { ...state, watch: { kind: "run", turn: run, endedAt: null } } };
+    // Off screen a run has no start of its own: the one known from the chat stays.
+    const next = view.source === "list" && turn.wakeupId !== null ? turn : run;
+    if (sameTurn(next, turn) && watch.endedAt === null) return calm;
+    return { ...calm, state: { ...state, watch: { kind: "run", turn: next, endedAt: null } } };
   }
+  // The list says something works here but not which run: it can't be told off screen.
+  if (view.unnamed) return hold("offscreen");
   // The run it waited behind is over: a new one, or none.
   if (turn.wakeupId !== null && state.stopped.has(turn.wakeupId)) return hold("stopped");
   if (kinTurnLanded(view.messages, turn)) {
@@ -237,7 +337,7 @@ export function kinWaitingStep(
   if (noticeFor(view.messages, turn, kinFailedTurnNotice)) return hold("unfinished");
   const endedAt = watch.endedAt ?? view.now;
   const until = endedAt + KIN_WAITING_LANDING_GRACE_MS;
-  if (view.now >= until) return hold("noReply");
+  if (view.now >= until) return hold(unknown);
   return {
     state: watch.endedAt === endedAt ? state : { ...state, watch: { ...watch, endedAt } },
     send: null,
@@ -319,7 +419,8 @@ export const KIN_WAITING_COPY = {
     offline: "Connection lost",
     noReply: "No reply came",
     unfinished: "Reply didn't finish",
-    left: "You left the chat",
+    offscreen: "Open the chat to send",
+    away: "Ended while away",
     earlierFailed: "Earlier one didn't send",
     sendFailed: "Not sent",
   } satisfies Record<KinHeldReason, string>,

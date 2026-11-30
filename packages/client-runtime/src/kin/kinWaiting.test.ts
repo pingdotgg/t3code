@@ -6,15 +6,16 @@ import {
   KIN_WAITING_LANDING_GRACE_MS,
   KIN_WAITING_NEXT_RUN_MS,
   kinWaitingAdd,
+  kinWaitingAway,
+  kinWaitingChatView,
   kinWaitingCount,
-  kinWaitingLeft,
+  kinWaitingListView,
   kinWaitingRows,
   kinWaitingSendFailed,
   kinWaitingStep,
   kinWaitingStopped,
   type KinHeldReason,
   type KinWaitingState,
-  type KinWaitingView,
 } from "./kinWaiting.ts";
 
 const T = (second: number) => `2026-12-01T09:00:${String(second).padStart(2, "0")}.000Z`;
@@ -34,6 +35,13 @@ const reply = (second: number, agentId = "agent-finn") =>
     author: { _tag: "agent", agentId },
     createdAt: T(second),
   }) as unknown as KinMessage;
+const mine = (second: number) =>
+  ({
+    messageId: `p-${second}`,
+    status: "posted",
+    author: { _tag: "person", personId: "person-1" },
+    createdAt: T(second),
+  }) as unknown as KinMessage;
 const notice = (id: string, second: number) =>
   ({
     messageId: id,
@@ -42,15 +50,49 @@ const notice = (id: string, second: number) =>
     createdAt: T(second),
   }) as unknown as KinMessage;
 
-const view = (over: Partial<KinWaitingView> = {}): KinWaitingView => ({
-  session: "s-1",
-  live: true,
-  agentId: "agent-finn",
-  presence: [line("w-1", 10)],
-  messages: [],
-  now: 20_000,
-  ...over,
-});
+interface Seen {
+  readonly session?: string;
+  readonly live?: boolean;
+  readonly now?: number;
+  /** On screen: the open chat's working lines and feed. */
+  readonly presence?: ReadonlyArray<KinPresence>;
+  readonly messages?: ReadonlyArray<KinMessage>;
+}
+
+/** The open chat. */
+const view = (over: Seen = {}) =>
+  kinWaitingChatView({
+    session: over.session ?? "s-1",
+    live: over.live ?? true,
+    agentId: "agent-finn",
+    presence: over.presence ?? [line("w-1", 10)],
+    messages: over.messages ?? [],
+    now: over.now ?? 20_000,
+  });
+
+/**
+ * The same chat off screen: its Chats list row names the wake-ups going (`presence` gives them),
+ * and `messages` are the newest messages the row showed, the last of which it shows now.
+ */
+const listed = (over: Seen & { readonly working?: boolean } = {}) => {
+  const presence = over.presence ?? [line("w-1", 10)];
+  const messages = over.messages ?? [];
+  const active = presence.flatMap((one) =>
+    one.wakeupId === null ? [] : [{ agentId: one.agentId, wakeupId: one.wakeupId }],
+  );
+  return kinWaitingListView({
+    session: over.session ?? "s-1",
+    live: over.live ?? true,
+    agentId: "agent-finn",
+    summary: {
+      working: over.working ?? presence.length > 0,
+      ...(active.length === 0 ? {} : { activeWakeups: active }),
+      lastMessage: messages.at(-1) ?? null,
+    } as never,
+    seen: messages,
+    now: over.now ?? 20_000,
+  });
+};
 
 /** Two messages set to wait behind w-1 in this session. */
 const twoWaiting = (): KinWaitingState => {
@@ -100,47 +142,153 @@ describe("kinWaitingAdd", () => {
 describe("kinWaitingStep: how the run ends", () => {
   const ended = { presence: [] as ReadonlyArray<KinPresence> };
   const afterGrace = 20_000 + KIN_WAITING_LANDING_GRACE_MS;
-  it.each<[string, Partial<KinWaitingView>, ReadonlyArray<Partial<KinWaitingView>>, KinHeldReason]>(
+  // Each ending, then what it holds on screen and what it holds off screen (list row only).
+  const endings: ReadonlyArray<
+    readonly [
+      string,
+      Seen & { working?: boolean },
+      ReadonlyArray<Seen>,
+      KinHeldReason,
+      KinHeldReason,
+    ]
+  > = [
     [
-      ["the host stopped it", { messages: [notice("kin-stopped:w-1", 15)] }, [], "stopped"],
-      ["it failed", { ...ended, messages: [notice("kin-failed:w-1", 15)] }, [], "unfinished"],
-      ["it timed out", { ...ended, messages: [notice("kin-no-reply:w-1", 15)] }, [], "unfinished"],
-      [
-        "it stopped partway",
-        { ...ended, messages: [notice("kin-partway:w-1", 15)] },
-        [],
-        "unfinished",
-      ],
-      ["it ended with no reply", ended, [{ ...ended, now: afterGrace }], "noReply"],
-      [
-        "only a progress update came",
-        { ...ended, messages: [{ ...reply(15), progress: true } as KinMessage] },
-        [{ ...ended, now: afterGrace }],
-        "noReply",
-      ],
-      ["the connection dropped", { live: false, presence: [] }, [], "offline"],
-      ["the app was closed", { session: "s-2" }, [], "closed"],
+      "the host stopped it",
+      { messages: [notice("kin-stopped:w-1", 15)] },
+      [],
+      "stopped",
+      "stopped",
     ],
-  )("%s: every one is held", (_name, first, later, reason) => {
+    [
+      "it failed",
+      { ...ended, messages: [notice("kin-failed:w-1", 15)] },
+      [],
+      "unfinished",
+      "unfinished",
+    ],
+    [
+      "it timed out",
+      { ...ended, messages: [notice("kin-no-reply:w-1", 15)] },
+      [],
+      "unfinished",
+      "unfinished",
+    ],
+    [
+      "it stopped partway",
+      { ...ended, messages: [notice("kin-partway:w-1", 15)] },
+      [],
+      "unfinished",
+      "unfinished",
+    ],
+    // Off screen the row shows one message at a time: a reply hidden behind a later one can't be ruled out.
+    ["it ended with no reply", ended, [{ ...ended, now: afterGrace }], "noReply", "offscreen"],
+    [
+      "only a progress update came",
+      { ...ended, messages: [{ ...reply(15), progress: true } as KinMessage] },
+      [{ ...ended, messages: [{ ...reply(15), progress: true } as KinMessage], now: afterGrace }],
+      "noReply",
+      "offscreen",
+    ],
+    ["the connection dropped", { live: false, presence: [] }, [], "offline", "offline"],
+    ["the app was closed or reloaded", { session: "s-2" }, [], "closed", "closed"],
+  ];
+  const run = (
+    make: (seen: Seen & { working?: boolean }) => ReturnType<typeof view>,
+    first: Seen & { working?: boolean },
+    later: ReadonlyArray<Seen>,
+  ) => {
     let state = twoWaiting();
-    let step = kinWaitingStep(state, view(first));
+    let step = kinWaitingStep(state, make(first));
     for (const next of later) {
       expect(step.send).toBeNull();
       state = step.state;
-      step = kinWaitingStep(state, view({ ...first, ...next }));
+      step = kinWaitingStep(state, make({ ...first, ...next }));
     }
-    expect(step.send).toBeNull();
-    const rows = kinWaitingRows(step.state.items, first.session ?? "s-1");
-    expect(rows.map((row) => row.waiting)).toEqual([false, false]);
-    if (reason === "closed") expect(heldAs(step.state)).toEqual([null, null]);
-    else expect(heldAs(step.state)).toEqual([reason, reason]);
-    expect(rows[0]!.status).not.toBe("Waiting");
+    return step;
+  };
+  it.each(endings)(
+    "%s: every one is held, on screen and off",
+    (_name, first, later, onScreen, offScreen) => {
+      for (const [make, reason] of [
+        [view, onScreen],
+        [listed, offScreen],
+      ] as const) {
+        const step = run(make, first, later);
+        expect(step.send).toBeNull();
+        const rows = kinWaitingRows(step.state.items, first.session ?? "s-1");
+        expect(rows.map((row) => row.waiting)).toEqual([false, false]);
+        if (reason === "closed") expect(heldAs(step.state)).toEqual([null, null]);
+        else expect(heldAs(step.state)).toEqual([reason, reason]);
+        expect(rows[0]!.status).not.toBe("Waiting");
+      }
+    },
+  );
+
+  it("off screen, a row that says the agent works without naming the run can't be told", () => {
+    const step = kinWaitingStep(twoWaiting(), listed({ presence: [], working: true }));
+    expect(heldAs(step.state)).toEqual(["offscreen", "offscreen"]);
+    expect(kinWaitingRows(step.state.items, "s-1")[0]!.status).toBe("Open the chat to send");
   });
 
-  it("leaving the chat holds what waits", () => {
-    expect(heldAs(kinWaitingLeft(twoWaiting(), "s-1"))).toEqual(["left", "left"]);
+  it("leaving the chat holds nothing: the list row watches the same run on", () => {
+    const off = kinWaitingStep(twoWaiting(), listed());
+    expect(heldAs(off.state)).toEqual([null, null]);
+    expect(off.state.watch).toMatchObject({
+      kind: "run",
+      turn: { wakeupId: "w-1", startedAt: T(10) },
+    });
+    // It ends off screen with the agent's reply as the row's newest message: the first goes.
+    const landed = kinWaitingStep(off.state, listed({ presence: [], messages: [reply(15)] }));
+    expect(landed.send?.id).toBe("a");
+    // The run the sent one starts shows on the row, the sent message newest: it began no earlier.
+    const bound = kinWaitingStep(
+      landed.state,
+      listed({ presence: [line("w-2", 21)], messages: [reply(15), mine(16)] }),
+    );
+    expect(bound.state.watch).toMatchObject({
+      kind: "run",
+      turn: { wakeupId: "w-2", startedAt: T(16) },
+    });
+    // The first run's reply is older than that start: it isn't this run's.
+    const old = kinWaitingStep(
+      bound.state,
+      listed({ presence: [], messages: [reply(15), mine(16)] }),
+    );
+    expect(old.send).toBeNull();
+    const second = kinWaitingStep(
+      bound.state,
+      listed({ presence: [], messages: [reply(15), mine(16), reply(25)] }),
+    );
+    expect(second.send?.id).toBe("b");
+  });
+});
+
+describe("kinWaitingStep: the app in the background", () => {
+  it("on return, a run that ended unseen holds what waited, even if its reply landed", () => {
+    const away = kinWaitingAway(twoWaiting());
+    for (const make of [view, listed]) {
+      const back = kinWaitingStep(away, make({ presence: [], messages: [reply(15)] }));
+      expect(back.send).toBeNull();
+      expect(heldAs(back.state)).toEqual(["away", "away"]);
+    }
   });
 
+  it("on return without the connection, they are held as any drop holds them", () => {
+    const back = kinWaitingStep(kinWaitingAway(twoWaiting()), listed({ live: false }));
+    expect(heldAs(back.state)).toEqual(["offline", "offline"]);
+  });
+
+  it("on return, a run still going keeps them waiting, and its later end sends as usual", () => {
+    const back = kinWaitingStep(kinWaitingAway(twoWaiting()), listed());
+    expect(heldAs(back.state)).toEqual([null, null]);
+    expect(back.state.watch?.unseen).toBeUndefined();
+    expect(kinWaitingStep(back.state, view({ presence: [], messages: [reply(15)] })).send?.id).toBe(
+      "a",
+    );
+  });
+});
+
+describe("kinWaitingStep: on screen", () => {
   it("keeps waiting while the run goes on, and through a queued line becoming its run", () => {
     const queued = kinWaitingAdd(KIN_WAITING_EMPTY, view({ presence: [line(null, 5)] }), {
       id: "a",

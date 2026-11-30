@@ -2,6 +2,7 @@ import { KIN_HOST_OFFLINE } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_CHAT_COPY } from "@t3tools/client-runtime/kin/kinChatFeed";
 import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
 import { KIN_MONEY } from "@t3tools/client-runtime/kin/kinMoney";
+import { useKinWaitingCount } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import {
   kinChatListAgents,
   kinChatListFold,
@@ -70,6 +71,7 @@ import { kinNewLeadTarget, openKinLeadForm } from "./KinNewLeadButton";
 import type { KinLeadFormTarget } from "./kinLeadForm";
 import { useNowMinuteMs } from "./useKinClock";
 import { KinWaitingAsk } from "./KinWaitingAsk";
+import { kinWaiting } from "./kinWaiting";
 import { KinWaitsForFolds } from "./KinWaitsFor";
 import { kinWaitingAskView } from "@t3tools/client-runtime/kin/kinWaitingAsk";
 import { KinStandInLine } from "./KinStandInLine";
@@ -535,12 +537,21 @@ function KinChatListItem(props: {
   const { view, chat } = row;
   const unread = view.unread > 0;
   const time = (date: Date) => formatKinTime(date, props.now);
+  // Messages this device keeps to send after the agent's reply: "2 waiting" or "2 held".
+  const waiting = useKinWaitingCount(kinWaiting, {
+    environmentId: props.environmentId,
+    chatId: chat.chatId,
+  });
   return (
     <li>
       <Link
         to="/kin/$environmentId/$orgId/$chatId"
         params={{ environmentId: props.environmentId, orgId: chat.orgId, chatId: chat.chatId }}
-        aria-label={kinChatListRowLabel(row, time)}
+        aria-label={
+          waiting === null
+            ? kinChatListRowLabel(row, time)
+            : `${kinChatListRowLabel(row, time)}, ${waiting}`
+        }
         aria-current={props.active ? "page" : undefined}
         data-active={props.active}
         onClick={props.onOpen}
@@ -570,6 +581,10 @@ function KinChatListItem(props: {
             {row.retired ? (
               <span className="min-w-0 flex-1 truncate text-xs text-sidebar-muted-foreground">
                 {KIN_RETIRED_LABEL}
+              </span>
+            ) : waiting !== null ? (
+              <span className="min-w-0 flex-1 truncate text-xs text-sidebar-muted-foreground">
+                {waiting}
               </span>
             ) : row.working ? (
               <span className="min-w-0 flex-1 truncate text-xs text-info-foreground">Working…</span>
