@@ -847,6 +847,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps titles on another account of a disabled default instance's provider", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const account = ProviderInstanceId.make("codex_work");
+      const next = yield* serverSettings.updateSettings({
+        providerInstances: {
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+            config: {},
+          },
+          [ProviderInstanceId.make("opencode")]: {
+            driver: ProviderDriverKind.make("opencode"),
+            enabled: true,
+            config: {},
+          },
+          [account]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+        },
+      });
+
+      assert.deepEqual(next.textGenerationModelSelection, {
+        ...DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+        instanceId: account,
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   // A backend behind a custom model may refuse the built-in default.
   it.effect("falls back to the thread default when it is a custom model on that instance", () =>
     Effect.gen(function* () {
