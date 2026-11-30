@@ -60,6 +60,7 @@ function answer(path: string): { readonly stdout: string; readonly stderr?: stri
       }
       if (!path.endsWith("page=1")) return { stdout: "[]" };
       return {
+        stderr: "HTTP/1.1 200\nx-total-count: 4\n",
         stdout: encode([
           {
             id: 1,
@@ -368,8 +369,63 @@ describe("ForgejoIssueTracker", () => {
         "repos/acme/web/issues?type=issues&state=open&sort=latest&assigned_by=theo&limit=50&page=1",
       ]);
       expect(page.items.map((item) => item.key)).toEqual(["42"]);
-      // No `Link` header at all means the server may still have more; a full page carries on.
-      expect(page.nextCursor).toBe("3");
+      expect(page.nextCursor).toBeNull();
+      const pagedApi = yield* tracker((input) => ({
+        stdout: encode([ISSUE]),
+        stderr: input.path.includes("page=2")
+          ? 'HTTP/1.1 200\nlink: <https://forgejo.test/api/v1/repos/acme/web/issues?page=1>; rel="prev", <https://forgejo.test/api/v1/repos/acme/web/issues?page=1>; rel="first"\nx-total-count: 51\n'
+          : 'HTTP/1.1 200\nlink: <https://forgejo.test/api/v1/repos/acme/web/issues?page=2>; rel="next"\nx-total-count: 51\n',
+      }));
+      const pagedBase = { ...mine, involvement: "all", viewer: "alice", sort: "updated" } as const;
+      expect((yield* pagedApi.listIssues(pagedBase)).nextCursor).toBe("2:1");
+      expect((yield* pagedApi.listIssues({ ...pagedBase, cursor: "2" })).nextCursor).toBeNull();
+      const shortLastPage = yield* tracker(() => ({
+        stdout: encode([ISSUE, { ...ISSUE, id: 2, number: 43 }]),
+        stderr: "HTTP/1.1 200\nx-total-count: 52\n",
+      }));
+      expect(
+        (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("keeps paging issues when the server caps a page below the requested limit", () =>
+    Effect.gen(function* () {
+      const pages: Array<number> = [];
+      const api = yield* tracker((input) => {
+        const page = Number(/page=(\d+)/.exec(input.path)?.[1]);
+        pages.push(page);
+        const rows = Array.from({ length: 20 }, (_, index) => {
+          const number = (page - 1) * 20 + index + 1;
+          return {
+            ...ISSUE,
+            id: number,
+            number,
+            html_url: `https://forgejo.test:3000/acme/web/issues/${number}`,
+          };
+        });
+        return { stdout: encode(rows), stderr: "HTTP/1.1 200\nx-total-count: 60\n" };
+      });
+      const base = {
+        cwd: "/w",
+        host: "forgejo.test:3000",
+        scope: "acme/web",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        sort: "updated",
+        limit: 50,
+      } as const;
+      const urls: Array<string> = [];
+      let cursor: string | null | undefined;
+      do {
+        const page = yield* api.listIssues({ ...base, ...(cursor ? { cursor } : {}) });
+        urls.push(...page.items.map((item) => item.url));
+        cursor = page.nextCursor;
+      } while (cursor !== null && pages.length < 4);
+      expect(pages).toEqual([1, 2, 3]);
+      expect(cursor).toBeNull();
+      expect(new Set(urls).size).toBe(60);
     }),
   );
 
@@ -378,7 +434,10 @@ describe("ForgejoIssueTracker", () => {
       const api = yield* tracker((input) => {
         const [route] = input.path.split("?");
         if (route === "repos/acme/web/labels") {
-          return { stdout: encode([{ id: 3, name: "bug", color: "d73a4a" }]), stderr: "link: \n" };
+          return {
+            stdout: encode([{ id: 3, name: "bug", color: "d73a4a" }]),
+            stderr: "x-total-count: 1\n",
+          };
         }
         if (route === "orgs/acme/labels") {
           return {
@@ -389,7 +448,7 @@ describe("ForgejoIssueTracker", () => {
             stderr: 'link: <https://forgejo.test/api/v1/orgs/acme/labels?page=2>; rel="next"\n',
           };
         }
-        return { stdout: "[]", stderr: "link: \n" };
+        return { stdout: "[]" };
       });
       const candidates = yield* api.listCandidates!({
         cwd: "/w",
@@ -401,6 +460,22 @@ describe("ForgejoIssueTracker", () => {
         { name: "security", color: "ff0000", description: null },
       ]);
       expect(candidates.truncated).toBe(true);
+      const totalTruncatedApi = yield* tracker((input) => {
+        if (input.path.startsWith("repos/acme/web/labels")) {
+          return { stdout: encode([{ id: 3, name: "bug" }]), stderr: "x-total-count: 2\n" };
+        }
+        if (input.path === "repos/acme/web/assignees") {
+          return { stdout: encode([{ login: "alice" }]) };
+        }
+        return { stdout: "[]", stderr: "x-total-count: 0\n" };
+      });
+      const totalTruncated = yield* totalTruncatedApi.listCandidates!({
+        cwd: "/w",
+        host: "forgejo.test",
+        scope: "acme/web",
+      });
+      expect(totalTruncated.truncated).toBe(true);
+      expect(totalTruncated.assignees.map((user) => user.login)).toEqual(["alice"]);
     }),
   );
 
@@ -410,7 +485,20 @@ describe("ForgejoIssueTracker", () => {
       const api = yield* tracker((input) => {
         const [route] = input.path.split("?");
         if (route === "repos/acme/web/labels") {
-          return { stdout: encode([{ id: 3, name: "shared" }]), stderr: "link: \n" };
+          // Simulates a server with [api] MAX_RESPONSE_ITEMS below PAGE_SIZE (2 per page, 5 total, no Link).
+          const pages: Record<string, ReadonlyArray<{ id: number; name: string }>> = {
+            "page=1": [
+              { id: 1, name: "a" },
+              { id: 2, name: "b" },
+            ],
+            "page=2": [
+              { id: 3, name: "shared" },
+              { id: 4, name: "d" },
+            ],
+            "page=3": [{ id: 5, name: "repo-p3" }],
+          };
+          const key = /page=\d+/.exec(input.path)?.[0] ?? "";
+          return { stdout: encode(pages[key] ?? []), stderr: "x-total-count: 5\n" };
         }
         if (route === "orgs/acme/labels") {
           return input.path.endsWith("page=1")
@@ -418,7 +506,7 @@ describe("ForgejoIssueTracker", () => {
                 stdout: encode([{ id: 99, name: "shared" }]),
                 stderr: 'link: <https://forgejo.test/api/v1/orgs/acme/labels?page=2>; rel="next"\n',
               }
-            : { stdout: encode([{ id: 102, name: "org-b" }]), stderr: "link: \n" };
+            : { stdout: encode([{ id: 102, name: "org-b" }]), stderr: "x-total-count: 2\n" };
         }
         writes.push([input.method ?? "GET", input.path, input.body]);
         return { stdout: "{}" };
@@ -428,9 +516,9 @@ describe("ForgejoIssueTracker", () => {
         host: "forgejo.test",
         scope: "acme/web",
         key: "42",
-        labels: ["shared", "org-b"],
+        labels: ["shared", "repo-p3", "org-b"],
       });
-      expect(writes).toEqual([["PUT", "repos/acme/web/issues/42/labels", { labels: [3, 102] }]]);
+      expect(writes).toEqual([["PUT", "repos/acme/web/issues/42/labels", { labels: [3, 5, 102] }]]);
     }),
   );
 
@@ -479,9 +567,12 @@ describe("ForgejoIssueTracker", () => {
               });
             }
             if (route === "repos/alice/web/labels") {
-              return { stdout: encode([{ id: 3, name: "bug" }]), stderr: "link: \n" };
+              return { stdout: encode([{ id: 3, name: "bug" }]), stderr: "x-total-count: 1\n" };
             }
-            return { stdout: "[]", stderr: "link: \n" };
+            if (input.path === "repos/alice/web/assignees") {
+              return { stdout: encode([{ login: "alice" }]) };
+            }
+            return { stdout: "[]" };
           });
           const candidates = yield* api.listCandidates!({
             cwd: "/w",
@@ -489,6 +580,8 @@ describe("ForgejoIssueTracker", () => {
             scope: "alice/web",
           });
           expect(candidates.labels.map((label) => label.name)).toEqual(["bug"]);
+          expect(candidates.assignees.map((user) => user.login)).toEqual(["alice"]);
+          expect(candidates.truncated).toBe(false);
           const error = yield* Effect.flip(
             api.update!({
               cwd: "/w",

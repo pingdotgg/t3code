@@ -987,6 +987,155 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     }),
   );
 
+  it.effect("reads an escaped link label with a parenthesised address as its text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:dunlin");
+      const linked = ThreadId.make("thread:dunlin-linked");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(linked, project),
+          message(
+            linked,
+            "dunlin-linked",
+            "user",
+            "Open [\\_\\_dunlin\\_\\_.py](https://dunlin.dev/wiki/Dunlin_(bird)/sandpiper) now",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // The thread shows "Open __dunlin__.py now", so no part of the address can be found.
+      assert.deepEqual((yield* search.search({ query: "sandpiper" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "__dunlin__" })).matches.map((match) => match.snippet),
+        ["Open __dunlin__.py now"],
+      );
+    }),
+  );
+
+  it.effect("reads links with bracketed labels or parenthesised addresses as their text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:egret");
+      const bracketed = ThreadId.make("thread:egret-bracketed");
+      const parenthesised = ThreadId.make("thread:egret-parenthesised");
+      const escaped = ThreadId.make("thread:egret-escaped");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(bracketed, project),
+          message(
+            bracketed,
+            "egret-bracketed",
+            "user",
+            "Read [the [draft] plan](https://egret.dev/b)",
+          ),
+          thread(parenthesised, project),
+          message(
+            parenthesised,
+            "egret-parenthesised",
+            "assistant",
+            "See [Egret](https://en.wikipedia.org/wiki/Egret_(bird)) today",
+          ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "egret-escaped",
+            "user",
+            "Open [Shoebill](https://egret.dev/a\\(bird) now",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // Each thread shows only the link text, so no address can be found.
+      assert.deepEqual((yield* search.search({ query: "egret.dev" })).matches, []);
+      assert.deepEqual((yield* search.search({ query: "bird" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "shoebill" })).matches.map((match) => match.snippet),
+        ["Open Shoebill now"],
+      );
+      const { matches } = yield* search.search({ query: "egret" });
+      assert.sameDeepMembers(
+        matches.map((match) => [match.threadId, match.snippet]),
+        [[parenthesised, "See Egret today"]],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "draft plan" })).matches.map((match) => match.snippet),
+        ["Read the [draft] plan"],
+      );
+    }),
+  );
+
+  it.effect("reads links with angle-bracketed addresses or titles as their text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:bittern");
+      const cited = ThreadId.make("thread:bittern-cited");
+      const titled = ThreadId.make("thread:bittern-titled");
+      const escaped = ThreadId.make("thread:bittern-escaped");
+      const parenthesised = ThreadId.make("thread:bittern-parenthesised");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(cited, project),
+          message(
+            cited,
+            "bittern-cited",
+            "assistant",
+            "Edited [notes.md](</Users/me/Bittern Notes/notes.md>) and ![](</tmp/Bittern Shots/a.png>)",
+          ),
+          thread(titled, project),
+          message(
+            titled,
+            "bittern-titled",
+            "user",
+            'Read [the guide](https://x.dev/a "Bittern guide")',
+          ),
+          thread(escaped, project),
+          message(
+            escaped,
+            "bittern-escaped",
+            "assistant",
+            "Open [\\_\\_wader\\_\\_.py](</Users/me/Bittern Notes/__wader__.py>) now",
+          ),
+          thread(parenthesised, project),
+          message(
+            parenthesised,
+            "bittern-parenthesised",
+            "user",
+            "Deploy [the runbook](https://x.dev/a (Bittern runbook))",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // Each thread shows only the link text, so no address or title can be found.
+      assert.deepEqual((yield* search.search({ query: "bittern" })).matches, []);
+      assert.deepEqual(
+        (yield* search.search({ query: "notes.md" })).matches.map((match) => match.snippet),
+        ["Edited notes.md and"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "guide" })).matches.map((match) => match.snippet),
+        ["Read the guide"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "__wader__" })).matches.map((match) => match.snippet),
+        ["Open __wader__.py now"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "runbook" })).matches.map((match) => match.snippet),
+        ["Deploy the runbook"],
+      );
+    }),
+  );
+
   it.effect("reads at most the newest 10,000 index hits, however many the filters drop", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1281,6 +1430,31 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           messageThreadIds: [],
         }),
         id("note"),
+      );
+    }),
+  );
+
+  it.effect("returns every older message hit, which lists show in full", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:older-hits");
+      yield* createProject(project);
+      const ids = Array.from({ length: 8 }, (_, index) =>
+        ThreadId.make(`thread:older-hit-${index}`),
+      );
+      yield* Effect.forEach(
+        ids.map((id) => thread(id, project, { title: "Unrelated", settledAt: at(10) })),
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "plover",
+          before: DateTime.formatIso(at(30)),
+          messageThreadIds: ids,
+        }),
+        ids,
       );
     }),
   );
@@ -1590,6 +1764,10 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/,
     );
     assert.equal(snippet(`needle${" ".repeat(473)}🚀 tail`, "needle"), "needle 🚀…");
+    // Nor before a mark or skin tone that would lose the character it belongs to.
+    const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
+    assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
+    assert.equal(snippet(`${"👍🏽".repeat(10)}OKneedle`, "needle"), `…${"👍🏽".repeat(5)}OKneedle`);
     // Emphasis and code marks go, as the thread shows the text.
     assert.equal(
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),

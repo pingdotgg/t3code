@@ -38,6 +38,8 @@ function normalizePullRequestCommentAnchor(anchor: string): string {
     .replace(/^(?:r|discussion-diff-)(\d+)(?:[lr]\d+(?:-[lr]\d+)?)?$/, "discussion_r$1");
 }
 
+const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`; Bitbucket spells it `/pull-requests/` and its code tab `diff`.
 function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
@@ -53,7 +55,7 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
       return { kind: "code" };
     case "commits":
       if (rest === "") return { kind: "commits" };
-      return /^[a-f0-9]{40}\/?$/i.test(rest) ? { kind: "code" } : null;
+      return COMMIT_ID.test(rest.replace(/\/$/, "")) ? { kind: "code" } : null;
     case "checks":
     case "pipelines":
       return rest === "" ? { kind: "checks" } : null;
@@ -219,8 +221,8 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]{40})\/?$/i.exec(pathname)?.[1];
-    return commit && /^[a-f0-9]{40}$/i.test(commit) ? commit.toLowerCase() : null;
+      : /\/pulls?\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
+    return commit && COMMIT_ID.test(commit) ? commit.toLowerCase() : null;
   } catch {
     return null;
   }
