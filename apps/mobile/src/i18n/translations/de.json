@@ -1951,8 +1951,8 @@
   "c2f0e285ba21bf0f": "Schwebende Vorschau schließen",
   "2f38f2e60ed18790": "{count, plural, =1 {Browser ansehen} other {{count} Browser-Tabs ansehen}}",
   "50abaf3c0482c1fb": "In diesem Thread geöffnete Browser-Tabs ansehen und steuern",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1970,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Neuer Tab",
@@ -2180,8 +2180,8 @@
   "2301668017451371": "Verbindung zum Gerät wird hergestellt...",
   "763b01de7b957db6": "{count, plural, =1 {Gerät ansehen} other {{count} Geräte ansehen}}",
   "1fce83f5af71f632": "In diesem Thread geöffnete Geräte ansehen und steuern",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2199,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Abstürze beim Start",
