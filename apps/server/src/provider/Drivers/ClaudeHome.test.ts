@@ -139,6 +139,16 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       expectedToken: "synthetic-host-token",
     },
     {
+      name: "a blank config directory that overrides an earlier Windows value",
+      homePath: "",
+      environment: [
+        configDirOverride,
+        { ...configDirOverride, name: "claude_config_dir", value: "" },
+      ],
+      expectedToken: "synthetic-host-token",
+      windows: true,
+    },
+    {
       name: "an instance token and config directory",
       homePath: "",
       environment: [configDirOverride, oauthOverride],

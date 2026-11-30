@@ -82,14 +82,13 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
   const windows = (yield* HostProcess.Platform) === "win32";
   const envName = (name: string) => (windows ? name.toUpperCase() : name);
+  const instanceConfigDirectory = instanceEnvironment?.findLast(
+    (variable) =>
+      envName(variable.name) === "CLAUDE_CONFIG_DIR" && typeof variable.value === "string",
+  )?.value;
   const hasOwnConfigDirectory =
     config.homePath.trim().length > 0 ||
-    instanceEnvironment?.some(
-      (variable) =>
-        envName(variable.name) === "CLAUDE_CONFIG_DIR" &&
-        typeof variable.value === "string" &&
-        variable.value.trim().length > 0,
-    );
+    (typeof instanceConfigDirectory === "string" && instanceConfigDirectory.trim().length > 0);
   if (hasOwnConfigDirectory) {
     // Claude gives the host token precedence over the selected directory's saved login.
     for (const name of Object.keys(baseEnvironment)) {
