@@ -311,18 +311,46 @@ describe("automatic feature branch refs", () => {
     };
     request.resolve({
       ...empty,
-      refs: [
-        local,
-        { ...local, name: "origin/feature/update", isRemote: true, remoteName: "origin" },
-      ],
-      totalCount: 2,
+      refs: [local],
+      totalCount: 1,
     });
     const refs = await refresh;
     expect(refs).toEqual([local]);
     expect(resolveAutoFeatureBranchName(refs!.map((ref) => ref.name))).toBe("feature/update-2");
     expect(state.readRefs).toHaveBeenCalledWith({
       environmentId: "environment",
-      input: { cwd: "/repo", limit: 100, refresh: true },
+      input: { cwd: "/repo", refKind: "local", limit: 100, cursor: 0, refresh: true },
+    });
+  });
+
+  it("reads every local ref page before naming", async () => {
+    const ref = (name: string) => ({
+      name,
+      isRemote: false,
+      current: name === "main",
+      isDefault: name === "main",
+      worktreePath: null,
+    });
+    const firstPage = [
+      ref("main"),
+      ...Array.from({ length: 99 }, (_, index) => ref(`bugfix/${String(index).padStart(3, "0")}`)),
+    ];
+    state.readRefs
+      .mockReset()
+      .mockResolvedValueOnce(
+        AsyncResult.success({ ...empty, refs: firstPage, nextCursor: 100, totalCount: 101 }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.success({ ...empty, refs: [ref("feature/update")], totalCount: 101 }),
+      );
+    const refs = await useSelectedThreadGitActions().refreshSelectedThreadBranches();
+    expect(resolveAutoFeatureBranchName(refs!.map((branch) => branch.name))).toBe(
+      "feature/update-2",
+    );
+    expect(state.readRefs).toHaveBeenCalledTimes(2);
+    expect(state.readRefs).toHaveBeenNthCalledWith(2, {
+      environmentId: "environment",
+      input: { cwd: "/repo", refKind: "local", limit: 100, cursor: 100, refresh: false },
     });
   });
 

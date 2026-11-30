@@ -7,6 +7,7 @@ describe("commandProgramName", () => {
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
+    ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],
@@ -17,6 +18,14 @@ describe("commandProgramName", () => {
     ["bash -c $'ls\\nnpm test'", "ls"],
     ["bash -c $'\\x6e\\160m test'", "npm"],
     ['powershell -NoP -exec bypass -c "git status"', "git"],
+    ["cmd /c env FOO=1 git status", "git"],
+    ["cmd /c bash -lc 'git status'", "git"],
+    ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
+    ['powershell -Command "git;pwd" > out.txt', "git"],
+    ['cmd /c "git&&npm test" 2>&1', "git"],
+    ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
+    ["pwsh -Command '& git|Out-Null'", "git"],
+    ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -24,9 +33,21 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["zsh -onoclobber run.sh", "zsh"],
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    ["bash -c 'env X=one\u00a0two printf ok'", "printf"],
+    ["bash -c 'env X=one\u00a0#two printf ok'", "printf"],
+    ["bash -c './my\u00a0tool --flag'", "my\u00a0tool"],
+    ["fish -c 'env X=one \u00a0printf ok'", "printf"],
+    ["bash -c 'pwsh -Command env\u00a0X=one printf ok'", "printf"],
+    ['powershell -Command "git\u00a0status"', "git"],
+  ])("splits words only where the shell does: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
@@ -69,6 +90,12 @@ describe("commandProgramName", () => {
     ["cd $(find . -type d | head -1) && git status", "git"],
     ["cd /tmp && # use the selected workspace\nnpm test", "npm"],
     ["cd ${ROOT:-path;with;semicolons} && bun test", "bun"],
+    ["cd /tmp || exit 1; vp test run", "vp"],
+    ["cd /tmp || exit 1\nnpm test", "npm"],
+    ["cd /tmp || return 1; make", "make"],
+    ["cd /tmp || exit 1 && make", "make"],
+    ["builtin cd /tmp || exit 1; make", "make"],
+    ["bash -c 'cd /tmp || exit 1; vp test run'", "vp"],
   ])("skips leading cd commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -92,6 +119,8 @@ describe("commandProgramName", () => {
     ["sudo -n [ -d /opt ] && pytest", "pytest"],
     ["sudo [[ -f /etc/hosts ]] && git status", "git"],
     ["true && git --version", "git"],
+    ["[ -d /tmp ] || exit 1; make", "make"],
+    ["work=$(mktemp -d) || exit 1; make", "make"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -107,6 +136,11 @@ describe("commandProgramName", () => {
     ['env -vS "FOO=1 git status"', "git"],
     ['env -S"FOO=1" git status', "git"],
     ["env - git status", "git"],
+    ["sudo --preserve-env=PATH vp test run", "vp"],
+    ["sudo --preserve-env vp test run", "vp"],
+    ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
+    ["sudo -Sp '' vp test run", "vp"],
+    ["sudo --non-interactive --stdin --login vp test run", "vp"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -130,6 +164,12 @@ describe("commandProgramName", () => {
     ": || git --version",
     "builtin : || git --version",
     "command : || git --version",
+    "cd /tmp || exit 1",
+    "cd /tmp && exit 1; make",
+    "cd /tmp || exit 1 || make",
+    "cd /tmp || exit 1 | make",
+    "false || exit 1; make",
+    "sudo --preserve-env=PATH",
   ])("does not treat shell lookup and commandless wrapper forms as executions: %s", (command) => {
     expect(commandProgramName(command)).toBeNull();
   });
@@ -153,6 +193,8 @@ describe("commandProgramName", () => {
     ["whoami>/dev/null", "whoami"],
     ["cat</etc/hosts", "cat"],
     ["whoami&>/dev/null", "whoami"],
+    ["2>|/dev/null git --version", "git"],
+    ["cd /tmp && >|/tmp/log deno test", "deno"],
     ["'my>tool' arg", "my>tool"],
     ["my\\>tool arg", "my>tool"],
   ])("handles redirections around commands: %s", (command, program) => {
@@ -191,10 +233,23 @@ describe("commandProgramName", () => {
 
 describe("commandDisplayText with shell option terminators", () => {
   it.each([
+    ["sh -co errexit 'git status'", "git", "git status"],
+    ["bash -cO extglob 'pytest'", "pytest", "pytest"],
+    ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
+    ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
+    ["zsh -bc '-tool'", "-tool", "-tool"],
+    ["zsh +bc 'git status'", "git", "git status"],
+  ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
+    expect.soft(commandProgramName(input)).toBe(program);
+    expect.soft(commandDisplayText(input)).toBe(script);
+  });
+
+  it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
+    ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
