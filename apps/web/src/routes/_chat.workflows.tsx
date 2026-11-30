@@ -12,7 +12,8 @@ export const Route = createFileRoute("/_chat/workflows")({
     ...(typeof raw.run === "string" && raw.run ? { run: sliceParam(raw.run) } : {}),
     ...readWorkflowPane(raw.pane, raw.tab),
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
-    ...(typeof raw.file === "string" && raw.file ? { file: sliceParam(raw.file) } : {}),
+    // Kept whole: a cut name would open, and save over, a different file.
+    ...(typeof raw.file === "string" && raw.file ? { file: raw.file } : {}),
   }),
   component: WorkflowsPage,
 });
