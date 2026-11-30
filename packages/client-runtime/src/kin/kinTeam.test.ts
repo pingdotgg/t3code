@@ -26,6 +26,7 @@ import {
   kinPickLine,
   kinRemovedNamesake,
   kinTeamEntrySummary,
+  kinTeamSearch,
   kinTeamView,
   kinTeammateActions,
   kinTeammateKind,
@@ -104,6 +105,15 @@ describe("kinTeamView", () => {
     expect(
       kinTeamEntrySummary({ people: [person(owner, "Olu")], joined: [], invites: [] }, owner),
     ).toBe("Add the people you work with");
+  });
+
+  it("finds people by every typed word in their name, roles or line", () => {
+    const rows = kinTeamView(list, KIN_TEAM_NO_EDITS, owner);
+    const first = rows[1]!;
+    const word = first.name.split(" ")[0]!.toUpperCase();
+    expect(kinTeamSearch(rows, word).map((row) => row.key)).toContain(first.key);
+    expect(kinTeamSearch(rows, `${word} nobody-has-this`)).toEqual([]);
+    expect(kinTeamSearch(rows, "  ")).toBe(rows);
   });
 
   it("offers the way back that fits where each person stands", () => {

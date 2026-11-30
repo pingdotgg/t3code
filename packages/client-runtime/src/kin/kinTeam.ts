@@ -842,6 +842,35 @@ export const KIN_TEAM_COPY = {
   profileRow: "Their skills, how to talk to them, and their hours",
 } as const;
 
+/** Past this many people Team has a search; fewer read at a glance. */
+export const KIN_TEAM_SEARCH_FROM = 20;
+
+/** Team's list once it is long: its search, its count and its honest end, web and phone. */
+export const KIN_TEAM_LIST = {
+  heading: (count: number) => `People · ${count}`,
+  search: "Search people",
+  everyone: (count: number) =>
+    count === 1 ? "That's everyone: 1 person" : `That's everyone: ${count} people`,
+  matching: (shown: number, count: number) => `${shown} of ${count} people match`,
+  noMatch: "No one on the team matches.",
+} as const;
+
+/** The people a Team search shows: every typed word in their name, roles or line, in any case. */
+export function kinTeamSearch<R extends Pick<KinTeammate, "name" | "roles" | "line" | "detail">>(
+  rows: ReadonlyArray<R>,
+  query: string,
+): ReadonlyArray<R> {
+  const words = query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return rows;
+  return rows.filter((row) => {
+    const text = `${row.name} ${row.roles} ${row.line} ${row.detail}`.toLocaleLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 /** Settings → Team, the page and its list, in the owner's words. */
 export const KIN_TEAM_PAGE = {
   purpose: "The people in your company, and the agents everyone can use.",

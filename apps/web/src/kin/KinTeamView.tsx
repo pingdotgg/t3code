@@ -7,6 +7,9 @@ import {
   kinTeammateProjects,
 } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
+  KIN_TEAM_LIST,
+  KIN_TEAM_SEARCH_FROM,
+  kinTeamSearch,
   KIN_TEAM_ADD,
   KIN_TEAM_PAGE,
   KIN_TEAMMATE_PAGE,
@@ -50,6 +53,7 @@ import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { Switch } from "../components/ui/switch";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -206,6 +210,7 @@ function KinTeamBody(props: KinTeamTarget) {
   const [made, setMade] = useState<KinInviteDialogState | null>(null);
   const [adding, setAdding] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const addRequested = useAtomValue(kinTeamAddRequestAtom);
   const mayRestrict = useAtomValue(kinClient.reachSet.permissionAtom(environmentId));
   const reach = useAtomValue(kinClient.reach({ environmentId, input: { orgId } }));
@@ -221,6 +226,9 @@ function KinTeamBody(props: KinTeamTarget) {
   const rows = list === null ? null : kinTeamView(list, edits, team.ownerPersonId);
   const open = rows?.find((row) => row.key === openKey) ?? null;
   const alone = rows !== null && rows.every((row) => row.state === "you");
+  // A long team gets a search; the list is already all here, so it filters in place.
+  const searchable = rows !== null && rows.length > KIN_TEAM_SEARCH_FROM;
+  const shown = rows === null ? null : searchable ? kinTeamSearch(rows, query) : rows;
   const limits = Option.getOrNull(AsyncResult.value(reach))?.limits ?? null;
   // Nobody restricted: said once on People. Restrictions, or a failed read, get their own list.
   const reachNone = mayRestrict && limits !== null && limits.length === 0;
@@ -258,13 +266,31 @@ function KinTeamBody(props: KinTeamTarget) {
   return (
     <KinSettingsPage purpose={KIN_TEAM_PAGE.purpose}>
       <KinSettingsSection
-        title={KIN_TEAM_PAGE.people}
+        title={rows === null ? KIN_TEAM_PAGE.people : KIN_TEAM_LIST.heading(rows.length)}
         action={
-          // Alone, adding someone is the one thing to do here.
-          <Button size="xs" variant={alone ? "default" : "outline"} onClick={() => setAdding(true)}>
-            <PlusIcon />
-            {KIN_TEAM_ADD}
-          </Button>
+          <div className="flex items-center gap-2">
+            {searchable ? (
+              <div className="w-48">
+                <Input
+                  type="search"
+                  size="sm"
+                  aria-label={KIN_TEAM_LIST.search}
+                  placeholder={KIN_TEAM_LIST.search}
+                  value={query}
+                  onChange={(event) => setQuery(event.currentTarget.value)}
+                />
+              </div>
+            ) : null}
+            {/* Alone, adding someone is the one thing to do here. */}
+            <Button
+              size="xs"
+              variant={alone ? "default" : "outline"}
+              onClick={() => setAdding(true)}
+            >
+              <PlusIcon />
+              {KIN_TEAM_ADD}
+            </Button>
+          </div>
         }
         {...(reachNone
           ? { description: KIN_TEAM_PAGE.reachNone, searchId: "kin-who-can-message" }
@@ -281,7 +307,10 @@ function KinTeamBody(props: KinTeamTarget) {
           )
         ) : (
           <>
-            {rows.map((row) => (
+            {shown?.length === 0 ? (
+              <KinSettingsEmpty>{KIN_TEAM_LIST.noMatch}</KinSettingsEmpty>
+            ) : null}
+            {(shown ?? []).map((row) => (
               <KinSettingsRow
                 key={row.key}
                 leading={<KinAvatar avatar={row.avatar} size="sm" />}
@@ -305,6 +334,14 @@ function KinTeamBody(props: KinTeamTarget) {
           </>
         )}
       </KinSettingsSection>
+      {/* An honest end for a long list, so nobody wonders whether more are below. */}
+      {searchable && rows !== null && shown !== null ? (
+        <p className="-mt-6 px-1 text-xs text-muted-foreground">
+          {query.trim() === ""
+            ? KIN_TEAM_LIST.everyone(rows.length)
+            : KIN_TEAM_LIST.matching(shown.length, rows.length)}
+        </p>
+      ) : null}
       {reachList ? <KinReachList environmentId={environmentId} orgId={orgId} /> : null}
       {/* Agents everyone can use mean nothing until there is someone besides you. */}
       {alone ? null : <KinTalkToSection environmentId={environmentId} orgId={orgId} />}

@@ -2423,7 +2423,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "People's heading carries the count. Past twenty people a search filters the list already held (beside the heading on the web, in the phone's bar), and the end says it is everyone. On the phone the bar's add-person button adds a teammate.",
     "form": false
   },
   {

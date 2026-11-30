@@ -1680,6 +1680,10 @@ features:
     phone: [SettingsKin, KinTeam]
     roles: { owner: both, co_owner: both, lead: none, member: none }
     tools: [people_read]
+    note: >-
+      People's heading carries the count. Past twenty people a search filters the list already
+      held (beside the heading on the web, in the phone's bar), and the end says it is everyone.
+      On the phone the bar's add-person button adds a teammate.
     proof:
       - apps/server/src/kin/people/KinPeople.test.ts
       - packages/client-runtime/src/kin/kinTeam.test.ts
