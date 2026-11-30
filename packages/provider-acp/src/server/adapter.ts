@@ -1986,6 +1986,9 @@ interface ActiveAcpTurn {
   readonly pendingInjectedReport: Set<string>;
   /** Reports can precede monitor end notices; consume their completion marker without re-arming. */
   earlyInjectedReportObserved: boolean;
+  /** Prompt steers whose preceding answer has not closed yet. */
+  steersAwaitingAnswer: number;
+  lastClosedAssistant: ActiveTextSegment | null;
   readonly plans: Map<
     string,
     {
@@ -4090,7 +4093,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const stream = textStreamFor(context, kind);
           const segment = stream.current;
           if (segment === null) return;
+          const answers = kind === "assistant" && segment.text.trim().length > 0;
+          if (answers && context.steersAwaitingAnswer > 0 && segment.finalAnswer !== true) {
+            segment.finalAnswer = true;
+            context.steersAwaitingAnswer -= 1;
+          }
           yield* emitTextSegment(context, kind, true);
+          if (answers) context.lastClosedAssistant = segment;
           if (segment.sourceMessageId !== null) {
             stream.closedNamedSegments.set(segment.sourceMessageId, segment);
           }
@@ -4105,15 +4114,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           stream.current = null;
         });
 
+        const markAssistantSegmentFinal = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          segment: ActiveTextSegment,
+        ) {
+          if (segment.finalAnswer === true) return;
+          segment.finalAnswer = true;
+          yield* textEmissionPermit.withPermit(
+            writeTextSegment(context, "assistant", segment, true),
+          );
+        });
+
+        // A prompt steer can start new tools, so the prior answer must be preserved before
+        // the finalization pass, which only sees replies after the last new tool call.
+        const markAnswerBeforeSteer = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const answered = context.lastClosedAssistant;
+          const latestOrdinal = context.input.providerTurnOrdinal * 100 + context.itemOrdinals.size;
+          if (
+            context.assistant.current === null &&
+            answered !== null &&
+            context.itemOrdinals.get(answered.nativeItemId) === latestOrdinal
+          ) {
+            yield* markAssistantSegmentFinal(context, answered);
+            return;
+          }
+          context.steersAwaitingAnswer += 1;
+        });
+
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
         // still an answer; only the run's last reply would survive the fold otherwise.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
-            segment.finalAnswer = true;
-            yield* textEmissionPermit.withPermit(
-              writeTextSegment(context, "assistant", segment, true),
-            );
+            yield* markAssistantSegmentFinal(context, segment);
           }
         });
 
@@ -10990,6 +11022,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               awaitingBackgroundHydration: new Set(),
               pendingInjectedReport: new Set(),
               earlyInjectedReportObserved: false,
+              steersAwaitingAnswer: 0,
+              lastClosedAssistant: null,
               plans: new Map(),
               interrupted: false,
               finalized: false,
@@ -11317,6 +11351,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
+                  yield* markAnswerBeforeSteer(context);
                   // The steer prompt carries the turn on, also past a prompt that already settled.
                   const released = context.foregroundIdle;
                   context.foregroundIdle = yield* Deferred.make<void>();
