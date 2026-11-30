@@ -465,6 +465,17 @@ describe("splitMarkdown", () => {
   );
 
   it.each([
+    [
+      "an initially empty same-line item",
+      "- -\n    ```\n\n  [release]: /right",
+      "[release]: /right",
+    ],
+    ["an empty marker inside a parent item", "- - x\n  2.\n    ```\n  [release]: /wrong", ""],
+    [
+      "indented code in an initially empty item",
+      "1. x\n+\n      ```\n      code\n      ```\n[release]: /right",
+      "[release]: /right",
+    ],
     ["an outdented empty marker", "1. x\n  -\n\n   ```\n\n[release]: /wrong", ""],
     [
       "an intermediate same-line item",
