@@ -360,6 +360,28 @@ describe("ACP Registry probe", () => {
     });
   });
 
+  it("routes Mistral Vibe's bare-named skills to the provider skill menu", () => {
+    // vibe-acp 3.1.x marks every user-invocable skill with this fixed hint and no `$` prefix.
+    const commands = normalizeAcpRegistryCommands([
+      {
+        name: "file-pr",
+        description: "Use when the user asks to file, open, or create a PR.",
+        input: { hint: "instructions for the skill" },
+      },
+      {
+        name: "compact",
+        description: "Compact conversation history by summarizing.",
+        input: { hint: "Optional instructions to guide the compaction summary" },
+      },
+      { name: "log", description: "Show path to current session log directory" },
+    ]);
+
+    expect(commands.skills.map((skill) => skill.name)).toEqual(["file-pr"]);
+    expect(commands.slashCommands.map((command) => command.name)).toEqual(
+      expect.arrayContaining(["compact", "log"]),
+    );
+  });
+
   it.effect("lists native sessions and logs out through generic ACP lifecycle methods", () => {
     const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
       search: () => Effect.die("unused search"),
