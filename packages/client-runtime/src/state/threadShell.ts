@@ -504,9 +504,18 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
   });
 
+  // A removed environment's snapshot outlives it while a screen still reads it.
+  const environmentRemovedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const catalog = get(input.catalogValueAtom);
+      return catalog.isReady && !catalog.entries.has(environmentId);
+    }).pipe(Atom.withLabel(`environment-removed:${environmentId}`)),
+  );
+
   const threadShellAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return Atom.make((get) => {
+      if (get(environmentRemovedAtom(ref.environmentId))) return null;
       const source = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null;
       return source === null
         ? null
