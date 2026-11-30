@@ -26,6 +26,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
@@ -120,6 +121,7 @@ export function SidebarRowLayoutRow() {
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -133,7 +135,12 @@ export function SidebarRowLayoutRow() {
         )
       }
       control={
-        <Dialog>
+        <Dialog
+          onOpenChange={(open) => {
+            // The editor stays mounted during the exit transition.
+            if (!open) sensorRef.current?.cancel();
+          }}
+        >
           <DialogTrigger
             render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
           >
@@ -149,7 +156,7 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor />
+              <SidebarRowLayoutEditor sensorRef={sensorRef} />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
@@ -177,7 +184,11 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor() {
+function SidebarRowLayoutEditor({
+  sensorRef,
+}: {
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+}) {
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
@@ -190,7 +201,6 @@ function SidebarRowLayoutEditor() {
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
-  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
@@ -219,7 +229,7 @@ function SidebarRowLayoutEditor() {
       window.removeEventListener("keydown", cancelOnEscape, true);
       sensorRef.current?.cancel();
     };
-  }, []);
+  }, [sensorRef]);
   const updateDrag = (next: Drag | null) => {
     // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
