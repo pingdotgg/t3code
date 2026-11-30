@@ -20,7 +20,7 @@ import {
   THREAD_SEARCH_QUERY_MAX_LENGTH,
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2GetTurnItemResult,
@@ -225,19 +225,13 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const value of values) {
-    for (const ref of value.refs) {
-      refs.set(ref.name, ref);
-    }
-  }
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
       : {
-          refs: [...refs.values()],
+          refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
           nextCursor: last.nextCursor,
