@@ -18,8 +18,10 @@ import {
   type KinBillRowView,
   type KinBillTone,
 } from "@t3tools/client-runtime/kin/kinBills";
+import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { kinCategoryLabel } from "@t3tools/client-runtime/kin/kinLists";
 import { kinExpenseChoices } from "@t3tools/client-runtime/kin/kinMoneyForms";
+import { kinWorkRefused } from "@t3tools/client-runtime/kin/kinWork";
 import {
   KIN_DEFAULT_HOME_CURRENCY,
   type EnvironmentId,
@@ -65,6 +67,7 @@ import {
   useKinBillActions,
   useKinBillBatch,
   useKinBillBatches,
+  useKinBillBatchesList,
   useKinBillsAdd,
 } from "./useKinBills";
 import { useNowMinuteMs } from "./useKinClock";
@@ -400,41 +403,53 @@ function Loading() {
 function KinBillBatches(
   props: KinWorkTarget & { readonly onOpenBatch: (batchId: string) => void },
 ) {
-  const { state, refresh } = useKinBillBatches(props);
+  const { allowed, state, list } = useKinBillBatchesList(props);
   const now = new Date(useNowMinuteMs());
-  if (state._tag === "refused") return <KinWorkNotice {...KIN_BILLS.onlyOwner} />;
-  if (state._tag === "loading") return <Loading />;
-  if (state._tag !== "ready")
+  if (!allowed || (state.failed !== null && kinWorkRefused(state.failed)))
+    return <KinWorkNotice {...KIN_BILLS.onlyOwner} />;
+  if (state.loading) return <Loading />;
+  if (state.failed !== null)
     return (
-      <KinLoadFailed
-        what={KIN_BILLS.loadFailed}
-        cause={state._tag === "failed" ? state.cause : null}
-        onRetry={refresh}
-      />
+      <KinLoadFailed what={KIN_BILLS.loadFailed} cause={state.failed} onRetry={list.refresh} />
     );
-  if (state.value.batches.length === 0) return <KinWorkNotice {...KIN_BILLS.none} />;
+  if (state.records.length === 0) return <KinWorkNotice {...KIN_BILLS.none} />;
   return (
-    <ul className="flex flex-col">
-      {state.value.batches.map((batch) => (
-        <li key={batch.batchId}>
-          <button
-            type="button"
-            onClick={() => props.onOpenBatch(batch.batchId)}
-            className={cn("flex w-full items-center gap-3 px-2 py-1.5 text-start", OPENS)}
+    <div className="flex flex-col gap-3">
+      <ul className="flex flex-col">
+        {state.records.map((batch) => (
+          <li key={batch.batchId}>
+            <button
+              type="button"
+              onClick={() => props.onOpenBatch(batch.batchId)}
+              className={cn("flex w-full items-center gap-3 px-2 py-1.5 text-start", OPENS)}
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-sm text-foreground">
+                  {KIN_BILLS.batchTitle(batch.addedAt, now)}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {kinBillBatchSentence(batch.states, batch.bills)}
+                </span>
+              </span>
+              <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {state.more ? (
+        <div className="px-2">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={state.loadingMore}
+            aria-busy={state.loadingMore}
+            onClick={() => void list.loadMore()}
           >
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-sm text-foreground">
-                {KIN_BILLS.batchTitle(batch.addedAt, now)}
-              </span>
-              <span className="truncate text-xs text-muted-foreground">
-                {kinBillBatchSentence(batch.states, batch.bills)}
-              </span>
-            </span>
-            <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        </li>
-      ))}
-    </ul>
+            {state.moreFailed ? KIN_RETRY : KIN_BILLS.earlier}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

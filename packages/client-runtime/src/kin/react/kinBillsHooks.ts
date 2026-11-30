@@ -13,6 +13,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useRef, useState } from "react";
 
 import {
+  createKinBillBatchesList,
   kinBillCardKeep,
   kinBillReader,
   kinBillsAddingStart,
@@ -32,11 +33,19 @@ import type { AtomCommandResult } from "../../state/runtime.ts";
 import { kinWorkReadState } from "../kinWorkForms.ts";
 import type { KinSynced } from "../kinStreams.ts";
 import { useRereadOnChange, type KinHookApp } from "./kinHookApp.ts";
+import { runKinCommand } from "../kinRunCommand.ts";
+import { kinSchedule, type KinWorkHooks } from "./kinWorkHooks.ts";
+
+/** The app's own hooks bills' hooks read through. */
+export interface KinBillsUses {
+  readonly useKinPagedList: KinWorkHooks["useKinPagedList"];
+}
 
 const none: Atom.Atom<AsyncResult.AsyncResult<KinBillsListResult, unknown>> = Atom.make(
   AsyncResult.initial(),
 );
 const NO_ROWS: ReadonlyArray<KinBillRow> = [];
+const ALL_BATCHES = { text: "" };
 type ChatResult = AsyncResult.AsyncResult<KinSynced<KinChatState>, unknown> | null;
 const noChat: Atom.Atom<ChatResult> = Atom.make<ChatResult>(null);
 
@@ -49,7 +58,7 @@ const kinBillBatchOf = (
 export type KinBillTap = "keep" | "drop" | "addAnyway" | "dismiss" | "readAgain";
 
 /** Bills added in bulk on one app's client: the batches, one batch's bills, its taps, and adding. */
-export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>) {
+export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinBillsUses) {
   const { kinClient, registry, useAtomCommand, kinHostConnected, newId } = app;
   const batchesAtom = ({ environmentId, orgId }: KinScreenTarget) =>
     kinClient.bills({ environmentId, input: { orgId } });
@@ -60,6 +69,32 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>) {
     const allowed = useAtomValue(kinClient.billsRead.permissionAtom(target.environmentId));
     const state = kinWorkReadState(useAtomValue(enabled && allowed ? batchesAtom(target) : none));
     return { allowed, state, refresh: () => refreshBatches(target) };
+  }
+
+  /** Every batch, newest first, a page at a time; Earlier reads the next. */
+  function useKinBillBatchesList(target: KinScreenTarget) {
+    const { environmentId, orgId } = target;
+    const allowed = useAtomValue(kinClient.billsRead.permissionAtom(environmentId));
+    const changes = kinClient.billsChanges(target);
+    const seq = useAtomValue(changes);
+    const paged = uses.useKinPagedList<{ readonly text: string }, KinBillBatchSummary>(
+      ALL_BATCHES,
+      (onChange) =>
+        createKinBillBatchesList({
+          read: (cursor) =>
+            runKinCommand(registry, kinClient.billsRead, {
+              environmentId,
+              input: { orgId, ...(cursor === undefined ? {} : { cursor }) },
+            }),
+          changes: () => registry.get(changes),
+          onChange,
+          schedule: kinSchedule,
+        }),
+      allowed ? seq : null,
+      undefined,
+      allowed,
+    );
+    return { allowed, ...paged };
   }
 
   /**
@@ -373,6 +408,7 @@ export function makeKinBillsHooks<R, ER>(app: KinHookApp<R, ER>) {
 
   return {
     useKinBillBatches,
+    useKinBillBatchesList,
     useKinBillBatch,
     useKinBillActions,
     useKinBillFix,
