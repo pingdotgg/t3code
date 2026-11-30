@@ -230,6 +230,36 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
   }
 });
 
+it("reads GNU base-256 TAR entry sizes", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048);
+  bytes.set(encode("hello.txt"), 0);
+  bytes.set(Uint8Array.of(0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("0"), 156);
+  bytes.set(Uint8Array.of(0x68, 0x69, 0x0a), 512);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "sample.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [
+        { path: "hello.txt", size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" },
+      ],
+    });
+    const result = await request({ type: "entry", path: "hello.txt" });
+    if (result.type !== "entry") throw new Error(`Expected entry, got ${result.type}`);
+    expect([...result.bytes]).toEqual([0x68, 0x69, 0x0a]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps TAR member names that differ only by a leading U+FEFF distinct", async () => {
   const encode = (value: string) => new TextEncoder().encode(value);
   const entries = [
