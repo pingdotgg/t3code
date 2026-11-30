@@ -140,6 +140,7 @@ function Surface({
   const saving = savingText !== null;
   const [savedOnce, setSavedOnce] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   // Set once the file is deleted, so leaving it does not ask about a draft of a file that is gone.
   const released = useRef(false);
   const [seenRevision, setSeenRevision] = useState(revision);
@@ -198,6 +199,8 @@ function Surface({
     // Busy from the dialog on, so a save cannot slip in while it asks.
     setDeleting(true);
     const gone = await onDelete();
+    // The reply can arrive after this editor has been replaced by another file.
+    if (surfaceRef.current === null) return;
     setDeleting(false);
     if (!gone) return;
     released.current = true;
@@ -242,7 +245,7 @@ function Surface({
           : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div ref={surfaceRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       {actions === null
         ? null
         : createPortal(
