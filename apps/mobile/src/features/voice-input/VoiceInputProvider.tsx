@@ -88,6 +88,10 @@ export const voiceInputAtom = Atom.make((get) => {
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
   const permission = createVoiceRecordingPermission(() => {
+    if (Platform.OS === "android" && session.controller.currentState.phase === "recording") {
+      void session.controller.stop();
+      return;
+    }
     void session.controller.appMovedToBackground();
   });
   const recorder = createLazyVoiceRecorder({
