@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 // Allows one full gateway call (the server's 25-second process timeout) plus margin.
-export const SLACK_LOAD_DEADLINE_MS = 30_000;
+const SLACK_LOAD_DEADLINE_MS = 30_000;
 
 export function useSlackLoadDeadline({
   waiting,
