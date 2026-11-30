@@ -348,7 +348,6 @@ it.effect("removing a device takes the devices linked from it and the links it l
                 ),
               ),
             ),
-          flushKeyPushes: Effect.succeed(0),
           settle: () => Effect.void,
           drainWithdrawals: Effect.void,
           recover: Effect.void,
