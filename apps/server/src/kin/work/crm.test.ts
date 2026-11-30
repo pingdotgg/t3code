@@ -1635,6 +1635,56 @@ it.effect("an overdue invoice or a long silence with the client puts a project a
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a client row carries its overdue money and oldest overdue days", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
+        created_at, definition_json)
+      VALUES (${orgId}, 'invoices', 'Invoices', 'INV', 0, 0, ${JSON.stringify(presetDefinition("invoices", "INR"))})`;
+    const client = yield* Clients.createParty([owner], {
+      orgId,
+      name: "Invented Larkspur",
+      clientRequestId: "larkspur",
+    });
+    const invoice = (title: string, amount: string, due: string) => ({
+      list: "invoices" as const,
+      title,
+      client: client.key,
+      amount,
+      state: "waiting" as const,
+      due,
+    });
+    const made = yield* LeadWork.create(scope, {
+      sourceEventId: "ask-event",
+      records: [
+        invoice("Invented Larkspur deposit", "30000", "1970-01-03"),
+        invoice("Invented Larkspur second part", "20000", "1970-01-06"),
+        invoice("Invented Larkspur final", "50000", "1970-01-30"),
+      ],
+    });
+    yield* issuedByLead(...made.records.map((one) => one.key));
+    const rowOf = Effect.map(Clients.parties([owner], { orgId }), (directory) =>
+      directory.parties.find((row) => row.key === client.key),
+    );
+    // Nothing is due yet: owed, with no overdue money or days.
+    const early = yield* rowOf;
+    assert.deepStrictEqual(early?.owed, [{ currency: "INR", minor: 10_000_000 }]);
+    assert.isUndefined(early?.owedOverdue);
+    assert.isUndefined(early?.oldestOverdueDays);
+    // Ten days on, the first two are overdue, the deposit the longest: due the 3rd, 8 days.
+    yield* TestClock.adjust(10 * DAY);
+    const late = yield* rowOf;
+    assert.deepStrictEqual(late?.owed, [{ currency: "INR", minor: 10_000_000 }]);
+    assert.deepStrictEqual(late?.owedOverdue, [{ currency: "INR", minor: 5_000_000 }]);
+    assert.strictEqual(late?.oldestOverdueDays, 8);
+    // The client's page reads the same row.
+    const page = (yield* Clients.party([owner], { orgId, key: client.key })).party;
+    assert.deepStrictEqual(page.owedOverdue, late?.owedOverdue);
+    assert.strictEqual(page.oldestOverdueDays, 8);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "a promise to a teammate keeps whom it was made to, never its holder, until given to them",
   () =>
