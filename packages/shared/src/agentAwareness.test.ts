@@ -278,6 +278,26 @@ describe("projectThreadAwarenessV2", () => {
     });
   });
 
+  it("surfaces only approvals from a Bot's worker", () => {
+    const phaseFor = (thread: ReturnType<typeof v2Thread>) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread,
+        workerOfBot: true,
+      })?.phase ?? null;
+    const request = { id: RuntimeRequestId.make("request-1"), createdAt: updatedAt };
+    expect(phaseFor(v2Thread({ status: "running" }))).toBeNull();
+    expect(phaseFor(v2Thread({ status: "completed" }))).toBeNull();
+    expect(phaseFor(v2Thread({ status: "failed" }))).toBeNull();
+    expect(
+      phaseFor(v2Thread({ pendingRuntimeRequest: { ...request, kind: "user_input" } })),
+    ).toBeNull();
+    expect(phaseFor(v2Thread({ pendingRuntimeRequest: { ...request, kind: "command" } }))).toBe(
+      "waiting_for_approval",
+    );
+  });
+
   it("does not present authentication refreshes as user approvals", () => {
     expect(
       projectThreadAwarenessV2({

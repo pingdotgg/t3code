@@ -329,6 +329,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentRequestAwareness | null;
+  readonly workerOfBot: boolean;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
@@ -356,6 +357,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     environmentId: input.environmentId,
     project: input.project.value,
     thread: input.thread.value,
+    workerOfBot: input.workerOfBot,
   };
   const state = projectThreadAwarenessV2({
     ...awarenessInput,
@@ -401,6 +403,11 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
 }): ReadonlyArray<ThreadId> {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
+  const botIds = new Set(
+    input.threads.flatMap((thread) =>
+      thread.botConfig != null && thread.archivedAt === null ? [thread.id] : [],
+    ),
+  );
   return input.threads
     .filter((thread) => {
       // Publishing a waiting subagent republishes its top-level thread.
@@ -413,6 +420,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         environmentId: input.environmentId,
         project,
         thread,
+        workerOfBot: thread.groupedUnderThreadId != null && botIds.has(thread.groupedUnderThreadId),
       });
       return (
         state !== null &&
@@ -598,11 +606,13 @@ export const make = Effect.gen(function* () {
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
+    const snapshotWorkerOfBot = yield* isWorkerOfBot(thread);
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      workerOfBot: snapshotWorkerOfBot,
     });
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
@@ -670,6 +680,7 @@ export const make = Effect.gen(function* () {
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
               pendingSubagentRequest: null,
+              workerOfBot: snapshotWorkerOfBot,
             })
           : null;
       if (unsettled?.state?.phase === "completed") {
@@ -732,6 +743,13 @@ export const make = Effect.gen(function* () {
     threads
       .getAgentAwarenessSnapshot(threadId)
       .pipe(Effect.map((snapshot) => snapshot.threads[0] ?? null));
+
+  const isWorkerOfBot = Effect.fnUntraced(function* (thread: Option.Option<AgentAwarenessThread>) {
+    const leaderId = Option.isSome(thread) ? thread.value.groupedUnderThreadId : null;
+    if (leaderId == null) return false;
+    const leader = yield* readAwarenessThread(leaderId);
+    return leader !== null && leader.botConfig != null && leader.archivedAt === null;
+  });
 
   // The subagent helpers below are untraced: they run per event inside
   // publishThreadUnsafe, whose span already covers them.

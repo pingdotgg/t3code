@@ -1314,6 +1314,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
+    | "groupedUnderThreadId"
   >;
 
 type ShellThreadRow = {
@@ -10288,6 +10289,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),
+              ...(state.thread.botConfig == null ? {} : { botConfig: state.thread.botConfig }),
+              groupedUnderThreadId: state.thread.groupedUnderThreadId ?? null,
               modelSelection: state.thread.modelSelection,
               settledOverride: state.thread.settledOverride,
               updatedAt: state.updatedAt,

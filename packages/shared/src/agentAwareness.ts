@@ -104,6 +104,8 @@ export interface ProjectThreadAwarenessV2Input {
   >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
+  /** The thread works for a live Bot, which follows it up and tells the user what matters. */
+  readonly workerOfBot?: boolean;
 }
 
 /**
@@ -137,6 +139,8 @@ export function projectThreadAwarenessV2(
     return null;
   }
   if (thread.botConfig != null && botTurnIsPrivate(thread, phase)) return null;
+  // Only an approval, which the user alone can give, surfaces from a Bot's worker.
+  if (input.workerOfBot === true && phase !== "waiting_for_approval") return null;
   // Resolve the phase first so live or waiting work stays visible after settlement.
   const runStatus = thread.activityRunStatus ?? thread.status;
   if (
