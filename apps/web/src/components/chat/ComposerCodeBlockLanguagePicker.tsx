@@ -7,6 +7,7 @@ import {
   type CodeBlockLanguage,
   codeLanguageEntry,
   codeLanguageLabel,
+  filterCodeLanguages,
 } from "~/composer-code-languages";
 import { syntheticFileNameForLanguageId } from "~/pierre-icons";
 
@@ -46,12 +47,7 @@ export function ComposerCodeBlockLanguagePicker(props: {
   const items: CodeBlockLanguage[] = languages.some((entry) => entry.id === current)
     ? languages
     : [{ id: current, label: current }, ...languages];
-  const needle = query.trim().toLowerCase();
-  const filteredItems = needle
-    ? items.filter(
-        (entry) => entry.label.toLowerCase().includes(needle) || entry.id.includes(needle),
-      )
-    : items;
+  const filteredItems = filterCodeLanguages(items, query);
   const selected = items.find((entry) => entry.id === current) ?? null;
 
   return (
