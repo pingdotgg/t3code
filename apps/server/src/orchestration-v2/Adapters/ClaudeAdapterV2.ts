@@ -13375,6 +13375,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
         }) {
+          // A replaced query can still drain frames after its close times out.
+          if ((yield* Ref.get(queryContext))?.query !== input.query) {
+            return;
+          }
           const parentToolUseId = Reflect.get(input.message, "parent_tool_use_id");
           // The fork's frames end where the root turn resumes; a system frame (init) can come between.
           const forkFramesDone =
