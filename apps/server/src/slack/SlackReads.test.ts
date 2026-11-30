@@ -346,11 +346,14 @@ describe("SlackReads.listConversations cache", () => {
           .pipe(Effect.forkChild({ startImmediately: true }));
         yield* Deferred.succeed(release, undefined);
         const expected = {
+          tab: "dms",
           rows: [{ ...adaRow, conversation: { ...adaRow.conversation, name }, unreadCount }],
+          fetchedAt: epoch,
+          stale: false,
           degraded: infoUnavailable,
         };
-        expect(yield* Fiber.join(first)).toMatchObject(expected);
-        expect(yield* Fiber.join(second)).toMatchObject(expected);
+        expect(yield* Fiber.join(first)).toStrictEqual(expected);
+        expect(yield* Fiber.join(second)).toStrictEqual(expected);
         expect(argsOf("slack_search")).toHaveLength(1);
         expect(argsOf("slack_get_channel_info")).toStrictEqual([{ channel_id: "DADA" }]);
       }),
