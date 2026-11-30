@@ -1003,7 +1003,7 @@ function WorkflowTimeline({
       const itemKey = row.steps[0]?.name ?? key;
       const names = row.steps.map((step) => step.name);
       items.push({
-        key: `step:${itemKey}`,
+        key: itemKey,
         body: (
           <TimelineRow
             tone="done"
@@ -1045,7 +1045,7 @@ function WorkflowTimeline({
       const endMs = Math.max(...row.beats.map((beat) => beat.endMs));
       const first = row.beats[0];
       items.push({
-        key: `step:${first?.name ?? "together"}`,
+        key: first?.name ?? "together",
         branch: true,
         body: (
           <>
@@ -1114,7 +1114,7 @@ function WorkflowTimeline({
     }
     const asked = question(row);
     items.push({
-      key: `step:${row.name}`,
+      key: row.name,
       body: (
         <>
           {beatRow(row)}
@@ -1126,7 +1126,7 @@ function WorkflowTimeline({
   for (const asked of loose) {
     // Keyed like its step's row, which replaces it once the step arrives, so it does not arrive twice.
     items.push({
-      key: `step:${asked.name}`,
+      key: asked.name,
       body: (
         <>
           <TimelineRow
