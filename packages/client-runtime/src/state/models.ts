@@ -323,10 +323,17 @@ export function resolveRemoteSubagentLiveStatus(
   }
   const activity = resolveDelegatedChildActivity(child.source);
   const status = child.source.activityRunStatus ?? child.source.status;
-  if (child.hasPendingApprovals || child.pendingSubagentRequest === "approval") {
+  // An async question outlives its run; once the run ends the task stays finished.
+  if (
+    activity !== null &&
+    (child.hasPendingApprovals || child.pendingSubagentRequest === "approval")
+  ) {
     return "approval";
   }
-  if (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input") {
+  if (
+    activity !== null &&
+    (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input")
+  ) {
     return "input";
   }
   if (activity === "waiting") {

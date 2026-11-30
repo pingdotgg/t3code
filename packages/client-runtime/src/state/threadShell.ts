@@ -378,17 +378,20 @@ export function createEnvironmentThreadShellAtoms(input: {
       scopedThreads.set(thread, byEnvironment);
     }
     const request = subagentRequests.get(thread.id) ?? null;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}:${remoteActivity?.status ?? ""}:${remoteActivity?.startedAt ?? ""}`;
+    // A failed run outranks delegated work, as it does local background work.
+    const remote =
+      (thread.activityRunStatus ?? thread.status) === "failed" ? undefined : remoteActivity;
+    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}:${remote?.status ?? ""}`;
     let value = byEnvironment.get(key);
-    if (value === undefined) {
+    if (value === undefined || value.remoteWorkStartedAt !== remote?.startedAt) {
       const shell = { ...presentThreadShell(environmentId, thread, request), connectionPhase };
       value =
-        remoteActivity === undefined
+        remote === undefined
           ? shell
           : {
               ...shell,
-              remoteWorkStartedAt: remoteActivity.startedAt,
-              remoteActivityStatus: remoteActivity.status,
+              remoteWorkStartedAt: remote.startedAt,
+              remoteActivityStatus: remote.status,
             };
       byEnvironment.set(key, value);
     }
