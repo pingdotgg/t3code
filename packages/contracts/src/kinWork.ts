@@ -1411,6 +1411,8 @@ export const KinPartyPage = Schema.Struct({
   theyOwe: Capped(KinRecord),
   /** Newest first, a few; absent from hosts before contact logs. */
   touches: Schema.optional(Schema.Array(KinClientTouch)),
+  /** How many contacts this reader's log holds; sent only when that is more than `touches` holds. */
+  touchesTotal: Schema.optional(NonNegativeInt),
   can: Schema.optional(KinPartyCan),
   /**
    * The soonest renewal among its open projects the reader sees, with the last day to give notice

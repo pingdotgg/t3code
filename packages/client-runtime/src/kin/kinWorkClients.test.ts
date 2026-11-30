@@ -669,6 +669,10 @@ describe("kinClientPageView", () => {
     expect(KIN_CLIENT_PAGE.lastContactSummary("Last contact 21 Nov, 9 days ago: Call")).toBe(
       "21 Nov, 9 days ago: Call",
     );
+    // Past its last few, the row counts the whole log.
+    expect(KIN_CLIENT_PAGE.lastContactSummary("Last contact 21 Nov, 9 days ago: Call", 50)).toBe(
+      "21 Nov, 9 days ago: Call · 50 logged",
+    );
     const project = (n: number) => ({
       key: `P-${n}`,
       name: `Project ${n}`,

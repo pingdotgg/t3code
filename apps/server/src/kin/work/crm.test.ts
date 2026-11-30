@@ -17,6 +17,7 @@ import {
   KinRecordKey,
   ProviderInstanceId,
   ThreadId,
+  type KinPartyPage,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -1220,6 +1221,32 @@ it.effect(
       assert.include(named, { contactsTotal: 103, projectsTotal: 101 });
       assert.include(yield* list(mate), { total: 103 });
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a client page past its last few contacts says how many its reader's log holds", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* seed;
+    yield* setup("ask-event");
+    yield* sql`UPDATE kin_people SET sees_clients = 1 WHERE person_id = ${mateId}`;
+    const before: KinPartyPage = yield* Clients.party([owner], { orgId, key: "C-1" });
+    const already = before.touchesTotal ?? (before.touches ?? []).length;
+    for (let n = 0; n < 7; n += 1)
+      yield* Clients.logTouch([owner], {
+        orgId,
+        party: "C-1",
+        kind: "call",
+        note: `Invented call ${n}`,
+        clientRequestId: `count-call-${n}`,
+      });
+    const page: KinPartyPage = yield* Clients.party([owner], { orgId, key: "C-1" });
+    assert.lengthOf(page.touches ?? [], 5);
+    assert.strictEqual(page.touchesTotal, already + 7);
+    // A teammate who logs with them counts the same logged calls.
+    const mates: KinPartyPage = yield* Clients.party([mate], { orgId, key: "C-1" });
+    assert.isAtLeast(mates.touchesTotal ?? 0, 7);
+    assert.isAtMost(mates.touchesTotal ?? 0, already + 7);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a due window lists soonest due first, whatever is under way or waiting", () =>

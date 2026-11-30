@@ -50,6 +50,8 @@ export function KinClientContact(
     readonly clientKey: KinRecordKey;
     readonly touches: ReadonlyArray<KinTouchView>;
     readonly lastContact: string | null;
+    /** How many the log holds, when that is more than `touches`. */
+    readonly total?: number;
     readonly canChange: boolean;
     readonly onChanged: () => void;
   },
@@ -78,7 +80,7 @@ export function KinClientContact(
         <KinWorkSection
           title={KIN_CLIENT_PAGE.lastContact}
           fold={{
-            summary: KIN_CLIENT_PAGE.lastContactSummary(props.lastContact),
+            summary: KIN_CLIENT_PAGE.lastContactSummary(props.lastContact, props.total),
             onOpen: () => setShowing(true),
           }}
         >
@@ -139,6 +141,11 @@ export function KinClientContact(
                   </li>
                 ))}
               </ul>
+            )}
+            {props.total === undefined ? null : (
+              <p className="text-xs text-muted-foreground">
+                {KIN_CLIENT_PAGE.newestOf(props.touches.length, props.total)}
+              </p>
             )}
             {props.canChange ? (
               <div>

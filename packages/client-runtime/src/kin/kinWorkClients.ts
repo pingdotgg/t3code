@@ -1200,10 +1200,16 @@ export const KIN_CLIENT_PAGE = {
   filesSummary: (total: number, newest: string | null) =>
     newest === null ? String(total) : `${total} · newest: ${newest}`,
   /** The Last contact row's line, which its title already starts: "Nov 21, 9 days ago: Call". */
-  lastContactSummary: (line: string | null) =>
-    line === null
-      ? null
-      : line.replace(/^Last contact (\S)/, (_all, first: string) => first.toUpperCase()),
+  lastContactSummary: (line: string | null, total?: number) => {
+    const shown =
+      line === null
+        ? null
+        : line.replace(/^Last contact (\S)/, (_all, first: string) => first.toUpperCase());
+    return total === undefined ? shown : [shown, `${total} logged`].filter(Boolean).join(" · ");
+  },
+  /** Under the last few contacts, when the log holds more: where the rest are. */
+  newestOf: (shown: number, total: number) =>
+    `The newest ${shown} of ${total}. The rest are in History.`,
   /** "Booking app phase two · ₹6,40,000", then "and 2 more" past the first. */
   dealsSummary: (first: { readonly title: string; readonly value: string | null }, count: number) =>
     [first.title, first.value, count > 1 ? `and ${count - 1} more` : null]

@@ -1167,6 +1167,7 @@ function ClientPage(
               clientKey={view.key}
               touches={view.touches}
               lastContact={view.lastContact}
+              {...(page.touchesTotal === undefined ? {} : { total: page.touchesTotal })}
               canChange={!view.closed}
               onChanged={props.onRefresh}
             />

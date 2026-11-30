@@ -799,7 +799,7 @@ function KinClientBody(
         {view.touches === null || !full ? null : (
           <KinFoldSection
             title={KIN_CLIENT_PAGE.lastContact}
-            summary={KIN_CLIENT_PAGE.lastContactSummary(view.lastContact)}
+            summary={KIN_CLIENT_PAGE.lastContactSummary(view.lastContact, page.touchesTotal)}
           >
             {view.touches.length === 0 ? (
               <ListRowLayout label={KIN_CLIENTS.noTouches} disabled />
@@ -823,6 +823,12 @@ function KinClientBody(
                   />
                 ),
               )
+            )}
+            {page.touchesTotal === undefined ? null : (
+              <ListRowLayout
+                label={KIN_CLIENT_PAGE.newestOf(view.touches.length, page.touchesTotal)}
+                disabled
+              />
             )}
           </KinFoldSection>
         )}
