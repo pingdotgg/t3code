@@ -1138,6 +1138,50 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("retries a starting relay after the preferred server rejects the client version", () =>
+    Effect.gen(function* () {
+      const environmentId = BEARER_TARGET.environmentId;
+      const relay = new RelayConnectionTarget({ environmentId, label: "Relay route" });
+      const relayAttempts = yield* Ref.make(0);
+      const unsupported = new ConnectionBlockedError({
+        reason: "unsupported",
+        detail: "Update the server to use this client.",
+        serverUpdateRequired: true,
+      });
+      const pendingTunnel = new ConnectionTransientError({
+        reason: "endpoint-unavailable",
+        failureCause: "tunnel_pending",
+        detail: "The tunnel is starting.",
+      });
+      const harness = yield* makeHarness([BEARER_TARGET, relay], [BEARER_PROFILE], [], {
+        beforePrepareRoute: (target) =>
+          target._tag === "RelayConnectionTarget"
+            ? Ref.updateAndGet(relayAttempts, (count) => count + 1).pipe(
+                Effect.map((count) => (count === 1 ? pendingTunnel : undefined)),
+              )
+            : Effect.succeed(unsupported),
+      });
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        const failed = yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "blocked" || state.retryAt !== null,
+        );
+        expect(failed.lastFailure).toBe(pendingTunnel);
+        yield* TestClock.adjust("10 seconds");
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+        expect(yield* Ref.get(harness.connectedRoutes)).toEqual([connectionRouteId(relay)]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("switching an environment off disconnects it and persists the flag", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([RELAY_TARGET]);
