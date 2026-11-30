@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,33 +13,29 @@ import { vi } from "vite-plus/test";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as Workflows from "./Workflows.ts";
 
-const parent = vi.hoisted(() => ({
-  directory: "",
-  notify: (_name: string) => {},
+vi.mock("node:fs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:fs")>()),
+  watch: () => {
+    throw Object.assign(new Error("Watch unavailable"), { code: "EMFILE" });
+  },
 }));
 
-vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
-  return {
-    ...fs,
-    watch: (...args: Parameters<typeof fs.watch>) => {
-      if (args[0] !== parent.directory) return fs.watch(...args);
-      const listener = args[1] as (event: string, name: string) => void;
-      parent.notify = (name) => listener("rename", name);
-      return { on: () => undefined, close: () => undefined };
-    },
-  };
-});
-
-it.live("keeps loading edits after the workflow folder is replaced", () =>
+it.live.each([
+  { name: "the workflow folder", linked: false },
+  ...(symlinksSupported ? [{ name: "the target of the workflow folder link", linked: true }] : []),
+])("keeps loading edits after replacing $name without parent watch events", ({ linked }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped();
     const directory = path.join(root, "workflows");
+    const target = linked ? path.join(root, "target") : directory;
     const replacement = path.join(root, "replacement");
     const watches = yield* Queue.unbounded<Queue.Queue<FileSystem.WatchEvent>>();
-    parent.directory = root;
+    if (linked) {
+      yield* fs.makeDirectory(target);
+      yield* fs.symlink(target, directory);
+    }
     const source = (version: number) =>
       `T3.workflow("greet", { version: ${version}, payload: Schema.Struct({}) }, () => Effect.void);`;
     yield* fs.makeDirectory(replacement);
@@ -70,9 +67,8 @@ it.live("keeps loading edits after the workflow folder is replaced", () =>
       );
 
     yield* Queue.take(watches);
-    yield* fs.rename(directory, path.join(root, "old"));
-    yield* fs.rename(replacement, directory);
-    parent.notify(path.basename(directory));
+    yield* fs.rename(target, path.join(root, "old"));
+    yield* fs.rename(replacement, target);
     const replacementWatch = yield* Queue.take(watches);
     yield* afterReload(0);
     const loaded = yield* definitions.read;

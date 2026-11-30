@@ -33,7 +33,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { watchDirectoryEntry, watchDirectoryReplacements } from "../watchDirectoryReplacements.ts";
+import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
 import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
@@ -563,7 +563,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   // No file defines anything yet, though runs kept from before may still be read.
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
-  // Watch the folder for file saves and its parent for replacement of the folder itself.
+  // Watch the folder for file saves, including editors that replace files by renaming.
   let warned = false;
   const watchFolder = Stream.unwrap(
     Effect.gen(function* () {
@@ -594,11 +594,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     ),
     Stream.repeat(Schedule.spaced(WATCH_RETRY)),
   );
-  const changes =
-    path.dirname(directory) === directory
-      ? watchFolder
-      : watchDirectoryReplacements((ready) => watchDirectoryEntry(directory, ready), watchFolder);
-  yield* changes.pipe(
+  yield* watchDirectoryPath(directory, watchFolder, Effect.succeed(false)).pipe(
     Stream.debounce(RELOAD_SETTLE),
     Stream.runForEach(() =>
       lock
