@@ -30,7 +30,11 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import {
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+  shellCommandHistoryInvalidated,
+} from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -1718,6 +1722,34 @@ describe("environment shell cold start", () => {
       yield* TestClock.adjust("250 millis");
       const retried = yield* Queue.take(h.subscriptions);
       expect(retried.input).toMatchObject({ afterSequence: CACHED_SEQUENCE + 2 });
+    }),
+  );
+
+  it.effect.each([
+    { label: "at the same cursor", advance: 0, invalidated: false },
+    { label: "at a lower cursor", advance: 1, invalidated: true },
+  ])("reconciles a command after reloading $label on the same socket", ({ advance, invalidated }) =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(RECENT_ORIGIN);
+      const initial = yield* Queue.take(h.subscriptions);
+      const sequence = HTTP_SEQUENCE + advance;
+      yield* Queue.offerAll(initial.events, [
+        { kind: "thread.updated", sequence, location: "active", thread: v2ThreadShell },
+        { kind: "synchronized" },
+      ]);
+      const before = yield* h.liveAt(sequence);
+      const session = before.commandHistory?.synchronizedSession;
+      expect(session).toBeDefined();
+      if (session === undefined) return yield* Effect.die("Expected a synchronized session");
+      const dispatched = { session, history: before.commandHistory };
+
+      yield* Queue.offer(initial.events, { kind: "snapshot-required" });
+      const reload = yield* Queue.take(h.subscriptions);
+      expect(reload.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
+      yield* Queue.offer(reload.events, { kind: "synchronized" });
+      const after = yield* h.liveAt(HTTP_SEQUENCE);
+      expect(after.commandHistory?.synchronizedSession).toBe(session);
+      expect(shellCommandHistoryInvalidated(dispatched, after.commandHistory)).toBe(invalidated);
     }),
   );
 
