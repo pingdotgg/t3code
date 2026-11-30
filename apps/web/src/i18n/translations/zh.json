@@ -12443,7 +12443,7 @@
   "273c1532c1786aa0": "按类型统计的费用",
   "30381966430dcfa2": "按类型统计的 token",
   "0391cf3cac1a9fdb": "按速度统计的费用",
-  "5ab44a24beb33aa7": "{tokens} token 没有已知价格",
+  "cffe50b67bd844b7": "{tokens} token 没有已知价格",
   "bdd13272e8285146": "设置价格",
   "8b7b761c81db9e5c": [
     "溢价",
@@ -12473,7 +12473,7 @@
   "b01bf98dd90ee819": "API 估算",
   "bab34b28e9ee8e88": "未定价用量的详情",
   "61571f4542da9903": "{count, plural, other {{formatted} 个会话}}",
-  "2a57181a9d128463": "占费用的 {share} · {tokens} token",
+  "1f72a25fddc7ab59": "占费用的 {share} · {tokens} token",
   "d8a6a99fbdda0d3e": "占 token 的 {share} · {cost}",
   "ae86762909d453d2": "每小时处理的 token",
   "ef5c1428abcda046": "每小时费用",

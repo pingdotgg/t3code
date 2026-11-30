@@ -5270,7 +5270,7 @@
   "ea4beda46b22b8b0": "Processed tokens",
   "212d974007cacf3f": "* if billed at full API rate",
   "45340a7dc1f89d51": "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} of cost · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "19a3f4f2ba09e787": "Totals",
   "fcc03ac164ca00af": "{tokens} per active hour",
@@ -5299,7 +5299,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "By model",
   "0f806caee7d50d39": "{share} of tokens · no known rates",
-  "fa8c94215417c702": "no known rates · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "no known rates · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Unpriced",
   "ab4208cfa3aa2c7c": [
     "Counted once across environments sharing a transcript directory:",
