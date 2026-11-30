@@ -143,7 +143,7 @@ export function ThreadMarkdownImageView(props: {
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
   const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
   useSyncListLayoutOnChange(
-    displaySize ? `${displaySize.width}x${displaySize.height}` : `${placeholderWidth}:${failed}`,
+    displaySize ? `${displaySize.width}x${displaySize.height}` : placeholderWidth,
   );
 
   return (

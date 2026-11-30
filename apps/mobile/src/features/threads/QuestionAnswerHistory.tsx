@@ -18,7 +18,7 @@ function AnswerFile(props: {
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
   const url = useAssetUrl(props.environmentId, resource);
-  useSyncListLayoutOnChange(Boolean(url));
+  useSyncListLayoutOnChange(props.attachment.type === "image" && Boolean(url));
   return (
     <Pressable
       accessibilityRole="link"

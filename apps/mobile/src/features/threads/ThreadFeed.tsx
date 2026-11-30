@@ -2010,8 +2010,8 @@ function RunFoldButton({
 }
 
 function RunFoldLoadingBars(props: { disclosureActive: boolean }) {
-  // Bars that appear while a disclosure is moving rows wait until the rows below have slid
-  // past them; once shown they stay shown through later disclosures.
+  // Bars that appear while a disclosure holds rows wait until it ends and every row is at its
+  // measured spot; once shown they stay shown through later disclosures.
   const [revealed, setRevealed] = useState(!props.disclosureActive);
   if (!revealed && !props.disclosureActive) setRevealed(true);
   return (
@@ -2023,7 +2023,6 @@ function RunFoldLoadingBars(props: { disclosureActive: boolean }) {
         opacity: revealed ? 1 : 0,
         transitionProperty: "opacity",
         transitionDuration: DISCLOSURE_DETAIL_FADE_MS,
-        transitionDelay: THREAD_DISCLOSURE_TRANSITION_MS,
       }}
     >
       {(["40%", "60%", "33%"] as const).map((width) => (
