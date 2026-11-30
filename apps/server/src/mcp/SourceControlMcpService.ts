@@ -279,7 +279,13 @@ export const make = Effect.gen(function* () {
                   : input.expectedBranch,
             });
             if (input.action !== "untrack" && input.action !== "abort")
-              yield* linkStackPullRequests({ cwd, stack, threadId: thread.id, commandId }).pipe(
+              yield* linkStackPullRequests({
+                cwd,
+                stack,
+                threadId: thread.id,
+                adoptBranch: true,
+                commandId,
+              }).pipe(
                 Effect.provideService(Orchestrator.OrchestratorV2, engine),
                 Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
               );

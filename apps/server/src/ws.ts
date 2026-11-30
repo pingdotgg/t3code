@@ -4887,6 +4887,7 @@ const layerWsRpc = (
                 : linkStackPullRequests({
                     cwd: input.cwd,
                     stack,
+                    adoptBranch: true,
                     commandId: serverCommandId("pr-stack-link"),
                   }).pipe(
                     Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),

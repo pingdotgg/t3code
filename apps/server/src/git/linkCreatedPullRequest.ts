@@ -115,6 +115,7 @@ export const linkStackPullRequests = Effect.fn("linkStackPullRequests")(
     readonly cwd: string;
     readonly stack: GitStackStatusResult;
     readonly threadId?: ThreadId;
+    readonly adoptBranch?: boolean;
     readonly commandId: Effect.Effect<CommandId, E>;
   }) {
     const engine = yield* Orchestrator.OrchestratorV2;
@@ -154,8 +155,7 @@ export const linkStackPullRequests = Effect.fn("linkStackPullRequests")(
           )
           .map(threadPullRequestKeyOf),
       );
-      if (owned.size === 0 && current.latestRunId !== null && current.activeRunId === null)
-        continue;
+      if (owned.size === 0 && input.adoptBranch !== true) continue;
       const related = new Set<string>();
       for (const layer of input.stack.layers) {
         const key =
