@@ -24,7 +24,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -50,7 +49,6 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
-const WATCH_RETRY = "5 seconds";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -569,15 +567,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
-  let warned = false;
+  // A watch that fails ends; `watchDirectoryPath` opens it again, and its first event rescans
+  // for edits made while nothing was watching.
   const watchFolder = Stream.unwrap(
     Effect.gen(function* () {
       const watching = yield* Deferred.make<void>();
-      const onReady = () => {
-        warned = false;
-        Deferred.doneUnsafe(watching, Exit.void);
-      };
-      // Rescan once the watch is attached to catch edits made while there was no watch.
+      const onReady = () => Deferred.doneUnsafe(watching, Exit.void);
       return Stream.merge(
         fileSystem.watch(directory, { onReady }).pipe(Stream.as(undefined)),
         Stream.fromEffect(Deferred.await(watching)),
@@ -586,18 +581,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     }),
   ).pipe(
     Stream.catchCause((cause) =>
-      Stream.fromEffectDrain(
-        Effect.suspend(() => {
-          if (warned || Cause.hasInterruptsOnly(cause)) return Effect.void;
-          warned = true;
-          return Effect.logWarning(
-            "Workflow definitions are not watched for changes",
-            Cause.pretty(cause),
-          );
-        }),
-      ),
+      Cause.hasInterruptsOnly(cause)
+        ? Stream.empty
+        : Stream.fromEffectDrain(
+            Effect.logWarning(
+              "Workflow definitions are not watched for changes",
+              Cause.pretty(cause),
+            ),
+          ),
     ),
-    Stream.repeat(Schedule.spaced(WATCH_RETRY)),
   );
   yield* watchDirectoryPath(directory, watchFolder, Ref.getAndSet(directoryMissing, false)).pipe(
     Stream.debounce(RELOAD_SETTLE),
