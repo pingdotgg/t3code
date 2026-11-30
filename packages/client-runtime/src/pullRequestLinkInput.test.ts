@@ -167,6 +167,13 @@ describe("parsePullRequestReference", () => {
   });
 
   it.each([
+    "https://dev.azure.com/Example/Sample%20(Beta)/_git/Sample%20(Beta)/pullrequest/7",
+    "https://dev.azure.com/Example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7",
+  ])("accepts Azure DevOps pull request URL with a spaced project %s", (url) => {
+    expect(parsePullRequestReference(url)).toBe(url);
+  });
+
+  it.each([
     "https://code.example.com/group/project/-/merge_requests/42",
     "http://git.internal/group/sub/project/-/merge_requests/7",
   ])("accepts self-hosted GitLab merge request URL %s", (url) => {
