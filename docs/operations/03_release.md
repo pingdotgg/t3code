@@ -6,9 +6,10 @@ It is intentionally smaller than upstream's release train.
 ## What a release publishes
 
 - Windows x64 desktop installer, blockmap, and `latest.yml` updater feed
+- macOS Intel and Apple Silicon DMGs, unless Apple Silicon is explicitly omitted
 - Self-contained CLI archives for Windows x64 and Linux x64, plus `SHA256SUMS`,
-  which covers the installer and both archives. The release notes embed its
-  content under "Verify downloads", and a job updates the README "Verify your
+  which covers the installer, published DMGs, and both archives. The release
+  notes embed its content under "Verify downloads", and a job updates the README "Verify your
   download" section (between the `release-checksums` markers) with the new
   release's checksums via `scripts/update-readme-checksums.ts`.
 - The `simplycode` npm launcher
@@ -17,7 +18,7 @@ The workflow's manual `dry_run` input builds and verifies everything but skips
 publishing the GitHub release, the README checksum commit, and npm — use it to
 exercise the pipeline without releasing.
 
-macOS, Linux desktop, Windows ARM64, mobile apps, nightly automation, signing,
+Linux desktop, Windows ARM64, mobile apps, nightly automation, production signing,
 hosted web deployment, and package-manager publishing are not part of the preview
 release pipeline yet.
 
@@ -26,16 +27,17 @@ release pipeline yet.
 1. Make sure CI is green on `main`.
 2. Choose a plain semver version. The first public preview is `0.1.0`.
 3. Run the **Release** workflow manually with that version, or push a matching
-   `vX.Y.Z` tag.
+   `vX.Y.Z` tag. If the Apple Silicon runner is unavailable and an Intel-only
+   macOS release is approved, dispatch manually with `skip_mac_arm64` enabled.
 4. The workflow builds the JavaScript bundle once, builds and smoke-tests the
-   Linux x64 CLI archive, builds the Windows x64 CLI archive and desktop
-   installer, verifies the Windows payload on a Windows runner, publishes the
-   GitHub release, then publishes the npm launcher.
+   Linux x64 CLI archive, builds the Windows x64 CLI archive, installer, and
+   selected macOS DMGs, then verifies the Windows payload on a Windows runner.
+   It publishes the GitHub release before publishing the npm launcher.
 5. Confirm:
    - `gh release view vX.Y.Z -R kodji7202-code/simplycode`
    - `npm view simplycode@X.Y.Z version`
    - the release contains `latest.yml`, `SHA256SUMS`, the Windows installer,
-     and both CLI archives.
+     the selected macOS DMGs, and both CLI archives.
 
 ## npm credentials
 

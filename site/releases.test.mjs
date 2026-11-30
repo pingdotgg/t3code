@@ -1,6 +1,7 @@
 import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeChildProcess from "node:child_process";
 import { selectDownloads, macCopy, repository, releasePageUrl } from "./releases.mjs";
 
 const url = (name) => `https://github.com/${repository}/releases/download/v9.0.0/${name}`;
@@ -45,6 +46,21 @@ NodeTest.test("a single Mac architecture does not enable the other one", () => {
   NodeAssert.equal(selected["mac-arm64"], url("SimplyCode-9.0.0-arm64.dmg"));
   NodeAssert.equal(selected["mac-x64"], undefined);
   NodeAssert.equal(selected.windows, undefined);
+});
+
+NodeTest.test("the generated site links the Intel DMG for an Intel-only release", async () => {
+  const mac = "SimplyCode-9.0.0-x64.dmg";
+  const fixture = release(["SimplyCode-9.0.0-x64.exe", mac]);
+  NodeChildProcess.execFileSync(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    `globalThis.fetch = async () => Response.json(${JSON.stringify(fixture)});
+     process.argv.push("--refresh");
+     await import(${JSON.stringify(new URL("./build.mjs", import.meta.url).href)});`,
+  ]);
+  const html = await NodeFSP.readFile(new URL("./dist/index.html", import.meta.url), "utf8");
+  NodeAssert.ok(html.includes(`data-download="mac-x64" href="${url(mac)}"`));
+  NodeAssert.ok(html.includes('data-download="mac-arm64" aria-disabled="true"'));
 });
 
 NodeTest.test(
