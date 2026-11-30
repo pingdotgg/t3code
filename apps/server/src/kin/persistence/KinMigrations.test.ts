@@ -217,6 +217,16 @@ const kinSchema = Effect.gen(function* () {
   `;
 });
 
+const kinColumns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const columns: Record<string, ReadonlyArray<unknown>> = {};
+  for (const { name } of yield* kinSchema)
+    columns[name] = yield* sql`
+      SELECT cid, name, type, "notnull", dflt_value, pk FROM pragma_table_info(${name}) ORDER BY cid
+    `;
+  return columns;
+});
+
 const kinHistory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ migration_id: number; name: string }>`
@@ -510,6 +520,25 @@ describe("Kin migrations", () => {
           [{ name: "person_id" }, { name: "resolved_at" }],
         );
       }).pipe(Effect.provide(freshLayer)),
+  );
+
+  it.effect(
+    "builds the same Kin tables and columns whether Kin migrates before or after upstream",
+    () =>
+      Effect.gen(function* () {
+        const kinAfterUpstream = yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* runKinMigrations(), kinMigrations);
+          return yield* kinColumns;
+        }).pipe(Effect.provide(Sqlite.layerMemory));
+        const kinBeforeUpstream = yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* runKinMigrations(), kinMigrations);
+          yield* runMigrations();
+          return yield* kinColumns;
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+        assert.isNotEmpty(Object.keys(kinAfterUpstream));
+        assert.deepStrictEqual(Object.keys(kinBeforeUpstream), Object.keys(kinAfterUpstream));
+        assert.deepStrictEqual(kinBeforeUpstream, kinAfterUpstream);
+      }),
   );
 
   it.effect("also migrates before upstream without creating or changing upstream history", () =>
