@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -22,6 +23,7 @@ import * as NodeURL from "node:url";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "./HtmlRender.ts";
+import { HtmlRenderToolkit } from "../mcp/toolkits/html/tools.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { HtmlRenderBrowserError } from "./headlessChrome.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -58,6 +60,36 @@ const layerTest = layerHtmlRender();
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 describe("HtmlRender", () => {
+  it.effect("publishes schema-accepted HTML titles without dangling trailing high surrogates", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const decode = Schema.decodeUnknownEffect(
+        HtmlRenderToolkit.tools.html_render.parametersSchema,
+      );
+      const html = "<p>Title fixture</p>";
+      const threadId = ThreadId.make("thread-html-render-title-fixture");
+      const intact = `${"b".repeat(198)}🚀`;
+      const malformed = "a".repeat(199) + "\uD83D";
+      yield* decode({ html, title: `${"a".repeat(199)}🚀`, height: 240 }).pipe(Effect.flip);
+      const good = yield* decode({ html, title: intact, height: 240 });
+      const broken = yield* decode({ html, title: malformed, height: 240 });
+      const valid = yield* htmlRender.publish({
+        threadId,
+        html,
+        title: good.title,
+        height: good.height,
+      });
+      const repaired = yield* htmlRender.publish({
+        threadId,
+        html,
+        title: broken.title,
+        height: broken.height,
+      });
+      expect(valid.title).toBe(intact);
+      expect(repaired.title).toBe("a".repeat(199));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("inlines local images by absolute path and leaves URLs and relative paths alone", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
