@@ -71,41 +71,27 @@ function hasVisibleText(node: MarkdownImageHastNode): boolean {
   return (node.children ?? []).some(hasVisibleText);
 }
 
-function isRootBlockElement(node: MarkdownImageHastNode): boolean {
-  return node.type === "element" && Boolean(node.tagName && ROOT_BLOCK_ELEMENTS.has(node.tagName));
-}
-
+// Inline nodes between root blocks render as one line, so a `<picture>` there is standalone only
+// when nothing in its line shows text.
 function markRootStandalonePictures(children: readonly MarkdownImageHastNode[]) {
-  let runStart = 0;
-  while (runStart < children.length) {
-    let runEnd = runStart;
-    let hasPicture = false;
-    while (runEnd < children.length) {
-      const sibling = children[runEnd];
-      if (!sibling || isRootBlockElement(sibling)) break;
-      if (sibling.type === "element" && sibling.tagName === "picture") hasPicture = true;
-      runEnd += 1;
-    }
-    if (hasPicture) {
-      let runHasVisibleText = false;
-      for (let index = runStart; index < runEnd; index += 1) {
-        const sibling = children[index];
-        if (sibling && hasVisibleText(sibling)) {
-          runHasVisibleText = true;
-          break;
-        }
-      }
-      if (!runHasVisibleText) {
-        for (let index = runStart; index < runEnd; index += 1) {
-          const child = children[index];
-          if (child?.type !== "element" || child.tagName !== "picture") continue;
-          const image = soleImageDescendant(child);
-          if (image) image.properties = { ...image.properties, dataStandalone: true };
-        }
+  let line: MarkdownImageHastNode[] = [];
+  const flush = () => {
+    if (!line.some(hasVisibleText)) {
+      for (const node of line) {
+        const image = node.tagName === "picture" ? soleImageDescendant(node) : undefined;
+        if (image) image.properties = { ...image.properties, dataStandalone: true };
       }
     }
-    runStart = runEnd + 1;
+    line = [];
+  };
+  for (const child of children) {
+    if (child.type === "element" && child.tagName && ROOT_BLOCK_ELEMENTS.has(child.tagName)) {
+      flush();
+    } else {
+      line.push(child);
+    }
   }
+  flush();
 }
 
 function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode | undefined {

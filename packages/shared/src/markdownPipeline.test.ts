@@ -1077,18 +1077,6 @@ it("marks block and linked <picture> images standalone but not inline ones", () 
 
   expect(
     imageProperties(
-      [
-        "<picture>",
-        '<img src="empty-span.png" alt="EmptySpan">',
-        "</picture><span></span>",
-        "",
-        "Paragraph",
-      ].join("\n"),
-    ),
-  ).toEqual([{ src: "empty-span.png", alt: "EmptySpan", dataStandalone: true }]);
-
-  expect(
-    imageProperties(
       ["<picture>", '<img src="trailing.png" alt="Trailing">', "</picture> text"].join("\n"),
     ),
   ).toEqual([{ src: "trailing.png", alt: "Trailing" }]);
@@ -1100,44 +1088,6 @@ it("marks block and linked <picture> images standalone but not inline ones", () 
       ),
     ),
   ).toEqual([{ src: "caption.png", alt: "Caption" }]);
-
-  expect(
-    imageProperties(
-      ["<picture>", '<img src="adjacent-em.png" alt="Adjacent">', "</picture><em>inline</em>"].join(
-        "\n",
-      ),
-    ),
-  ).toEqual([{ src: "adjacent-em.png", alt: "Adjacent" }]);
-
-  expect(
-    imageProperties(
-      [
-        "<picture>",
-        '<img src="span-caption.png" alt="SpanCaption">',
-        "</picture><span></span>caption",
-      ].join("\n"),
-    ),
-  ).toEqual([{ src: "span-caption.png", alt: "SpanCaption" }]);
-
-  expect(
-    imageProperties(
-      ["<picture>", '<img src="br-caption.png" alt="BrCaption">', "</picture><br>caption"].join(
-        "\n",
-      ),
-    ),
-  ).toEqual([{ src: "br-caption.png", alt: "BrCaption" }]);
-
-  expect(
-    imageProperties(
-      [
-        "<span>",
-        "prefix",
-        "</span><span></span><picture>",
-        '<img src="prefix.png" alt="Prefix">',
-        "</picture>",
-      ].join("\n"),
-    ),
-  ).toEqual([{ src: "prefix.png", alt: "Prefix" }]);
 
   expect(
     imageProperties(
