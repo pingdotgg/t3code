@@ -7,6 +7,7 @@ import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
 import { Button } from "../ui/button";
+import { TaskProgressBar } from "./TaskProgressBar";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
 const STATUS_LABEL = {
@@ -27,6 +28,9 @@ export function ThreadDetailsTasks({
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const done = plan.steps.filter((step) => step.status === "completed").length;
+  const progressBar = (
+    <TaskProgressBar progress={{ completed: done, total: plan.steps.length }} className="mx-2.5" />
+  );
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
@@ -55,6 +59,7 @@ export function ThreadDetailsTasks({
           </span>
           {count}
         </div>
+        {progressBar}
       </ThreadDetailsSection>
     );
   }
@@ -89,6 +94,7 @@ export function ThreadDetailsTasks({
         </Button>
       }
     >
+      {progressBar}
       <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
         {!expanded && !current ? (
           <li className="px-2.5 py-1 text-muted-foreground/60">{gt("All done")}</li>

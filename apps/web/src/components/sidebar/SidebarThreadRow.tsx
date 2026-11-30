@@ -156,6 +156,7 @@ import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
+import { TaskProgressBar } from "../chat/TaskProgressBar";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
@@ -1463,6 +1464,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
+  const taskProgressBar = thread.taskProgress ? (
+    <TaskProgressBar
+      progress={thread.taskProgress}
+      className="pointer-events-none absolute inset-x-2.5 bottom-0.5 z-10"
+    />
+  ) : null;
   const runningSubagents = thread.pendingBackgroundTasks.filter(
     (task) => task.kind === "subagent",
   ).length;
@@ -1928,6 +1935,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {taskProgressBar}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2107,6 +2115,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           )}
           {metaLine}
         </div>
+        {taskProgressBar}
       </ThreadHoverCardTrigger>
     </li>
   );

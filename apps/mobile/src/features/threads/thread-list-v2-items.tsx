@@ -10,6 +10,7 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { TaskProgressBar } from "./TaskProgressBar";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
@@ -1029,10 +1030,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const taskProgress = thread.taskProgress ?? null;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    ...(taskProgress === null
+      ? []
+      : [
+          gt("{completed} of {total} tasks done", {
+            completed: taskProgress.completed,
+            total: taskProgress.total,
+          }),
+        ]),
+    ...(hostPressure === null ? [] : [hostPressure.title]),
+  ].join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -1628,13 +1638,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : undefined
       }
       belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        props.searchMatch || taskProgress ? (
+          <>
+            {props.searchMatch ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+            {taskProgress ? (
+              <View className={props.searchMatch ? "mt-1" : undefined}>
+                <TaskProgressBar progress={taskProgress} />
+              </View>
+            ) : null}
+          </>
         ) : null
       }
     />
