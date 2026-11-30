@@ -819,6 +819,15 @@ describe("workflowOneLine", () => {
     );
     expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
   });
+
+  it.each(["\n", "\r\n", "\r"])("skips a heading before prose with %j line endings", (eol) => {
+    expect(workflowOneLine(`## Report${eol}${eol}Deployment succeeded.`)).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine(`\`\`\`ts${eol}code${eol}\`\`\`${eol}Build passed.`)).toBe(
+      "Build passed.",
+    );
+  });
 });
 
 describe("workflowWithdrawal", () => {

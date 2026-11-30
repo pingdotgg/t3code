@@ -210,6 +210,15 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps RTF footnotes after blank source lines", () => {
+    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<sup>1</sup>B</p><hr><p data-rtf-whitespace><sup>1</sup> Comment.</p>",
+    );
+  });
+
   it.each(["?", String.raw`\'3f`, String.raw`\\`])(
     "consumes skipped rich text Unicode fallback %s",
     (fallback) => {
@@ -1269,6 +1278,21 @@ Third}`;
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
+  });
+
+  it("leaves ODP objects hidden on screen out of slides", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:drawooo="http://openoffice.org/2010/draw"><office:body><office:presentation><draw:page>' +
+        '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
+        '<draw:custom-shape draw:name="Draft" drawooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
+        '<draw:frame drawooo:display="printer"><draw:text-box><text:p>Printer-only text</text:p></draw:text-box></draw:frame>' +
+        '<draw:frame drawooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+        "</draw:page></office:presentation></office:body></office:document-content>",
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Visible slide text</p><p>Screen-only text</p>");
   });
 
   it("counts ODT footnote marks against the preview size limit", async () => {
