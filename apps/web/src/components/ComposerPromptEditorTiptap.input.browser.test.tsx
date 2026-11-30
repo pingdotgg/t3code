@@ -1670,7 +1670,9 @@ it.each([true, false])(
     await act(() => {
       editor.commands.setTextSelection({ from: 1, to: 6 });
     });
-    await screen.rerender(<Composer {...base} fullscreen={controls} />);
+    await screen.rerender(
+      <Composer {...base} fullscreen={{ ...controls, container: screen.container }} />,
+    );
     await userEvent.click(page.getByRole("button", { name: "Bold" }));
     expect(editorRef.current?.readSnapshot().value).toBe("**first** line");
     await screen.rerender(<Composer {...base} />);

@@ -803,6 +803,7 @@ export default function ChatView(props: ChatViewProps) {
   const legendListRef = useRef<LegendListRef | null>(null);
   const conversationArea = workspaceAreaProps("conversation", 1, gt("Conversation"));
   const [composerOverlayElement, setComposerOverlayElement] = useState<HTMLDivElement | null>(null);
+  const [expandedPromptHost, setExpandedPromptHost] = useState<HTMLDivElement | null>(null);
   const [composerTimelineInset, setComposerTimelineInset] = useState(0);
   const composerTimelineInsetRef = useRef(0);
   const [composerReservedHeight, setComposerReservedHeight] = useState(0);
@@ -3678,7 +3679,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 [&:has(>[data-expanded-prompt-host]:not(:empty))>[data-chat-canvas]]:invisible">
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -3926,6 +3927,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                expandedPromptHost={expandedPromptHost}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -4290,6 +4292,11 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
+          <div
+            ref={setExpandedPromptHost}
+            data-expanded-prompt-host=""
+            className="pointer-events-none absolute inset-0 z-30"
+          />
         </div>
 
         {embedded ? null : (

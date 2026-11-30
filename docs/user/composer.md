@@ -9,7 +9,9 @@ Use the composer to send prompts, attach files, reference threads or pull reques
 
 ## Writing a longer prompt
 
-Select **Edit prompt in full screen** in the composer. Enter adds a line. The toolbar applies headings, bold, and italics to your draft. When you have attachments, select the attachment count beside the close button to open an image or document.
+Select **Edit prompt in full screen** in the composer. Enter adds a line. The toolbar applies headings, bold, and italics to your draft.
+
+On web and desktop, the editor opens in the chat area so you can still switch conversations. Use the attachments panel to preview an image or file. When an attachment appears inside your draft, use **Show in prompt** beside its name to jump to its position. In a narrow chat, the panel appears above the draft. In the mobile app, tap the attachment count to view your attachments.
 
 Select **Send** when you are ready. To keep editing in the chat, close the editor. Your draft and attachments stay together, and your usual send shortcut works again.
 

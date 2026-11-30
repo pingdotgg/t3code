@@ -8,8 +8,8 @@ import { type Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { T, useGT } from "gt-react";
-import { ArrowUpIcon, BoldIcon, FileIcon, ItalicIcon, PaperclipIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { ArrowUpIcon, BoldIcon, FileIcon, ItalicIcon, LocateFixedIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { MARKDOWN_SOURCE_MARK } from "@t3tools/client-runtime/inline-markdown";
@@ -23,6 +23,7 @@ import {
 } from "~/composer-rich-text-doc";
 
 export interface FullscreenPromptControls {
+  container: HTMLElement;
   onClose: () => void;
   onSend: (event: React.MouseEvent<HTMLButtonElement>) => void;
   disabled: boolean;
@@ -30,12 +31,90 @@ export interface FullscreenPromptControls {
   attachments: ReadonlyArray<{
     id: string;
     name: string;
+    contextIds?: ReadonlyArray<string> | undefined;
     previewUrl?: string | undefined;
     open?: () => void;
   }>;
   attach: ReactNode;
   preview: ReactNode;
   suggestions: ReactNode;
+}
+
+function PromptAttachmentPanel({
+  attachments,
+  editor,
+}: {
+  attachments: FullscreenPromptControls["attachments"];
+  editor: Editor;
+}) {
+  const gt = useGT();
+  const doc = useEditorState({
+    editor,
+    selector: ({ editor }) => editor.state.doc,
+    equalityFn: Object.is,
+  });
+  const positions = new Map<string, number>();
+  doc.descendants((node, position) => {
+    if (node.type.name !== "composer-context-reference") return;
+    const id: unknown = node.attrs.contextId;
+    if (typeof id === "string" && !positions.has(id)) positions.set(id, position);
+  });
+  return (
+    <aside
+      aria-label={gt("Attachments ({count})", { count: attachments.length })}
+      className="max-h-32 shrink-0 overflow-y-auto border-b bg-muted/25 p-2 @md:max-h-none @md:w-[clamp(10rem,32%,17rem)] @md:border-s @md:border-b-0"
+    >
+      <h3 className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+        <T>Attachments</T>
+      </h3>
+      <ul className="space-y-0.5">
+        {attachments.map((file) => {
+          const position = file.contextIds
+            ?.map((id) => positions.get(id))
+            .find((position) => position !== undefined);
+          const locateLabel = gt("Show {name} in prompt", { name: file.name });
+          return (
+            <li key={file.id} className="flex items-center gap-0.5">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm hover:bg-accent disabled:opacity-60"
+                aria-busy={!file.open || undefined}
+                disabled={!file.open}
+                onClick={file.open}
+              >
+                {file.previewUrl ? (
+                  <img
+                    src={file.previewUrl}
+                    alt=""
+                    className="size-8 shrink-0 rounded object-cover"
+                  />
+                ) : (
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded bg-muted">
+                    <FileIcon className="size-4" />
+                  </span>
+                )}
+                <span className="truncate">{file.name}</span>
+              </button>
+              {position !== undefined && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={locateLabel}
+                  title={locateLabel}
+                  onClick={() =>
+                    editor.chain().setNodeSelection(position).focus().scrollIntoView().run()
+                  }
+                >
+                  <LocateFixedIcon />
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </aside>
+  );
 }
 
 function sourceSelection(editor: Editor) {
@@ -86,8 +165,6 @@ export function FullscreenPromptEditor({
   children: ReactNode;
 }) {
   const gt = useGT();
-  const [showFiles, setShowFiles] = useState(false);
-  const filesOpen = showFiles && controls.attachments.length > 0;
   const toolbar = useEditorState({
     editor,
     selector: ({ editor }) => {
@@ -113,14 +190,17 @@ export function FullscreenPromptEditor({
   return (
     <Dialog
       open
+      modal={false}
+      disablePointerDismissal
       onOpenChange={(open) => {
-        if (!open && filesOpen) setShowFiles(false);
-        else if (!open) controls.onClose();
+        if (!open) controls.onClose();
       }}
     >
       <DialogPopup
         data-fullscreen-prompt=""
-        variant="fullscreen"
+        variant="panel"
+        container={controls.container}
+        className="@container"
         showCloseButton={false}
         initialFocus={() => {
           editor.view.focus();
@@ -131,23 +211,10 @@ export function FullscreenPromptEditor({
           return false;
         }}
       >
-        <header className="relative flex shrink-0 items-center gap-2 border-b px-4 py-2">
+        <header className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
           <DialogTitle size="sm" className="me-auto">
             <T>Edit prompt</T>
           </DialogTitle>
-          {controls.attachments.length > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={gt("Attachments ({count})", { count: controls.attachments.length })}
-              aria-expanded={filesOpen}
-              onClick={() => setShowFiles(!filesOpen)}
-            >
-              <PaperclipIcon />
-              {controls.attachments.length}
-            </Button>
-          )}
           <Button
             type="button"
             variant="ghost"
@@ -157,39 +224,17 @@ export function FullscreenPromptEditor({
           >
             <XIcon />
           </Button>
-          {filesOpen && (
-            <div className="absolute end-3 top-full z-10 grid max-h-[50dvh] w-72 max-w-full gap-1 overflow-y-auto rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg">
-              <div className="px-2 py-1 text-xs font-medium">
-                <T>Attachments</T>
-              </div>
-              {controls.attachments.map((file) => (
-                <button
-                  type="button"
-                  key={file.id}
-                  className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm hover:bg-accent disabled:opacity-60"
-                  aria-busy={!file.open || undefined}
-                  disabled={!file.open}
-                  onClick={file.open}
-                >
-                  {file.previewUrl ? (
-                    <img src={file.previewUrl} alt="" className="size-8 rounded object-cover" />
-                  ) : (
-                    <FileIcon className="mx-2 size-4 shrink-0" />
-                  )}
-                  <span className="truncate">{file.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </header>
         {controls.preview}
-        <div
-          className="scrollbar-gutter-both relative min-h-0 flex-1 overflow-y-auto"
-          onPointerDown={() => setShowFiles(false)}
-        >
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col p-5 sm:p-8">
-            {children}
+        <div className="flex min-h-0 flex-1 flex-col-reverse @md:flex-row">
+          <div className="scrollbar-gutter-both relative min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col p-5 @md:p-8">
+              {children}
+            </div>
           </div>
+          {controls.attachments.length > 0 && (
+            <PromptAttachmentPanel attachments={controls.attachments} editor={editor} />
+          )}
         </div>
         {controls.suggestions}
         {controls.error && (
@@ -197,7 +242,7 @@ export function FullscreenPromptEditor({
             {controls.error}
           </div>
         )}
-        <footer className="flex shrink-0 flex-wrap items-center gap-1 border-t bg-card px-2 py-2 sm:px-4">
+        <footer className="flex shrink-0 flex-wrap items-center gap-1 border-t bg-card px-2 py-2 @md:px-4">
           {controls.attach}
           {promptFormats.map((format, index) => {
             const label =
@@ -230,7 +275,7 @@ export function FullscreenPromptEditor({
             );
           })}
           <div className="ms-auto flex items-center gap-3">
-            <span className="hidden text-xs text-muted-foreground sm:inline">
+            <span className="hidden text-xs text-muted-foreground @md:inline">
               <T>Enter for a new line</T>
             </span>
             <Button type="button" size="sm" disabled={controls.disabled} onClick={controls.onSend}>

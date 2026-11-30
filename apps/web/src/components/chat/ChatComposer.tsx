@@ -395,6 +395,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  expandedPromptHost: HTMLElement | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -1153,7 +1154,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [fullscreenSession, setFullscreenSession] = useState<symbol | null>(null);
   const canExpandPrompt =
-    !activePendingProgress && !activePendingApproval && !projectSelectionRequired;
+    props.expandedPromptHost !== null &&
+    !activePendingProgress &&
+    !activePendingApproval &&
+    !projectSelectionRequired;
   const fullscreen = canExpandPrompt && fullscreenSession !== null;
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
@@ -3857,56 +3861,61 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <Maximize2Icon />
     </Button>
   ) : null;
-  const fullscreenControls = fullscreen
-    ? {
-        onClose: () => setFullscreenSession(null),
-        onSend: handleSubmitMessageStable,
-        disabled:
-          !canOperateThread ||
-          isSendBusy ||
-          isPreparingWorktree ||
-          composerSendHeld ||
-          submissionBlocked ||
-          !hasMessageToSend ||
-          primaryActionEnvironmentUnavailable,
-        error:
-          providerInputSubmissionError ??
-          composerSubmissionError ??
-          primaryActionSendDisabledReason ??
-          props.threadError ??
-          null,
-        attachments: [
-          ...preparingComposerImages
-            .filter((pending) => !composerImages.some((image) => image.id === pending.id))
-            .map(({ id, name }) => ({ id, name })),
-          ...composerImages.map((image) => ({
-            id: image.id,
-            name: image.name,
-            previewUrl: image.previewUrl,
-            open: () => composerContextActions.expandImage(image.id),
-          })),
-          ...composerFiles.map((file) => ({
-            id: file.id,
-            name: file.name,
-            open: () => composerContextActions.openFile(file.id),
-          })),
-          ...(activeEditingQueuedAttachments ?? []).map(({ attachment, url }) => ({
-            id: attachment.id,
-            name: attachment.name,
-            previewUrl: isQueuedImageAttachment(attachment) ? (url ?? undefined) : undefined,
-            open: () =>
-              isQueuedImageAttachment(attachment)
-                ? composerContextActions.expandImage(attachment.id)
-                : setPreviewFileId(attachment.id),
-          })),
-        ],
-        attach: composerAttachButton,
-        preview: filePreview,
-        suggestions: suggestionMenu ? (
-          <div className="max-h-40 overflow-y-auto">{suggestionMenu}</div>
-        ) : null,
-      }
-    : undefined;
+  const fullscreenControls =
+    fullscreen && props.expandedPromptHost
+      ? {
+          container: props.expandedPromptHost,
+          onClose: () => setFullscreenSession(null),
+          onSend: handleSubmitMessageStable,
+          disabled:
+            !canOperateThread ||
+            isSendBusy ||
+            isPreparingWorktree ||
+            composerSendHeld ||
+            submissionBlocked ||
+            !hasMessageToSend ||
+            primaryActionEnvironmentUnavailable,
+          error:
+            providerInputSubmissionError ??
+            composerSubmissionError ??
+            primaryActionSendDisabledReason ??
+            props.threadError ??
+            null,
+          attachments: [
+            ...preparingComposerImages
+              .filter((pending) => !composerImages.some((image) => image.id === pending.id))
+              .map(({ id, name }) => ({ id, name })),
+            ...composerImages.map((image) => ({
+              id: image.id,
+              name: image.name,
+              contextIds: [toKindScopedComposerContextId("image", image.id)],
+              previewUrl: image.previewUrl,
+              open: () => composerContextActions.expandImage(image.id),
+            })),
+            ...composerFiles.map((file) => ({
+              id: file.id,
+              name: file.name,
+              contextIds: [toKindScopedComposerContextId("file", file.id)],
+              open: () => composerContextActions.openFile(file.id),
+            })),
+            ...(activeEditingQueuedAttachments ?? []).map(({ attachment, contextIds, url }) => ({
+              id: attachment.id,
+              name: attachment.name,
+              contextIds,
+              previewUrl: isQueuedImageAttachment(attachment) ? (url ?? undefined) : undefined,
+              open: () =>
+                isQueuedImageAttachment(attachment)
+                  ? composerContextActions.expandImage(attachment.id)
+                  : setPreviewFileId(attachment.id),
+            })),
+          ],
+          attach: composerAttachButton,
+          preview: filePreview,
+          suggestions: suggestionMenu ? (
+            <div className="max-h-40 overflow-y-auto">{suggestionMenu}</div>
+          ) : null,
+        }
+      : undefined;
   return (
     <form
       ref={composerFormRef}

@@ -633,6 +633,68 @@ it.each(["new", "existing"] as const)(
   },
 );
 
+it("keeps thread navigation available while editing and locates inline attachments", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("expanded-prompt", 1);
+  const other = threadWithHistory("expanded-prompt-other", 1);
+  using _environment = installFakeEnvironment([thread, other]);
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  using _uploads = acceptAttachmentUploads();
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Edit prompt in full screen" }).click();
+  const panel = page.getByRole("dialog", { name: "Edit prompt" });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(panel).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).not.toBeVisible();
+
+  const files = new DataTransfer();
+  files.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }),
+    );
+  const image = panel.getByRole("button", { name: "shot.png", exact: true });
+  await expect.element(image).toBeEnabled();
+  expect(panel.getByRole("button", { name: "Show shot.png in prompt" }).query()).toBeNull();
+  expect(image.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    editor.element().getBoundingClientRect().right,
+  );
+
+  await userEvent.keyboard("Look here");
+  const documentFile = new DataTransfer();
+  documentFile.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+  editor
+    .element()
+    .dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: documentFile, bubbles: true, cancelable: true }),
+    );
+  await panel.getByRole("button", { name: "Show notes.txt in prompt" }).click();
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
+
+  await page.getByText(other.title, { exact: true }).click();
+  await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
+  await expect.element(panel).not.toBeInTheDocument();
+  await page.getByText(thread.title, { exact: true }).click();
+  await expect.element(editor.getByRole("button", { name: /notes\.txt/ })).toBeVisible();
+  expect(editor.element().textContent).toContain("Look here");
+});
+
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);

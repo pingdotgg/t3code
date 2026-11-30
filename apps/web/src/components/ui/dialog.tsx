@@ -114,13 +114,15 @@ function DialogPopup({
   closeButtonSize = "icon",
   bottomStickOnMobile = true,
   variant = "default",
+  container,
   mediaControlsPlacement = "outside",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
-  variant?: "default" | "media" | "fullscreen";
+  variant?: "default" | "media" | "panel";
+  container?: DialogPrimitive.Portal.Props["container"];
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -130,14 +132,14 @@ function DialogPopup({
     render: (
       <DialogPrimitive.Popup
         className={cn(
-          variant === "fullscreen"
-            ? "flex h-full min-h-0 w-full flex-col bg-background outline-none"
+          variant === "panel"
+            ? "pointer-events-auto absolute inset-0 flex flex-col bg-background pb-safe outline-none"
             : variant === "media"
               ? DIALOG_MEDIA_POPUP_CLASS
               : DIALOG_POPUP_CLASS,
           "row-start-2 text-popover-foreground",
           variant === "default" && "max-h-full max-w-lg",
-          bottomStickOnMobile && variant !== "fullscreen" && DIALOG_MOBILE_SHEET_CLASS,
+          bottomStickOnMobile && variant !== "panel" && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
         data-slot="dialog-popup"
@@ -160,8 +162,9 @@ function DialogPopup({
   });
   // macOS has no CSS window-controls overlay, so use the platform titlebar height.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+  if (variant === "panel") return <DialogPortal container={container}>{popup}</DialogPortal>;
   return (
-    <DialogPortal>
+    <DialogPortal container={container}>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       <DialogBackdrop
         className={variant === "media" ? "z-[60]" : undefined}
@@ -169,11 +172,7 @@ function DialogPopup({
       />
       <DialogViewport
         className={cn(
-          bottomStickOnMobile &&
-            variant !== "fullscreen" &&
-            "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
-          variant === "fullscreen" &&
-            "grid-rows-[0_minmax(0,1fr)] p-0 pt-(--native-titlebar-height) pb-[env(safe-area-inset-bottom)] bg-background",
+          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
           variant === "media" &&
             "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
           variant === "media" &&
@@ -181,11 +180,9 @@ function DialogPopup({
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
         )}
         style={
-          variant === "fullscreen"
-            ? { paddingTop: nativeTitlebarHeight }
-            : variant === "media"
-              ? ({ "--media-dialog-titlebar-height": `${nativeTitlebarHeight}px` } as CSSProperties)
-              : undefined
+          variant === "media"
+            ? ({ "--media-dialog-titlebar-height": `${nativeTitlebarHeight}px` } as CSSProperties)
+            : undefined
         }
       >
         {popup}
