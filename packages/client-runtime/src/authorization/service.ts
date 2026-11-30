@@ -65,7 +65,10 @@ export interface AuthorizedRemoteEnvironment {
 }
 
 export interface RemoteEnvironmentAuthorizationOptions {
-  /** Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first. */
+  /**
+   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
+   */
   readonly directWebSocketHeaders?: boolean;
 }
 

@@ -14,6 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -138,10 +139,27 @@ const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
 
 type ShellOriginIdentity = Omit<Persistence.ShellCacheOrigin, "snapshotAt">;
 
+type OpeningVerification =
+  | { readonly kind: "matched"; readonly identity: ShellOriginIdentity }
+  | { readonly kind: "mismatched"; readonly identity: ShellOriginIdentity | null }
+  | { readonly kind: "rejected" };
+
+const pollOpeningVerification = (verification: Deferred.Deferred<OpeningVerification>) =>
+  Deferred.poll(verification).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeedNone,
+        onSome: Effect.asSome,
+      }),
+    ),
+  );
+
 interface ShellSubscription {
   readonly session: RpcSession;
   /** What a snapshot from this subscription descends from; null when the server did not say. */
   readonly identity: ShellOriginIdentity | null;
+  /** Set on pipelined opening sessions until initialConfig validates environmentId and flags. */
+  readonly verification?: Deferred.Deferred<OpeningVerification>;
 }
 
 function shellIdentity(
@@ -503,16 +521,34 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [RpcSession, OrchestrationV2ShellStreamItem]>,
   ) {
-    // Read under the lock: items buffered across a session change must not land on the
-    // rows the next session loaded.
-    const subscription = yield* Ref.get(activeSubscription);
-    yield* applyLocked(
-      entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
-      subscription?.identity ?? null,
-      undefined,
-      subscription?.session,
+    // Buffer opening-session items until initialConfig validates environmentId and shell flags
+    // so an unverified or wrong-environment socket cannot publish or cache rows under environmentId.
+    const pending = yield* Ref.get(activeSubscription);
+    if (
+      pending?.verification !== undefined &&
+      entries.some(([session]) => session === pending.session)
+    ) {
+      const outcome = yield* Deferred.await(pending.verification);
+      if (outcome.kind !== "matched") return;
+    }
+    yield* snapshotWriteLock.withPermit(
+      Effect.gen(function* () {
+        // Read under the lock: items buffered across a session change must not land on the
+        // rows the next session loaded.
+        const subscription = yield* Ref.get(activeSubscription);
+        if (subscription?.verification !== undefined) {
+          const settled = yield* pollOpeningVerification(subscription.verification);
+          if (Option.isNone(settled) || settled.value.kind !== "matched") return;
+        }
+        yield* applyLocked(
+          entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
+          subscription?.identity ?? null,
+          undefined,
+          subscription?.session,
+        );
+      }),
     );
-  }, snapshotWriteLock.withPermit);
+  });
 
   const stateScope = yield* Effect.scope;
   // Each full snapshot supersedes the previous one's fill; links from an older snapshot must
@@ -731,25 +767,58 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const currentPrepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
         const descriptorIdentity = descriptorShellIdentity(currentPrepared?.descriptor);
         let identity: ShellOriginIdentity | null;
+        let verification: Deferred.Deferred<OpeningVerification> | undefined;
+        let reloadQueued = false;
+        const queueMismatchReload = Effect.suspend(() => {
+          if (reloadQueued) return Effect.void;
+          reloadQueued = true;
+          return Ref.set(origin, undefined).pipe(
+            Effect.andThen(Queue.offer(reloadRequests, undefined)),
+          );
+        });
         if (verifiedConfigIdentity.has(session)) {
           identity = verifiedConfigIdentity.get(session) ?? null;
         } else if (descriptorIdentity !== null && supervisor.openingSession !== undefined) {
           identity = descriptorIdentity;
-          // Verify live config flags in parallel; reload only if the server disagrees with its descriptor.
+          verification = yield* Deferred.make<OpeningVerification>();
+          const currentVerification = verification;
+          // Verify live config identity and flags in parallel; applyItems buffers until settled.
           yield* session.initialConfig.pipe(
-            Effect.map((config) => shellIdentity(config.environment, config)),
-            Effect.orElseSucceed(() => null),
-            Effect.flatMap((liveIdentity) => {
-              verifiedConfigIdentity.set(session, liveIdentity);
-              if (liveIdentity !== null && sameShellIdentity(descriptorIdentity, liveIdentity)) {
-                return Effect.void;
-              }
-              return Effect.gen(function* () {
-                const active = yield* Ref.get(activeSubscription);
-                if (active?.session !== session) return;
-                yield* Ref.set(origin, undefined);
-                yield* Queue.offer(reloadRequests, undefined);
-              });
+            Effect.matchEffect({
+              onFailure: () =>
+                Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
+              onSuccess: (config) => {
+                if (config.environment.environmentId !== environmentId) {
+                  return Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(
+                    Effect.asVoid,
+                  );
+                }
+                const liveIdentity = shellIdentity(config.environment, config);
+                verifiedConfigIdentity.set(session, liveIdentity);
+                if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
+                  return Deferred.succeed(currentVerification, {
+                    kind: "matched",
+                    identity: liveIdentity,
+                  }).pipe(Effect.asVoid);
+                }
+                return Deferred.succeed(currentVerification, {
+                  kind: "mismatched",
+                  identity: liveIdentity,
+                }).pipe(
+                  Effect.andThen(
+                    Effect.gen(function* () {
+                      const active = yield* Ref.get(activeSubscription);
+                      if (
+                        active?.session !== session ||
+                        active.verification !== currentVerification
+                      ) {
+                        return;
+                      }
+                      yield* queueMismatchReload;
+                    }),
+                  ),
+                );
+              },
             }),
             Effect.forkIn(stateScope),
           );
@@ -760,12 +829,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           );
           verifiedConfigIdentity.set(session, identity);
         }
+        const early = yield* useEarlyLoad(currentPrepared, session);
+        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity);
+        if (verification !== undefined) {
+          const settled = yield* pollOpeningVerification(verification);
+          if (Option.isSome(settled)) {
+            if (settled.value.kind === "matched") {
+              identity = settled.value.identity;
+              verification = undefined;
+            } else if (settled.value.kind === "mismatched") {
+              identity = settled.value.identity;
+              verification = undefined;
+              yield* Ref.set(origin, undefined);
+            }
+          }
+        }
         const { omitIdleSubagents, omitOlderSettled } = identity ?? {
           omitIdleSubagents: false,
           omitOlderSettled: false,
         };
-        const early = yield* useEarlyLoad(currentPrepared, session);
-        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity);
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
         let loaded =
@@ -777,7 +859,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               ? earlyExit.value
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
-        yield* Ref.set(activeSubscription, { session, identity });
+        yield* Ref.set(activeSubscription, {
+          session,
+          identity,
+          ...(verification === undefined ? {} : { verification }),
+        });
+        if (verification !== undefined) {
+          const settled = yield* pollOpeningVerification(verification);
+          if (Option.isSome(settled) && settled.value.kind === "mismatched") {
+            yield* queueMismatchReload;
+          }
+        }
         yield* Ref.set(awaitingCompletion, true);
         yield* setSynchronizing;
 

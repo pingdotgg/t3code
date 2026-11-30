@@ -1839,4 +1839,184 @@ describe("environment shell cold start", () => {
       yield* h.liveAt(HTTP_SEQUENCE + 1);
     }),
   );
+
+  it.effect(
+    "buffers opening-session snapshots until initialConfig validates environmentId and discards mismatches",
+    () =>
+      Effect.gen(function* () {
+        const makeOpeningHarness = Effect.fn("test.makeOpeningHarness")(function* (
+          initialConfig: RpcSession.RpcSession["initialConfig"],
+          options?: {
+            readonly relay?: boolean;
+            readonly holdEarlyLoad?: boolean;
+          },
+        ) {
+          const subscriptions = yield* Queue.unbounded<{
+            readonly input: unknown;
+            readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+          }>();
+          const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
+          const releaseLoad = yield* Deferred.make<void>();
+          const client = {
+            [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+              Stream.unwrap(
+                Effect.gen(function* () {
+                  const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                  yield* Queue.offer(subscriptions, { input, events });
+                  return Stream.fromQueue(events);
+                }),
+              ),
+          } as unknown as WsRpcProtocolClient;
+          const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+            Option.some({
+              ...session(client),
+              initialConfig,
+            }),
+          );
+          const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+            Option.some({
+              ...PREPARED,
+              ...(options?.relay === true
+                ? {
+                    target: {
+                      ...PREPARED.target,
+                      _tag: "RelayConnectionTarget",
+                    } as unknown as PreparedConnection["target"],
+                  }
+                : {}),
+              descriptor: FAMILY_DESCRIPTOR,
+            }),
+          );
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+            session: yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>()),
+            openingSession,
+            prepared,
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+          const cache = Persistence.EnvironmentCacheStore.of({
+            loadShell: () => Effect.succeedNone,
+            saveShell: (_environmentId, snapshot) =>
+              Queue.offer(saved, snapshot).pipe(Effect.asVoid),
+            loadThread: () => Effect.succeedNone,
+            saveThread: () => Effect.void,
+            removeThread: () => Effect.void,
+            loadServerConfig: () => Effect.succeedNone,
+            saveServerConfig: () => Effect.void,
+            loadVcsRefs: () => Effect.succeedNone,
+            saveVcsRefs: () => Effect.void,
+            removeVcsRefs: () => Effect.void,
+            clearVcsRefs: () => Effect.void,
+            clear: () => Effect.void,
+          });
+          const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+            load: () =>
+              options?.holdEarlyLoad === true
+                ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
+                : Effect.succeedNone,
+          });
+          const shellState = yield* makeEnvironmentShellState().pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+            Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+          );
+          return { subscriptions, saved, shellState, releaseLoad };
+        });
+
+        // 1. Wrong environmentId on opening session must not publish or cache rows.
+        const wrongConfig = yield* Deferred.make<never>();
+        const wrong = yield* makeOpeningHarness(Deferred.await(wrongConfig) as never);
+        const wrongSub = yield* Queue.take(wrong.subscriptions);
+        expect(wrongSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+        yield* Queue.offerAll(wrongSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 99 } },
+          { kind: "synchronized" },
+        ]);
+        yield* TestClock.adjust("1 millis");
+        expect((yield* SubscriptionRef.get(wrong.shellState)).snapshot).toEqual(Option.none());
+        yield* Deferred.succeed(wrongConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: EnvironmentId.make("environment-other"),
+          },
+        } as never);
+        yield* TestClock.adjust("500 millis");
+        expect((yield* SubscriptionRef.get(wrong.shellState)).snapshot).toEqual(Option.none());
+        expect(yield* Queue.size(wrong.saved)).toBe(0);
+
+        // 2. Descriptor/config mismatch resolved while awaitEarlyLoad is suspended uses live flags.
+        const mismatchConfig = yield* Deferred.make<never>();
+        const preMismatch = yield* makeOpeningHarness(Deferred.await(mismatchConfig) as never, {
+          relay: true,
+          holdEarlyLoad: true,
+        });
+        yield* TestClock.adjust("1 millis");
+        yield* Deferred.succeed(mismatchConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: TARGET.environmentId,
+          },
+          shellThreadFamilies: false,
+          shellOlderSettled: false,
+        } as never);
+        yield* TestClock.adjust("1 millis");
+        yield* Deferred.succeed(preMismatch.releaseLoad, undefined);
+        const liveSub = yield* Queue.take(preMismatch.subscriptions);
+        expect(liveSub.input).toEqual({ requestCompletionMarker: true });
+        yield* Queue.offerAll(liveSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 42 } },
+          { kind: "synchronized" },
+        ]);
+        yield* SubscriptionRef.changes(preMismatch.shellState).pipe(
+          Stream.filter(
+            (state) =>
+              state.status === "live" &&
+              Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 42),
+          ),
+          Stream.runHead,
+        );
+
+        // 3. Descriptor/config mismatch resolved after registration discards stale items and reloads.
+        const lateMismatchConfig = yield* Deferred.make<never>();
+        const lateMismatch = yield* makeOpeningHarness(Deferred.await(lateMismatchConfig) as never);
+        const firstSub = yield* Queue.take(lateMismatch.subscriptions);
+        expect(firstSub.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+        yield* Queue.offerAll(firstSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 55 } },
+          { kind: "synchronized" },
+        ]);
+        yield* TestClock.adjust("1 millis");
+        expect((yield* SubscriptionRef.get(lateMismatch.shellState)).snapshot).toEqual(
+          Option.none(),
+        );
+        yield* Deferred.succeed(lateMismatchConfig, {
+          ...FAMILY_CONFIG,
+          environment: {
+            ...FAMILY_CONFIG.environment,
+            environmentId: TARGET.environmentId,
+          },
+          shellThreadFamilies: false,
+          shellOlderSettled: false,
+        } as never);
+        const reloadedSub = yield* Queue.take(lateMismatch.subscriptions);
+        expect(reloadedSub.input).toEqual({ requestCompletionMarker: true });
+        yield* Queue.offerAll(reloadedSub.events, [
+          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 56 } },
+          { kind: "synchronized" },
+        ]);
+        yield* SubscriptionRef.changes(lateMismatch.shellState).pipe(
+          Stream.filter(
+            (state) =>
+              state.status === "live" &&
+              Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 56),
+          ),
+          Stream.runHead,
+        );
+      }),
+  );
 });
