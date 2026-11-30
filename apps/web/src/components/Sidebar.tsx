@@ -3415,7 +3415,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             sensors={dndSensors}
             autoScroll={isContextDrag || isSearchingThreads ? false : SIDEBAR_AUTO_SCROLL}
             collisionDetection={dndCollisionDetection}
-            modifiers={isSearchingThreads ? undefined : dndModifiers}
+            modifiers={isSearchingThreads ? [] : dndModifiers}
             onDragStart={
               isSearchingThreads
                 ? (event) => {
@@ -3423,8 +3423,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   }
                 : handleThreadDragStart
             }
-            onDragOver={isSearchingThreads ? undefined : handleThreadDragOver}
-            onDragEnd={isSearchingThreads ? undefined : handleThreadDragEnd}
+            onDragOver={isSearchingThreads ? () => {} : handleThreadDragOver}
+            onDragEnd={isSearchingThreads ? () => {} : handleThreadDragEnd}
           >
             <SortableContext
               items={isSearchingThreads ? [] : sortableIds}
