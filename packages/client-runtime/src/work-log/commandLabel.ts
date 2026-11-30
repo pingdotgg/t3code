@@ -376,7 +376,11 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
       i += 1;
     } else if ((ch === '"' || ch === "'") && (top === ")" || top === "}")) stack.push(ch);
     else if (ch === "(" && top === ")") stack.push(top);
-    else if (ch === "#" && top === ")" && wordStart) i = text.indexOf("\n", i + 1) >>> 0;
+    else if (ch === "#" && top === ")" && wordStart) {
+      const newline = text.indexOf("\n", i + 1);
+      if (newline === -1) return text.length;
+      i = newline;
+    }
     if (stack.length === 0) return i;
     if (ch !== "#" && !(ch === "\\" && text[i] === "\n"))
       wordStart = pair === "(" || (top === ")" && (hasWordSeparator(ch) || ";&|(".includes(ch)));
