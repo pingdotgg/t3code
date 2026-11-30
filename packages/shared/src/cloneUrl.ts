@@ -116,7 +116,12 @@ const WINDOWS_DEVICE_NAME =
 export function cloneUrlRepositoryPath(url: string): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
-  let repositoryPath = parsed.scp ? withoutScpQuery(parsed.path) : parsed.path.split(/[?#]/, 1)[0]!;
+  let repositoryPath = parsed.scp
+    ? withoutScpQuery(parsed.path)
+    : parsed.protocol === "ssh"
+      ? // Git sends `#` in an ssh:// path and keeps a `%` that starts no escape as typed.
+        parsed.path.split("?", 1)[0]!.replace(/%(?![\da-f]{2})/gi, "%25")
+      : parsed.path.split(/[?#]/, 1)[0]!;
   try {
     if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
   } catch {
