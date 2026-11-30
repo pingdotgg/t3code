@@ -24,7 +24,7 @@ import { kinSentences } from "./kinScreenState.ts";
 /** Settings › Kin's computer, and the trouble card in the owner's chat: one set of words. */
 export const KIN_HOST_COPY = {
   title: "Kin's computer",
-  purpose: "How Kin's computer is doing, and what you can fix from here.",
+  purpose: "How Kin's computer is doing.",
   space: "Space",
   backups: "Backups",
   agents: "Agents",
@@ -47,8 +47,8 @@ export const KIN_HOST_COPY = {
   noSpaceReading: "Kin couldn't read how much space is left.",
   low: "Low",
   out: "Full",
-  /** Under a low or full disk: what running out means. */
-  lowDetail: "Agents pause when the space runs out, until some is freed.",
+  /** Under a low or full disk's bar: what to do, and what running out means. */
+  lowDetail: "Free up space on Kin's computer. When it runs out, agents pause until some is freed.",
   failing: "Failing",
   notSetUp:
     "Nightly backups aren't set up on this computer. Whoever set up Kin's computer can turn them on.",
@@ -90,10 +90,12 @@ export const kinHostWhen =
   (iso: string): string => {
     const at = Date.parse(iso);
     if (!Number.isFinite(at)) return iso;
-    return formatKinWhen(
-      at,
-      formatKinWhen(at, "date") === formatKinWhen(now, "date") ? "time" : "dateTime",
-    );
+    const day = formatKinWhen(at, "date");
+    // Today and yesterday say so, so a time alone is never read as the wrong day.
+    if (day === formatKinWhen(now, "date")) return `Today, ${formatKinWhen(at, "time")}`;
+    if (day === formatKinWhen(now - 86_400_000, "date"))
+      return `Yesterday, ${formatKinWhen(at, "time")}`;
+    return formatKinWhen(at, "dateTime");
   };
 
 export interface KinTroubleActionView {
