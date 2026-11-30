@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   OrchestrationV2SearchThreadInput,
@@ -588,6 +589,13 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** Undeleted subagents and side chats in the thread's root family, archived or not, with their parent. */
+  readonly listLiveNestedThreads: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
+    ProjectionStoreV2Error
+  >;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -6923,6 +6931,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    // Subagents and side chats share their parent's root, so the root index bounds the read.
+    const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
+      sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
+          t.thread_id,
+          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE CASE WHEN json_valid(t.payload_json)
+            THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
+            SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+            FROM orchestration_v2_projection_threads member
+            WHERE member.thread_id = ${threadId}
+          )
+          AND t.deleted_at IS NULL
+          AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+          AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            OR json_extract(t.payload_json, '$.lineage.sideChat') = 1)
+        ORDER BY t.thread_id`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            parentThreadId: ThreadId.make(row.parent_thread_id),
+          })),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -6953,6 +6986,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? Effect.succeed(null)
             : decodeTurnItemPayload(rows[0].payload_json),
         ),
+        Effect.flatMap((item) => {
+          if (item?.type !== "notification" || item.detail?.trim() || item.runId === null) {
+            return Effect.succeed(item);
+          }
+          const prefix = truncatedCommandNotificationPrefix(item);
+          if (prefix === undefined) return Effect.succeed(item);
+          // The legacy notice has no command ID. A unique prefix within the same run is enough.
+          return sql<{ command: string }>`
+            SELECT DISTINCT trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}) AS command
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND run_id = ${item.runId}
+              AND ordinal < ${item.ordinal} AND type = 'command_execution'
+              AND provider_thread_id IS ${item.providerThreadId}
+              AND substr(ltrim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE}), 1, length(${prefix})) = ${prefix}
+            LIMIT 2
+          `.pipe(
+            Effect.map((commands) =>
+              commands.length === 1 ? { ...item, detail: commands[0]!.command } : item,
+            ),
+          );
+        }),
         Effect.mapError(controlReadError(threadId)),
       );
 
@@ -10234,6 +10288,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
