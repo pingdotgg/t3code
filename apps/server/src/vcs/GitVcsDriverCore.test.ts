@@ -7027,6 +7027,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("refName operations", () => {
+    it.effect("resolves colliding branch names before paginating the mixed ref list", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const name = "origin/topic";
+        yield* git(cwd, ["remote", "add", "origin", "."]);
+        yield* git(cwd, ["branch", name]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/topic"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        for (const { options, isRemote, totalCount } of [
+          { options: {}, isRemote: false, totalCount: 1 },
+          { options: { refKind: "remote" }, isRemote: true, totalCount: 1 },
+          { options: { includeMatchingRemoteRefs: true }, isRemote: true, totalCount: 2 },
+        ] as const) {
+          const first = yield* driver.listRefs({ cwd, query: name, limit: 1, ...options });
+          assert.deepEqual(
+            first.refs.map((ref) => [ref.name, ref.isRemote]),
+            [[name, isRemote]],
+          );
+          assert.equal(first.totalCount, totalCount);
+          if (totalCount === 2) {
+            assert.equal(first.nextCursor, 1);
+            const next = yield* driver.listRefs({ cwd, query: name, cursor: 1, ...options });
+            assert.deepEqual(
+              next.refs.map((ref) => [ref.name, ref.isRemote]),
+              [[name, false]],
+            );
+          } else {
+            assert.isNull(first.nextCursor);
+          }
+        }
+      }),
+    );
+
     it.effect("lists root and upstream metadata and optionally includes matching remote refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
