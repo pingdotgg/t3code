@@ -86,6 +86,11 @@ describe("inlineCodeFilePathCandidate", () => {
       "\\\\server\\share\\Project\\Guide Notes.md:10-20",
     ],
     ["\\\\server\\Shared Docs\\Guide.md", "\\\\server\\Shared Docs\\Guide.md"],
+    // regression: #46241 consecutive spaces stay inside one path
+    [String.raw`C:\My  Folder\notes.md#L10-L20`, String.raw`C:\My  Folder\notes.md#L10-L20`],
+    [String.raw`\\server\Team  Share\notes.md`, String.raw`\\server\Team  Share\notes.md`],
+    ["/Users/me/Path  Test/notes.md", "/Users/me/Path  Test/notes.md"],
+    ["/Users/me/tool  --fast notes.md", null],
     ["\\\\server name\\share\\Guide Notes.md", null],
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
