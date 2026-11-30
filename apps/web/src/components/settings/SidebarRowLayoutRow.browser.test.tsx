@@ -9,6 +9,9 @@ describe("SidebarRowLayoutRow", () => {
   // A release outside the dialog leaves its outside-press handler armed, and the next click inside
   // closes the dialog.
   it("releases a dragged layout item inside the dialog", async () => {
+    // At the default narrow viewport the overlay ends up away from the pointer, so the release
+    // never lands on it.
+    await page.viewport(1280, 900);
     await using screen = await render(<SidebarRowLayoutRow />);
     await userEvent.click(screen.getByRole("button", { name: "Customize" }));
     const dialog = page.getByRole("dialog", { name: "Sidebar thread rows" });
@@ -21,8 +24,8 @@ describe("SidebarRowLayoutRow", () => {
     document.addEventListener("mouseup", record, true);
     try {
       await userEvent.dragAndDrop(
-        page.getByRole("button", { name: "Move Spacer" }).first(),
-        page.getByRole("button", { name: "Move Project name" }),
+        dialog.getByRole("button", { name: "Move Spacer" }).first(),
+        dialog.getByRole("button", { name: "Move Project name" }),
         { steps: 10 },
       );
     } finally {
