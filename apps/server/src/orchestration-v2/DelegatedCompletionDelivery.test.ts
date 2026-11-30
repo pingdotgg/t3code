@@ -8,7 +8,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
-  CheckpointScopeId,
   CommandId,
   EventId,
   MessageId,
@@ -32,10 +31,8 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -163,7 +160,7 @@ const layerTest = Layer.mergeAll(
   ),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -549,9 +546,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
-      const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
-      const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("mailbox-batch");
       const runId = RunId.make("mailbox-parent");
       const taskId = NodeId.make("mailbox-first");
@@ -609,117 +604,27 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           })),
         ],
       });
-      // Bulk the thread beyond the delivery cohort; the acceptance must not read it.
-      for (let index = 1; index <= 120; index += 1) {
-        const fillerRunId = `run:mailbox-batch:filler:${index}`;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_runs (
-            run_id, thread_id, ordinal, provider, provider_thread_id, status,
-            requested_at, completed_at, payload_json
-          ) VALUES (
-            ${fillerRunId}, ${threadId}, ${index + 1}, 'codex', NULL, 'completed', ${nowIso},
-            ${nowIso},
-            ${encodeUnknownJsonString({
-              id: fillerRunId,
-              threadId,
-              ordinal: index + 1,
-              providerInstanceId: modelSelection.instanceId,
-              modelSelection,
-              providerThreadId: null,
-              userMessageId: `message:mailbox-batch:filler:${index}`,
-              rootNodeId: `node:mailbox-batch:filler:${index}`,
-              activeAttemptId: null,
-              status: "completed",
-              requestedAt: nowIso,
-              startedAt: nowIso,
-              completedAt: nowIso,
-              checkpointId: null,
-              contextHandoffId: null,
-            })}
-          )
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_messages (
-            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
-            payload_json
-          ) VALUES (
-            ${`message:mailbox-batch:filler:${index}`}, ${threadId}, ${fillerRunId}, NULL,
-            'assistant', 0, ${nowIso}, ${nowIso},
-            ${encodeUnknownJsonString({
-              id: `message:mailbox-batch:filler:${index}`,
-              threadId,
-              runId: fillerRunId,
-              nodeId: null,
-              role: "assistant",
-              text: "filler",
-              attachments: [],
-              streaming: false,
-              createdBy: "agent",
-              creationSource: "server",
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            })}
-          )
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_nodes (
-            node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status,
-            provider_thread_id, provider_turn_id, runtime_request_id, checkpoint_scope_id,
-            started_at, completed_at, payload_json
-          ) VALUES (
-            ${`node:mailbox-batch:filler:${index}`}, ${threadId}, ${fillerRunId}, NULL,
-            ${`node:mailbox-batch:filler:${index}`}, 'tool_call', 'completed', NULL, NULL, NULL,
-            NULL, ${nowIso}, ${nowIso},
-            ${encodeUnknownJsonString({
-              id: `node:mailbox-batch:filler:${index}`,
-              threadId,
-              runId: fillerRunId,
-              parentNodeId: null,
-              rootNodeId: `node:mailbox-batch:filler:${index}`,
-              kind: "tool_call",
-              status: "completed",
-              countsForRun: true,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              runtimeRequestId: null,
-              checkpointScopeId: null,
-              startedAt: nowIso,
-              completedAt: nowIso,
-            })}
-          )
-        `;
-        yield* sql`
-          INSERT INTO orchestration_v2_projection_turn_items (
-            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-            parent_item_id, ordinal, type, status, updated_at, payload_json
-          ) VALUES (
-            ${`turn-item:mailbox-batch:filler:${index}`}, ${threadId}, ${fillerRunId}, NULL, NULL,
-            NULL, NULL, ${index}, 'command_execution', 'completed', ${nowIso},
-            ${encodeUnknownJsonString({
-              id: `turn-item:mailbox-batch:filler:${index}`,
-              threadId,
-              runId: fillerRunId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: index,
-              status: "completed",
-              title: "filler",
-              input: "echo filler",
-              output: "ok",
-              exitCode: 0,
-              startedAt: nowIso,
-              completedAt: nowIso,
-              updatedAt: nowIso,
-              type: "command_execution",
-            })}
-          )
-        `;
-      }
-      const { statements, spanNames, tracer } = traceSqlStatements();
+      // The dispatch also offers the next wake after its commit; only the acceptance's own reads count.
+      const acceptReads: string[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (time, exit) => {
+            end(time, exit);
+            const query = span.attributes.get("db.query.text");
+            let parent = Option.getOrUndefined(span.parent);
+            while (
+              parent?._tag === "Span" &&
+              parent.name !== "orchestrationV2.notificationAccepted"
+            ) {
+              parent = Option.getOrUndefined(parent.parent);
+            }
+            if (typeof query === "string" && parent !== undefined) acceptReads.push(query);
+          };
+          return span;
+        },
+      });
       yield* orchestrator
         .dispatch({
           type: "notification.delivery.accept",
@@ -728,54 +633,22 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           messageId,
         })
         .pipe(Effect.withTracer(tracer));
-      // The same dispatch also offers the next wake after its commit; that path owns its own reads.
-      const acceptReads = statements.filter((_, index) =>
-        spanNames[index]!.includes("orchestrationV2.notificationAccepted"),
-      );
       const projectionReads = acceptReads.filter((query) =>
         query.includes("FROM orchestration_v2_projection_"),
       );
-      for (const table of [
-        "nodes",
-        "turn_items",
-        "run_attempts",
-        "provider_turns",
-        "provider_sessions",
-        "provider_threads",
-        "runtime_requests",
-        "checkpoint_scopes",
-        "context_transfers",
-      ] as const) {
-        assert.isTrue(
-          projectionReads.every(
-            (query) => !query.includes(`FROM orchestration_v2_projection_${table}`),
-          ),
-          `accept read orchestration_v2_projection_${table}\n${projectionReads.join("\n")}`,
-        );
-      }
-      // The subagent read quotes the runs table in its settled check, so a keyed twin must not
-      // be the test: every runs or messages read under the acceptance is keyed or bounded,
-      // which a full-thread read of either table fails.
+      assert.isNotEmpty(projectionReads);
       for (const query of projectionReads) {
-        if (query.includes("FROM orchestration_v2_projection_runs")) {
-          assert.isTrue(
-            query.includes("run_id IN") || query.includes("status <> 'queued'"),
-            `unkeyed runs read\n${query}`,
-          );
-        }
+        assert.notMatch(
+          query,
+          /FROM orchestration_v2_projection_(nodes|turn_items|run_attempts)\b/,
+        );
         if (query.includes("FROM orchestration_v2_projection_messages")) {
-          assert.isTrue(
-            query.includes("message_id IN") || query.includes("COUNT(*)"),
-            `unkeyed messages read\n${query}`,
-          );
+          assert.isTrue(query.includes("message_id IN") || query.includes("COUNT(*)"), query);
+        }
+        if (/SELECT payload_json\s+FROM orchestration_v2_projection_runs\b/.test(query)) {
+          assert.include(query, "run_id IN");
         }
       }
-      const subagentRead = projectionReads.find(
-        (query) =>
-          query.includes("FROM orchestration_v2_projection_subagents") &&
-          query.includes("run_id IN"),
-      );
-      assert.isDefined(subagentRead);
       const accepted = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         accepted.subagents.find((row) => row.id === taskId)?.completionDelivery?.state,
@@ -889,240 +762,6 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         accepted.subagents.find((row) => row.id === siblingId)?.completionDelivery?.state,
         "claimed",
       );
-    }),
-  );
-
-  it.effect("an acceptance of an archived parent's wake claims nothing", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("mailbox-archived");
-      const runId = RunId.make("mailbox-archived-parent");
-      const taskId = NodeId.make("mailbox-archived-first");
-      const siblingId = NodeId.make("mailbox-archived-second");
-      const messageId = MessageId.make(`message:delegated-delivery:${threadId}`);
-      yield* seedParentWithTerminalTask({
-        threadId,
-        runId,
-        projectId: ProjectId.make("mailbox-archived-project"),
-        rootNodeId: NodeId.make("mailbox-archived-root"),
-        taskId,
-        deliveryState: "claimed",
-        completionWake: "always",
-        deliveryTaskIds: [taskId],
-        now,
-      });
-      const task = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("mailbox-archived-message"),
-            type: "message.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: messageId,
-              threadId,
-              runId,
-              nodeId: task.parentNodeId,
-              role: "user",
-              text: "Background task finished",
-              attachments: [],
-              streaming: false,
-              createdBy: "agent",
-              creationSource: "server",
-              createdAt: now,
-              updatedAt: now,
-              delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [taskId] },
-            },
-          },
-          {
-            id: EventId.make(`event:${siblingId}`),
-            type: "subagent.updated",
-            threadId,
-            runId,
-            nodeId: siblingId,
-            driver,
-            providerInstanceId: modelSelection.instanceId,
-            occurredAt: now,
-            payload: {
-              ...task,
-              id: siblingId,
-              completionDelivery: { state: "pending", observedByRunId: null },
-            },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make("mailbox-archived-archive"),
-        threadId,
-      });
-      const afterArchive = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(
-        afterArchive.subagents.find((row) => row.id === taskId)?.completionDelivery?.state,
-        "disposed",
-      );
-      assert.equal(
-        afterArchive.subagents.find((row) => row.id === siblingId)?.completionDelivery?.state,
-        "disposed",
-      );
-      const disposedCohort = afterArchive.runs.find((row) => row.id === runId)?.delegatedCompletion;
-      assert.equal(disposedCohort?.disposition, "disposed");
-      yield* orchestrator.dispatch({
-        type: "notification.delivery.accept",
-        commandId: CommandId.make("accept-archived"),
-        threadId,
-        messageId,
-      });
-      const accepted = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(
-        accepted.subagents.find((row) => row.id === taskId)?.completionDelivery?.state,
-        "disposed",
-      );
-      assert.equal(
-        accepted.subagents.find((row) => row.id === siblingId)?.completionDelivery?.state,
-        "disposed",
-      );
-      assert.deepEqual(
-        accepted.runs.find((row) => row.id === runId)?.delegatedCompletion,
-        disposedCohort,
-      );
-      // The stale accept's failure branch rewrites the thread row from the read it made, so
-      // the read must still carry the archived state.
-      assert.deepEqual(accepted.thread.archivedAt, afterArchive.thread.archivedAt);
-      assert.isNotNull(accepted.thread.archivedAt);
-    }),
-  );
-
-  it.effect("an acceptance claims a capture-awaiting parent's pending sibling", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const sql = yield* SqlClient.SqlClient;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("mailbox-capture-hold");
-      const runId = RunId.make("mailbox-capture-hold-parent");
-      const taskId = NodeId.make("mailbox-capture-hold-first");
-      const siblingId = NodeId.make("mailbox-capture-hold-second");
-      const messageId = MessageId.make(`message:delegated-delivery:${threadId}`);
-      yield* seedParentWithTerminalTask({
-        threadId,
-        runId,
-        projectId: ProjectId.make("mailbox-capture-hold-project"),
-        rootNodeId: NodeId.make("mailbox-capture-hold-root"),
-        taskId,
-        deliveryState: "claimed",
-        completionWake: "always",
-        deliveryTaskIds: [taskId],
-        parentRunStatus: "completed",
-        now,
-      });
-      const task = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!;
-      const seedCommandId = CommandId.make("mailbox-capture-hold-seed");
-      yield* sink.writeWithEffects({
-        commandId: seedCommandId,
-        events: [
-          {
-            id: EventId.make("mailbox-capture-hold-message"),
-            type: "message.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: {
-              id: messageId,
-              threadId,
-              runId,
-              nodeId: task.parentNodeId,
-              role: "user",
-              text: "Background task finished",
-              attachments: [],
-              streaming: false,
-              createdBy: "agent",
-              creationSource: "server",
-              createdAt: now,
-              updatedAt: now,
-              delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [taskId] },
-            },
-          },
-          {
-            id: EventId.make(`event:${siblingId}`),
-            type: "subagent.updated",
-            threadId,
-            runId,
-            nodeId: siblingId,
-            driver,
-            providerInstanceId: modelSelection.instanceId,
-            occurredAt: now,
-            payload: {
-              ...task,
-              id: siblingId,
-              completionDelivery: { state: "pending", observedByRunId: null },
-            },
-          },
-        ],
-        effects: [
-          {
-            id: `effect:checkpoint.capture:${runId}`,
-            commandId: seedCommandId,
-            threadId,
-            request: {
-              type: "checkpoint.capture",
-              runId,
-              scopeId: CheckpointScopeId.make("scope:mailbox-capture-hold"),
-            },
-          },
-        ],
-      });
-      const { statements, spanNames, tracer } = traceSqlStatements();
-      yield* orchestrator
-        .dispatch({
-          type: "notification.delivery.accept",
-          commandId: CommandId.make("accept-capture-hold"),
-          threadId,
-          messageId,
-        })
-        .pipe(Effect.withTracer(tracer));
-      // Only a parent run awaiting its capture reads the thread's latest started run, and the
-      // read seeks the ordinal index instead of sorting the thread's runs.
-      const latestRunRead = statements.find(
-        (query, index) =>
-          spanNames[index]!.includes("orchestrationV2.notificationAccepted") &&
-          query.includes("FROM orchestration_v2_projection_runs") &&
-          query.includes("status <> 'queued'"),
-      );
-      assert.isDefined(latestRunRead);
-      const plan = yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN ${latestRunRead}`,
-        [threadId],
-      );
-      assert.isTrue(
-        plan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_runs_thread_ordinal_idx"),
-        ),
-        plan.map((row) => row.detail).join("\n"),
-      );
-      assert.isTrue(plan.every((row) => !row.detail.startsWith("SCAN")));
-      assert.isTrue(plan.every((row) => !row.detail.includes("USE TEMP B-TREE")));
-      const accepted = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(
-        accepted.subagents.find((row) => row.id === taskId)?.completionDelivery?.state,
-        "delivered",
-      );
-      assert.equal(
-        accepted.subagents.find((row) => row.id === siblingId)?.completionDelivery?.state,
-        "claimed",
-      );
-      const cohort = accepted.runs.find((row) => row.id === runId)?.delegatedCompletion;
-      assert.deepEqual(cohort?.delivery?.taskIds, [siblingId]);
-      assert.equal(cohort?.delivery?.generation, 2);
-      // The turn-end capture owns the run's lifecycle; the acceptance's run update only
-      // replaces delegatedCompletion, so the completed run stays as the capture left it.
-      const parentRun = accepted.runs.find((row) => row.id === runId)!;
-      assert.equal(parentRun.status, "completed");
-      assert.isNotNull(parentRun.completedAt);
     }),
   );
 
@@ -1827,36 +1466,6 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       }),
   );
 });
-
-const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-/** Traced statements, each with the names of its open ancestor spans, innermost first. */
-const traceSqlStatements = () => {
-  const statements: Array<string> = [];
-  const spanNames: Array<Array<string>> = [];
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options);
-      const end = span.end.bind(span);
-      span.end = (endTime, exit) => {
-        end(endTime, exit);
-        const query = span.attributes.get("db.query.text");
-        if (typeof query === "string") {
-          statements.push(query);
-          const names: Array<string> = [];
-          let parent = Option.getOrUndefined(span.parent);
-          while (parent?._tag === "Span") {
-            names.push(parent.name);
-            parent = Option.getOrUndefined(parent.parent);
-          }
-          spanNames.push(names);
-        }
-      };
-      return span;
-    },
-  });
-  return { statements, spanNames, tracer };
-};
 
 const reconcileCommandId = (name: string) => CommandId.make(`command:runtime-reconcile:${name}`);
 

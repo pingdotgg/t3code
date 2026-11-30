@@ -1323,11 +1323,6 @@ function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): Orchestratio
     );
 }
 
-/** What a run looks like to commands while its turn-end checkpoint capture is still pending. */
-function holdRun(run: OrchestrationV2Run): OrchestrationV2Run {
-  return { ...run, status: "waiting" as const, completedAt: null };
-}
-
 function latestStableRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | null {
@@ -1969,7 +1964,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return projection;
     return {
       ...projection,
-      runs: projection.runs.map((run) => (run.id === latest.id ? holdRun(run) : run)),
+      runs: projection.runs.map((run) =>
+        run.id === latest.id ? { ...run, status: "waiting" as const, completedAt: null } : run,
+      ),
     };
   });
 
@@ -16512,51 +16509,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // or subagent-parent lock this command already runs under.
   const readNotificationAcceptance = Effect.fn("Orchestrator.readNotificationAcceptance")(
     function* (threadId: ThreadId, messageId: OrchestrationV2ConversationMessage["id"]) {
-      const thread = yield* projectionStore
-        .getThread(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      const { messages } = yield* projectionStore
-        .getThreadRecords(threadId, ["messages"], {
-          messageIds: [messageId],
-          messageRoles: ["user"],
-        })
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      const thread = yield* projectionStore.getThread(threadId);
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+        messageRoles: ["user"],
+      });
       const message = messages.find((row) => row.id === messageId);
       if (message?.delegatedCompletion === undefined) {
-        return {
-          thread,
-          runs: [],
-          messages: message === undefined ? [] : [message],
-          subagents: [],
-        };
+        return { thread, runs: [], messages: [], subagents: [] };
       }
       const ownership = message.delegatedCompletion;
-      const { runs } = yield* projectionStore
-        .getThreadRecords(threadId, ["runs"], { runIds: [ownership.parentRunId] })
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [ownership.parentRunId],
+      });
       const parentRun = runs.find((run) => run.id === ownership.parentRunId);
       if (parentRun === undefined) {
         return { thread, runs: [], messages: [message], subagents: [] };
       }
-      // holdRunAwaitingCapture held the latest started run of the command projection. Nothing
-      // the acceptance does observes the difference today (waiting is not live, and the sink
-      // keeps only delegatedCompletion from its run update), but the rule stays reproduced so
-      // this path cannot drift from the others if that ever changes.
-      let held = parentRun;
-      if (yield* awaitsCheckpointCapture(parentRun)) {
-        const latest = yield* projectionStore
-          .getLatestStartedRun(threadId)
-          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-        if (latest?.id === parentRun.id) held = holdRun(parentRun);
-      }
-      const { subagents } = yield* projectionStore
-        .getThreadRecords(threadId, ["subagents"], {
-          subagentRunIds: [parentRun.id],
-          omitSettledSubagents: true,
-        })
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      return { thread, runs: [held], messages: [message], subagents };
+      // No capture hold: a held run reads `waiting`, which is no more live than `completed`,
+      // and the sink keeps only delegatedCompletion from the acceptance's run update.
+      const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [parentRun.id],
+        omitSettledSubagents: true,
+      });
+      return { thread, runs: [parentRun], messages: [message], subagents };
     },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
   const dispatchNotificationAccepted = Effect.fn("orchestrationV2.notificationAccepted")(function* (

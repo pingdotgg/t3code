@@ -693,10 +693,6 @@ export interface ProjectionStoreV2Shape {
   readonly findThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
-  /** The thread's highest-ordinal run that is not queued, or null when every run is queued or the thread has none. */
-  readonly getLatestStartedRun: (
-    threadId: ThreadId,
-  ) => Effect.Effect<OrchestrationV2Run | null, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -6140,22 +6136,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.findThread",
     )(selectThread);
 
-    const getLatestStartedRun: ProjectionStoreV2Shape["getLatestStartedRun"] = Effect.fn(
-      "ProjectionStore.getLatestStartedRun",
-    )((threadId) =>
-      sql<PayloadRow>`
-        SELECT payload_json FROM orchestration_v2_projection_runs
-        WHERE thread_id = ${threadId} AND status <> 'queued'
-        ORDER BY ordinal DESC
-        LIMIT 1
-      `.pipe(
-        Effect.flatMap((rows) =>
-          rows[0] === undefined ? Effect.succeed(null) : decodeRunPayload(rows[0].payload_json),
-        ),
-        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
-      ),
-    );
-
     const hasProviderThread: ProjectionStoreV2Shape["hasProviderThread"] = Effect.fn(
       "ProjectionStore.hasProviderThread",
     )((threadId, providerThreadId) =>
@@ -10276,7 +10256,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
-      getLatestStartedRun: readOnReader(getLatestStartedRun),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
