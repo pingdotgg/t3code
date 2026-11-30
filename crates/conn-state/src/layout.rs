@@ -7,8 +7,10 @@ pub const SIDEBAR_DEFAULT_WIDTH: f32 = 233.0;
 
 /// Minimum right-panel width in CSS pixels (Conn `PREVIEW_PANEL_MIN_WIDTH`).
 pub const RIGHT_PANEL_MIN_WIDTH: f32 = 360.0;
-/// Maximum right-panel width in CSS pixels.
-pub const RIGHT_PANEL_MAX_WIDTH: f32 = 1200.0;
+/// The widest right-panel width kept or restored, a bound for stored values only. What a panel
+/// may take is the window's (`right_panel_max_width`): Conn has no fixed cap, so a wide display
+/// can give the panel most of its width.
+pub const RIGHT_PANEL_MAX_WIDTH: f32 = 8192.0;
 /// Default right-panel width in CSS pixels (Conn `PREVIEW_PANEL_DEFAULT_WIDTH`).
 pub const RIGHT_PANEL_DEFAULT_WIDTH: f32 = 600.0;
 
@@ -341,9 +343,8 @@ pub fn sidebar_max_width(viewport_w: f32, rail_w: f32) -> f32 {
 pub fn right_panel_max_width(viewport_w: f32, left_w: f32) -> f32 {
     let by_fraction = (viewport_w * RIGHT_PANEL_MAX_WINDOW_FRACTION).floor();
     let by_chat = (viewport_w - left_w).floor() - CHAT_BESIDE_PANEL_MIN_WIDTH;
-    by_fraction
-        .min(by_chat)
-        .clamp(RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH)
+    // Keep max >= min, as Conn does; no fixed cap beyond the window's.
+    by_fraction.min(by_chat).max(RIGHT_PANEL_MIN_WIDTH)
 }
 
 impl LayoutState {
@@ -509,7 +510,8 @@ mod width_tests {
         assert_eq!(right_panel_max_width(1600.0, 100.0), 1120.0);
         // No room: the panel keeps its minimum.
         assert_eq!(right_panel_max_width(700.0, 287.0), RIGHT_PANEL_MIN_WIDTH);
-        assert!(right_panel_max_width(4000.0, 100.0) <= RIGHT_PANEL_MAX_WIDTH);
+        // A wide display: no fixed cap, 70% of a 3008 window (Nick's) is 2105.
+        assert_eq!(right_panel_max_width(3008.0, 280.0), 2105.0);
     }
 
     #[test]

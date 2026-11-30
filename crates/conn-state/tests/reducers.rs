@@ -1098,8 +1098,13 @@ fn layout_toggles_selection_and_width_clamping() {
     );
     layout.set_right_panel_width(5000.0);
     assert_eq!(
+        layout.right_panel_width, 5000.0,
+        "a wide display's width is kept; the window clamps what is drawn"
+    );
+    layout.set_right_panel_width(100_000.0);
+    assert_eq!(
         layout.right_panel_width, RIGHT_PANEL_MAX_WIDTH,
-        "right_panel_width should clamp to max 1200"
+        "an absurd stored width is bounded"
     );
 
     layout.sidebar_width = f32::INFINITY;
