@@ -1,3 +1,4 @@
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
@@ -435,6 +436,7 @@ export async function openDocument(
         return {
           name: table.attrs["table:name"]?.trim() ? table.attrs["table:name"] : undefined,
           rows,
+          copyText: toTsv(rows.map((row) => row.map((input) => ({ input })))),
           rowCount: rows.length,
           columns: rows.length && rows.reduce((columns, row) => Math.max(columns, row.length), 1),
           truncated,

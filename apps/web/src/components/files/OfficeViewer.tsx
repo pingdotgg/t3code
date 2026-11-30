@@ -369,6 +369,7 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
+                onCopyAll={(clipboard) => clipboard.setData("text/plain", sheet.copyText)}
                 getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
                 loadPage={(index) => {
                   const key = `${page}:${index}`;

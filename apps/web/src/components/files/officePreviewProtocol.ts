@@ -77,6 +77,8 @@ export type OfficeWorkerResult =
       readonly sheets: {
         name: string | undefined;
         rows: string[][];
+        /** All previewable cells, available synchronously for the native copy event. */
+        copyText: string;
         truncated: boolean;
         rowCount: number;
         columns: number;
