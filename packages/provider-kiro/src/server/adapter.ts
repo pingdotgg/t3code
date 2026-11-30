@@ -9,9 +9,9 @@ import { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -50,6 +50,10 @@ import {
   kiroPermissionDisposition,
   makeKiroAcpRuntime,
 } from "./acpSupport.ts";
+import {
+  kiroCompactionSessionMeta,
+  readKiroAutoCompactionThreshold,
+} from "./compactionSettings.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
 /** T3's slug for "Kiro default", and Kiro's documented default model id. */
@@ -205,6 +209,8 @@ export interface KiroAdapterV2Options {
    * default). Absent, it is `auto`.
    */
   readonly defaultModel?: Effect.Effect<string>;
+  /** The user's auto-compaction threshold for a session in `cwd`; see readKiroAutoCompactionThreshold. */
+  readonly autoCompactionThreshold?: (cwd: string) => Effect.Effect<number | undefined>;
   /** Replaces the `kiro-cli` launch (replay tests). Kiro's session setup still applies. */
   readonly makeRuntime?: (
     input: AcpAdapterV2RuntimeInput,
@@ -555,7 +561,20 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     // Kiro run them itself; `enabled` alone hands them to the client as
     // `_kiro/hooks/*` requests, which T3 does not answer.
     clientCapabilitiesMeta: { kiro: { hooks: { enabled: true, v2: true } } },
-    makeRuntime,
+    makeRuntime: (input) =>
+      (options.autoCompactionThreshold?.(input.cwd) ?? Effect.undefined).pipe(
+        Effect.flatMap((threshold) =>
+          makeRuntime(
+            threshold === undefined
+              ? input
+              : {
+                  ...input,
+                  sessionMeta: (initializeResult) =>
+                    kiroCompactionSessionMeta(threshold, initializeResult),
+                },
+          ),
+        ),
+      ),
     promptFailure: kiroPromptFailure,
     ignoreSessionUpdate: makeKiroCloudConfigFilter(),
     normalizeSessionUpdate: (notification) =>
@@ -623,12 +642,28 @@ export const makeKiroAdapterV2Driver = (
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* mergeProviderInstanceEnvironment(
+        input.environment,
+        hostEnvironment,
+      );
+      const configuredKiroHome = environment.KIRO_HOME?.trim();
+      const kiroHome =
+        configuredKiroHome && path.isAbsolute(configuredKiroHome)
+          ? configuredKiroHome
+          : path.join(yield* HostProcess.HomeDirectory, ".kiro");
       return yield* makeKiroAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment,
         selfInvocation,
         defaultModel,
+        autoCompactionThreshold: (cwd) =>
+          readKiroAutoCompactionThreshold({ cwd, kiroHome }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ),
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,
