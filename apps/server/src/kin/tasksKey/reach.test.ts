@@ -800,6 +800,8 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.pictures.get": "not a person action (screens only: agent pictures)",
   "kin.pictures.set": "stays in the app: 5 (host, company sections and settings)",
   "kin.push.reconcile": "not a person action (screens only: refresh device push state)",
+  "kin.app.requirement": "not a person action (screens only: whether this phone app is new enough)",
+  "kin.app.builds": "not a person action (screens only: which phone apps are in use)",
 };
 
 it("the reach table covers every Kin RPC and names exactly the coding agent tools", () => {

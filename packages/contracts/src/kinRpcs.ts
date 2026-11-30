@@ -51,6 +51,7 @@ import { KinHostRpcs, KIN_HOST_RPC_SCOPES } from "./kinHostCare.ts";
 import { KinWatchRpcs, KIN_WATCH_RPC_SCOPES } from "./kinWatches.ts";
 import { KinBillRpcs, KIN_BILL_RPC_SCOPES } from "./kinBills.ts";
 import { KinBillSenderRpcs } from "./kinBillSenders.ts";
+import { KinAppRpcs, KIN_APP_RPC_SCOPES } from "./kinApp.ts";
 import {
   KinChatError,
   KinChatRpcs,
@@ -233,6 +234,7 @@ export const KinRpcs = [
   ...KinHostRpcs,
   ...KinWatchRpcs,
   ...KinBillRpcs,
+  ...KinAppRpcs,
 ] as const;
 export const KIN_RPC_SCOPES = {
   ...KIN_CHAT_RPC_SCOPES,
@@ -297,6 +299,7 @@ export const KIN_RPC_SCOPES = {
   "kin.groups.setCompany": AuthKinChatScope,
   "kin.triggers.getTimeZone": AuthKinChatScope,
   "kin.triggers.setTimeZone": AuthKinChatScope,
+  ...KIN_APP_RPC_SCOPES,
 } as const;
 
 /**
@@ -645,6 +648,9 @@ const KIN_RPC_ACCESS = {
   "kin.social.link": "owner_level",
   "kin.pictures.get": "owner_level",
   "kin.pictures.set": "owner_level",
+  // Never refused for an old phone: it is how the phone learns it must update.
+  "kin.app.requirement": "person",
+  "kin.app.builds": "owner_level",
 } as const satisfies Record<(typeof KinRpcs)[number]["_tag"], KinRpcAccess>;
 export const kinRpcAccess = (method: string): KinRpcAccess | undefined =>
   (KIN_RPC_ACCESS as Record<string, KinRpcAccess>)[method];
@@ -969,4 +975,6 @@ export const KIN_RPC_AGGREGATES = {
   "kin.social.link": "kin-connections",
   "kin.pictures.get": "kin-connections",
   "kin.pictures.set": "kin-connections",
+  "kin.app.requirement": "kin-app",
+  "kin.app.builds": "kin-app",
 } as const;

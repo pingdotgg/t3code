@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
+  appendClientConnectionParams,
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
@@ -346,4 +347,17 @@ describe("remote environment authorization", () => {
       expect(url.toString()).not.toContain("device-1");
     }),
   );
+
+  it("the level travels on the socket URL only when given", () => {
+    const params = (kinLevel?: number) => {
+      const url = new URL("wss://remote.example.com/ws");
+      appendClientConnectionParams(url, {
+        surface: "mobile",
+        ...(kinLevel === undefined ? {} : { kinLevel }),
+      });
+      return url.searchParams;
+    };
+    expect(params(3).get("clientKinLevel")).toBe("3");
+    expect(params().has("clientKinLevel")).toBe(false);
+  });
 });

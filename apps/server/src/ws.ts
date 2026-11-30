@@ -1,7 +1,11 @@
 import { decodeKinAfterAccess, makeKinHandlers } from "./kin/rpcHandlers.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
-import * as ClientBuilds from "./kin/clientBuilds.ts";
-import { KinServer } from "./kin/KinServer.ts";
+import {
+  gateKinFile,
+  loadAppRequirement,
+  recordClientBuild,
+  type KinAppConnection,
+} from "./kin/appRequirement.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -16,7 +20,6 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -39,7 +42,6 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
-  AuthKinChatScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
@@ -844,6 +846,7 @@ const isClientWebDeployment = Schema.is(ClientWebDeployment);
 const MAX_CLIENT_APP_VERSION_LENGTH = 64;
 const MAX_CLIENT_BROWSER_LENGTH = 64;
 const MAX_CLIENT_DEVICE_MODEL_LENGTH = 80;
+const MAX_CLIENT_KIN_LEVEL = 1_000_000;
 
 function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   return (
@@ -907,6 +910,16 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
   };
+}
+
+// Kept out of the analytics props: only the Kin app gate and its record read it.
+function readClientKinLevel(request: HttpServerRequest.HttpServerRequest): number | undefined {
+  const raw = Option.match(requestUrl(request), {
+    onNone: () => "",
+    onSome: (url) => url.searchParams.get("clientKinLevel") ?? "",
+  });
+  const level = Number(raw);
+  return /^\d{1,7}$/.test(raw) && level >= 1 && level <= MAX_CLIENT_KIN_LEVEL ? level : undefined;
 }
 
 /**
@@ -1488,6 +1501,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: { readonly secretReferences: boolean },
+  kinApp?: KinAppConnection,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2046,7 +2060,7 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
-        ...(yield* makeKinHandlers(currentSession, usage)),
+        ...(yield* makeKinHandlers(currentSession, usage, kinApp)),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -3196,6 +3210,7 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
             const path = yield* Path.Path;
+            yield* gateKinFile(kinApp, input.resource);
             if (input.resource._tag === "attachment")
               yield* authorizeAttachmentReadOnHost(currentSession, input.resource);
             if (
@@ -3809,6 +3824,8 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
+    // Release configuration: changing it takes a restart, which reconnects every socket.
+    const kinAppRequirement = yield* loadAppRequirement();
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -3846,28 +3863,11 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
-        if (session.scopes.includes(AuthKinChatScope)) {
-          const kin = yield* Effect.serviceOption(KinServer);
-          const services = Option.flatMap(kin, (kin) => kin.services);
-          if (Option.isSome(services)) {
-            const { surface, appVersion } = clientAnalyticsProps;
-            // Stamped on Kin's clock, as `olderThan` reads it: a dev play-test's moved clock too.
-            yield* Clock.currentTimeMillis.pipe(
-              Effect.flatMap((at) =>
-                ClientBuilds.seen({
-                  sessionId: session.sessionId,
-                  surface: surface === "cli" ? "unknown" : (surface ?? "unknown"),
-                  build: appVersion ?? "unknown",
-                  at,
-                }),
-              ),
-              Effect.provideContext(services.value),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Could not record Kin client build", cause),
-              ),
-            );
-          }
-        }
+        const kinLevel = readClientKinLevel(request);
+        yield* recordClientBuild(session, {
+          ...clientAnalyticsProps,
+          ...(kinLevel === undefined ? {} : { kinLevel }),
+        });
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
@@ -3905,6 +3905,16 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              {
+                client: {
+                  ...(clientAnalyticsProps.surface === undefined
+                    ? {}
+                    : { surface: clientAnalyticsProps.surface }),
+                  ...(clientAnalyticsProps.os === undefined ? {} : { os: clientAnalyticsProps.os }),
+                  ...(kinLevel === undefined ? {} : { kinLevel }),
+                },
+                requirement: kinAppRequirement,
+              },
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

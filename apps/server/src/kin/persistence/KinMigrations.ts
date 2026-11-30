@@ -169,6 +169,7 @@ import CacheParts from "./migrations/K245_CacheParts.ts";
 import SessionSeen from "./migrations/K246_SessionSeen.ts";
 import ClientBuilds from "./migrations/K247_ClientBuilds.ts";
 import ReferenceRates from "./migrations/K250_ReferenceRates.ts";
+import ClientBuildLevel from "./migrations/K251_ClientBuildLevel.ts";
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
@@ -419,6 +420,7 @@ const migrations = {
   "246_SessionSeen": SessionSeen,
   "247_ClientBuilds": ClientBuilds,
   "250_ReferenceRates": ReferenceRates,
+  "251_ClientBuildLevel": ClientBuildLevel,
 };
 const loader = Migrator.fromRecord(migrations);
 

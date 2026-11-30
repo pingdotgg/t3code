@@ -246,6 +246,8 @@ export const AuthClientPresentationMetadata = Schema.Struct({
   webDeployment: Schema.optionalKey(ClientWebDeployment),
   browser: Schema.optionalKey(TrimmedNonEmptyString),
   appVersion: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The Kin phone app's level (`KIN_APP_LEVEL`), which a host may require a minimum of. */
+  kinLevel: Schema.optionalKey(Schema.Int),
 });
 export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetadata.Type;
 
