@@ -42,25 +42,27 @@ const access = async (path: string, mode: number) => {
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = Effect.fn("NonBlockingSpawner.check")(
-  (directory: string, path: string, mode: number) => {
-    // Concurrent commands often use the same cwd and executable. Share only the
-    // outstanding check, never a completed result (the filesystem can change).
-    const key = JSON.stringify([directory, path, mode]);
-    const pending = pendingChecks.get(key);
-    if (pending !== undefined) return Effect.promise(() => pending);
-    const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
-      access(path, mode),
-    );
-    pendingChecks.set(key, result);
-    directoryTails.set(directory, result);
-    void result.then(() => {
-      if (pendingChecks.get(key) === result) pendingChecks.delete(key);
-      if (directoryTails.get(directory) === result) directoryTails.delete(directory);
-    });
-    return Effect.promise(() => result);
-  },
-);
+const check = Effect.fn("NonBlockingSpawner.check")((
+  directory: string,
+  path: string,
+  mode: number,
+) => {
+  // Concurrent commands often use the same cwd and executable. Share only the
+  // outstanding check, never a completed result (the filesystem can change).
+  const key = JSON.stringify([directory, path, mode]);
+  const pending = pendingChecks.get(key);
+  if (pending !== undefined) return Effect.promise(() => pending);
+  const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
+    access(path, mode),
+  );
+  pendingChecks.set(key, result);
+  directoryTails.set(directory, result);
+  void result.then(() => {
+    if (pendingChecks.get(key) === result) pendingChecks.delete(key);
+    if (directoryTails.get(directory) === result) directoryTails.delete(directory);
+  });
+  return Effect.promise(() => result);
+});
 
 // The PATH the child searches, from the environment Effect's Node spawner gives it.
 const childPath = ({ env, extendEnv }: ChildProcess.CommandOptions) => {
