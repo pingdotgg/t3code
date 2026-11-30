@@ -13,8 +13,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { it } from "@effect/vitest";
-import { expect } from "vite-plus/test";
+import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -489,34 +488,28 @@ it.live("finishes the original thread move after disconnecting during packaging"
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopRepo);
 
-      yield* Effect.gen(function* () {
-        // Exercise the move started by the request without the startup sweep racing it.
-        const move = a.handoff.start({
+      const request = yield* a.handoff
+        .start({
           threadId,
           environmentId: box.environmentId,
           projectId: ProjectId.make("project:box"),
-        });
-        const request = yield* move.pipe(Effect.forkScoped);
-        yield* Deferred.await(packaging);
-        const source = yield* a.orchestrator.getThreadProjection(threadId);
-        // A WebSocket disconnect interrupts its outstanding request.
-        const disconnect = yield* Fiber.interrupt(request).pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* Deferred.succeed(resume, undefined);
-        yield* Fiber.join(disconnect);
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(packaging);
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      // A WebSocket disconnect interrupts its outstanding request.
+      const disconnect = yield* Fiber.interrupt(request).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(disconnect);
 
-        yield* until(
-          a.orchestrator,
-          threadId,
-          ({ thread }) =>
-            thread.handoff?.state === "departed" &&
-            thread.handoff.handoffId === source.thread.handoff?.handoffId,
-        ).pipe(Effect.timeoutOption("10 seconds"));
-        const after = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(after.thread.handoff?.state).toBe("departed");
-        expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
-      });
+      const after = yield* until(
+        a.orchestrator,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "departed",
+      );
+      expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
