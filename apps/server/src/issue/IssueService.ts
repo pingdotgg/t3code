@@ -181,6 +181,10 @@ function viewerKey(project: ProjectTrackerBinding): string {
   return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
 }
 
+function viewerRequestKey(project: ProjectTrackerBinding): string {
+  return project.webBaseUrl ?? viewerKey(project);
+}
+
 function isTrackerUnusable(error: IssueTrackerError): boolean {
   return error.reason === "missing-tool" || error.reason === "unauthenticated";
 }
@@ -506,12 +510,12 @@ const make = Effect.gen(function* () {
     // Only a narrowed listing compares against the signed-in account; `all` never reads it.
     const viewerRequests = new Map<string, Effect.Effect<string, IssueTrackerError>>();
     for (const project of involvement === "all" ? [] : scopes.values()) {
-      const key = viewerKey(project);
+      const key = viewerRequestKey(project);
       if (viewerRequests.has(key)) continue;
       const request = yield* Effect.cached(
         project.api
           .getViewer(trackerHost(project))
-          .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(key, viewer)))),
+          .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(viewerKey(project), viewer)))),
       );
       viewerRequests.set(key, request);
     }
@@ -542,12 +546,13 @@ const make = Effect.gen(function* () {
     const hostAccounts = new Map<string, Set<string>>();
     for (const project of scopes.values()) {
       const accounts = hostAccounts.get(project.host) ?? new Set();
-      hostAccounts.set(project.host, accounts.add(viewerKey(project)));
+      hostAccounts.set(project.host, accounts.add(viewerRequestKey(project)));
     }
     const unusable = new Map<string, string>();
     const usable = new Set<string>();
     const recordFailure = (project: SupportedProject, failure: IssueTrackerError) => {
-      if (isTrackerUnusable(failure)) unusable.set(viewerKey(project), trackerDetail(failure));
+      if (isTrackerUnusable(failure))
+        unusable.set(viewerRequestKey(project), trackerDetail(failure));
       else usable.add(project.host);
     };
 
@@ -563,7 +568,7 @@ const make = Effect.gen(function* () {
             involvement === "all"
               ? Effect.succeed({ involvement })
               : viewerRequests
-                  .get(viewerKey(project))!
+                  .get(viewerRequestKey(project))!
                   .pipe(Effect.map((viewer) => ({ involvement, viewer })));
           const page = yield* filter.pipe(
             Effect.flatMap((filter) =>

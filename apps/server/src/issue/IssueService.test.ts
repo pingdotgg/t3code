@@ -829,6 +829,57 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
+  it.effect("shares issue viewers only within the same Forgejo web base", () =>
+    Effect.gen(function* () {
+      const authority = "forge.test:3000";
+      const repository = (id: string, mount: string) => {
+        const shell = project({
+          id,
+          provider: "forgejo",
+          host: authority,
+          repository: `acme/${id}`,
+        });
+        return {
+          ...shell,
+          repositoryIdentity: {
+            ...shell.repositoryIdentity!,
+            webUrl: `http://${authority}/${mount}/acme/${id}`,
+          },
+        };
+      };
+      const viewers: string[] = [];
+      const filters: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          repository("first", "one"),
+          repository("second", "two"),
+          repository("third", "one"),
+        ],
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("forgejo"),
+            getViewer: ({ webBaseUrl }) =>
+              Effect.sync(() => {
+                const user = webBaseUrl?.endsWith("/one") ? "alice" : "bob";
+                viewers.push(user);
+                return user;
+              }),
+            listIssues: (input) =>
+              Effect.sync(() => {
+                filters.push(
+                  `${input.scope}:${input.involvement === "all" ? "all" : input.viewer}`,
+                );
+                return { items: [], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+      yield* service.list({ state: "open", involvement: "assigned" });
+      expect(filters.sort()).toEqual(["acme/first:alice", "acme/second:bob", "acme/third:alice"]);
+      expect(viewers.sort()).toEqual(["alice", "bob"]);
+    }),
+  );
+
   it.effect("reads each project's team as the account it is bound with", () =>
     Effect.gen(function* () {
       const asWhom = Effect.map(IssueTrackerAccount, (account) => account ?? "first");

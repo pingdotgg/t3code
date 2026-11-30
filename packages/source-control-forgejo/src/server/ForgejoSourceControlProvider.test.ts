@@ -1935,6 +1935,259 @@ it.effect("fails a gt request that exits non-zero after a 2xx status or stops at
   ),
 );
 
+const reviewSshContext = (baseUrl: string) => ({
+  provider: { kind: SourceControlProviderKind.make("forgejo"), name: "Forgejo", baseUrl },
+  remoteName: "origin",
+  remoteUrl: "ssh://git@forge-ssh:2222/acme/project.git",
+});
+
+const reviewAccount = (host: string, user = "review-fixture", active = true) => ({
+  host,
+  user,
+  active,
+});
+
+function reviewResolver<E, R>(
+  options: {
+    readonly accounts?: ReadonlyArray<ReturnType<typeof reviewAccount>>;
+    readonly keys?: string;
+    readonly requests?: string[];
+    readonly commands?: string[];
+  },
+  test: (cli: ForgejoCli.ForgejoCli["Service"]) => Effect.Effect<void, E, R>,
+) {
+  return Effect.flatMap(ForgejoCli.make, test).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        exists: () => Effect.succeed(true),
+        readFileString: () =>
+          Effect.succeed(
+            options.keys ??
+              encodeJson({
+                hosts: { "new.test:3000": { type: "Application", token: "fixture-token" } },
+                aliases: { "forge-ssh": "new.test:3000" },
+              }),
+          ),
+      }),
+    ),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        assert.equal(request.headers.authorization, "token fixture-token");
+        options.requests?.push(request.url);
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}")));
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            const [first, second, third] = input.args;
+            options.commands?.push([input.command, first, second, third].filter(Boolean).join(" "));
+            if (input.command === "git") {
+              assert.deepEqual(input.args, ["remote", "-v"]);
+              return Effect.succeed(
+                processOutput("origin\tssh://git@forge-ssh:2222/acme/project.git (fetch)"),
+              );
+            }
+            if (input.command === "fj" && (first === "version" || third === "whoami")) {
+              if (third === "whoami") options.requests?.push(`whoami ${second}`);
+              return Effect.succeed(processOutput(""));
+            }
+            assert.equal(input.command, "gt");
+            if (first === "auth" && second === "status")
+              return Effect.succeed(processOutput(encodeJson(options.accounts ?? [])));
+            if (first === "config" && second === "get" && third === "ssh_host")
+              return Effect.succeed(processOutput("forge-ssh\n"));
+            if (first === "config" && second === "get" && third === "default_host")
+              return Effect.succeed(processOutput("https://other.test\n"));
+            throw new Error("Unexpected fixture command");
+          },
+        },
+      }),
+    ),
+  );
+}
+
+it.effect("does not authorize fj plaintext with a bound caller reference", () => {
+  const requests: string[] = [];
+  const base = "http://new.test:3000";
+  return reviewResolver({ requests }, (cli) =>
+    Effect.gen(function* () {
+      const outcome = yield* cli
+        .api({
+          cwd: "/repo",
+          context: reviewSshContext(base),
+          webBaseUrl: base,
+          reference: `${base}/acme/project/pulls/42`,
+          path: "user",
+        })
+        .pipe(Effect.result);
+      assert.deepEqual(requests, []);
+      assert.equal(outcome._tag, "Failure");
+      yield* cli.api({
+        cwd: "/repo",
+        context: { ...reviewSshContext(base), remoteUrl: `${base}/acme/project.git` },
+        webBaseUrl: base,
+        reference: `${base}/acme/project/pulls/42`,
+        path: "user",
+      });
+      assert.deepEqual(requests, [`whoami ${base}`, `${base}/api/v1/user`]);
+    }),
+  );
+});
+
+it.effect("selects a canonical link outside the cached Forgejo mount", () => {
+  const base = "http://new.test:3000";
+  const cached = `${base}/forgejo`;
+  const other = `${base}/other`;
+  const accounts = [
+    reviewAccount(cached),
+    reviewAccount(other, "other"),
+    reviewAccount(base, "root"),
+  ];
+  return reviewResolver({ accounts }, (cli) =>
+    Effect.gen(function* () {
+      const context = reviewSshContext(cached);
+      const bound = {
+        ...context,
+        provider: { ...context.provider, [ForgejoCli.gtHttpOrigin]: true },
+      };
+      const resolve = (baseUrl: string) =>
+        cli.resolveRepository({
+          cwd: "/repo",
+          context: bound,
+          reference: `${baseUrl}/acme/project/pulls/42`,
+        });
+      const resolved = yield* resolve(other);
+      assert.equal(resolved.baseUrl, other);
+      assert.equal(resolved.login, "other");
+      const root = yield* resolve(base);
+      assert.equal(root.command, "gt");
+      assert.equal(root.baseUrl, base);
+      assert.equal(root.login, "root");
+      assert.equal((yield* resolve(cached)).baseUrl, cached);
+      accounts.shift();
+      assert.equal((yield* resolve(cached).pipe(Effect.flip)).reason, "authentication");
+    }),
+  );
+});
+
+it.effect("keeps route-like segments in a Forgejo mount", () => {
+  const mount = "https://new.test:3000/nested/service/forge/pulls/123";
+  const repository = `${mount}/acme/project`;
+  return reviewResolver({ accounts: [reviewAccount(mount)] }, (cli) =>
+    Effect.gen(function* () {
+      for (const target of [{ repository }, { reference: `${repository}/pulls/42/files` }]) {
+        const resolved = yield* cli.resolveRepository({ cwd: "/repo", ...target });
+        assert.equal(resolved.baseUrl, mount);
+        assert.equal(resolved.repository, "acme/project");
+      }
+    }),
+  );
+});
+
+it.effect("does not resolve a canonical root URL through a similarly named mount", () =>
+  reviewResolver(
+    { accounts: [reviewAccount("https://new.test:3000/acme")], keys: '{"hosts":{}}' },
+    (cli) =>
+      Effect.gen(function* () {
+        const failure = yield* cli
+          .resolveRepository({
+            cwd: "/repo",
+            repository: "https://new.test:3000/acme/project",
+          })
+          .pipe(Effect.flip);
+        assert.equal(failure.reason, "authentication");
+      }),
+  ),
+);
+
+it.effect("excludes an ineligible fj scheme from the ambiguity check", () => {
+  const base = "http://new.test:3000";
+  const https = "https://new.test:3000";
+  return reviewResolver({ accounts: [reviewAccount(https)] }, (cli) =>
+    Effect.gen(function* () {
+      const context = reviewSshContext(base);
+      const resolved = yield* cli.resolveRepository({
+        cwd: "/repo",
+        context: { ...context, remoteUrl: `${base}/acme/project.git` },
+        reference: `${https}/acme/project/pulls/42`,
+      });
+      assert.equal(resolved.command, "gt");
+      assert.equal(resolved.baseUrl, https);
+    }),
+  );
+});
+
+it.effect("ignores ineligible plaintext accounts when deciding whether to switch CLIs", () => {
+  const https = "https://new.test:3000";
+  return reviewResolver(
+    { accounts: [reviewAccount("http://old.test"), reviewAccount(https)] },
+    (cli) =>
+      Effect.gen(function* () {
+        const resolved = yield* cli.resolveRepository({
+          cwd: "/repo",
+          context: reviewSshContext("https://old.test"),
+        });
+        assert.equal(resolved.command, "fj");
+        assert.equal(resolved.baseUrl, https);
+      }),
+  );
+});
+
+it.effect("does not use a default gt server for a bound repository without a host", () => {
+  const commands: string[] = [];
+  return reviewResolver(
+    {
+      commands,
+      accounts: [reviewAccount("https://other.test")],
+      keys: '{"hosts":{}}',
+    },
+    (cli) =>
+      Effect.gen(function* () {
+        const outcome = yield* cli
+          .resolveRepository({
+            cwd: "/repo",
+            repository: "acme/project",
+            webBaseUrl: "http://new.test:3000/forgejo",
+          })
+          .pipe(Effect.result);
+        assert.notInclude(commands, "gt config get default_host");
+        assert.equal(outcome._tag, "Failure");
+      }),
+  );
+});
+
+it.effect("can discover an SSH repository with gt when fj storage is malformed", () => {
+  const https = "https://new.test:3000";
+  const accounts = [reviewAccount(https)];
+  return reviewResolver({ accounts, keys: "not JSON" }, (cli) =>
+    Effect.gen(function* () {
+      const discovery = yield* ForgejoSourceControlProvider.makeDiscovery.pipe(
+        Effect.provideService(ForgejoCli.ForgejoCli, cli),
+      );
+      if (discovery.type !== "managed-cli") throw new Error("Expected managed CLI discovery");
+      const result = yield* discovery.refineUnknownRemote({
+        cwd: "/repo",
+        context: reviewSshContext(https),
+      });
+      assert.equal(result?.baseUrl, https);
+      accounts.push(reviewAccount(https, "also-active"));
+      const ambiguous = yield* cli
+        .resolveRepository({ cwd: "/repo", context: reviewSshContext(https) })
+        .pipe(Effect.flip);
+      assert.equal(ambiguous.reason, "authentication");
+      accounts.length = 0;
+      const missing = yield* cli
+        .resolveRepository({ cwd: "/repo", context: reviewSshContext(https) })
+        .pipe(Effect.flip);
+      assert.include(missing.detail, "fj authentication storage is invalid");
+    }),
+  );
+});
+
 it.effect("uses the configured web origin for issues in an SSH checkout", () => {
   const baseUrl = "http://192.0.2.10:3000";
   const remoteUrl = "ssh://git@forge-ssh:2222/acme/project.git";
@@ -2088,13 +2341,20 @@ it.effect("uses the configured web origin for issues in an SSH checkout", () => 
               ]);
               return Effect.succeed(processOutput(""));
             }
+            assert.strictEqual(input.command, "gt");
+            if (input.args[0] === "auth") {
+              assert.deepEqual(input.args, [
+                "auth",
+                "status",
+                "--json",
+                ForgejoCli.GT_ACCOUNT_FIELDS,
+              ]);
+              return Effect.succeed(processOutput(encodeJson(accounts)));
+            }
+            assert.deepEqual(input.args.slice(0, -1), ["config", "get", "ssh_host", "--host"]);
             return Effect.succeed(
               processOutput(
-                input.args[0] === "config"
-                  ? input.args.at(-1) === "https://other.example:3443"
-                    ? "other-ssh\n"
-                    : "forge-ssh\n"
-                  : encodeJson(accounts),
+                input.args.at(-1) === "https://other.example:3443" ? "other-ssh\n" : "forge-ssh\n",
               ),
             );
           },
