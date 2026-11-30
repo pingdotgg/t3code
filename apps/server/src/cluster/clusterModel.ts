@@ -53,6 +53,12 @@ const RESUME_HORIZON_MS = 24 * 3_600_000;
 export const RESUME_MIN_GONE_MS = 5 * 60_000;
 /** The best-placed survivor tries first; the others wait this much longer. */
 export const RESUME_FALLBACK_DELAY_MS = 90_000;
+/**
+ * A T3 host counts as alive this long after its last heartbeat. Our own window, not the registry's
+ * two minutes: heartbeats come every two minutes to spare the registry's request budget
+ * (gils-studio/home#644).
+ */
+export const CLUSTER_ALIVE_MS = 5 * 60_000;
 
 export const registryHostKey = (environmentId: string) => `t3:${environmentId}`;
 export const resumeLeaseName = (threadId: string) => `resume:${threadId}`;
@@ -109,13 +115,20 @@ export function threadReports(input: {
 
 const decodeReport = Schema.decodeUnknownOption(ClusterHostReport);
 
-/** The registry's T3 hosts with a report this version understands; other hosts are left out. */
-export function clusterHosts(hosts: ReadonlyArray<RegistryHost>): ReadonlyArray<ClusterHost> {
+/**
+ * The registry's T3 hosts with a report this version understands; other hosts are left out. With
+ * the registry's `now`, liveness is `CLUSTER_ALIVE_MS` since the last heartbeat.
+ */
+export function clusterHosts(
+  hosts: ReadonlyArray<RegistryHost>,
+  now?: number,
+): ReadonlyArray<ClusterHost> {
   return hosts.flatMap((host) => {
     if (!host.host.startsWith(`${CLUSTER_REPORT_KIND}:`)) return [];
     const report = decodeReport(host.info);
+    const alive = now === undefined ? host.alive : now - host.lastSeen < CLUSTER_ALIVE_MS;
     return Option.isSome(report)
-      ? [{ host: host.host, alive: host.alive, lastSeen: host.lastSeen, report: report.value }]
+      ? [{ host: host.host, alive, lastSeen: host.lastSeen, report: report.value }]
       : [];
   });
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { parseFleetActivity } from "./FleetActivity.ts";
+import * as Duration from "effect/Duration";
+
+import { parseFleetActivity, pollPause } from "./FleetActivity.ts";
 
 describe("parseFleetActivity", () => {
   it("groups fleet work by thread and drops rows without one", () => {
@@ -51,5 +53,13 @@ describe("parseFleetActivity", () => {
     const parsed = parseFleetActivity(JSON.stringify(rows));
     expect(parsed.threads.t).toHaveLength(8);
     expect(parsed.threads.u).toBeUndefined();
+  });
+});
+
+describe("pollPause", () => {
+  it("doubles per failed poll up to ten minutes", () => {
+    expect(Duration.toSeconds(pollPause(0))).toBe(30);
+    expect(Duration.toSeconds(pollPause(2))).toBe(120);
+    expect(Duration.toSeconds(pollPause(50))).toBe(600);
   });
 });

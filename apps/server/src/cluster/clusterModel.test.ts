@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   type ClusterHost,
+  CLUSTER_ALIVE_MS,
   clusterHosts,
   nextPlacement,
   RESUME_FALLBACK_DELAY_MS,
@@ -193,6 +194,16 @@ describe("nextPlacement and clusterHosts", () => {
         NOW,
       )?.environmentId,
     ).toBe("pc");
+  });
+
+  it("judges liveness by its own window when given the registry's time", () => {
+    const listed = [
+      { ...host("pc", { freeGiB: 4 }), alive: false, info: host("pc", { freeGiB: 4 }).report },
+    ];
+    const lastSeen = listed[0]!.lastSeen;
+    expect(clusterHosts(listed)[0]?.alive).toBe(false);
+    expect(clusterHosts(listed, lastSeen + CLUSTER_ALIVE_MS - 1)[0]?.alive).toBe(true);
+    expect(clusterHosts(listed, lastSeen + CLUSTER_ALIVE_MS)[0]?.alive).toBe(false);
   });
 });
 
