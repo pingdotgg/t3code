@@ -14,7 +14,10 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { resolveThreadConnectionStatus } from "@t3tools/client-runtime/state/models";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadProviderStack,
+} from "@t3tools/client-runtime/state/models";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
@@ -37,6 +40,7 @@ import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3to
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
+import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
@@ -51,6 +55,19 @@ import {
 import type { ThreadListV2LaterShelfListItem } from "./forkLaterShelf"; // fork: later-shelf
 
 export const threadListInboxReturns = createInboxReturnTracker();
+
+export function resolveThreadListV2ProviderStack(
+  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+): ReadonlyArray<ThreadListProvider> {
+  if (providers === undefined) return [];
+  const stack = resolveThreadProviderStack(thread).flatMap((instanceId) => {
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    return provider === undefined ? [] : [provider];
+  });
+  const currentInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
+}
 
 export type ThreadListV2Status =
   | "connecting"
@@ -82,6 +99,30 @@ export function resolveThreadListV2SnoozePresets(
   return input.secondary === "snooze"
     ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
     : [];
+}
+
+export function resolveThreadListV2SnoozePresetsByEnvironment(
+  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  now: string,
+  resolve: MessageResolver,
+  // Keep the memo keyed to the catalog even if its resolver retains its identity.
+  _locale: string,
+): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
+  const bySettings = new Map<
+    ReadonlyArray<SnoozePresetSetting> | undefined,
+    ReadonlyArray<SnoozePreset>
+  >();
+  const date = new Date(now);
+  return new Map(
+    Array.from(presetsByEnvironment, ([environmentId, settings]) => {
+      let presets = bySettings.get(settings);
+      if (!presets) {
+        presets = resolveSnoozePresets(date, presetOptions(settings), resolve);
+        bySettings.set(settings, presets);
+      }
+      return [environmentId, presets];
+    }),
+  );
 }
 
 function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {

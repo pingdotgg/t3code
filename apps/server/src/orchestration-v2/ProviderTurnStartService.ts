@@ -506,6 +506,7 @@ export const layer: Layer.Layer<
           projectionStore
             .getThreadRecords(input.threadId, ["turnItems"], {
               turnItemTypes: ["run_interrupt_request"],
+              turnItemStatuses: ["completed"],
               turnItemRunIds: [input.runId],
             })
             .pipe(
