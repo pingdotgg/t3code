@@ -1915,6 +1915,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       known: false,
       notOfRecord: [],
       alertAccounts: [],
+      bankFigures: [],
       timeZone: input.timeZone,
     } as never),
   docRead: docReadAnswer,
@@ -2144,6 +2145,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       known: input.accounts.length > 0,
       notOfRecord: [],
       alertAccounts: [],
+      bankFigures: [],
       ...input,
       accounts: input.accounts.map((one) => ({
         kind: "account",
