@@ -33,7 +33,10 @@ import {
 } from "@t3tools/shared/projectBoard";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { registerTurnBoardItems } from "../orchestration-v2/turnContextPrompt.ts";
+import {
+  registerTurnBoardCardStart,
+  registerTurnBoardItems,
+} from "../orchestration-v2/turnContextPrompt.ts";
 
 const itemJson = Schema.fromJsonString(ProjectBoardItem);
 const decodeItem = Schema.decodeUnknownEffect(itemJson);
@@ -319,6 +322,19 @@ const make = Effect.gen(function* () {
     list(projectId).pipe(
       Effect.map((snapshot) => snapshot.items),
       Effect.orElseSucceed(() => []),
+    ),
+  );
+
+  registerTurnBoardCardStart(({ projectId, item, threadId }) =>
+    upsert({
+      projectId,
+      itemId: item.id,
+      title: item.title,
+      status: item.status === "backlog" || item.status === "ready" ? "inProgress" : item.status,
+      execution: { ...item.execution, threadId },
+    }).pipe(
+      Effect.asVoid,
+      Effect.orElseSucceed(() => undefined),
     ),
   );
 

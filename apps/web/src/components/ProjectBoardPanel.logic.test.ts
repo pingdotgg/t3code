@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type {
-  EnvironmentId,
-  ProjectBoardHandoff,
-  ProjectBoardItem,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectBoardItem, ThreadId } from "@t3tools/contracts";
 
 import {
   buildBoardImplementPrompt,
@@ -232,47 +227,23 @@ describe("filterProjectBoardItemsByQuery", () => {
 });
 
 describe("buildBoardImplementPrompt", () => {
-  it("includes title, id, notes, and board tool reminder", () => {
+  it("names the card and leaves its brief to the server", () => {
     const prompt = buildBoardImplementPrompt(
       item({
-        id: "item-1" as ProjectBoardItem["id"],
+        id: "d707edd3-bf76-4f14-b371-f5d6b3fc4530" as ProjectBoardItem["id"],
         title: "Ship board implement",
-        status: "backlog",
-        notes: "Keep the UI minimal.",
-      }),
-    );
-    expect(prompt).toContain("Ship board implement");
-    expect(prompt).toContain("item-1");
-    expect(prompt).toContain("Keep the UI minimal.");
-    expect(prompt).toContain("board_set_status");
-  });
-
-  it("includes structured brief and latest handoff", () => {
-    const prompt = buildBoardImplementPrompt(
-      item({
-        id: "item-handoff" as ProjectBoardItem["id"],
-        title: "Handoff UI",
-        status: "backlog",
+        status: "ready",
         brief: {
           goal: "Continue the task",
           acceptanceCriteria: ["The next agent knows what to do"],
           importantFiles: ["ProjectBoardPanel.tsx"],
-          notes: "Keep it compact.",
-        },
-        latestHandoff: {
-          id: "handoff-1" as ProjectBoardHandoff["id"],
-          sourceThreadId: "thread-1" as ThreadId,
-          summary: "The server work is complete.",
-          decisions: ["No separate task model."],
-          nextStep: "Build the detail panel.",
-          createdAt: "2026-08-12T12:00:00.000Z",
+          notes: null,
         },
       }),
     );
-    expect(prompt).toContain("## Task brief");
-    expect(prompt).toContain("## Latest handoff");
-    expect(prompt).toContain("board_get_brief");
-    expect(prompt).toContain("board_handoff");
+    expect(prompt).toBe(
+      "Work on project board card d707edd3-bf76-4f14-b371-f5d6b3fc4530: Ship board implement",
+    );
   });
 });
 

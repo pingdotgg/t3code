@@ -100,7 +100,7 @@ export const BoardToolkit = Toolkit.make(
   Tool.make("board_upsert", {
     ...shared,
     description:
-      "Create or update one project board card. Pass itemId to update an existing card. Set area to an existing project area when the work belongs with other cards. One card is one deliverable.",
+      "Create or update one project board card. Pass itemId to update an existing card. Set area to an existing project area when the work belongs with other cards. One card is one deliverable. Write the brief for an agent that sees only this card, and keep it short: the goal in a sentence or two, acceptance criteria as the exact contract (commands, fields, errors), the important files, and notes only for what the code does not show.",
     parameters: Schema.Struct({
       projectId,
       itemId: Schema.optional(ProjectBoardItemId),
@@ -119,13 +119,14 @@ export const BoardToolkit = Toolkit.make(
   Tool.make("board_handoff", {
     ...shared,
     description:
-      "Append a handoff to a project board card: what finished, what was decided, and the next step.",
+      "Append a handoff to a project board card: what finished, what was decided, and the next step. Pass status to move the card in the same call.",
     parameters: Schema.Struct({
       projectId,
       itemId: ProjectBoardItemId,
       summary: TrimmedNonEmptyString,
       decisions: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
       nextStep: TrimmedNonEmptyString,
+      status: Schema.optional(ProjectBoardItemStatus),
     }),
     success: BoardMutateResult,
   }).annotate(Tool.Destructive, false),

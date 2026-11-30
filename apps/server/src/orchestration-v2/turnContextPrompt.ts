@@ -4,7 +4,11 @@ import type {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import { formatProjectBoardDigest } from "@t3tools/shared/projectBoard";
+import {
+  findReferencedProjectBoardItem,
+  formatProjectBoardCardPrompt,
+  formatProjectBoardDigest,
+} from "@t3tools/shared/projectBoard";
 import { workModeInstruction } from "@t3tools/shared/workMode";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -45,6 +49,19 @@ export function registerTurnBoardItems(
   read: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<ProjectBoardItem>>,
 ): void {
   registeredBoardItems = read;
+}
+
+type BoardCardStart = (input: {
+  readonly projectId: ProjectId;
+  readonly item: ProjectBoardItem;
+  readonly threadId: ThreadId;
+}) => Effect.Effect<void>;
+
+let registeredBoardCardStart: BoardCardStart | null = null;
+
+/** BoardService registers this so a thread that starts from a card moves it in progress. */
+export function registerTurnBoardCardStart(start: BoardCardStart): void {
+  registeredBoardCardStart = start;
 }
 
 /**
@@ -142,6 +159,17 @@ function shouldSendBoardDigest(
   return true;
 }
 
+const injectedBoardCardsByThread = new Map<ThreadId, Set<string>>();
+
+/** A card's brief stays in the provider's history, so each thread gets it once. */
+function shouldInjectBoardCard(threadId: ThreadId, itemId: string): boolean {
+  const injected = injectedBoardCardsByThread.get(threadId) ?? new Set<string>();
+  if (injected.has(itemId)) return false;
+  injected.add(itemId);
+  injectedBoardCardsByThread.set(threadId, injected);
+  return true;
+}
+
 function prependBlock(input: string, block: string | null): string {
   if (!block) return input;
   const trimmed = input.trim();
@@ -165,6 +193,9 @@ export function isProviderSlashCommand(text: string): boolean {
 export const applyTurnContext = Effect.fn("orchestrationV2.applyTurnContext")(
   function* (input: {
     readonly text: string;
+    /** The user's own words, without work-mode or other prefixes; card ids are read from it. */
+    readonly userText?: string;
+    readonly projectId?: ProjectId;
     readonly threadId: ThreadId;
     readonly worktreePath: string | null;
     readonly branch: string | null;
@@ -180,7 +211,26 @@ export const applyTurnContext = Effect.fn("orchestrationV2.applyTurnContext")(
         )
       : input.text;
     const activeBoardItems = (input.boardItems ?? []).filter((item) => !item.archivedAt);
-    if (activeBoardItems.length > 0 && shouldSendBoardDigest(input.threadId, activeBoardItems)) {
+    const card =
+      input.userText === undefined
+        ? undefined
+        : findReferencedProjectBoardItem(activeBoardItems, input.userText);
+    if (card) {
+      // A card thread needs its card, not the whole board.
+      if (shouldInjectBoardCard(input.threadId, card.id)) {
+        text = prependBlock(text, formatProjectBoardCardPrompt(card));
+        const start = registeredBoardCardStart;
+        if (start && input.projectId !== undefined) {
+          yield* start({ projectId: input.projectId, item: card, threadId: input.threadId }).pipe(
+            Effect.timeout(Duration.seconds(2)),
+            Effect.ignoreCause({ log: true }),
+          );
+        }
+      }
+    } else if (
+      activeBoardItems.length > 0 &&
+      shouldSendBoardDigest(input.threadId, activeBoardItems)
+    ) {
       text = prependBlock(text, formatProjectBoardDigest(input.boardItems ?? []));
     }
     if (!text.trim()) return text;
@@ -236,6 +286,8 @@ export const enrichTurnContextPrompt = Effect.fn("orchestrationV2.enrichTurnCont
     const boardItems = yield* turnBoardItems(input.thread.projectId, input.thread.lineage);
     return yield* applyTurnContext({
       text: promptedText,
+      userText: input.text,
+      projectId: input.thread.projectId,
       threadId: input.thread.id,
       worktreePath: input.thread.worktreePath,
       branch: input.thread.branch,

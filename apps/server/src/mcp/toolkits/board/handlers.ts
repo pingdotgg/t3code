@@ -216,7 +216,18 @@ export const layer = McpToolAccess.toLayer(BoardToolkit, {
           nextStep: input.nextStep,
         })
         .pipe(Effect.mapError(boardError));
-      return writeResult(found.projectId, item);
+      if (input.status === undefined) return writeResult(found.projectId, item);
+      const linkTurnId = yield* latestCallerTurnId(found.context);
+      const moved = yield* found.board
+        .upsert({
+          projectId: found.projectId,
+          itemId: item.id,
+          title: item.title,
+          status: input.status,
+          ...(linkTurnId !== undefined ? { linkTurnId } : {}),
+        })
+        .pipe(Effect.mapError(boardError));
+      return writeResult(found.projectId, moved);
     }),
   ),
   board_link_turn: McpToolAccess.writes((input) =>

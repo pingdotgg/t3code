@@ -27,6 +27,56 @@ export function findProjectBoardItem<T extends { readonly id: string }>(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const CARD_ID_TOKEN = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\b/gi;
+
+/** The first card a message names by full or short id, so its thread can start from the brief. */
+export function findReferencedProjectBoardItem(
+  items: ReadonlyArray<ProjectBoardItem>,
+  text: string,
+): ProjectBoardItem | undefined {
+  for (const token of text.match(CARD_ID_TOKEN) ?? []) {
+    const item = findProjectBoardItem(items, token.toLowerCase());
+    if (item) return item;
+  }
+  return undefined;
+}
+
+/**
+ * The card a thread was pointed at, sent with its first turn. Carrying the
+ * brief and asking for one closing call saves the agent's own board reads and
+ * status moves, each a full model round trip.
+ */
+export function formatProjectBoardCardPrompt(item: ProjectBoardItem): string {
+  const lines = [
+    `<t3_board_card id="${item.id}">`,
+    "This thread works on the project board card below. Its brief is here, so do not call board_get_brief for it. The server has already set it in progress.",
+    "",
+    `Title: ${item.title}`,
+  ];
+  const brief = item.brief;
+  if (brief) {
+    lines.push(`Goal: ${brief.goal}`);
+    if (brief.acceptanceCriteria.length > 0) {
+      lines.push("Acceptance criteria:", ...brief.acceptanceCriteria.map((line) => `- ${line}`));
+    }
+    if (brief.importantFiles.length > 0) {
+      lines.push(`Important files: ${brief.importantFiles.join(", ")}`);
+    }
+    if (brief.notes) lines.push(`Notes: ${brief.notes}`);
+  }
+  if (item.notes) lines.push(`Card notes: ${item.notes}`);
+  const handoff = item.latestHandoff;
+  if (handoff) {
+    lines.push(`Latest handoff: ${handoff.summary} Next step: ${handoff.nextStep}`);
+  }
+  lines.push(
+    "",
+    `When the work is done, call board_handoff once with itemId "${item.id}", summary (what you did), nextStep (what is left) and status "inReview".`,
+    "</t3_board_card>",
+  );
+  return lines.join("\n");
+}
+
 /** The id the digest prints: its first 8 characters, unless another card shares them. */
 function projectBoardShortId(items: ReadonlyArray<ProjectBoardItem>, id: string): string {
   const prefix = id.slice(0, PROJECT_BOARD_SHORT_ID_LENGTH);
