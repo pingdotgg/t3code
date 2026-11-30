@@ -368,6 +368,10 @@ describe("pull request timeline", () => {
         "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
         "Checked the cache first and it was stale.",
       ],
+      ["Please re**start** the job.", "Please restart the job."],
+      ["Run `make`.\n\nThen check CI.", "Run make. Then check CI."],
+      ["Linux![passing](https://example.com/linux.svg)Windows", "Linux Windows"],
+      ["# Plan\n- **one**\n- two  \nthree\n\n| a | b |\n|---|---|", "Plan one two three a b"],
     ] as const) {
       expect(
         pullRequestLinkSubject(`${pr}#issuecomment-5`, {

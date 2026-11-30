@@ -9,7 +9,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { FilesystemBrowseResult } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -34,6 +36,8 @@ const layerTest = Layer.empty.pipe(
   ),
   Layer.provideMerge(NodeServices.layer),
 );
+
+const encodeFilesystemBrowseResult = Schema.encodeEffect(FilesystemBrowseResult);
 
 const makeTempDir = Effect.fn(function* (opts?: { prefix?: string; git?: boolean }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1221,6 +1225,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           _tag: "WorkspaceEntriesReadDirectoryError",
           pathMissing: false,
         });
+      }),
+    );
+
+    it.effect("lists siblings of whitespace-only folders with exact names", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-browse-blank-" });
+        for (const name of [" ", "padded ", " lead", "normal"]) {
+          yield* writeTextFile(cwd, `${name}/README.md`, "");
+        }
+
+        const encoded = yield* encodeFilesystemBrowseResult(
+          yield* workspaceEntries.browse({ partialPath: yield* appendSeparator(cwd) }),
+        );
+
+        expect(encoded.entries).toEqual([
+          { name: " lead", fullPath: path.join(cwd, " lead") },
+          { name: "normal", fullPath: path.join(cwd, "normal") },
+        ]);
       }),
     );
 
