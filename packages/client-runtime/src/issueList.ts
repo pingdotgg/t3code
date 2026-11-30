@@ -190,10 +190,12 @@ export async function rereadIssuePage(
       ...failedScopes,
     ]),
   ];
+  const projectScope = (entry: IssueListEntry, key: string) =>
+    JSON.stringify([entry.projectId, key]);
   const answered = new Set(
     next.entries.flatMap((entry) => {
       const keys = entryCursorKeys(entry, knownKeys);
-      return keys.length === 1 ? keys : [];
+      return keys.length === 1 ? keys.map((key) => projectScope(entry, key)) : [];
     }),
   );
   const fallback = new Map<string, { target: number; rows: IssueListEntry[] }>();
@@ -202,10 +204,22 @@ export async function rereadIssuePage(
     if (target(key) > 0) fallback.set(key, { target: target(key), rows: [] });
   }
   for (const entry of page.entries) {
-    for (const key of entryCursorKeys(entry, knownKeys)) {
-      const failedFirstPage =
-        failedScopes.has(key) ||
-        (!(key in next.nextCursors) && !answered.has(key) && legacyFailures.has(entry.projectId));
+    const candidates = entryCursorKeys(entry, knownKeys);
+    const legacyFirstPageFailed =
+      legacyFailures.has(entry.projectId) &&
+      !candidates.some((key) => answered.has(projectScope(entry, key)));
+    const failedCandidates = legacyFirstPageFailed
+      ? candidates.filter((key) => !(key in next.nextCursors))
+      : [];
+    // An older server can return a cursor for a different account with the same team key.
+    // A project-level fallback keeps those rows out of that account's continuation.
+    const keys = legacyFirstPageFailed
+      ? failedCandidates.length > 0
+        ? failedCandidates
+        : [projectScope(entry, `${entry.host.toLowerCase()} ${entry.scope.toLowerCase()}`)]
+      : candidates;
+    for (const key of keys) {
+      const failedFirstPage = failedScopes.has(key) || legacyFirstPageFailed;
       const scope =
         fallback.get(key) ?? (failedFirstPage ? { target: target(key), rows: [] } : undefined);
       if (!scope) continue;

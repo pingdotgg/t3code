@@ -164,3 +164,31 @@ it("remembers a one-page list before any continuation and keeps it on a failed r
   expect((await refreshed).entries).toEqual([apiFirst]);
   expect(pages.get(environment)?.errors).toEqual([apiError]);
 });
+
+it("keeps a legacy one-page account when another project answers for the same team key", async () => {
+  const { cursorKey: _firstKey, ...first } = teamFirst;
+  const { cursorKey: _secondKey, ...second } = teamSecond;
+  const other = {
+    ...first,
+    projectId: "other" as IssueListEntry["projectId"],
+    url: "https://linear.app/other/issue/1",
+  };
+  const nextCursors = { [team]: "b2" };
+  const initial = result({ entries: [first, other], nextCursors });
+  const previous = continueIssuePage(
+    holdIssuePages([[environment, initial]], new Map()).get(environment)!,
+    result({ entries: [second] }),
+  );
+  const reread = await rereadIssuePage(
+    {
+      ...previous,
+      rereading: result({
+        entries: [first],
+        errors: [{ projectId: other.projectId, projectTitle: "Other", message: "rate limited" }],
+        nextCursors,
+      }),
+    },
+    async () => result({ entries: [second] }),
+  );
+  expect(reread.entries.map(({ url }) => url)).toEqual([first.url, second.url, other.url]);
+});
