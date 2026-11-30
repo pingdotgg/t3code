@@ -3781,21 +3781,12 @@ export const layerWithOptions = (
                   ) {
                     return null;
                   }
-                  return yield* Ref.modify(sessions, (current) => {
-                    const latest = current.get(key);
-                    if (
-                      latest?.runtime !== entry.runtime ||
-                      latest.idleThreadUnloads.get(handoff.id) !== pending
-                    ) {
-                      return [null, current] as const;
-                    }
-                    const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                    idleThreadUnloads.delete(handoff.id);
-                    return [
-                      pending.fiber,
-                      new Map(current).set(key, { ...latest, idleThreadUnloads }),
-                    ] as const;
-                  });
+                  const previous = yield* updateIdleThreadUnload(
+                    input.providerSessionId,
+                    handoff.id,
+                    (current) => (current === pending ? undefined : current),
+                  );
+                  return previous === pending ? pending.fiber : null;
                 }),
               );
               yield* cancelIdleFiber(retryFiber);
