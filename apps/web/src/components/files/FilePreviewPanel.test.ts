@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { parseXml } from "./documentPreviewXml";
@@ -840,6 +841,54 @@ Third}`;
     expect(() => openNotebook(notebook(results))).toThrow(
       expect.objectContaining({ code: "notebook-too-many-outputs" }),
     );
+  });
+
+  it("copies signed ODS numbers LibreOffice shows with a unit, a bare exponent or a fraction as numbers", async () => {
+    // Display text exactly as LibreOffice writes it for Swedish kronor, 0.00E0 and # ?/? formats.
+    const cell = (type: string, value: string, text: string) =>
+      `<table:table-cell office:value-type="${type}" office:value="${value}"><text:p>${text}</text:p></table:table-cell>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table><table:table-row>${cell("currency", "-1234.5", "-1 234,50 kr")}${cell("float", "-150000", "-1.50E5")}${cell("float", "-1.5", "-1 1/2")}</table:table-row></table:table></office:document>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    const sheet = result.sheets[0]!;
+    const copied = toTsv(
+      sheet.rows.map((row, index) =>
+        row.map((input, column) => ({
+          input,
+          isFormula: sheet.signedNumberColumns[index]?.includes(column) ?? false,
+        })),
+      ),
+    );
+    expect(copied).toBe("-1 234,50 kr\t-1.50E5\t-1 1/2");
+  });
+
+  it("still escapes formula-shaped text in numeric ODS cells with a leading apostrophe", async () => {
+    const formulas = ["-1+cmd|' /C calc'!A0", "-2+3", "-@SUM(1)", "-cmd", "-1 =A1"];
+    const cells = formulas
+      .map(
+        (text) =>
+          `<table:table-cell office:value-type="float" office:value="-1"><text:p>${text}</text:p></table:table-cell>`,
+      )
+      .join("");
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table><table:table-row>${cells}</table:table-row></table:table></office:document>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    const sheet = result.sheets[0]!;
+    const copied = toTsv(
+      sheet.rows.map((row, index) =>
+        row.map((input, column) => ({
+          input,
+          isFormula: sheet.signedNumberColumns[index]?.includes(column) ?? false,
+        })),
+      ),
+    );
+    expect(copied).toBe(formulas.map((text) => `'${text}`).join("\t"));
   });
 
   it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
