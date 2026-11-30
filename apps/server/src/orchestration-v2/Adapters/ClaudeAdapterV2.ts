@@ -159,6 +159,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
@@ -5851,6 +5852,21 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
+  readonly forkedSkillToolUseIdsByTaskId: Map<string, string>;
+  // A fork's terminal notification precedes its remaining frames.
+  readonly heldForkedSkillNotifications: Map<
+    string,
+    Extract<SDKMessage, { readonly subtype: "task_notification" }>
+  >;
+  readonly forkedSkillTranscriptScope: Scope.Closeable;
+  readonly forkedSkillTranscripts: Map<
+    string,
+    {
+      readonly fiber: Fiber.Fiber<void>;
+      readonly shownUuids: Set<string>;
+      readonly finish: Deferred.Deferred<void>;
+    }
+  >;
   readonly queryPolicyKey: string;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -6780,19 +6796,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const workflowStopRequestedAt = new Map<string, number>();
         // Buffered idle outcomes must not settle a resumed child again.
         const appliedSubagentOutcomes = new WeakSet<SDKMessage>();
-        // A forked skill's frames arrive only after its task_notification; hold that until they are in.
-        const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
-        const heldForkedSkillNotifications = new Map<string, SDKMessage>();
-        // The stream withholds a fork's frames until it ends, so its transcript is shown while it runs.
-        // Frames whose uuid the transcript already showed are skipped when they arrive.
-        const forkedSkillTranscripts = new Map<
-          string,
-          {
-            readonly fiber: Fiber.Fiber<void>;
-            readonly shownUuids: Set<string>;
-            readonly finish: Deferred.Deferred<void>;
-          }
-        >();
         // Subagent frames can precede the task_started that registers their owner.
         const pendingSubagentFramesByToolUseId = yield* Ref.make(
           new Map<string, ReadonlyArray<SDKMessage>>(),
@@ -10838,8 +10841,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (message.subtype === "task_started" || message.subtype === "task_notification") &&
                 message.task_id === taskId,
             );
+            const forkId = input.closedQuery.forkedSkillToolUseIdsByTaskId.get(taskId);
+            const held =
+              forkId === undefined
+                ? undefined
+                : input.closedQuery.heldForkedSkillNotifications.get(forkId);
             const completion =
-              latestLifecycle?.subtype === "task_notification" ? latestLifecycle : undefined;
+              held?.task_id === taskId
+                ? held
+                : latestLifecycle?.subtype === "task_notification"
+                  ? latestLifecycle
+                  : undefined;
             yield* updateClaudeSubagentNode({
               context: input.context,
               taskId,
@@ -10850,7 +10862,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : "failed",
               ...(completion === undefined
                 ? {}
-                : { workflowFrame: completion, result: completion.summary }),
+                : {
+                    workflowFrame: completion,
+                    result:
+                      held === completion
+                        ? (subagent.lastAssistantText ?? undefined)
+                        : completion.summary,
+                  }),
               processExited: true,
               onlyIfRunningInRun: subagent.task.runId,
             });
@@ -10862,6 +10880,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const endSubagentsOfReplacedQuery = Effect.fnUntraced(function* (
           closedQuery: ClaudeLiveQueryContext,
         ) {
+          yield* Scope.close(closedQuery.forkedSkillTranscriptScope, Exit.void);
           const context = closedQuery.lastTurn;
           if (context === null) return;
           yield* endSubagentsOfClosedQuery({
@@ -10881,6 +10900,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           closedQuery: ClaudeLiveQueryContext,
           cause?: Cause.Cause<ClaudeAgentSdkQueryRunnerError>,
         ) {
+          yield* Scope.close(closedQuery.forkedSkillTranscriptScope, Exit.void);
           yield* reportCliGone;
           const current = yield* Ref.get(activeTurn);
           // A replacement query can reuse the native thread id; only this query's turn is ours.
@@ -12663,11 +12683,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               const forkedSkillToolUseId = claudeForkedSkillToolUseId(message);
               if (forkedSkillToolUseId !== undefined) {
-                forkedSkillToolUseIdsByTaskId.set(message.task_id, forkedSkillToolUseId);
+                liveQuery.forkedSkillToolUseIdsByTaskId.set(message.task_id, forkedSkillToolUseId);
                 yield* Ref.update(sessionSubagentTaskIdsByToolUseId, (current) =>
                   new Map(current).set(forkedSkillToolUseId, message.task_id),
                 );
-                const previous = forkedSkillTranscripts.get(forkedSkillToolUseId);
+                const previous = liveQuery.forkedSkillTranscripts.get(forkedSkillToolUseId);
                 if (previous !== undefined) yield* Fiber.interrupt(previous.fiber);
                 const shownUuids = new Set<string>();
                 const finish = yield* Deferred.make<void>();
@@ -12676,8 +12696,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   message.task_id,
                   shownUuids,
                   finish,
-                ).pipe(Effect.forkIn(sessionScope));
-                forkedSkillTranscripts.set(forkedSkillToolUseId, { fiber, shownUuids, finish });
+                ).pipe(Effect.forkIn(liveQuery.forkedSkillTranscriptScope));
+                liveQuery.forkedSkillTranscripts.set(forkedSkillToolUseId, {
+                  fiber,
+                  shownUuids,
+                  finish,
+                });
               }
               yield* Ref.update(wakeBuffers, (current) => {
                 const entry = current.get(liveQuery.nativeThreadId);
@@ -12829,7 +12853,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !appliedSubagentOutcomes.has(message)
             ) {
               // A forked skill's summary is only its name; its last reply is the report.
-              const result = forkedSkillToolUseIdsByTaskId.delete(message.task_id)
+              const result = liveQuery.forkedSkillToolUseIdsByTaskId.delete(message.task_id)
                 ? ((yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id)
                     ?.lastAssistantText ?? undefined)
                 : message.summary;
@@ -13376,7 +13400,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly message: SDKMessage;
         }) {
           // A replaced query can still drain frames after its close times out.
-          if ((yield* Ref.get(queryContext))?.query !== input.query) {
+          const liveQuery = yield* Ref.get(queryContext);
+          if (liveQuery?.query !== input.query) {
             return;
           }
           const parentToolUseId = Reflect.get(input.message, "parent_tool_use_id");
@@ -13384,25 +13409,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const forkFramesDone =
             input.message.type === "result" ||
             (input.message.type !== "system" && isClaudeRootTurnFrame(input.message));
-          for (const [toolUseId, notification] of heldForkedSkillNotifications) {
+          for (const [toolUseId, notification] of liveQuery.heldForkedSkillNotifications) {
             if (!forkFramesDone) break;
-            heldForkedSkillNotifications.delete(toolUseId);
-            forkedSkillTranscripts.delete(toolUseId);
+            liveQuery.heldForkedSkillNotifications.delete(toolUseId);
+            liveQuery.forkedSkillTranscripts.delete(toolUseId);
             yield* routeSdkMessage({ query: input.query, message: notification });
           }
           if (input.message.type === "system" && input.message.subtype === "task_notification") {
-            const forkedSkillToolUseId = forkedSkillToolUseIdsByTaskId.get(input.message.task_id);
+            const forkedSkillToolUseId = liveQuery.forkedSkillToolUseIdsByTaskId.get(
+              input.message.task_id,
+            );
             if (
               forkedSkillToolUseId !== undefined &&
-              !heldForkedSkillNotifications.has(forkedSkillToolUseId)
+              !liveQuery.heldForkedSkillNotifications.has(forkedSkillToolUseId)
             ) {
+              liveQuery.heldForkedSkillNotifications.set(forkedSkillToolUseId, input.message);
               // Read the rest of the transcript, including the report, before the fork can settle.
-              const transcript = forkedSkillTranscripts.get(forkedSkillToolUseId);
+              const transcript = liveQuery.forkedSkillTranscripts.get(forkedSkillToolUseId);
               if (transcript !== undefined) {
                 yield* Deferred.succeed(transcript.finish, undefined);
                 yield* Fiber.join(transcript.fiber);
               }
-              heldForkedSkillNotifications.set(forkedSkillToolUseId, input.message);
               return;
             }
           }
@@ -13410,7 +13437,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (
             typeof parentToolUseId === "string" &&
             uuid !== undefined &&
-            forkedSkillTranscripts.get(parentToolUseId)?.shownUuids.has(uuid) === true
+            liveQuery.forkedSkillTranscripts.get(parentToolUseId)?.shownUuids.has(uuid) === true
           ) {
             return;
           }
@@ -14597,6 +14624,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             query: querySession,
+            forkedSkillToolUseIdsByTaskId: new Map(),
+            heldForkedSkillNotifications: new Map(),
+            forkedSkillTranscriptScope: yield* Scope.fork(sessionScope),
+            forkedSkillTranscripts: new Map(),
             queryPolicyKey,
             selection: compiledSelection,
             pendingSelection: undefined,
@@ -14631,7 +14662,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             transcriptPath: undefined,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
-          yield* Ref.update(queryContext, (replaced) => {
+          const replacedQuery = yield* Ref.getAndUpdate(queryContext, (replaced) => {
             if (replaced !== null) {
               replaced.handedOffSubagents = new Set(
                 [...context.subagentsFromEarlierProcesses].filter(
@@ -14641,6 +14672,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return context;
           });
+          if (replacedQuery !== null) {
+            yield* Scope.close(replacedQuery.forkedSkillTranscriptScope, Exit.void);
+          }
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
