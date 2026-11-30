@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { useGT } from "gt-react";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -155,24 +155,21 @@ export function HostedBrowserWebview(props: {
     setWebviewGeneration((generation) => generation + 1);
   });
 
-  const setWebviewRef = useCallback(
-    (node: HTMLElement | null) => {
-      webviewRef.current = node as ElectronWebview | null;
-      if (!node) return;
-      // Electron exposes its shadow iframe as the frame in the accessibility tree.
-      const nameFrame = () => {
-        const frame = node.shadowRoot?.querySelector("iframe");
-        if (frame) frame.title = frameTitle;
-      };
-      nameFrame();
-      node.addEventListener("did-attach", nameFrame);
-      return () => {
-        node.removeEventListener("did-attach", nameFrame);
-        webviewRef.current = null;
-      };
-    },
-    [frameTitle],
-  );
+  const setWebviewRef = (node: HTMLElement | null) => {
+    webviewRef.current = node as ElectronWebview | null;
+    if (!node) return;
+    // Electron exposes its shadow iframe as the frame in the accessibility tree.
+    const nameFrame = () => {
+      const frame = node.shadowRoot?.querySelector("iframe");
+      if (frame) frame.title = frameTitle;
+    };
+    nameFrame();
+    node.addEventListener("did-attach", nameFrame);
+    return () => {
+      node.removeEventListener("did-attach", nameFrame);
+      webviewRef.current = null;
+    };
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the webview's webContents with the desktop bridge and listens for crashes and focus
   useEffect(() => {
