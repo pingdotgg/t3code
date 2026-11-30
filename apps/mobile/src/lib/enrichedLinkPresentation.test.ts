@@ -26,9 +26,12 @@ describe("Enriched link presentation", () => {
       "a.ts#L10-L20",
       "app/(auth)/login/page.tsx",
       "src/routes/[id]/+page.svelte",
-      "src/routes/[id]/+page.svelte#L10-L20",
       "app/routes/posts.$id.tsx",
       "node_modules/@scope/pkg/index.js",
+      "+page.svelte:42",
+      "[id].tsx:10:2",
+      "posts.$id.tsx:18-24",
+      "(auth).tsx:5",
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(path), path).toBe(true);
     }
@@ -46,6 +49,8 @@ describe("Enriched link presentation", () => {
       "/app/settings",
       "src/a.ts#section",
       "src/a.ts#L10-L20-extra",
+      "me@example.com:80",
+      "+page.svelte",
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(text), text).toBe(false);
     }

@@ -6,6 +6,8 @@ import {
   insertPullRequestCompletion,
   narrowPullRequestMentions,
   narrowPullRequestReferences,
+  pullRequestCompletionKey,
+  pullRequestCompletions,
 } from "./pullRequestComposerTrigger.ts";
 
 const GITLAB = { mentions: true, referenceSigils: ["#", "!"] } as const;
@@ -82,6 +84,24 @@ describe("insertPullRequestCompletion", () => {
   });
 });
 
+describe("pullRequestCompletionKey", () => {
+  it("backs up one code unit when the 100-unit cap splits a surrogate pair", () => {
+    const query = `${"界".repeat(99)}𠀀`;
+    const trigger = detectPullRequestComposerTrigger(`!${query}`, query.length + 1, {
+      referenceSigils: ["!"],
+    })!;
+    const key = pullRequestCompletionKey(trigger);
+    expect(key).toBe(`!${"界".repeat(99)}`);
+    expect(debouncedPullRequestCompletionSearch(trigger, key)).toBe("界".repeat(99));
+    expect(trigger.query).toBe(query);
+  });
+
+  it("keeps a surrogate pair that ends at the 100-unit cap", () => {
+    const prefix = `${"界".repeat(98)}𠀀`;
+    expect(pullRequestCompletionKey({ sigil: "!", query: `${prefix}界` })).toBe(`!${prefix}`);
+  });
+});
+
 describe("debouncedPullRequestCompletionSearch", () => {
   it.each([
     ["a settled search", { sigil: "#" }, "#crash", "crash"],
@@ -122,5 +142,24 @@ describe("narrowPullRequestReferences", () => {
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);
+  });
+});
+
+describe("pullRequestCompletions", () => {
+  it("treats medial, final and capital sigma as the same letter", () => {
+    const options = {
+      authors: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+      references: [
+        { reference: "!23", kind: "change-request", number: 23, title: "ΟΣΑ", state: "open" },
+      ],
+    } as const;
+    const tokens = (text: string) =>
+      pullRequestCompletions(
+        detectPullRequestComposerTrigger(text, text.length, GITLAB),
+        options,
+        5,
+      ).map((completion) => completion.token);
+    expect(tokens("@Σ")).toEqual(["@alex"]);
+    expect(tokens("!ος")).toEqual(["!23"]);
   });
 });
