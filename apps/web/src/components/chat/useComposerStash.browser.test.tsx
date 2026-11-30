@@ -197,7 +197,7 @@ function pressStashShortcut() {
 }
 
 it.each([true, false])(
-  "keeps an edited queued message in the stash only once it left the queue (removed: %s)",
+  "stashes an edited queued message and clears the edit only once it left the queue (removed: %s)",
   async (removed) => {
     const target = DraftId.make("stash-queued-edit");
     using _draft = {
@@ -210,7 +210,8 @@ it.each([true, false])(
       },
     };
     const promptRef = { current: "Queued follow-up, edited" };
-    const removeQueuedMessage = vi.fn().mockResolvedValue(removed);
+    const removal = Promise.withResolvers<boolean>();
+    const removeQueuedMessage = vi.fn(() => removal.promise);
     await using _screen = await render(
       <Harness
         input={queuedEditInput(target, promptRef, { canMoveToStash: true, removeQueuedMessage })}
@@ -220,11 +221,15 @@ it.each([true, false])(
     await act(pressStashShortcut);
 
     await vi.waitFor(() => expect(removeQueuedMessage).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => {
-      expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual(
-        removed ? ["Queued follow-up, edited"] : [],
-      );
+    await act(async () => {
+      removal.resolve(removed);
+      await removal.promise;
     });
+
+    // A failed removal may be a lost response to a cancel that committed: the stash keeps its copy.
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Queued follow-up, edited",
+    ]);
     expect(promptRef.current).toBe(removed ? "" : "Queued follow-up, edited");
   },
 );

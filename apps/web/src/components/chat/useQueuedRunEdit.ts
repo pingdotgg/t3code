@@ -410,8 +410,8 @@ export function useQueuedRunEdit(input: {
     queuedRunEdits.end(editKey);
     focusComposerSoon();
   });
-  // False means the edit is still open, so the stash gives its copy back. Once the edit has
-  // ended (run removed, started, or edit cancelled meanwhile) the stash keeps the text.
+  // Resolves whether the run left the queue. A failure can be a lost response to a cancel that
+  // committed, so the stash keeps its copy either way and the edit follows its exit watch.
   const removeEditedRun = useStableCallback(async () => {
     if (editing === null) return false;
     const finishSave = queuedRunEdits.startSave(editKey);
@@ -420,12 +420,17 @@ export function useQueuedRunEdit(input: {
     const target = draftTarget;
     const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
     const removed = result._tag === "Success";
-    const editOpen = finishSave(removed) && !removed;
-    if (editOpen) {
+    if (finishSave(removed) && !removed) {
       toastManager.add(
-        stackedThreadToast({ type: "error", title: m(msg("Could not stash this prompt")) }),
+        stackedThreadToast({
+          type: "error",
+          title: m(
+            msg(
+              "Couldn't remove the queued message. Your edit stays open, and a copy is in the stash.",
+            ),
+          ),
+        }),
       );
-      return false;
     }
     if (removed) {
       // The stash holds the edit's file uploads now, so clear the draft without releasing them.
@@ -434,7 +439,7 @@ export function useQueuedRunEdit(input: {
       store.clearDraftThread(target);
       focusComposerSoon();
     }
-    return true;
+    return removed;
   });
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(

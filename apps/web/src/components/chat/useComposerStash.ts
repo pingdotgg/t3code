@@ -108,7 +108,7 @@ export function useComposerStash(input: {
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
     readonly canMoveToStash: boolean;
-    /** Removes the queued message once its text is stashed; false keeps the edit open. */
+    /** Removes the queued message once its text is stashed; false leaves the composer as is. */
     readonly removeQueuedMessage: () => Promise<boolean>;
   } | null;
 }) {
@@ -668,33 +668,34 @@ export function useComposerStash(input: {
 
       // The stash now holds the edited text; leaving the message queued would still send it.
       // The removal marks the edit as saving, which makes the composer and stash menu inert.
-      if (movedQueuedMessage && !(await movedQueuedMessage.removeQueuedMessage())) {
-        takeStashEntry(entryId);
-        return;
-      }
-      // Another edit may own the composer by now; its prompt and cursor are not ours to reset.
-      const stillOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
-
-      if (stillOpen) promptRef.current = "";
-      clearComposerDraftPromptAndImages(stashTarget);
-      clearComposerDraftTerminalContexts(stashTarget);
-      setComposerDraftThreadContexts(stashTarget, []);
-      setComposerDraftEnvironmentContexts(stashTarget, []);
-      setComposerDraftReplyTo(stashTarget, null);
-      for (const comment of composerReviewComments) {
-        removeComposerDraftReviewComment(stashTarget, comment.id);
-      }
-      for (const annotation of composerPreviewAnnotations) {
-        releaseAttachmentUpload(annotation.id);
-        removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
-      }
-      setComposerDraftPrompt(stashTarget, "");
-      for (const image of images) {
-        releaseAttachmentUpload(image.id);
-      }
-      if (stillOpen) {
-        setComposerCursor(0);
-        setComposerTrigger(null);
+      // A failed removal keeps the stash entry and leaves the still-open edit as it is.
+      const clearComposer = movedQueuedMessage
+        ? await movedQueuedMessage.removeQueuedMessage()
+        : true;
+      if (clearComposer) {
+        // Another edit may own the composer by now; its prompt and cursor are not ours to reset.
+        const stillOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
+        if (stillOpen) promptRef.current = "";
+        clearComposerDraftPromptAndImages(stashTarget);
+        clearComposerDraftTerminalContexts(stashTarget);
+        setComposerDraftThreadContexts(stashTarget, []);
+        setComposerDraftEnvironmentContexts(stashTarget, []);
+        setComposerDraftReplyTo(stashTarget, null);
+        for (const comment of composerReviewComments) {
+          removeComposerDraftReviewComment(stashTarget, comment.id);
+        }
+        for (const annotation of composerPreviewAnnotations) {
+          releaseAttachmentUpload(annotation.id);
+          removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
+        }
+        setComposerDraftPrompt(stashTarget, "");
+        for (const image of images) {
+          releaseAttachmentUpload(image.id);
+        }
+        if (stillOpen) {
+          setComposerCursor(0);
+          setComposerTrigger(null);
+        }
       }
       pulseStashBadge();
 
