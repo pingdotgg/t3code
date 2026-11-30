@@ -179,7 +179,7 @@ export const make = Effect.gen(function* () {
 
         // Persisted items provide settlement and final output; snapshot-only providers (ACP, Pi) also stream here.
         let observedSequence = -1;
-        let snapshotOutput: string | undefined;
+        let snapshotOutput = "";
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
         // Sequences order the projection read against replayed and live events.
@@ -187,14 +187,14 @@ export const make = Effect.gen(function* () {
           Effect.suspend(() => {
             if (item.type !== "command_execution" || sequence <= observedSequence)
               return Effect.void;
+            observedSequence = sequence;
             if (!isOrchestrationV2WorkActive(item.status)) {
-              observedSequence = sequence;
               settled = item;
             } else {
-              if (item.output === undefined) return Effect.void;
-              observedSequence = sequence;
-              if (item.output === snapshotOutput) return Effect.void;
-              snapshotOutput = item.output;
+              const output = item.output ?? "";
+              if (output === snapshotOutput && settled === undefined) return Effect.void;
+              snapshotOutput = output;
+              settled = undefined;
             }
             subscriber.needsReplace = true;
             return Queue.offer(wake, undefined);

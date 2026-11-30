@@ -39,7 +39,7 @@ const itemId = TurnItemId.make("command");
 const driver = ProviderDriverKind.make("pi");
 const providerInstanceId = ProviderInstanceId.make("pi");
 
-const writeSnapshot = (output: string | undefined) =>
+const writeSnapshot = (output: string | undefined, status: "running" | "completed" = "running") =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const ids = yield* IdAllocator.IdAllocatorV2;
@@ -56,10 +56,10 @@ const writeSnapshot = (output: string | undefined) =>
       ordinal: 1,
       title: null,
       startedAt: now,
-      completedAt: null,
+      completedAt: status === "completed" ? now : null,
       updatedAt: now,
       type: "command_execution",
-      status: "running",
+      status,
       input: "build",
       ...(output === undefined ? {} : { output }),
     };
@@ -80,13 +80,16 @@ const writeSnapshot = (output: string | undefined) =>
 
 it.layer(layerTest)("CommandOutputHub replay", (it) => {
   it.effect.each([
-    { timing: "before", savedOutput: "Building\nRunning tests" },
-    { timing: "after", savedOutput: "Building\nRunning tests" },
-    { timing: "after", savedOutput: undefined },
-    { timing: "after", savedOutput: "" },
+    { timing: "before", savedOutput: "Building\nRunning tests", olderStatus: "running" },
+    { timing: "after", savedOutput: "Building\nRunning tests", olderStatus: "running" },
+    { timing: "before", savedOutput: undefined, olderStatus: "running" },
+    { timing: "after", savedOutput: undefined, olderStatus: "running" },
+    { timing: "before", savedOutput: undefined, olderStatus: "completed" },
+    { timing: "after", savedOutput: undefined, olderStatus: "completed" },
+    { timing: "after", savedOutput: "", olderStatus: "running" },
   ] as const)(
-    "orders replay \$timing the first frame with saved output \$savedOutput",
-    ({ timing, savedOutput }) =>
+    "orders replay $timing the first frame with $olderStatus replay and saved output $savedOutput",
+    ({ timing, savedOutput, olderStatus }) =>
       Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -141,21 +144,16 @@ it.layer(layerTest)("CommandOutputHub replay", (it) => {
           Effect.forkScoped,
         );
         yield* Deferred.await(readStarted);
-        yield* writeSnapshot("Building");
+        yield* writeSnapshot("Building", olderStatus);
         if (timing === "before") yield* Deferred.await(firstUpdateDelivered);
         yield* writeSnapshot(savedOutput);
         yield* Deferred.succeed(readAllowed, undefined);
-        expect((yield* Queue.take(frames)).text).toBe(savedOutput ?? "");
+        expect(yield* Queue.take(frames)).toMatchObject({ text: savedOutput ?? "", running: true });
 
         yield* Deferred.succeed(replayAllowed, undefined);
         yield* Deferred.await(firstUpdateDelivered);
         yield* TestClock.adjust("1 second");
-        if (savedOutput === undefined) {
-          expect(yield* Queue.size(frames)).toBe(1);
-          expect((yield* Queue.take(frames)).text).toBe("Building");
-        } else {
-          expect(yield* Queue.size(frames)).toBe(0);
-        }
+        expect(yield* Queue.size(frames)).toBe(0);
         yield* Deferred.succeed(latestReplayAllowed, undefined);
         yield* TestClock.adjust("1 second");
         yield* writeSnapshot(nextOutput);
