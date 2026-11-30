@@ -205,31 +205,33 @@ function UserFileCard({
  */
 function UserMessageImage({
   image,
+  onRecovered,
   ...props
 }: Omit<ComponentProps<typeof AttachmentImage>, "name" | "mimeType" | "src" | "alt"> & {
   readonly image: ChatImageAttachment;
+  readonly onRecovered: (url: string) => void;
 }) {
   const ctx = use(TimelineRowCtx);
-  const environmentId = ctx.activeThreadEnvironmentId;
-  const resource = { _tag: "attachment" as const, attachmentId: image.id };
+  const refresh = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, {
+    _tag: "attachment",
+    attachmentId: image.id,
+  });
   const [recovering, setRecovering] = useState(false);
-  const fresh = useAssetUrlState(environmentId, recovering ? resource : null);
-  const refresh = useAssetUrlRefresh(environmentId, resource);
-  const src = recovering && fresh._tag === "Success" ? fresh.url : image.previewUrl;
   return (
     <AttachmentImage
       {...props}
       name={image.name}
       mimeType={image.mimeType}
-      src={src}
+      src={image.previewUrl}
       alt={image.name}
       onError={() => {
         if (recovering) return;
         setRecovering(true);
-        // A server URL that failed is cached for this attachment, so re-sign it.
-        if (src && !src.startsWith("blob:") && !src.startsWith("data:")) {
-          void refresh().catch(() => undefined);
-        }
+        void refresh()
+          .then((url) => {
+            if (url) onRecovered(url);
+          })
+          .catch(() => undefined);
       }}
     />
   );
@@ -569,8 +571,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
   );
-  const messageWithPreviews = projectPreviews(row.message, (attachment) =>
-    previewUrlsById.get(attachment.id),
+  const [recoveredUrls, setRecoveredUrls] = useState<Readonly<Record<string, string>>>({});
+  const messageWithPreviews = projectPreviews(
+    row.message,
+    (attachment) => recoveredUrls[attachment.id] ?? previewUrlsById.get(attachment.id),
   );
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
   const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
@@ -887,6 +891,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
                 <UserMessageImage
                   image={image}
+                  onRecovered={(url) =>
+                    setRecoveredUrls((current) => ({ ...current, [image.id]: url }))
+                  }
                   decoding="async"
                   loading="lazy"
                   className={cn(
