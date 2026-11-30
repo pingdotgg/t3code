@@ -90,18 +90,34 @@ test(
     await screen.getByRole("button", /^release\.ts/).tap();
     const currentFile = screen.getByRole("heading", "release.ts", { exact: true });
     await currentFile.waitFor();
-    const result = await browser.evaluate(async () => {
-      const exit = await window.pendingWorkflowDelete.release();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-      return exit;
-    });
+    const result = await browser.evaluate(() => window.pendingWorkflowDelete.release());
     if (result !== "Success") throw new Error(`The delete returned ${result}`);
     const archiveExists = FileSystem.FileSystem.use((fs) =>
       fs.exists(`${T3_HOME}/workflows/archive.ts`),
     );
     if (await runPromise(archiveExists)) throw new Error("archive.ts was not deleted");
+    // A change on disk after the delete reached the client: once the open editor shows it, the
+    // client has handled the delete's reply too.
+    const marker = "// changed after the delete";
+    await runPromise(
+      FileSystem.FileSystem.use((fs) =>
+        fs.writeFileString(
+          `${T3_HOME}/workflows/release.ts`,
+          `${definition("release")}${marker}\n`,
+        ),
+      ),
+    );
+    await expect
+      .poll(() =>
+        browser.evaluate(() => {
+          for (const host of document.querySelectorAll("*")) {
+            const editor = host.shadowRoot?.querySelector<HTMLElement>('[contenteditable="true"]');
+            if (editor) return editor.innerText;
+          }
+          return null;
+        }),
+      )
+      .toContain(marker);
     await app.screenshot("second-file-after-delete");
     await expect(currentFile).toBeVisible();
   },
