@@ -115,13 +115,32 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
         }),
         Layer.mock(EnvironmentLinks.EnvironmentLinks, {
           getForUser: () => Effect.succeed(null),
+          getRevokedCleanup: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
         }),
         Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {
-          prepareDeprovision: () => Effect.succeed(null),
+          prepareDeprovision: ({ userId, environmentId }) =>
+            Effect.succeed(
+              environmentId === "env-own"
+                ? {
+                    userId,
+                    environmentId,
+                    allocationId: "allocation-own",
+                    hostname: "example.test",
+                    tunnelId: "tunnel-own",
+                    tunnelName: OWN_TUNNEL,
+                    dnsRecordId: null,
+                    readyAt: null,
+                    origin: null,
+                    updatedAt: "2026-11-30T00:00:00.000Z",
+                    generation: 1,
+                    tunnelReleasedAt: null,
+                  }
+                : null,
+            ),
           deprovision: ({ environmentId }) =>
             Effect.sync(() => {
               calls.push(`deprovision ${environmentId}`);
@@ -195,7 +214,6 @@ describe("AccountDeletion", () => {
         yield* accounts.deleteAccount({ userId: "user_1" });
         expect(calls.filter((call) => !call.startsWith("select"))).toEqual([
           "clear 0123456789abcdef",
-          "deprovision env-shared",
           "deprovision env-own",
           "lock env-own,key-a",
           "lock env-shared,key-b",

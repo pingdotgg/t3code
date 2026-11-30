@@ -13,6 +13,19 @@ export class EnvironmentCleanupConflict extends Schema.TaggedError<EnvironmentCl
   {},
 ) {}
 
+export const finishRevokedInboxCleanup = Effect.fn("relay.environment_link.finish_inbox_cleanup")(
+  function* (
+    key: { readonly userId: string; readonly environmentId: string },
+    cleanup: EnvironmentLinks.RevokedEnvironmentCleanup | null,
+  ) {
+    if (!cleanup?.inboxKey) return;
+    const inbox = yield* HookInbox.HookInbox;
+    yield* inbox.clear({ endpointKey: cleanup.inboxKey, receivedThrough: cleanup.revokedAt });
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    yield* links.completeInboxCleanup({ ...key, revokedAt: cleanup.revokedAt });
+  },
+);
+
 export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnvironmentRecord")(
   function* (input: {
     readonly userId: string;
@@ -29,18 +42,30 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     return yield* transactions.withEnvironmentLinkLock(
       key,
       Effect.gen(function* () {
-        const target = yield* provider.prepareDeprovision(key);
         const link = yield* links.getForUser(key);
         if (input.cleanupOnly && link !== null) {
           return yield* new EnvironmentCleanupConflict();
         }
 
+        const target =
+          link !== null || input.forceDisconnect ? yield* provider.prepareDeprovision(key) : null;
         let unlinked = false;
         if (link !== null) {
+          const inboxKey =
+            target && input.managedEndpointNamespace
+              ? HeldHooks.endpointKeyForTunnelName(
+                  input.managedEndpointNamespace,
+                  target.tunnelName,
+                )
+              : null;
           const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
           unlinked = yield* transactions.withTransaction(
             Effect.gen(function* () {
-              const revoked = yield* links.revokeForUser(key);
+              const revoked = yield* links.revokeForUser({
+                ...key,
+                allocationId: target?.allocationId ?? null,
+                inboxKey,
+              });
               if (revoked) {
                 yield* credentials.revokeForEnvironmentPublicKey({
                   environmentId: link.environmentId,
@@ -52,26 +77,19 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
           );
         }
 
-        // Clear before teardown can fail: a later link under another key shares this inbox.
-        const endpointKey =
-          !input.cleanupOnly && target && input.managedEndpointNamespace
-            ? HeldHooks.endpointKeyForTunnelName(input.managedEndpointNamespace, target.tunnelName)
-            : null;
-        if (endpointKey !== null) {
-          const inbox = yield* HookInbox.HookInbox;
-          yield* inbox.clear({ endpointKey }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not clear held webhook requests", {
-                environmentId: input.environmentId,
-                errorTag: error._tag,
-              }),
-            ),
-          );
-        }
+        const cleanup = yield* links.getRevokedCleanup(key);
+        yield* finishRevokedInboxCleanup(key, cleanup);
+        // Only account deletion may remove an allocation that has no recorded revocation.
+        const allocationId = input.forceDisconnect ? target?.allocationId : cleanup?.allocationId;
+        if (allocationId == null) return unlinked;
+        const cleanupTarget =
+          link !== null || input.forceDisconnect ? target : yield* provider.prepareDeprovision(key);
+        if (cleanupTarget?.allocationId !== allocationId) return unlinked;
 
         // A revoked host can still be connected, which prevents Cloudflare from deleting its tunnel.
         const forceDisconnect = input.forceDisconnect === true || input.cleanupOnly === true;
-        if (yield* provider.deprovision({ ...key, target, forceDisconnect })) return unlinked;
+        const teardown = { ...key, forceDisconnect, requireNoActiveLink: true };
+        if (yield* provider.deprovision({ ...teardown, target: cleanupTarget })) return unlinked;
 
         const retryTarget = yield* provider.prepareDeprovision(key);
         if ((yield* links.getForUser(key)) !== null) {
@@ -79,8 +97,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
           return unlinked;
         }
         if (
-          retryTarget !== null &&
-          !(yield* provider.deprovision({ ...key, target: retryTarget, forceDisconnect }))
+          retryTarget?.allocationId === allocationId &&
+          !(yield* provider.deprovision({ ...teardown, target: retryTarget }))
         ) {
           return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
             ...key,

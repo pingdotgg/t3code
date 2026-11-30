@@ -16,6 +16,7 @@ import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persi
 export interface ManagedEndpointAllocation {
   readonly userId: string;
   readonly environmentId: string;
+  readonly allocationId: string;
   readonly hostname: string;
   readonly tunnelId: string | null;
   readonly tunnelName: string;
@@ -84,6 +85,7 @@ export class ManagedEndpointAllocationPersistenceError extends Schema.TaggedErro
 interface ManagedEndpointAllocationKey {
   readonly userId: string;
   readonly environmentId: string;
+  readonly allocationId?: string;
 }
 
 interface ReserveManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
@@ -112,6 +114,7 @@ interface ClaimManagedEndpointReleaseInput extends ManagedEndpointAllocationKey 
   readonly tunnelId: string;
   readonly generation: number;
   readonly markReleased?: boolean;
+  readonly requireNoActiveLink?: boolean;
 }
 
 interface EnableManagedEndpointRecoveryInput extends ManagedEndpointAllocationKey {
@@ -179,6 +182,7 @@ export class ManagedEndpointAllocations extends Context.Service<
 const allocationSelection = {
   userId: relayManagedEndpointAllocations.userId,
   environmentId: relayManagedEndpointAllocations.environmentId,
+  allocationId: relayManagedEndpointAllocations.allocationId,
   hostname: relayManagedEndpointAllocations.hostname,
   tunnelId: relayManagedEndpointAllocations.tunnelId,
   tunnelName: relayManagedEndpointAllocations.tunnelName,
@@ -194,6 +198,9 @@ const whereAllocation = (input: ManagedEndpointAllocationKey) =>
   and(
     eq(relayManagedEndpointAllocations.userId, input.userId),
     eq(relayManagedEndpointAllocations.environmentId, input.environmentId),
+    input.allocationId === undefined
+      ? undefined
+      : eq(relayManagedEndpointAllocations.allocationId, input.allocationId),
   );
 
 const make = Effect.gen(function* () {
@@ -571,9 +578,27 @@ const make = Effect.gen(function* () {
               .for("update")
               .pipe(
                 Effect.mapError(lockError),
-                Effect.flatMap((rows) =>
-                  rows.length === 0 ? Effect.succeedNone : Effect.asSome(effect),
-                ),
+                Effect.flatMap((rows) => {
+                  if (rows.length === 0) return Effect.succeedNone;
+                  if (!input.requireNoActiveLink) return Effect.asSome(effect);
+                  return db
+                    .select({ environmentId: relayEnvironmentLinks.environmentId })
+                    .from(relayEnvironmentLinks)
+                    .where(
+                      and(
+                        eq(relayEnvironmentLinks.userId, input.userId),
+                        eq(relayEnvironmentLinks.environmentId, input.environmentId),
+                        isNull(relayEnvironmentLinks.revokedAt),
+                      ),
+                    )
+                    .limit(1)
+                    .pipe(
+                      Effect.mapError(lockError),
+                      Effect.flatMap((links) =>
+                        links.length > 0 ? Effect.succeedNone : Effect.asSome(effect),
+                      ),
+                    );
+                }),
               ),
           )
           .pipe(

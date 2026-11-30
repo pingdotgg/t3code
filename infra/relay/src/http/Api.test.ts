@@ -45,7 +45,6 @@ import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared
 
 import {
   RELAY_HTTP_ROUTER_CONFIG,
-  recoverEnvironmentTunnelRecord,
   registerEnvironmentTunnelRecovery,
   relayDpopFailureReason,
   traceRelayHttpRequestWith,
@@ -61,6 +60,7 @@ import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import { unlinkEnvironmentRecord } from "../environments/EnvironmentUnlink.ts";
+import { recoverEnvironmentTunnelRecord } from "../environments/EnvironmentTunnelRecovery.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
@@ -513,6 +513,7 @@ function layerRelayUnlinkTest(input?: {
   readonly withEnvironmentLinkLock?: RelayDb.RelayTransactions["Service"]["withEnvironmentLinkLock"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
   readonly revokeForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["revokeForUser"];
+  readonly initialCleanup?: EnvironmentLinks.RevokedEnvironmentCleanup;
   readonly revokeCredential?: EnvironmentCredentials.EnvironmentCredentials["Service"]["revokeForEnvironmentPublicKey"];
   readonly prepareDeprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["prepareDeprovision"];
   readonly deprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["deprovision"];
@@ -521,6 +522,7 @@ function layerRelayUnlinkTest(input?: {
   readonly release?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["release"];
   readonly clearInbox?: HookInbox.HookInbox["Service"]["clear"];
 }) {
+  let cleanup = input?.initialCleanup ?? null;
   return Layer.mergeAll(
     Layer.mock(HookInbox.HookInbox, {
       clear: input?.clearInbox ?? (() => Effect.void),
@@ -543,7 +545,24 @@ function layerRelayUnlinkTest(input?: {
         updateLiveActivityPreference: () =>
           Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
-        revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
+        revokeForUser: (request) =>
+          (input?.revokeForUser?.(request) ?? Effect.succeed(false)).pipe(
+            Effect.tap((revoked) =>
+              Effect.sync(() => {
+                if (revoked)
+                  cleanup = {
+                    revokedAt: "2026-07-28T00:00:00.000Z",
+                    allocationId: request.allocationId ?? null,
+                    inboxKey: request.inboxKey ?? null,
+                  };
+              }),
+            ),
+          ),
+        getRevokedCleanup: () => Effect.sync(() => cleanup),
+        completeInboxCleanup: () =>
+          Effect.sync(() => {
+            if (cleanup) cleanup = { ...cleanup, inboxKey: null };
+          }),
       }),
     ),
     Layer.succeed(
@@ -882,6 +901,11 @@ describe("relay managed tunnel recovery", () => {
               }),
             provision: () =>
               Effect.succeed({
+                claim: {
+                  allocationId: "allocation",
+                  generation: 3,
+                  tunnelId: "replacement-tunnel",
+                },
                 endpoint: linkedEnvironmentRecord.endpoint,
                 runtime,
               }),
@@ -911,7 +935,7 @@ describe("relay managed tunnel recovery", () => {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         }),
       );
-      expect(error).toMatchObject({ _tag: "Unauthorized" });
+      expect(error).toMatchObject({ _tag: "EnvironmentTunnelRecoveryRejected" });
       expect(provisioned).toBe(false);
     }).pipe(
       Effect.provide(
@@ -922,6 +946,11 @@ describe("relay managed tunnel recovery", () => {
               Effect.sync(() => {
                 provisioned = true;
                 return {
+                  claim: {
+                    allocationId: "allocation",
+                    generation: 3,
+                    tunnelId: "replacement-tunnel",
+                  },
                   endpoint: linkedEnvironmentRecord.endpoint,
                   runtime: { providerKind: "cloudflare_tunnel", connectorToken: "token" },
                 };
@@ -945,7 +974,7 @@ describe("relay managed tunnel recovery", () => {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         }),
       );
-      expect(error).toMatchObject({ _tag: "Unauthorized" });
+      expect(error).toMatchObject({ _tag: "EnvironmentTunnelRecoveryRejected" });
     }).pipe(
       Effect.provide(
         Layer.merge(
@@ -980,7 +1009,7 @@ describe("relay managed tunnel recovery", () => {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         }),
       );
-      expect(error).toMatchObject({ _tag: "Unauthorized" });
+      expect(error).toMatchObject({ _tag: "EnvironmentTunnelRecoveryRejected" });
       expect(recoveryEnabled).toBe(false);
       expect(cleaned).toEqual(["replacement-tunnel"]);
     }).pipe(
@@ -990,6 +1019,11 @@ describe("relay managed tunnel recovery", () => {
             getForUser: () => Effect.succeed(linkedEnvironmentRecord),
             provision: () =>
               Effect.succeed({
+                claim: {
+                  allocationId: "allocation",
+                  generation: 3,
+                  tunnelId: "replacement-tunnel",
+                },
                 endpoint: {
                   httpBaseUrl: "https://different.example.test/",
                   wsBaseUrl: "wss://different.example.test/ws",
@@ -1048,6 +1082,7 @@ describe("relay managed tunnel recovery", () => {
       readyAt: "2026-07-28T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "replacement-generation",
+      allocationId: "allocation",
       generation: 3,
       tunnelReleasedAt: null,
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
@@ -1061,7 +1096,7 @@ describe("relay managed tunnel recovery", () => {
           origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         }),
       );
-      expect(error).toMatchObject({ _tag: "Unauthorized" });
+      expect(error).toMatchObject({ _tag: "EnvironmentTunnelRecoveryRejected" });
       expect(cleaned).toEqual(["replacement-tunnel"]);
     }).pipe(
       Effect.provide(
@@ -1071,6 +1106,11 @@ describe("relay managed tunnel recovery", () => {
               Effect.sync(() => (++lookups === 1 ? linkedEnvironmentRecord : currentLink)),
             provision: () =>
               Effect.succeed({
+                claim: {
+                  allocationId: "allocation",
+                  generation: 3,
+                  tunnelId: "replacement-tunnel",
+                },
                 endpoint: linkedEnvironmentRecord.endpoint,
                 runtime: {
                   providerKind: "cloudflare_tunnel",
@@ -1125,7 +1165,8 @@ describe("relay environment unlink", () => {
 
   it.effect("cleanup retries finish deprovisioning but never revoke a re-link", () =>
     Effect.gen(function* () {
-      for (const state of ["relinked", "revoked"] as const) {
+      for (const state of ["relinked", "revoked", "provisioning"] as const) {
+        let deprovisioned = false;
         const result = yield* unlinkEnvironmentRecord({
           userId: "user-1",
           environmentId: "environment-1",
@@ -1135,37 +1176,46 @@ describe("relay environment unlink", () => {
             layerRelayUnlinkTest({
               getForUser: () =>
                 Effect.succeed(state === "relinked" ? linkedEnvironmentRecord : null),
+              initialCleanup: {
+                revokedAt: "2026-07-28T00:00:00.000Z",
+                allocationId: "allocation",
+                inboxKey: null,
+              },
               prepareDeprovision: () =>
-                Effect.succeed({
-                  userId: "user-1",
-                  environmentId: "environment-1",
-                  hostname: "environment-1.example.test",
-                  tunnelId: "tunnel-1",
-                  tunnelName: "environment-1-tunnel",
-                  dnsRecordId: "dns-1",
-                  readyAt: "2026-07-28T00:00:00.000Z",
-                  origin: null,
-                  updatedAt: "2026-07-28T00:00:00.000Z",
-                  generation: 2,
-                  tunnelReleasedAt: null,
-                }),
+                state === "relinked"
+                  ? Effect.die("active links must be checked first")
+                  : Effect.succeed({
+                      userId: "user-1",
+                      environmentId: "environment-1",
+                      hostname: "environment-1.example.test",
+                      tunnelId: "tunnel-1",
+                      tunnelName: "environment-1-tunnel",
+                      dnsRecordId: "dns-1",
+                      readyAt: "2026-07-28T00:00:00.000Z",
+                      origin: null,
+                      updatedAt: "2026-07-28T00:00:00.000Z",
+                      allocationId: state === "provisioning" ? "replacement" : "allocation",
+                      generation: 2,
+                      tunnelReleasedAt: null,
+                    }),
               revokeForUser: () => Effect.die("cleanup must never revoke a link"),
               revokeCredential: () => Effect.die("cleanup must never revoke credentials"),
               deprovision: ({ forceDisconnect }) =>
                 state === "revoked" && forceDisconnect === true
-                  ? Effect.succeed(true)
+                  ? Effect.sync(() => (deprovisioned = true))
                   : Effect.die("cleanup must force-disconnect only the revoked tunnel"),
             }),
           ),
           Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "cleaned" }),
         );
-        expect(result).toBe(state === "revoked" ? "cleaned" : "EnvironmentCleanupConflict");
+        expect(result).toBe(state === "relinked" ? "EnvironmentCleanupConflict" : "cleaned");
+        expect(deprovisioned).toBe(state === "revoked");
       }
     }),
   );
 
   it.effect(
-    "drops the unlinked endpoint's held webhooks, even if clearing or teardown fails",
+    "leaves cleanup retryable when clearing held webhooks or tearing down the tunnel fails",
     () => {
       const cleared: Array<string> = [];
       const endpointKey = "0123456789abcdef";
@@ -1191,6 +1241,7 @@ describe("relay environment unlink", () => {
                   tunnelReleasedAt: null,
                   origin: null,
                   updatedAt: "2026-07-28T00:00:00.000Z",
+                  allocationId: "allocation",
                   generation: 1,
                 }),
               clearInbox: (input) =>
@@ -1222,13 +1273,51 @@ describe("relay environment unlink", () => {
       return Effect.gen(function* () {
         expect(yield* unlink(false)).toBe(true);
         expect(cleared).toEqual([endpointKey]);
-        expect(yield* unlink(true)).toBe(true);
+        expect((yield* unlink(true).pipe(Effect.flip))._tag).toBe("HookInboxError");
         // A later link under another key shares the inbox, so it is emptied before teardown can fail.
         yield* unlink(false, true).pipe(Effect.flip);
         expect(cleared).toEqual([endpointKey, endpointKey]);
       });
     },
   );
+
+  it.effect("retries a failed inbox clear even after the target allocation is gone", () => {
+    const endpointKey = "0123456789abcdef";
+    const revokedAt = "2026-07-28T00:00:00.000Z";
+    let clears = 0;
+    const dependencies = layerRelayUnlinkTest({
+      initialCleanup: { inboxKey: endpointKey, revokedAt, allocationId: null },
+      clearInbox: (request) =>
+        Effect.sync(() => {
+          expect(request).toEqual({ endpointKey, receivedThrough: revokedAt });
+          return ++clears;
+        }).pipe(
+          Effect.flatMap((attempt) =>
+            attempt === 1
+              ? Effect.fail(
+                  new HookInbox.HookInboxError({
+                    operation: "clear",
+                    endpointKey,
+                    cause: "unavailable",
+                  }),
+                )
+              : Effect.void,
+          ),
+        ),
+      prepareDeprovision: () => Effect.die("there is no revoked allocation to tear down"),
+    });
+    return Effect.gen(function* () {
+      const retry = unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        cleanupOnly: true,
+      });
+      expect((yield* retry.pipe(Effect.flip))._tag).toBe("HookInboxError");
+      yield* retry;
+      yield* retry;
+      expect(clears).toBe(2);
+    }).pipe(Effect.provide(dependencies));
+  });
 
   it.effect("commits database revocation before deprovisioning the managed endpoint", () => {
     const calls: Array<string> = [];
@@ -1242,6 +1331,7 @@ describe("relay environment unlink", () => {
       readyAt: "2026-07-28T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "generation-before-unlink",
+      allocationId: "allocation",
       generation: 1,
       tunnelReleasedAt: null,
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
@@ -1254,8 +1344,8 @@ describe("relay environment unlink", () => {
         }),
       ).toBe(true);
       expect(calls).toEqual([
-        "prepare",
         "lookup",
+        "prepare",
         "transaction",
         "link",
         "credential",
@@ -1348,7 +1438,7 @@ describe("relay environment unlink", () => {
     );
   });
 
-  it.effect("retries deprovisioning after the link is already revoked", () => {
+  it.effect("does not deprovision when there is no recorded allocation", () => {
     const calls: Array<string> = [];
     return Effect.gen(function* () {
       expect(
@@ -1357,7 +1447,7 @@ describe("relay environment unlink", () => {
           environmentId: "environment-1",
         }),
       ).toBe(false);
-      expect(calls).toEqual(["prepare", "deprovision"]);
+      expect(calls).toEqual([]);
     }).pipe(
       Effect.provide(
         layerRelayUnlinkTest({
@@ -1389,6 +1479,7 @@ describe("relay environment unlink", () => {
         readyAt: "2026-07-28T00:00:00.000Z",
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         updatedAt: "original-generation",
+        allocationId: "allocation",
         generation: 1,
         tunnelReleasedAt: null,
       } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
@@ -1415,6 +1506,15 @@ describe("relay environment unlink", () => {
             }).pipe(
               Effect.provide(
                 layerRelayUnlinkTest({
+                  ...(cleanupOnly
+                    ? {
+                        initialCleanup: {
+                          revokedAt: "2026-07-28T00:00:00.000Z",
+                          allocationId: target.allocationId,
+                          inboxKey: null,
+                        },
+                      }
+                    : {}),
                   getForUser: () =>
                     Effect.sync(() => {
                       lookups++;

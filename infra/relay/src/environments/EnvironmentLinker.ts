@@ -16,6 +16,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
+import * as Option from "effect/Option";
+import * as HookInbox from "../hooks/HookInbox.ts";
+import { finishRevokedInboxCleanup } from "./EnvironmentUnlink.ts";
+import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -72,7 +76,10 @@ export type EnvironmentLinkError =
   | DpopProofs.DpopProofReplayPersistenceError
   | EnvironmentLinks.EnvironmentLinkUpsertPersistenceError
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
+  | EnvironmentLinks.EnvironmentLinkRevokePersistenceError
+  | HookInbox.HookInboxError
   | ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed
+  | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError
   | EnvironmentCredentials.EnvironmentCredentialCreatePersistenceError
   | ManagedEndpointProvider.ManagedEndpointProviderError;
 
@@ -146,6 +153,8 @@ const make = Effect.gen(function* () {
   const transactions = yield* RelayDb.RelayTransactions;
   const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+  const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
+  const inbox = yield* HookInbox.HookInbox;
   const proofReplay = yield* DpopProofs.DpopProofReplay;
   const relayTokens = yield* RelayTokens.RelayTokens;
   const config = yield* RelayConfiguration.RelayConfiguration;
@@ -318,11 +327,17 @@ const make = Effect.gen(function* () {
             // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
             // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
             if (existing === null) {
+              const cleanup = yield* links.getRevokedCleanup(key);
+              yield* finishRevokedInboxCleanup(key, cleanup).pipe(
+                Effect.provideService(HookInbox.HookInbox, inbox),
+                Effect.provideService(EnvironmentLinks.EnvironmentLinks, links),
+              );
               const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
               const removed = yield* managedEndpointProvider.deprovision({
                 ...key,
                 target: leftover,
                 forceDisconnect: true,
+                requireNoActiveLink: true,
               });
               if (!removed) {
                 return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
@@ -366,7 +381,7 @@ const make = Effect.gen(function* () {
                 stage: "validate_endpoint",
               });
             }
-            const environmentCredential = yield* transactions.withTransaction(
+            const publish = transactions.withTransaction(
               links.upsert({ ...input, proof: verified, endpoint }).pipe(
                 Effect.andThen(
                   credentials.create({
@@ -376,6 +391,24 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
+            let environmentCredential: string;
+            if (provisioned) {
+              // Publishing and teardown must contend on the allocation even if the advisory lock is lost.
+              const published = yield* allocations.withClaimedTunnel(
+                { ...key, ...provisioned.claim },
+                publish,
+              );
+              if (Option.isNone(published)) {
+                return yield* new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                  ...key,
+                  stage: "mark-allocation-ready",
+                  reason: "claim-lost",
+                });
+              }
+              environmentCredential = published.value;
+            } else {
+              environmentCredential = yield* publish;
+            }
             return {
               environmentId: verified.environmentId,
               endpoint,

@@ -29,6 +29,7 @@ export class HookInbox extends Context.Service<
     }) => Effect.Effect<boolean, HookInboxError>;
     readonly clear: (input: {
       readonly endpointKey: string;
+      readonly receivedThrough?: string;
     }) => Effect.Effect<void, HookInboxError>;
   }
 >()("t3code-relay/hooks/HookInbox") {}
