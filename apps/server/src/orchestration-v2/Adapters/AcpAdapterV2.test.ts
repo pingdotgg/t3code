@@ -1551,6 +1551,8 @@ describe("AcpAdapterV2", () => {
       const promptTexts: Array<string> = [];
       // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
       let checks = 0;
+      const watchedChecks: Array<unknown> = [];
+      const turnStarts: Array<unknown> = [];
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -1558,7 +1560,7 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
-          watchPromptOutcome: () =>
+          watchPromptOutcome: (_sessionId, turnStart) =>
             Effect.sync(() => {
               checks += 1;
               const outcome =
@@ -1569,7 +1571,10 @@ describe("AcpAdapterV2", () => {
                       threadDisposition: "reusable" as const,
                       resumeWith: "continue",
                     };
-              return () => Effect.succeed(outcome);
+              const check = () => Effect.succeed(outcome);
+              watchedChecks.push(check);
+              turnStarts.push(turnStart);
+              return check;
             }),
           makeRuntime: makeMockRuntime({
             childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
@@ -1647,6 +1652,8 @@ describe("AcpAdapterV2", () => {
       }
       assert.deepEqual(failed.failure, notFound);
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
+      // The resume reads evidence from its whole turn, and a new turn starts over.
+      assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1746,6 +1753,8 @@ describe("AcpAdapterV2", () => {
         } as never,
         ACP_TEST_DRIVER,
       );
+      const watchedChecks: Array<unknown> = [];
+      const turnStarts: Array<unknown> = [];
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -1753,6 +1762,14 @@ describe("AcpAdapterV2", () => {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
           steersWithPrompt: () => true,
+          watchPromptOutcome: (_sessionId, turnStart) =>
+            Effect.sync(() => {
+              const noFailure: undefined = undefined;
+              const check = () => Effect.succeed(noFailure);
+              watchedChecks.push(check);
+              turnStarts.push(turnStart);
+              return check;
+            }),
           makeRuntime: makeAcpReplayRuntime({
             transcript,
             statusPath,
@@ -1834,6 +1851,7 @@ describe("AcpAdapterV2", () => {
         ),
         "the continued turn's output lands before the steer response settles it",
       );
+      assert.deepEqual(turnStarts, [undefined, watchedChecks[0]]);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
