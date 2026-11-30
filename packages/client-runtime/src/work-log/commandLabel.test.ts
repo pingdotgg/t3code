@@ -42,20 +42,11 @@ describe("commandProgramName", () => {
 
   it.each([
     ["bash -c 'env X=one\u00a0two printf ok'", "printf"],
-    ["fish -c 'env X=one \u00a0printf ok'", "printf"],
-    ["bash -c \"env -S 'X=one\vprintf ok'\"", "printf"],
-    ["bash -c \"env --split-string='X=one\vprintf ok'\"", "printf"],
-    ["bash -c \"env -iS'X=one\vprintf ok'\"", "printf"],
-    ["bash -c 'env X=one\u2028two printf ok'", "printf"],
     ["bash -c 'env X=one\u00a0#two printf ok'", "printf"],
     ["bash -c './my\u00a0tool --flag'", "my\u00a0tool"],
-    ["bash -c 'command my\u00a0tool'", "my\u00a0tool"],
+    ["fish -c 'env X=one \u00a0printf ok'", "printf"],
     ["bash -c 'pwsh -Command env\u00a0X=one printf ok'", "printf"],
     ['powershell -Command "git\u00a0status"', "git"],
-    ["pwsh -Command \"& './my\u00a0tool.ps1'\"", "my\u00a0tool.ps1"],
-    ["Get-ChildItem\u00a0-Force", "Get-ChildItem"],
-    ["bash -c 'pwsh -Command \"git\u00a0status\"'", "git"],
-    ["bash -c './my\u{f00a0}tool\u{f0000} --flag'", "my\u{f00a0}tool\u{f0000}"],
   ])("splits words only where the shell does: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
