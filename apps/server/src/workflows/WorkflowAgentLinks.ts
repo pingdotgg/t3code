@@ -54,29 +54,35 @@ export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
 
+  const callOnce = <S extends Schema.Decoder<unknown>>(
+    environment: string,
+    tool: string,
+    success: S,
+    args: Record<string, unknown>,
+  ) =>
+    peers.call({
+      environmentId: environment as EnvironmentId,
+      tool,
+      arguments: args,
+      limits: LIMITS,
+      success,
+    });
+
+  const agentError = (environment: string, tool: string, error: OrchestratorMcpFailure) =>
+    new WorkflowAgentError({
+      reason: `Environment ${environment} refused ${tool}: ${error.message}`,
+    });
+
   const call = <S extends Schema.Decoder<unknown>>(
     environment: string,
     tool: string,
     success: S,
     args: Record<string, unknown>,
   ) =>
-    peers
-      .call({
-        environmentId: environment as EnvironmentId,
-        tool,
-        arguments: args,
-        limits: LIMITS,
-        success,
-      })
-      .pipe(
-        Effect.retry({ ...retried, while: (error) => !isFinal(error) }),
-        Effect.mapError(
-          (error) =>
-            new WorkflowAgentError({
-              reason: `Environment ${environment} refused ${tool}: ${error.message}`,
-            }),
-        ),
-      );
+    callOnce(environment, tool, success, args).pipe(
+      Effect.retry({ ...retried, while: (error) => !isFinal(error) }),
+      Effect.mapError((error) => agentError(environment, tool, error)),
+    );
 
   const listed = Effect.fn("WorkflowAgentLinks.listed")(function* (
     environment: string,
@@ -327,14 +333,19 @@ export const make = Effect.gen(function* () {
   });
 
   const interrupt = (threadId: string, environment: string, runId?: string) =>
-    Effect.map(
-      call(environment, "t3_thread_interrupt", OrchestratorMcpThreadInterruptResult, {
-        threadId,
-        ...(runId === undefined ? {} : { runId }),
-        reason: "Its workflow run was cancelled",
-      }),
-      (stopped): "stopped" | "ended" =>
+    callOnce(environment, "t3_thread_interrupt", OrchestratorMcpThreadInterruptResult, {
+      threadId,
+      ...(runId === undefined ? {} : { runId }),
+      reason: "Its workflow run was cancelled",
+    }).pipe(
+      Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
+      ),
+      Effect.catch((error) =>
+        error.code === "thread_not_found" || error.code === "run_not_found"
+          ? Effect.succeed("ended" as const)
+          : Effect.fail(agentError(environment, "t3_thread_interrupt", error)),
+      ),
     );
 
   return { start, result, interrupt };

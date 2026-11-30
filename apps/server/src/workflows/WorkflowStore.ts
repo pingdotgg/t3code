@@ -339,8 +339,11 @@ export class WorkflowStore extends Context.Service<
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
     /** The runs this one invoked that have not ended. */
     readonly children: (runId: string) => Effect.Effect<ReadonlyArray<RunRow>>;
-    /** The steps a cancelled run left in flight are over: nothing will end them. */
-    readonly stepsCancelled: (runId: string, except: string) => Effect.Effect<void>;
+    /** Marks unfinished steps cancelled and queues stops for their recorded turns. */
+    readonly stepsCancelled: (
+      runId: string,
+      except: string,
+    ) => Effect.Effect<ReadonlyArray<PendingTurnStop>>;
     /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
       step: string,
@@ -367,14 +370,6 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<PendingTurnStop | undefined>;
     readonly pendingTurnStops: Effect.Effect<ReadonlyArray<PendingTurnStop>>;
     readonly turnStopped: (turn: PendingTurnStop) => Effect.Effect<void>;
-    /** The threads of agent steps still running in this run, with each step's own turn. */
-    readonly runningThreads: (runId: string) => Effect.Effect<
-      ReadonlyArray<{
-        readonly threadId: string;
-        readonly environment?: string;
-        readonly turnId?: string;
-      }>
-    >;
     readonly waitAt: (address: SignalAddress) => Effect.Effect<WaitRow | undefined>;
     /** Every open wait on `key`, in one workflow or in all of them. */
     readonly waitsOn: (
@@ -1225,13 +1220,27 @@ export const make = Effect.gen(function* () {
     }),
     stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(function* (runId, except) {
       const at = yield* now;
-      yield* write(
-        runId,
-        sql`
-          UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
-          WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-        `,
-      );
+      const pending = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const queued = yield* sql<PendingTurnStop>`
+            INSERT INTO workflow_turn_stops (run_id, step_name, thread_id, environment_id, turn_id)
+            SELECT run_id, name, thread_id, environment_id, turn_id FROM workflow_steps
+            WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+              AND thread_id IS NOT NULL AND turn_id IS NOT NULL
+            ON CONFLICT DO NOTHING
+            RETURNING *
+          `;
+            yield* sql`
+            UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
+            WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
+          `;
+            return queued;
+          }),
+        )
+        .pipe(Effect.orDie);
+      yield* PubSub.publish(changes, runId);
+      return pending;
     }),
     runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries) {
       return yield* sql<
@@ -1289,21 +1298,6 @@ export const make = Effect.gen(function* () {
         DELETE FROM workflow_turn_stops
         WHERE run_id = ${turn.run_id} AND step_name = ${turn.step_name} AND turn_id = ${turn.turn_id}
       `.pipe(Effect.orDie);
-    }),
-    runningThreads: Effect.fn("WorkflowStore.runningThreads")(function* (runId) {
-      const rows = yield* sql<{
-        thread_id: string;
-        environment_id: string | null;
-        turn_id: string | null;
-      }>`
-        SELECT thread_id, environment_id, turn_id FROM workflow_steps
-        WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
-      `.pipe(Effect.orDie);
-      return rows.map((row) => ({
-        threadId: row.thread_id,
-        ...(row.environment_id === null ? {} : { environment: row.environment_id }),
-        ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
-      }));
     }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {
       const rows = yield* (

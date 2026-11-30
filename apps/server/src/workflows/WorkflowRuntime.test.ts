@@ -531,10 +531,14 @@ it.effect.each(["before", "after"] as const)(
         yield* Deferred.succeed(opened, undefined);
         yield* Deferred.await(firstStop);
         assert.isTrue(active);
-        yield* TestClock.adjust("15 seconds");
-        const retryStarted = yield* Deferred.isDone(retrying);
-        assert.isTrue(retryStarted, "the failed stop should be retried");
-        yield* workflows.sweep;
+        const withClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+        const retryStarted = yield* withClock(
+          Deferred.await(retrying).pipe(Effect.timeoutOption("30 seconds")),
+        );
+        assert.isTrue(Option.isSome(retryStarted), "the failed stop should be retried");
+        const swept = yield* withClock(workflows.sweep.pipe(Effect.timeoutOption("3 seconds")));
+        assert.isTrue(Option.isSome(swept), "a pending stop should not block the workflow sweep");
         assert.isTrue(active, "the workflow sweep should finish while the retry is pending");
         yield* Deferred.succeed(finishStop, undefined);
         yield* Deferred.await(stopped);

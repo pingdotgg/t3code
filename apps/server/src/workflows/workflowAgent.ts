@@ -196,7 +196,7 @@ export const stopPendingTurn = (
     threadId: turn.thread_id,
     ...(turn.environment_id === null ? {} : { environment: turn.environment_id }),
     turnId: turn.turn_id,
-  }).pipe(Effect.andThen(store.turnStopped(turn)), Effect.ignore);
+  }).pipe(Effect.timeout("10 seconds"), Effect.andThen(store.turnStopped(turn)), Effect.ignore);
 
 const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   name: string,
