@@ -32,6 +32,32 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     );
   });
 
+  it("keeps trailing spaces in retained code and hard-break lines", () => {
+    const plan = [
+      "# Release plan",
+      "",
+      "```python",
+      'value = """keep  ',
+      'this"""',
+      "```",
+      "",
+      "First line  ",
+      "Second line",
+      ...Array.from({ length: 21 }, (_, index) => `Step ${index + 1}`),
+    ].join("\n");
+    const displayedLines = stripDisplayedPlanMarkdown(plan).split("\n");
+    expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 10 })).toBe(
+      [...displayedLines.slice(0, 11), "", "..."].join("\n"),
+    );
+  });
+
+  it.each(["\u2028", "\u2029"])("closes a cut tilde fence whose opener ends in %j", (separator) => {
+    const plan = [`~~~python example${separator}`, "a = 1", "b = 2", "~~~"].join("\n");
+    expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 2 })).toBe(
+      [`~~~python example${separator}`, "a = 1", "~~~", "", "..."].join("\n"),
+    );
+  });
+
   it("adds no fence when every code block ends inside the preview, inline code included", () => {
     const plan = ["~~~~", "```", "~~~~", "", "```npm i```", "Next", "More"].join("\n");
     expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 5 })).toBe(
