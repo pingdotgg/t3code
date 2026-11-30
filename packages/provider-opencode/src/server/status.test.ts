@@ -616,6 +616,23 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       }),
   );
 
+  it.effect("reports an empty OpenCode 2 catalog as loading rather than a warning", () =>
+    Effect.gen(function* () {
+      runtimeMock.state.versionStdout = "opencode v2.0.18\n";
+      const snapshot = yield* checkProvider(
+        makeOpenCodeSettings({ serverPassword: "private-password" }),
+        process.cwd(),
+        undefined,
+        undefined,
+        Effect.succeed([]),
+      );
+      NodeAssert.equal(snapshot.status, "ready");
+      NodeAssert.equal(snapshot.auth.status, "authenticated");
+      NodeAssert.equal(snapshot.message, "OpenCode 2.0.18 is still loading its model catalog.");
+      NodeAssert.deepEqual(snapshot.models, []);
+    }),
+  );
+
   it.effect("keeps an empty legacy catalog retryable until connected providers list models", () =>
     Effect.gen(function* () {
       const upstream = { id: "openai", name: "OpenAI", models: {} };
