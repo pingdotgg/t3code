@@ -453,6 +453,13 @@ export function useThreadComposerState(input: {
     );
   })();
   const runlessWorkActive = runlessWorkStartedAt !== null;
+  const remoteWorkStartedAt = selectedThreadShell?.remoteWorkStartedAt;
+  const remoteWorkStartedAtIso =
+    remoteWorkStartedAt === undefined ||
+    selectedThreadShell?.remoteActivityStatus === "waiting" ||
+    selectedThreadShell?.pendingSubagentRequest != null
+      ? null
+      : new Date(remoteWorkStartedAt).toISOString();
 
   const providerSubagentStatus = selectedThreadProjection
     ? deriveProviderSubagentStatus(selectedThreadProjection.projection)
@@ -1050,8 +1057,9 @@ export function useThreadComposerState(input: {
     selectedThreadQueueCount,
     selectedThreadQueuedMessages,
     dispatchingQueuedMessageId,
-    activeWorkStartedAt,
-    runlessWorkActive,
+    activeWorkStartedAt: activeWorkStartedAt ?? remoteWorkStartedAtIso,
+    runlessWorkActive:
+      runlessWorkActive || (activeWorkStartedAt === null && remoteWorkStartedAtIso !== null),
     extensionStatuses: deriveProviderExtensionStatuses(
       selectedThreadProjection?.projection ?? null,
     ),

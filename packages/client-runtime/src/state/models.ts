@@ -182,6 +182,9 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 }
 
 export interface EnvironmentThreadShell {
+  readonly remoteActivityStatus?: "preparing" | "working" | "waiting";
+  /** When live work delegated to another environment began. */
+  readonly remoteWorkStartedAt?: number;
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   readonly id: ThreadId;
@@ -269,6 +272,23 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
     status === "cancelled" ||
     status === "rolled_back"
   );
+}
+
+/** The live activity users see on a thread row. Checkpoint drain still shows as working. */
+export function resolveThreadActivityStatus(
+  runtime: EnvironmentThreadShell["runtime"],
+  blockedOnThreadWait?: boolean,
+) {
+  if (runtime?.status === "idle" || (runtime?.status === "running" && blockedOnThreadWait)) {
+    return "waiting";
+  }
+  if (runtime?.status === "preparing") return "preparing";
+  return threadRuntimeIsActive(runtime) ? "working" : null;
+}
+
+/** Read a delegated child's activity using the same rules as local threads. */
+export function resolveDelegatedChildActivity(thread: OrchestrationV2ThreadShell) {
+  return resolveThreadActivityStatus(shellRuntime(thread), thread.blockedOnThreadWait);
 }
 
 // Only work the agent waits on holds it: commands and monitors it left running
@@ -438,15 +458,22 @@ export function resolveThreadWorkingStartedAt(input: {
     "runId" | "startedAt" | "requestedAt" | "completedAt"
   > | null;
   readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
+  readonly remoteWorkStartedAt?: number;
 }): string | null {
   const valid = (value: string | null | undefined) =>
     value != null && Number.isFinite(Date.parse(value)) ? value : null;
-  if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
+  const remoteStartedAt =
+    input.remoteWorkStartedAt === undefined
+      ? null
+      : DateTime.formatIso(DateTime.makeUnsafe(input.remoteWorkStartedAt));
+  if (input.runtime?.activityStartedAt !== undefined) {
+    return valid(input.runtime.activityStartedAt) ?? remoteStartedAt;
+  }
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
-    return valid(run.startedAt) ?? valid(run.requestedAt);
+    return valid(run.startedAt) ?? valid(run.requestedAt) ?? remoteStartedAt;
   }
-  return null;
+  return remoteStartedAt;
 }
 
 export function formatWorkingDurationLabel(

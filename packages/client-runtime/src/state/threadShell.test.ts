@@ -460,10 +460,15 @@ describe("v2 thread shell lists", () => {
       environmentId,
       remoteEnvironmentId,
     ]);
-    const parent = v2ThreadShell;
+    const parent = {
+      ...v2ThreadShell,
+      status: "completed" as const,
+      activityRunStatus: null,
+    };
     const task = {
       ...v2ThreadShell,
       id: ThreadId.make("remote-task"),
+      latestRunId: RunId.make("remote-task-run"),
       creationSource: "mcp" as const,
       status: "running" as const,
       activityRunStatus: "running" as const,
@@ -499,6 +504,28 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    const parentShell = threads.threadShellAtom(parentRef);
+    expect(registry.get(parentShell)?.source.status).toBe("completed");
+    expect(registry.get(parentShell)?.remoteActivityStatus).toBe("working");
+    expect(isThreadWorking(registry.get(parentShell)!)).toBe(true);
+    expect(registry.get(threads.navigationThreadShellsAtom).some(isThreadWorking)).toBe(true);
+
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, blockedOnThreadWait: true }],
+    });
+    expect(registry.get(parentShell)?.remoteActivityStatus).toBe("waiting");
+    expect(registry.get(threads.navigationThreadShellsAtom)[0]?.remoteActivityStatus).toBe(
+      "waiting",
+    );
+
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, status: "completed", activityRunStatus: null }],
+    });
+    expect(registry.get(parentShell)?.remoteActivityStatus).toBeUndefined();
+    expect(isThreadWorking(registry.get(parentShell)!)).toBe(false);
+    expect(registry.get(threads.navigationThreadShellsAtom).some(isThreadWorking)).toBe(false);
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {

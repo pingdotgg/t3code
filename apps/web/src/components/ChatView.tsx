@@ -1617,6 +1617,13 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderThread,
   );
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(serverProjection);
+  const remoteWorkStartedAt = activeThreadShell?.remoteWorkStartedAt;
+  const remoteWorkStartedAtIso =
+    remoteWorkStartedAt === undefined ||
+    activeThreadShell?.remoteActivityStatus === "waiting" ||
+    activeThreadShell?.pendingSubagentRequest != null
+      ? null
+      : new Date(remoteWorkStartedAt).toISOString();
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -3718,8 +3725,10 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking}
-                  runlessWorkActive={runlessWorkStartedAt !== null}
+                  isWorking={isWorking || remoteWorkStartedAtIso !== null}
+                  runlessWorkActive={
+                    runlessWorkStartedAt !== null || (!isWorking && remoteWorkStartedAtIso !== null)
+                  }
                   isCompacting={isCompacting}
                   awaitingUser={
                     activePendingApproval !== null
@@ -3733,7 +3742,7 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingRequestId={
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
                   }
-                  activeTurnStartedAt={activeWorkStartedAt}
+                  activeTurnStartedAt={activeWorkStartedAt ?? remoteWorkStartedAtIso}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg
                       ? messages(providerStartingRun.providerStartingLabelMsg)
