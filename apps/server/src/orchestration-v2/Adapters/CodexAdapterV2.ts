@@ -2624,6 +2624,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           string,
           { readonly context: ActiveCodexTurnContext; readonly retry: ActiveCodexProviderRetry }
         >();
+        // Settings updates still waiting for Codex's reply, by native thread.
+        const settingsUpdatesInFlight = new Map<string, Set<Deferred.Deferred<void>>>();
         const goalActivations = new Map<string, { stopped: boolean }>();
         // Held runs must not complete while Stop resolves its target.
         const goalStops = new Map<string, number>();
@@ -7906,6 +7908,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       }),
                     );
                     if (!claimed) return;
+                    // A pick still waiting for Codex's reply records on this turn; copy after it.
+                    yield* Effect.forEach(
+                      Array.from(settingsUpdatesInFlight.get(nativeThreadId) ?? []),
+                      (landed) => Deferred.await(landed),
+                      { discard: true },
+                    );
                     // A speed or effort changed during the failed attempt outlives the retry.
                     const { serviceTier, effort } = context.accepted ?? {};
                     // Notifications before the RPC response also take the terminalization permit.
@@ -8653,27 +8661,42 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 )) ?? undefined)
               : undefined;
           if (serviceTier === undefined && effort === undefined) return;
-          const applied = yield* client
-            .request("thread/settings/update", {
-              threadId,
-              ...(serviceTier === undefined ? {} : { serviceTier }),
-              ...(effort === undefined ? {} : { effort }),
-            })
-            .pipe(
-              Effect.as(true),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.codex-thread-settings-update-failed", {
-                  cause,
-                }).pipe(Effect.as(false)),
-              ),
-            );
-          if (!applied) return;
-          if (serviceTier !== undefined) {
-            for (const turn of turns) (turn.accepted ??= {}).serviceTier = serviceTier;
-          }
-          if (effort !== undefined) {
-            for (const turn of effortTurns) (turn.accepted ??= {}).effort = effort;
-          }
+          const landed = yield* Deferred.make<void>();
+          const inFlight = settingsUpdatesInFlight.get(threadId) ?? new Set();
+          settingsUpdatesInFlight.set(threadId, inFlight.add(landed));
+          yield* Effect.gen(function* () {
+            const applied = yield* client
+              .request("thread/settings/update", {
+                threadId,
+                ...(serviceTier === undefined ? {} : { serviceTier }),
+                ...(effort === undefined ? {} : { effort }),
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catch((cause) =>
+                  Effect.logWarning("orchestration-v2.codex-thread-settings-update-failed", {
+                    cause,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+            if (!applied) return;
+            if (serviceTier !== undefined) {
+              for (const turn of turns) (turn.accepted ??= {}).serviceTier = serviceTier;
+            }
+            if (effort !== undefined) {
+              for (const turn of effortTurns) (turn.accepted ??= {}).effort = effort;
+            }
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                inFlight.delete(landed);
+                if (inFlight.size === 0 && settingsUpdatesInFlight.get(threadId) === inFlight) {
+                  settingsUpdatesInFlight.delete(threadId);
+                }
+                return Deferred.succeed(landed, undefined);
+              }),
+            ),
+          );
         });
 
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
