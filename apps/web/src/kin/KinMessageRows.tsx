@@ -620,7 +620,7 @@ export function KinSystemRow(props: {
       )}
       {open === null ? null : (
         <Button
-          size="xs"
+          size="sm"
           variant="outline"
           render={
             <Link
@@ -639,7 +639,7 @@ export function KinSystemRow(props: {
       )}
       {discussion === null ? null : (
         <Button
-          size="xs"
+          size="sm"
           variant="outline"
           render={
             <Link
@@ -657,7 +657,7 @@ export function KinSystemRow(props: {
         </Button>
       )}
       {props.onRetry === null ? null : (
-        <Button size="xs" variant="outline" onClick={props.onRetry}>
+        <Button size="sm" variant="outline" onClick={props.onRetry}>
           Retry
         </Button>
       )}

@@ -667,7 +667,6 @@ export function KinSystemLine(props: {
       {open === null ? null : (
         <Chip
           label={open.label}
-          size="small"
           icon={open.kind === "project" ? "folder.fill" : "checkmark.circle"}
           onPress={() => props.onOpen(open)}
         />
@@ -675,7 +674,6 @@ export function KinSystemLine(props: {
       {discussionId === null || onOpenDiscussion === null ? null : (
         <Chip
           label={KIN_CARD_COPY.openDiscussion}
-          size="small"
           icon="bubble.left.and.bubble.right"
           onPress={() => onOpenDiscussion(discussionId)}
         />
@@ -683,7 +681,6 @@ export function KinSystemLine(props: {
       {props.onRetry === null ? null : (
         <Chip
           label="Retry"
-          size="small"
           icon="arrow.clockwise"
           accessibilityLabel="Retry. Sends your last message again."
           onPress={props.onRetry}

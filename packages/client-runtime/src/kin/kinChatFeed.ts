@@ -402,8 +402,16 @@ function retryInputs(messages: ReadonlyArray<KinMessage>, personId: KinPersonId 
 }
 // "Trying again" stops offering Retry once the agent speaks: the host's own retry worked.
 const hostRetrying = (message: KinMessage) => message.messageId.startsWith("kin-retrying:");
+// The host rewrites a "trying again" line this way once its retry worked; a healed failure says nothing.
+const healedRetry = (message: KinMessage) =>
+  hostRetrying(message) && message.body.endsWith("Tried again and it worked.");
 // Hosts before Retry asked the owner to resend in the notice itself.
 const RETRY_HINT = /\s*Send your message again[^.]*\.\s*$/;
+// The host's reason for a reply it withheld unexpectedly says nothing the owner can act on but Retry.
+const WITHHELD_UNEXPECTED =
+  /'s reply couldn't be posted: Kin couldn't post it for a reason it didn't expect[\s\S]*$/;
+const noticeText = (body: string) =>
+  body.replace(RETRY_HINT, "").replace(WITHHELD_UNEXPECTED, "'s reply didn't arrive.");
 
 // A deleted message stays in its run, so deleting one doesn't split the fold in two.
 const foldRunId = (message: KinMessage) =>
@@ -799,6 +807,7 @@ export function buildKinFeedRows(
           replied?.has(message.sourceWakeupId) === true
         ) &&
         !isAgentHandoff(message) &&
+        !healedRetry(message) &&
         !(message.kind === "widget_action" && kinTapAnswersChoice(message.body)),
     )
     .map((message) => kinMessageOnMyClock(message));
@@ -907,7 +916,7 @@ export function buildKinFeedRows(
         key: message.messageId,
         message,
         // The client offers Retry, so the host's "send it again" ask is dropped.
-        text: notice ? message.body.replace(RETRY_HINT, "") : message.body,
+        text: notice ? noticeText(message.body) : message.body,
         retry,
         open: kinNoticeOpen(message),
         discussionId: message.discussionId ?? null,
