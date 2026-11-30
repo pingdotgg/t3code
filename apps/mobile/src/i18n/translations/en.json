@@ -510,7 +510,7 @@
   "f5bf314f4bd18441": "This device is waiting for approval on the host.",
   "94c2caab0a9d17a6": "The environment could not authorize the connection.",
   "d084f7f88e5bf041": "{host} froze for {seconds}s",
-  "ca97b6934f016952": "Its CPU is overloaded (load {load} on {cpuCount} cores).",
+  "08b9f06856f3c309": "Its CPU is overloaded (load {load} on {cpuCount, plural, one {{cpuCount} core} other {{cpuCount} cores}}).",
   "93e37fedae7eaa5b": "T3 Code on {host} was too busy to answer.",
   "5c5941732d5dfac6": "The pairing details are invalid.",
   "b8ca23ad7dda376e": "That address reaches {host}, a different machine. Add it as its own environment instead.",
@@ -5867,5 +5867,9 @@
   "5aa50c97d1573919": "Could not start the clone.",
   "38785e57e9d383b9": "Add project and move",
   "ebf7cdb4da8f6c59": "No project is available on this machine.",
-  "a0e0e2640219f1b0": "Choose a project"
+  "a0e0e2640219f1b0": "Choose a project",
+  "f8cfb0a4af931a49": "Favorites",
+  "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
 }

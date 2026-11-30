@@ -1281,7 +1281,7 @@ it.effect("a run interrupted right after it reserves the task does not block the
 );
 
 it.effect(
-  "a worktree task saved before non-Git fallback runs at the root of a non-Git project",
+  "a non-Git project's worktree task runs at the root unless it selects tracked repositories",
   () =>
     Effect.gen(function* () {
       const strategies = yield* Ref.make<Array<unknown>>([]);
@@ -1311,10 +1311,19 @@ it.effect(
       const now = "2026-11-16T00:00:00.000Z";
       yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
       yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${'{"type":"worktree","baseRef":"main","startFromOrigin":true}'} WHERE task_id = ${"task:legacy"}`;
+      const tracked = {
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: true,
+        repositories: [{ path: "/work/api" }],
+      };
+      yield* insertRow(sql, { id: "task:tracked", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(tracked)} WHERE task_id = ${"task:tracked"}`;
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
-        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }]);
+        yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
