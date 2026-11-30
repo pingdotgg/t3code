@@ -3295,8 +3295,11 @@ export const make = Effect.gen(function* () {
           cwd: checkout,
           args: ["rev-parse", "--git-common-dir"],
         });
-        // Without --path-format, which Git before 2.31 lacks: absolute or from `checkout`.
-        return yield* fileSystem.realPath(path.resolve(checkout, result.stdout.replace(/\n$/, "")));
+        // Without --path-format, which Git before 2.31 lacks: absolute, or from the physical
+        // `checkout`, so a symlinked subdirectory resolves `..` the way Git did.
+        return yield* fileSystem.realPath(
+          path.resolve(yield* fileSystem.realPath(checkout), result.stdout.replace(/\n$/, "")),
+        );
       },
       Effect.orElseSucceed(() => null),
     );

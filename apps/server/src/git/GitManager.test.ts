@@ -5809,17 +5809,22 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const open = (
           { manager }: { readonly manager: GitManager.GitManager["Service"] },
           headBranch: string,
+          cwd = repoDir,
         ) =>
           manager.createPullRequest({
-            cwd: repoDir,
+            cwd,
             headBranch,
             projectId: ProjectId.make("project-1"),
             title: "Feature",
             body: "Body",
           });
 
+        // A project opened through a symlink to a subdirectory is still this repository.
+        NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
+        const linkedDir = NodePath.join(yield* makeTempDir("t3code-git-manager-link-"), "app");
+        NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
         const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
-        yield* open(sibling, "feature/sibling");
+        yield* open(sibling, "feature/sibling", linkedDir);
         expect(yield* remoteHead("feature/sibling")).toBe(
           (yield* runGit(siblingDir, ["rev-parse", "HEAD"])).stdout.trim(),
         );
