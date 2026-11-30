@@ -34,8 +34,8 @@ All Kin work is on branch `kin` of `GLDRoger/t3code`, a public fork. `main` mirr
 | `apps/server/src/kin/memory/`          | Memory reads, the git writer, change cards and memory PRs                                                                                                      |
 | `apps/server/src/kin/dreaming/`        | The nightly dream                                                                                                                                              |
 | `apps/server/src/kin/triggers/`        | Time triggers, deferrals, routines, watchdogs, pings, GitHub readers, the trigger inbox                                                                        |
-| `apps/server/src/kin/approvals/`       | Pending actions, approver keys, grant checks, the executor, audit                                                                                              |
-| `apps/server/src/kin/levels/`          | A lead's permission level, raised only through a signed grant                                                                                                  |
+| `apps/server/src/kin/audit/`           | Append-only audit chain; old approval RPC replies live in `retiredApprovals.ts`                                                                                |
+| `apps/server/src/kin/levels/`          | Gated reads and lowering of stored agent levels and chat caps                                                                                                  |
 | `apps/server/src/kin/github/`          | The owner's GitHub watch, its triggers, signed replies and `kin_github_*` tools                                                                                |
 | `apps/server/src/kin/widgets/`         | Chat cards: tasks, choices, charts, reminders and their actions                                                                                                |
 | `apps/server/src/kin/tasksKey/, you/`  | Keys for a person's own coding agent, and what that agent is told                                                                                              |
@@ -57,7 +57,7 @@ Kin code lives in its own files. Upstream files get a hook of a line or two at m
 ## How a message flows
 
 1. **Chat.** A client calls `kin.messages.send`. `KinChatService` checks membership, stores the message with the next sequence number, and calls `KinFloor.open`, which opens a floor run and grants a turn. In a direct chat that is the lead; in a group it is the mentioned agent, and with no mention it will be the group's lead (W3-1). After commit, `KinChatHub` publishes the message to every member's stream.
-2. **Queue.** `ChatWake` turns the message into a `chat.message` event in `KinEventQueue` (`kin_events`) and shows the lead's working line ("Catching up", or "Finishing something else" behind a running wake-up) at once. Triggers, finished tasks and approval results become events the same way. Code sets each event's priority; an owner message is P0.
+2. **Queue.** `ChatWake` turns the message into a `chat.message` event in `KinEventQueue` (`kin_events`) and shows the lead's working line ("Catching up", or "Finishing something else" behind a running wake-up) at once. Triggers and finished tasks become events the same way. Code sets each event's priority; an owner message is P0.
 3. **Wake-up.** `WakeupRunner` waits briefly for a burst to finish, then claims a batch of events for one lead and one chat. It checks the stop switch and budget, prepares a read-only memory checkout, builds the prompt (`LeadPrompt`) and runs the lead as a T3 thread. A message that arrives during a wake-up is steered into it.
 4. **Lead.** The lead acts through Kin's MCP tools: memory, deferrals, cards, Work. In a turn only the owner reads that has read nothing from outside, it also gets a shell (with the owner's GitHub login) and T3's `delegate_task`. Its plain text is its reply.
 5. **Reply bridge.** `KinReplyBridge` reads the lead's text as it streams and posts it through `LevelGate`, so membership, the floor and permissions apply.
@@ -77,11 +77,12 @@ Once a night per organization, `DreamRunner` collects the day's originals (journ
 
 Everything that wakes a lead without a chat message goes through one inbox (`kin_trigger_inbox`) into the event queue. Time triggers (deferrals, morning and evening routines, watchdogs that chase stale items) run on T3's scheduler in the owner's time zone. GitHub activity comes from the owner's watch, which polls his watched repos with his own login and wakes a lead on a `/kin` call or a review request. A deferral is a memory item with a due time and an `on_due` of remind, start, ask or chase; the lead creates one with `kin_defer`. See the [triggers spec](specs/triggers.md).
 
-## Approvals
+## Authority and audit
 
-Authority never passes through a model. No agent can request a privileged action. The owner asks from his own session (raising a lead's level), which stores a pending action bound to an exact target. The owner's phone shows an approval card and signs a single-use grant with a hardware key behind Face ID. `ActionExecutor` checks the grant and runs the action, then writes a hash-chained audit row. Kin never merges: the lead says when a PR is ready and the owner merges it. Chat text, including "approved", never counts. See the [approvals spec](specs/approvals.md).
-
-A lead just works in chats its owner placed it in (its DM, the owner's groups): posts, delegated tasks, PRs. There is no ladder and the owner never sees a level. An internal gate (`KinLevels`) refuses the lead in any other chat, so members can't widen what it does; only an owner-signed `set_level` changes it. See [DESIGN.md section 10](DESIGN.md#10-permissions) and the [lead spec, "Permissions"](specs/lead.md#permissions-design-10).
+Authority never passes through a model. Phone-signed approvals are retired; the old RPC names
+remain for [compatibility](specs/approvals.md). A person still uses the control for each protected
+operation. Kin never merges code: a lead can say a PR is ready, and the owner merges it in GitHub.
+The [level read and lowering gate](specs/lead.md#permissions-design-10) remains. Owners and co-owners can read and verify the audit.
 
 ## Running Kin locally
 
@@ -127,17 +128,17 @@ Kin runs from a source build on an always-on Linux machine, as a dedicated `kin`
 
 ## Words we use
 
-| Word          | Meaning                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Lead          | The code name for an agent that talks in chats, decides and keeps memory. People and agents only ever read "agent". |
-| Worker        | A T3 thread a lead starts for one piece of work, in its own worktree.                                               |
-| Wake-up       | One run of a lead over a batch of events for one chat.                                                              |
-| Owner         | The person whose machine, subscriptions and repos Kin uses. Only the owner approves.                                |
-| Grant         | The owner's signed, single-use approval of one pending action.                                                      |
-| Floor manager | Plain code that decides which agent may speak in a chat. There is no judge model.                                   |
-| Deferral      | "Let's do this Friday": a memory item with a due time and what to do then.                                          |
-| Dream         | The nightly job that tidies memory into a PR and prepares the morning brief.                                        |
-| L0–L3         | The server's internal permission gate per lead and chat. Never shown to the owner.                                  |
+| Word             | Meaning                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Lead             | The code name for an agent that talks in chats, decides and keeps memory. People and agents only ever read "agent". |
+| Worker           | A T3 thread a lead starts for one piece of work, in its own worktree.                                               |
+| Wake-up          | One run of a lead over a batch of events for one chat.                                                              |
+| Owner            | The person whose machine, subscriptions and repos Kin uses. Protected actions check the operation's own gate.       |
+| Historical grant | A record from the retired phone approval flow, not authority for a current action.                                  |
+| Floor manager    | Plain code that decides which agent may speak in a chat. There is no judge model.                                   |
+| Deferral         | "Let's do this Friday": a memory item with a due time and what to do then.                                          |
+| Dream            | The nightly job that tidies memory into a PR and prepares the morning brief.                                        |
+| L0–L3            | The server's internal permission gate per lead and chat. Never shown to the owner.                                  |
 
 ## Who to ask
 

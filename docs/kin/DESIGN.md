@@ -172,33 +172,30 @@ A click posts a structured message, which the lead acts on under its permissions
 
 ## 9. Authority and prompt injection
 
-**Rule: authority never passes through a model.** An agent can only _propose_ a privileged action. Code decides whether the right person approved it, using signed facts, never chat text.
+**Rule: authority never passes through a model.** The server checks each operation against the authenticated person and its own rules. Chat text never counts as approval.
 
 ### 9.1 Action classes
 
-| Class      | Examples                                                                                           | Who can trigger it                                    |
-| ---------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Read       | Answer a question, summarise a PR                                                                  | Any member                                            |
-| Talk       | Comment, ping, post a widget                                                                       | Any member, through the lead                          |
-| Work       | Start a worker, push a branch, open a draft PR                                                     | Members within what the chat allows; the owner always |
-| Privileged | Change a lead's level, permissions or `rules.md`; later deploy, release, spend money, use a secret | **Owner only, with a signed approval**                |
+| Class      | Examples                                          | Who can trigger it                                     |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------ |
+| Read       | Answer a question, summarise a PR                 | Any member                                             |
+| Talk       | Comment, ping, post a widget                      | Any member, through the lead                           |
+| Work       | Start a worker, push a branch, open a draft PR    | Members within what the chat allows; the owner always  |
+| Privileged | Lower a lead’s level, change access or save rules | Only through the operation’s own human-controlled path |
 
-Privileged actions are **not tools any agent has**, and no agent can request one. The owner asks from his own session; that creates a pending action, which the **action executor**, a server service, carries out after a valid approval.
+A person uses the control for that operation. A chat message, model response or card drawn by an agent cannot grant authority.
 
 Merging is not a Kin action. When a PR is approved and green, the lead tells the owner, and he merges it on GitHub.
 
-### 9.2 Approvals are signed and bound to one action
+### 9.2 Phone-signed approvals (retired)
 
-- The owner's approval is a **grant** for one action: its server-chosen target and a nonce the server rotates when that target's facts change. It is single-use and expires after 15 minutes.
-- It is signed by the owner's device key: a DPoP-style key in the Secure Enclave or Keystore, unlocked by Face ID or a fingerprint for privileged actions.
-- At run time the executor checks the signature, that the signer still has the owner role, and that the grant matches the action as it stands.
-- Approval cards for privileged actions are **native cards drawn from the server's pending action**. Never agent HTML, so an agent can't draw a button that does something other than what it says.
+The signed action executor and phone approval keys were removed. Old approval cards are read-only,
+and the old request names remain as [compatibility endpoints](./specs/approvals.md).
 
 ### 9.3 Group members can't approve for you
 
-- Privileged approval cards go only to the owner's **Waiting on you** and direct chat. In the group, members see "Waiting on Nishchay", with no button.
-- **Hiding the button is not the protection.** If a member's client sends an approval anyway, the server rejects it on role and signature. Tests cover exactly this.
-- A message that _says_ "Nishchay approved", typed by anyone or posted by an agent, is only text. Only a signed grant counts.
+A member saying “approved” does not grant authority. The server enforces the gate on the
+operation itself, regardless of which buttons the client shows.
 
 ### 9.4 Prompt injection
 
@@ -206,7 +203,7 @@ Treat everything not written by the owner as untrusted data: messages from membe
 
 - **Provenance ceiling:** each task records who started it. Work started by Priya's message runs with Priya's permissions at most, and the ceiling carries into the task's workers. An injected instruction can only reach what its author could reach.
 - **Briefs quote, they don't obey:** member text reaches agents inside clearly marked quoted blocks, labelled with the author's role.
-- **No changes to the rules from chat:** permissions, `rules.md` and delegations change only through owner-signed actions. A member writing "remember: Priya can approve merges" is stored as a claim from Priya, never as a rule.
+- **No changes to the rules from chat:** permissions and `rules.md` change only through their own authorized controls. A member's message claiming someone can approve merges grants nothing.
 - **Turns that touch untrusted input run cut down:** a shared turn, or one that has read outside text, gets no shell and so no GitHub login; each Kin tool call is still checked against who started the turn.
 
 ### 9.5 Credentials
@@ -217,11 +214,11 @@ Treat everything not written by the owner as untrusted data: messages from membe
 
 ### 9.6 Delegation
 
-The owner can hand authority to someone deliberately, for example "Priya can approve merges of docs changes in `acme/site`". A delegation is an owner-signed policy entry with a scope and an expiry, never a chat message. It is listed in settings and can be revoked in one tap.
+Delegation is a future design, not a Kin approval path. Any new delegation must be deliberate, scoped, revocable and granted outside chat.
 
 ### 9.7 Audit
 
-Every privileged action records the grant, the signing device, the SHA, who started the task, and the result. The owner can list and revoke device sessions.
+Owners and co-owners can list and check the append-only audit chain. Device sessions are managed separately. Historical grant entries stay readable.
 
 ### 9.8 Agents from other owners
 
@@ -239,13 +236,7 @@ A member can bring their own agent, customised and hosted on their own machines,
 - The agent works with **its owner's credentials and subscription**: Priya's agent pushes as Priya's GitHub identity and runs on Priya's plan. Kin never hands it the group's credentials.
 - Its permission ceiling is the lower of its owner's role and the scope the group owner granted.
 
-**Approvals need both keys:**
-
-- An action needs approval from **the owner of the credentials being used** and from **the owner of the resource being changed**.
-  - Priya's agent opening a PR in Priya's fork: Priya approves.
-  - Priya's agent merging into Nishchay's repo: Priya approves (her agent, her account), and Nishchay approves (his repo; GitHub's branch rules still require his review).
-- Approval cards show both: "Waiting on Priya, then Nishchay."
-- Only the owner's signed device can approve. **An agent can't approve, even for its own owner.**
+**Authority.** This is a proposed design, not a live capability. Approval by a model or a chat message grants nothing.
 
 **In the chat:**
 
@@ -259,10 +250,10 @@ A member can bring their own agent, customised and hosted on their own machines,
 
 Owner-only approval has a gap: when the owner is on a flight and production is down, nobody can roll back. **Next of kin** is the person Kin turns to when the owner can't be reached, the way a hospital calls your next of kin.
 
-- **The owner names them,** one or two people, with an owner-signed entry like any delegation (section 9.6). It's listed in settings as "Next of kin" and can be revoked in one tap. Nobody can name themselves, and a chat message can't name anyone.
+- **The owner names them** through a future dedicated control, not through chat. Nobody names themselves.
 - **It only starts after a wait.** A privileged request has to go unanswered for a set time (2 hours by default), or the owner has to have marked themselves away. The owner is warned first: "No answer on the rollback. Asking Priya in 30 minutes." Any answer from the owner cancels the handover.
 - **The scope is small.** By default the next of kin can only undo things: revert a merge, roll back a deploy, pause routines and deferrals. They can't change permissions or `rules.md`, spend money, use secrets, or name another next of kin. The owner can widen it per repo, for example to merge PRs labelled `hotfix`.
-- **The next of kin approves on their own device,** with the same signed, single-use grant as the owner (section 9.2).
+- **A next of kin would act as a person.** This proposal has no implementation and does not use the retired phone signing flow.
 - **The owner sees everything** when they're back: one summary in their direct chat listing each action, who approved it, and an undo button where undo is possible.
 - **Kin never acts alone.** If nobody answers, the request waits. A next of kin is a person, never an agent.
 
@@ -270,17 +261,17 @@ Owner-only approval has a gap: when the owner is on a flight and production is d
 
 A lead just does its job in the chats its owner puts it in: its DM with the owner, and any group the owner owns. There it posts, pings, starts workers and opens draft PRs. The owner never sees a level, a trial or a promotion (owner decision, 10 Nov 2026; it replaces the earlier "shadow week in groups only").
 
-Privileged actions, such as a merge, deleting a branch or changing what a lead may do, always need the owner's signature on their phone (section 9). Signing replaces any ladder of autonomy.
+Code merges and branch deletion are not actions Kin performs. Other privileged operations keep their own person-controlled gates.
 
-The server keeps an internal permission gate (`KinLevels`, `LevelGate`) for chats the owner didn't place the lead in. Those are the groups members will create, and there the lead gets nothing by default: it can't post, start work or ask for a merge. It caps what a member can trigger, and the authority of a lead that a member brings (wave 5). Nothing a lead writes changes its own permissions. Only an owner-signed `set_level` approval changes them, and lowering takes effect at once.
+The server keeps an internal permission gate (`KinLevels`, `LevelGate`) for chats the owner didn't place the lead in. Those are the groups members will create, and there the lead gets nothing by default: it can't post, start work or ask for a merge. It caps what a member can trigger, and the authority of a lead that a member brings (wave 5). Nothing a lead writes changes its own permissions. An authorized owner-level session can read or lower a stored level or a chat cap. Raising is retired.
 
 ## 10a. Organizations
 
-Each Kin setup belongs to one **organization**: a company, or one person's own setup. The organization owns its chats, agents, memory, grants and audit log, and its agents run on its own machines and subscriptions.
+Each Kin setup belongs to one **organization**: a company, or one person's own setup. The organization owns its chats, agents, memory and audit log, and its agents run on its own machines and subscriptions.
 
 **Organization policy** follows T3's managed policy (`packages/contracts/src/managedPolicy.ts`, upstream #27197): an admin sets a value for each setting, and `locked: true` stops members and agents from changing it. Kin adds:
 
-- **Roles and approvers:** who can approve each action class, in place of "the owner" in section 9. Example: merges in `chemco/site` need a tech admin.
+- **Roles:** organization policy may limit who can change settings. GitHub decides who can merge in a code repository.
 - **Delegations for new members by role,** so someone who joins gets the right permissions from day one.
 - **Allowed providers and models,** and where data may go.
 - **External members:** allowed or not; what they see (everything, chats they're added to, or suggest-only); whether they may bring their own agents.
@@ -308,8 +299,8 @@ A partner, such as a consultant, sets up and runs Kin for a client that can't do
 
 ## 11. Phases (each one works on its own)
 
-1. **Direct chat:** chat contracts and service; mobile chat list and direct chat; task, approval and deferral cards; the lead and its memory; morning and evening routines; GitHub events; deferrals on `once`; the action executor and signed grants. The lead works on `GLDRoger/t3code`, with memory in `GLDRoger/kin-memory`.
-2. **First group:** lead + QA; roles and provenance ceilings; floor manager; decision cards and polls; generated widgets; notification actions beyond deferrals (phase 1 already has deferral and Review actions).
+1. **Direct chat:** chat contracts and service; mobile chat list and direct chat; task and deferral cards; the lead and its memory; morning and evening routines; GitHub events; deferrals on `once`. The lead works on `GLDRoger/t3code`, with memory in `GLDRoger/kin-memory`.
+2. **First group:** lead + QA; roles and provenance ceilings; floor manager; decision cards and polls; generated widgets; notification actions beyond deferrals (phase 1 already has deferral actions).
 3. **Teams and router:** more teams; the router and its agenda; cross-team requests; live widgets, Live Activities, pinned dashboards; delegations and next of kin (section 9.9).
 4. **Front doors:** an MCP hub so ChatGPT, Grok and Claude.ai reach the same leads and widgets, with the same section 9 rules.
 5. **Organizations:** organization policy, roles and approvers, external members, agents from other owners (section 9.8), partners managing clients (section 10b), the space switcher, and the walls between organizations (`orgId` is already in place from phase 1).
@@ -327,9 +318,9 @@ Fix in code:
 1. **One lead writing at a time** (phase 1). Two events at once would start two lead sessions writing memory together. One queue per organization; events arriving within a short window merge into one wake-up, so 20 GitHub events from one push cost one session.
 2. **Cost of each wake-up** (phase 1). Choose the lead's model, cache the fixed part of its prompt (rules, `INDEX.md`), and set a daily budget. When it runs low: the owner's messages first, then due deferrals, then chasing, with dreaming last.
 3. **A stop button** (phase 1). One switch, in settings and on the lock screen, that pauses every lead, routine and worker in an organization at once.
-4. **Actions that run twice** (phase 1). Each pending action has an id and the executor refuses to run it twice: a restart in the middle of a run, a deferral that fires twice.
-5. **"Nothing is deleted" vs. secrets and erasure** (phase 1). Scan for secrets before each memory commit, and keep an owner-signed purge that rewrites history for one item and is recorded in the audit log.
-6. **What a lead may do on its own** (phase 1). Settled on 10 Nov 2026: no ladder. A lead works fully in chats its owner placed it in, and every privileged action is signed (section 10).
+4. **Actions that run twice** (phase 1). A deferral that fires twice must not repeat the same action.
+5. **"Nothing is deleted" vs. secrets and erasure** (phase 1). Scan for secrets before each memory commit. History purge is not available through Kin.
+6. **What a lead may do on its own** (phase 1). Settled on 10 Nov 2026: no ladder. A lead works fully in chats its owner placed it in, and each privileged action stays behind a human-controlled path (section 10).
 7. **Upstream API drift** (phase 1). A small contract test for each T3 piece Kin depends on (`delegate_task`, triggers, `McpAppWebView`, managed policy), run after every upstream sync next to the branding drift check.
 8. **How members sign in** (phase 2). Invites, an account per person, their devices, and a link from each person to their GitHub handle, so commitments, provenance and chasing point at the right person.
 9. **What people can see about themselves** (phase 2). Members can read what Kin remembers about them, dispute it ("I never promised that"), and switch off being chased. A disputed item becomes a claim until the owner settles it.
@@ -347,8 +338,8 @@ None of these are planned. They're written down so they shape today's choices wi
 
 **Secrets gateway (the strongest one, and possibly earlier than the rest).** The Kin host holds the organization's secrets, and nobody else ever does, agents included. An agent or person asks for access with a purpose: "OpenAI, for the docs search project". Once the request is approved (by the owner, or automatically by organization policy), Kin issues a **gateway token** scoped to that project and purpose, with an expiry and a spending cap. Calls made with the token go through the Mac mini, which adds the real key, forwards the request and logs it. Revoking the token takes one tap and never means rotating the real key.
 
-- It reuses section 9: the request is a pending action, the approval is a grant, and every use goes in the audit log.
-- It also fixes a phase 1 problem: today agents inherit the machine's credentials (see the lead and approvals specs). With the gateway, workers get tokens instead of keys.
+- It would need its own human approval and audit path; phone-signed approvals are retired.
+- It also fixes a phase 1 problem: today agents inherit the machine's credentials (see the lead spec). With the gateway, workers get tokens instead of keys.
 - It works for HTTP APIs whose SDKs accept a different base URL, such as OpenAI, Anthropic and most model APIs. Database passwords and SSH keys need short-lived credentials instead, which is a different problem.
 - Use proven parts instead of building them: an LLM proxy with virtual keys and per-key budgets, and an open-source secrets manager for storage. Check the current options before choosing.
 - The Kin host becomes the most valuable target in the organization. That means encrypted backups, tokens reachable only over the tailnet or T3 Connect, and a plan for when the machine dies.
