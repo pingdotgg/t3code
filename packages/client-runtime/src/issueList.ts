@@ -274,15 +274,16 @@ export function continueIssuePage(
   const fallback = new Map(page.fallback);
   for (const key of Object.keys(asked)) {
     if (failed.has(key)) continue;
-    depth[key] = (depth[key] ?? 0) + 1;
+    const reached = (depth[key] ?? 0) + 1;
+    depth[key] = reached;
     const held = fallback.get(key);
     if (!held) continue;
-    if (depth[key] >= held.target || !(key in next.nextCursors)) {
+    if (reached >= held.target || !(key in next.nextCursors)) {
       fallback.delete(key);
     } else {
       fallback.set(key, {
         ...held,
-        rows: held.rows.filter((row) => row.depth > depth[key]),
+        rows: held.rows.filter((row) => row.depth > reached),
       });
     }
   }
