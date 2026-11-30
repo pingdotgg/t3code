@@ -674,6 +674,20 @@ impl ChatView {
                 cx,
             ),
             TimelineEntry::OrbitTask { id, task, .. } => self.render_orbit_task_card(id, task, cx),
+            TimelineEntry::McpSignIn {
+                id,
+                server,
+                message,
+                provider_thread_id,
+                notice_at_ms,
+            } => self.render_mcp_sign_in_card(
+                id,
+                server,
+                message,
+                provider_thread_id.as_deref(),
+                *notice_at_ms,
+                cx,
+            ),
             TimelineEntry::BackgroundCommand {
                 id,
                 summary,

@@ -754,7 +754,8 @@ impl RowCache {
                 | TimelineEntry::ProposedPlan { .. }
                 | TimelineEntry::Subagent { .. }
                 | TimelineEntry::BackgroundCommand { .. }
-                | TimelineEntry::BackgroundWork { .. } => {
+                | TimelineEntry::BackgroundWork { .. }
+                | TimelineEntry::McpSignIn { .. } => {
                     base_items.push(VirtualItem::Card { row_idx: idx });
                     idx += 1;
                 }

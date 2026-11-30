@@ -398,6 +398,58 @@ pub fn secret_answer_payload(
     }))
 }
 
+/// RPC tag that starts an MCP server sign-in for a provider session.
+pub const PROVIDER_MCP_SIGN_IN_START: &str = "provider.mcpSignIn.start";
+/// RPC tag that finishes an MCP server sign-in with the browser's callback address.
+pub const PROVIDER_MCP_SIGN_IN_COMPLETE: &str = "provider.mcpSignIn.complete";
+
+const MCP_SERVER_NAME_MAX: usize = 256;
+const MCP_CALLBACK_URL_MAX: usize = 16_384;
+
+fn mcp_server_name(server: &str) -> Option<&str> {
+    let server = server.trim();
+    (!server.is_empty() && server.chars().count() <= MCP_SERVER_NAME_MAX).then_some(server)
+}
+
+/// `provider.mcpSignIn.start` payload. Returns `None` for a blank or too-long server name.
+#[must_use]
+pub fn mcp_sign_in_start_payload(
+    thread_id: &str,
+    provider_thread_id: &str,
+    server: &str,
+) -> Option<serde_json::Value> {
+    let server = mcp_server_name(server)?;
+    serde_json::to_value(conn_contract::ProviderMcpSignInStartInput {
+        thread_id: thread_id.to_owned(),
+        provider_thread_id: provider_thread_id.to_owned(),
+        server: server.to_owned(),
+    })
+    .ok()
+}
+
+/// `provider.mcpSignIn.complete` payload with the trimmed `callback_url`. Returns `None` for a
+/// blank or too-long server name or callback address.
+#[must_use]
+pub fn mcp_sign_in_complete_payload(
+    thread_id: &str,
+    provider_thread_id: &str,
+    server: &str,
+    callback_url: &str,
+) -> Option<serde_json::Value> {
+    let server = mcp_server_name(server)?;
+    let callback_url = callback_url.trim();
+    if callback_url.is_empty() || callback_url.len() > MCP_CALLBACK_URL_MAX {
+        return None;
+    }
+    serde_json::to_value(conn_contract::ProviderMcpSignInCompleteInput {
+        thread_id: thread_id.to_owned(),
+        provider_thread_id: provider_thread_id.to_owned(),
+        server: server.to_owned(),
+        callback_url: callback_url.to_owned(),
+    })
+    .ok()
+}
+
 /// `thread.model-selection.set`: switch the thread to `model` on provider `instance_id`,
 /// optionally passing provider/model `options` (such as `{ "effort": "high" }`).
 ///
@@ -1060,6 +1112,44 @@ mod tests {
         assert_eq!(
             format_client_error(&err),
             "Provider instance \"codex\" is disabled."
+        );
+    }
+
+    #[test]
+    fn mcp_sign_in_payloads_trim_and_reject_blank_or_oversized_input() {
+        let start = mcp_sign_in_start_payload("t1", "p1", "  linear ").expect("start payload");
+        let start: conn_contract::ProviderMcpSignInStartInput =
+            conn_contract::from_json(start).expect("start decodes");
+        assert_eq!(start.server, "linear");
+        assert_eq!(start.provider_thread_id, "p1");
+        assert!(mcp_sign_in_start_payload("t1", "p1", "   ").is_none());
+        assert!(mcp_sign_in_start_payload("t1", "p1", &"s".repeat(257)).is_none());
+        assert!(mcp_sign_in_start_payload("t1", "p1", &"s".repeat(256)).is_some());
+
+        let url = " http://localhost:1455/callback?code=abc&state=xyz\n";
+        let complete = mcp_sign_in_complete_payload("t1", "p1", "linear", url).expect("payload");
+        let complete: conn_contract::ProviderMcpSignInCompleteInput =
+            conn_contract::from_json(complete).expect("complete decodes");
+        assert_eq!(
+            complete.callback_url,
+            "http://localhost:1455/callback?code=abc&state=xyz"
+        );
+        assert!(mcp_sign_in_complete_payload("t1", "p1", "linear", "  ").is_none());
+        assert!(mcp_sign_in_complete_payload("t1", "p1", " ", "http://x").is_none());
+        let long = format!("http://localhost/?code={}", "a".repeat(16_384));
+        assert!(mcp_sign_in_complete_payload("t1", "p1", "linear", &long).is_none());
+    }
+
+    #[test]
+    fn format_client_error_shows_the_mcp_sign_in_error_detail() {
+        let err = crate::ClientError::Rpc(json!({
+            "_tag": "ProviderMcpSignInError",
+            "server": "linear",
+            "detail": "Couldn't finish the sign-in to linear."
+        }));
+        assert_eq!(
+            format_client_error(&err),
+            "Couldn't finish the sign-in to linear."
         );
     }
 

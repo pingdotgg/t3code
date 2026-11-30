@@ -256,6 +256,17 @@ pub enum TimelineEntry {
         text: String,
         level: NoticeLevel,
     },
+    /// A system notice saying an MCP server needs sign-in (`system_notice` with `mcpSignIn`),
+    /// answered with `provider.mcpSignIn.start` and `provider.mcpSignIn.complete`.
+    McpSignIn {
+        id: String,
+        server: String,
+        message: String,
+        /// The provider session to sign in; without it the notice cannot offer sign-in.
+        provider_thread_id: Option<String>,
+        /// When the notice last changed, so a sign-in after it settles it.
+        notice_at_ms: Option<i64>,
+    },
     /// A background command that ended: the `notification` a provider's wake carries for one
     /// command (Claude's `task-notification` for a Bash `run_in_background` task).
     BackgroundCommand {
@@ -360,6 +371,7 @@ impl TimelineEntry {
             | Self::ProposedPlan { id, .. }
             | Self::Subagent { id, .. }
             | Self::Notice { id, .. }
+            | Self::McpSignIn { id, .. }
             | Self::BackgroundCommand { id, .. }
             | Self::BackgroundWork { id, .. } => id,
         }
@@ -2881,6 +2893,15 @@ fn system_notice_level(level: Option<SystemNoticeLevel>) -> NoticeLevel {
 }
 
 fn map_system_notice(item: SystemNoticeItem) -> Option<TimelineEntry> {
+    if let Some(sign_in) = item.mcp_sign_in {
+        return Some(TimelineEntry::McpSignIn {
+            notice_at_ms: parse_iso8601_epoch_ms(&item.updated_at),
+            id: item.id,
+            server: sign_in.server,
+            message: item.message,
+            provider_thread_id: item.provider_thread_id,
+        });
+    }
     Some(TimelineEntry::Notice {
         id: item.id,
         text: item.message,

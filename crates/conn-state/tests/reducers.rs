@@ -2247,6 +2247,30 @@ fn system_notice_level_comes_from_the_contract_not_the_text() {
     }
 }
 
+#[test]
+fn an_mcp_sign_in_notice_becomes_a_sign_in_entry() {
+    let mut state = ThreadState::new("thread-cards");
+    assert!(state.apply(turn_item_event(
+        1,
+        json!({
+            "id": "notice-auth", "type": "system_notice", "status": "completed",
+            "level": "warning", "providerThreadId": "codex-thread-1",
+            "message": "MCP server `linear` needs sign-in. Run `codex mcp login linear`.",
+            "mcpSignIn": { "server": "linear" },
+        }),
+    )));
+    assert_eq!(
+        state.entries,
+        vec![TimelineEntry::McpSignIn {
+            id: "notice-auth".to_owned(),
+            server: "linear".to_owned(),
+            message: "MCP server `linear` needs sign-in. Run `codex mcp login linear`.".to_owned(),
+            provider_thread_id: Some("codex-thread-1".to_owned()),
+            notice_at_ms: conn_state::parse_iso8601_epoch_ms("2026-11-22T10:00:05.000Z"),
+        }]
+    );
+}
+
 fn notification_entry(
     source: Value,
     outcome: &str,

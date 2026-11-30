@@ -2606,7 +2606,7 @@ impl ChatView {
     // -----------------------------------------------------------------------------------------
 
     /// Conn `WorkLogRow`: 24px icon box + `text-sm` label, optional caret.
-    fn work_log_line(
+    pub(super) fn work_log_line(
         &self,
         key: &str,
         icon: &'static str,

@@ -47,6 +47,7 @@ mod link_menu;
 pub(crate) use self::link_menu::LinkedPullRequest;
 mod link_preview;
 pub(crate) mod markdown;
+mod mcp_sign_in;
 mod navigation;
 mod notice_rows;
 #[cfg(test)]
@@ -459,6 +460,11 @@ pub(crate) struct ChatView {
     /// The pending question's banner: lead-in, scroll, and what keeps the digit shortcuts live.
     question_panel: question_panel::QuestionPanelState,
     secret_forms: HashMap<String, cards::SecretFormState>,
+    /// MCP sign-in cards the user opened, by entry id.
+    mcp_sign_in_cards: HashMap<String, mcp_sign_in::McpSignInCard>,
+    mcp_sign_in_attempts: u64,
+    /// Sign-ins this session finished. They outlive a thread switch, so a notice stays settled.
+    mcp_sign_ins: conn_state::McpSignIns,
     /// Runs whose changed-files tree has every folder expanded.
     changed_files_expanded: HashSet<String>,
     /// Per-run folder expansion overrides (`path -> expanded`).
@@ -700,6 +706,9 @@ impl ChatView {
             user_input_cards: HashMap::new(),
             question_panel: question_panel::QuestionPanelState::new(cx),
             secret_forms: HashMap::new(),
+            mcp_sign_in_cards: HashMap::new(),
+            mcp_sign_in_attempts: 0,
+            mcp_sign_ins: conn_state::McpSignIns::default(),
             changed_files_expanded: HashSet::new(),
             changed_files_dir_overrides: HashMap::new(),
             fetched_details: HashMap::new(),

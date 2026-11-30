@@ -474,6 +474,7 @@ impl ChatView {
         self._typing_guard_idle = None;
         self.user_input_cards.clear();
         self.secret_forms.clear();
+        self.mcp_sign_in_cards.clear();
         self.changed_files_expanded.clear();
         self.changed_files_dir_overrides.clear();
         self.fetched_details.clear();

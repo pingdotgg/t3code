@@ -1456,6 +1456,12 @@ pub(crate) fn map_timeline_entry_with_context(
             text: text.clone(),
             is_error: !matches!(level, conn_state::NoticeLevel::Info),
         },
+        // iOS has no sign-in card yet: it shows the provider's warning as before.
+        TimelineEntry::McpSignIn { id, message, .. } => FfiTimelineEntry::Notice {
+            id: id.clone(),
+            text: message.clone(),
+            is_error: true,
+        },
         // iOS has no command card: it keeps showing finished background work as the plain notice
         // it always did, with the server's own summary text.
         TimelineEntry::BackgroundCommand { id, summary, .. }
@@ -1880,6 +1886,23 @@ mod tests {
                 is_error: false,
             },
             "Info Notice maps cleanly"
+        );
+
+        let sign_in = TimelineEntry::McpSignIn {
+            id: "n3".to_owned(),
+            server: "linear".to_owned(),
+            message: "linear needs sign-in".to_owned(),
+            provider_thread_id: Some("p1".to_owned()),
+            notice_at_ms: Some(1),
+        };
+        assert_eq!(
+            map_timeline_entry_with_context(&sign_in, &approvals, &timings),
+            FfiTimelineEntry::Notice {
+                id: "n3".to_owned(),
+                text: "linear needs sign-in".to_owned(),
+                is_error: true,
+            },
+            "MCP sign-in notice stays a warning on iOS"
         );
     }
 
