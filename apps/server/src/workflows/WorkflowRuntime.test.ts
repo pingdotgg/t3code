@@ -57,8 +57,10 @@ const setup = Effect.fn("setup")(function* (
   const at = (name: string) => path.join(directory, name);
   yield* fileSystem.makeDirectory(directory);
   yield* fileSystem.writeFileString(at("hold.ts"), hold);
-  const database = NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") });
-  yield* Effect.provide(
+  const database = yield* Layer.build(
+    NodeSqliteClient.layer({ filename: path.join(home, "state.sqlite") }),
+  );
+  yield* Effect.provideContext(
     Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
       Effect.andThen(WorkflowRunTagsMigration),
       Effect.andThen(WorkflowMailSenderMigration),
@@ -78,7 +80,7 @@ const setup = Effect.fn("setup")(function* (
               ? Layer.mock(WorkflowAgents)({})
               : Layer.succeed(WorkflowAgents, agents),
           ),
-          Layer.provide(database),
+          Layer.provide(Layer.succeedContext(database)),
           Layer.provide(NodeCrypto.layer),
         ),
     ),
@@ -572,6 +574,7 @@ it.effect("cancellation and background recovery send a single stop for an open t
     );
     yield* Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const runId = yield* Effect.gen(function* () {
         const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: "stop" });
         yield* workflows.waitFor(runId, (run) => run.status === "waiting");
@@ -584,10 +587,14 @@ it.effect("cancellation and background recovery send a single stop for an open t
       yield* Deferred.await(firstStop);
       yield* TestClock.adjust("8 seconds");
       const duringStop = stops;
+      const source = yield* fileSystem.readFileString(at("helper.ts"));
+      assert.isTrue((yield* definitions.save("helper.ts", `${source}\n// Reloaded.\n`)).changed);
+      yield* TestClock.adjust("1 second");
+      const afterReload = stops;
       yield* Deferred.succeed(finishStop, undefined);
-      yield* Fiber.join(cancel);
+      yield* Fiber.await(cancel);
       yield* TestClock.adjust("15 seconds");
-      assert.deepStrictEqual([duringStop, stops], [1, 1]);
+      assert.deepStrictEqual([duringStop, afterReload, stops], [1, 1, 1]);
     }).pipe(Effect.provide(runtime), Effect.scoped);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
