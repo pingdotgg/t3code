@@ -1,8 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  canCommitIssueContinuation,
-  continueIssuePage,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
@@ -21,7 +20,7 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
@@ -164,13 +163,20 @@ export function IssuesScreen(
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
-  const latestHeld = useRef(held);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes the committed pages to in-flight continuations before they can settle.
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const listKey = JSON.stringify(targets);
+  const held = holdIssuePages(list.answers, pages, listKey);
+  const activeListKey = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
   useLayoutEffect(() => {
-    latestHeld.current = held;
-  }, [held]);
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
@@ -208,15 +214,8 @@ export function IssuesScreen(
     );
     loading.current = false;
     setLoadingMore(false);
-    const continued = loaded
-      .filter(({ environmentId, page }) =>
-        canCommitIssueContinuation(latestHeld.current.get(environmentId), page),
-      )
-      .map(
-        ({ environmentId, page, result }) =>
-          [environmentId, continueIssuePage(page, result)] as const,
-      );
-    if (continued.length > 0) setPages((current) => new Map([...current, ...continued]));
+    if (activeListKey.current !== listKey) return;
+    setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
   const groups = groupIssues(held, query, projects, sort);
