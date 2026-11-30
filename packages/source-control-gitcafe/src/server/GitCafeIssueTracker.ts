@@ -118,7 +118,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
         : Effect.fail(failure(operation, "failed", "This is not a GitCafe repository."));
 
     const issuePath = (target: IssueScopeTarget & { readonly key: string }) =>
-      `/repos/${target.scope}/issues/${Number.parseInt(target.key, 10) || 0}`;
+      `/repos/${target.scope}/issues/${target.key}`;
 
     const allComments = Effect.fn("GitCafeIssueTracker.allComments")(function* (
       target: IssueScopeTarget & { readonly key: string },
@@ -249,6 +249,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       }),
 
       getIssue: Effect.fn("GitCafeIssueTracker.getIssue")(function* (input) {
+        if (!/^[1-9]\d{0,9}$/u.test(input.key)) {
+          return yield* failure("getIssue", "not-found", "GitCafe could not find the issue.");
+        }
         // A token that may read issues but not comments still shows the issue.
         const [issue, comments] = yield* Effect.all(
           [read("getIssue", input, issuePath(input), Issue), Effect.option(allComments(input))],
