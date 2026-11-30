@@ -3054,7 +3054,7 @@ export const make = Effect.gen(function* () {
           new GitManagerError({
             operation: "createPullRequest",
             cwd: input.cwd,
-            detail: `${input.headBranch} is no longer checked out at ${input.cwd}. Nothing was pushed. Try again.`,
+            detail: `${input.headBranch} is no longer checked out at ${input.cwd}. No pull request was opened. Try again.`,
           }),
         );
 
@@ -3230,6 +3230,10 @@ export const make = Effect.gen(function* () {
         )
       : null;
     const result = yield* Effect.gen(function* () {
+      // The PR step reads the checkout again, and a push leaves time for it to change.
+      if (push !== null && input.headBranch !== undefined) {
+        yield* requireHeadBranch(input, yield* gitCore.readCurrentBranch(input.cwd));
+      }
       // Publishing records the upstream, which the PR step needs to find the head branch.
       if (!status.hasUpstream && push?.status === "pushed" && push.setUpstream === false) {
         return yield* new GitManagerError({
