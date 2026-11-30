@@ -667,6 +667,7 @@ export function useComposerStash(input: {
       }
 
       // The stash now holds the edited text; leaving the message queued would still send it.
+      // The removal marks the edit as saving, which makes the composer and stash menu inert.
       if (movedQueuedMessage && !(await movedQueuedMessage.removeQueuedMessage())) {
         takeStashEntry(entryId);
         return;
