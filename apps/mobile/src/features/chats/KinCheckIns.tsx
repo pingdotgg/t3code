@@ -13,6 +13,7 @@ import {
   kinCoveredLine,
 } from "@t3tools/client-runtime/kin/kinCheckIns";
 import { KIN_SET_UP_ON_COMPUTER } from "@t3tools/client-runtime/kin/kinNavigation";
+import { kinClockText } from "@t3tools/client-runtime/kin/kinTimeZone";
 import type {
   KinCheckIn,
   KinCheckInActInput,
@@ -106,7 +107,7 @@ export function KinClockRow(props: {
     <Menu
       actions={kinClockChoices(props.at).map((at) => ({
         id: at,
-        title: at,
+        title: kinClockText(at),
         state: at === props.at ? ("on" as const) : ("off" as const),
       }))}
       onPressAction={({ nativeEvent }) => {
@@ -117,7 +118,7 @@ export function KinClockRow(props: {
         labelWholeWords
         icon="clock"
         label={props.label}
-        value={props.at}
+        value={kinClockText(props.at)}
         valuePosition="trailing"
         disabled={props.disabled}
       />

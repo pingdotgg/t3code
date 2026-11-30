@@ -1,6 +1,6 @@
 import type { KinBrief, KinBriefSaveInput, KinCheckIn, KinCoveringBrief } from "@t3tools/contracts";
 
-import { kinZoneLabel } from "./kinTimeZone.ts";
+import { kinClockText, kinZoneLabel } from "./kinTimeZone.ts";
 
 export const KIN_CHECK_INS = {
   title: "Check-ins",
@@ -67,9 +67,9 @@ export function kinCheckInDays(days: ReadonlyArray<number>): string {
   return named.length === 1 ? `${named[0]!.long}s` : named.map(({ short }) => short).join(", ");
 }
 
-/** "Around 09:30 · Weekdays · Chief of staff": the row's one line. */
-export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true): string {
-  const line = `${checkIn.around === true ? "Around " : ""}${checkIn.at} · ${kinCheckInDays(checkIn.days)}`;
+/** "Around 9:30 AM · Weekdays · Chief of staff": the row's one line. */
+export function kinCheckInLine(checkIn: KinCheckIn, withAgent = true, locale?: string): string {
+  const line = `${checkIn.around === true ? "Around " : ""}${kinClockText(checkIn.at, locale)} · ${kinCheckInDays(checkIn.days)}`;
   return withAgent ? `${line} · ${checkIn.agentName}` : line;
 }
 
@@ -145,9 +145,9 @@ export const KIN_BRIEFS = {
   failed: "Couldn't change your check-in. It stays as it was.",
 } as const;
 
-/** "Around 09:30 · Every day", or "Off · Around 18:30 · Weekdays". */
-export function kinBriefLine(brief: KinBrief): string {
-  const line = `${brief.around ? "Around " : ""}${brief.at} · ${kinCheckInDays(brief.days)}`;
+/** "Around 9:30 AM · Every day", or "Off · Around 6:30 PM · Weekdays". */
+export function kinBriefLine(brief: KinBrief, locale?: string): string {
+  const line = `${brief.around ? "Around " : ""}${kinClockText(brief.at, locale)} · ${kinCheckInDays(brief.days)}`;
   return brief.on ? line : `${KIN_BRIEFS.off} · ${line}`;
 }
 
