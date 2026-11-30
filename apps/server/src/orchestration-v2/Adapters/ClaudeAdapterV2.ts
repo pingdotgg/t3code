@@ -4625,11 +4625,15 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
 
 // Same bound as stored file-change diffs: the prompt is persisted and sent on every snapshot.
 const MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH = 32_768;
+// The prompt is built synchronously before approval, so bound the diff instead of blocking the server.
+const MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH = 2_000;
+const MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS = 100;
 
 const ClaudeFileEditApprovalInput = Schema.Struct({
   file_path: Schema.String,
   old_string: Schema.String,
   new_string: Schema.String,
+  replace_all: Schema.optional(Schema.Boolean),
 });
 const ClaudeFileWriteApprovalInput = Schema.Struct({
   file_path: Schema.String,
@@ -4664,10 +4668,27 @@ function claudeFileChangeApprovalPrompt(
   }
   const decoded = decodeClaudeFileEditApprovalInput(value);
   if (Option.isNone(decoded)) return undefined;
-  const { file_path, old_string, new_string } = decoded.value;
-  const patch = structuredPatch(file_path, file_path, old_string, new_string);
+  const { file_path, old_string, new_string, replace_all } = decoded.value;
+  const patch = structuredPatch(
+    file_path,
+    file_path,
+    old_string,
+    new_string,
+    undefined,
+    undefined,
+    {
+      maxEditLength: MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH,
+      timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
+    },
+  );
+  if (patch === undefined) {
+    return bound(
+      `Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
+    );
+  }
   if (patch.hunks.length === 0) return undefined;
-  return bound(formatPatch(patch, FILE_HEADERS_ONLY));
+  const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
+  return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {

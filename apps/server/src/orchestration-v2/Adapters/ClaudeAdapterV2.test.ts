@@ -1523,6 +1523,32 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
           input: { file_path: "/workspace/notes.md", content: "" },
           expected: ["Write replaces /workspace/notes.md with:", "(empty file)"],
         },
+        {
+          toolName: "Edit",
+          input: {
+            file_path: "/workspace/src/math.ts",
+            old_string: "  return a - b;",
+            new_string: "  return a + b;",
+            replace_all: true,
+          },
+          expected: [
+            "Every occurrence of the removed text is replaced.",
+            "-  return a - b;",
+            "+  return a + b;",
+          ],
+        },
+        {
+          toolName: "Edit",
+          input: {
+            file_path: "/workspace/src/math.ts",
+            old_string: Array.from({ length: 3_000 }, (_, index) => `old ${index}`).join("\n"),
+            new_string: Array.from({ length: 3_000 }, (_, index) => `new ${index}`).join("\n"),
+          },
+          expected: [
+            "Edit changes /workspace/src/math.ts:",
+            "preview unavailable because the change is too large to show",
+          ],
+        },
       ];
       for (const [index, testCase] of cases.entries()) {
         const requestEvent = yield* runtime.events.pipe(
