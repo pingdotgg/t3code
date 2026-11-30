@@ -44,3 +44,32 @@ export function claudeResumeCompactionAge(questionAnswer: {
  * idleCompaction default of 200K.
  */
 export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
+// Below this a cold re-read is cheap, so compacting mostly loses context for little saving.
+export const COMPACTION_SUGGESTION_FLOOR_TOKENS = 100_000;
+
+/**
+ * The context size that makes a Claude compaction worth suggesting, given the
+ * threshold the provider reports. Claude Code compacts 33,000 tokens short of
+ * its window, so a lower "Auto-compact after" leaves a thread that never
+ * reaches the 200K default and both the chip and idle compaction stay off.
+ * Half the threshold is the point where the resumed thread is expensive to
+ * reread as is; above 400K the default still applies, since Claude keeps more
+ * headroom than that.
+ */
+export function compactionSuggestionMinTokens(
+  autoCompactThreshold: number | null | undefined,
+): number {
+  if (
+    autoCompactThreshold === null ||
+    autoCompactThreshold === undefined ||
+    !Number.isFinite(autoCompactThreshold) ||
+    autoCompactThreshold <= 0
+  ) {
+    return COMPACTION_SUGGESTION_MIN_TOKENS;
+  }
+  return Math.max(
+    COMPACTION_SUGGESTION_FLOOR_TOKENS,
+    Math.min(COMPACTION_SUGGESTION_MIN_TOKENS, Math.round(autoCompactThreshold / 2)),
+  );
+}

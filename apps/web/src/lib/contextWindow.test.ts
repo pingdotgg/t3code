@@ -194,6 +194,31 @@ describe("latestProviderTurnTokenUsage", () => {
     };
   }
 
+  it("offers resume compaction below 200K when the provider compacts lower", () => {
+    const base = {
+      provider: "claudeAgent",
+      updatedAt: "2026-10-19T12:00:00.000Z",
+      now: "2026-10-19T13:30:00.000Z",
+    };
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        usedTokens: 150_000,
+        autoCompactThreshold: 140_000,
+      }),
+    ).toBe(true);
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        usedTokens: 99_999,
+        autoCompactThreshold: 140_000,
+      }),
+    ).toBe(false);
+    expect(
+      shouldOfferResumeCompaction({ ...base, usedTokens: 150_000, autoCompactThreshold: null }),
+    ).toBe(false);
+  });
+
   it("keeps fork-point context and its cache expiry before the fork reports usage", () => {
     const usage = latestProviderTurnTokenUsage([], forkProjection());
     expect(usage).toEqual(sourceUsage);
