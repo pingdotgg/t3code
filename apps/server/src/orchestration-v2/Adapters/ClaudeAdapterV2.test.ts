@@ -1423,7 +1423,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
     ),
   );
 
-  it.effect("shows the Edit and Write diffs in file change approval prompts", () =>
+  it.effect("shows the Edit diff and Write replacement preview in file change approvals", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1517,6 +1517,11 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
           toolName: "Write",
           input: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },
           expected: ["Write replaces /workspace/notes.md with:", "# Notes\nSome body."],
+        },
+        {
+          toolName: "Write",
+          input: { file_path: "/workspace/notes.md", content: "" },
+          expected: ["Write replaces /workspace/notes.md with:", "(empty file)"],
         },
       ];
       for (const [index, testCase] of cases.entries()) {

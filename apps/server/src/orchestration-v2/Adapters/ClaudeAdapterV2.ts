@@ -4654,8 +4654,12 @@ function claudeFileChangeApprovalPrompt(
   if (normalizedName === "write") {
     const decoded = decodeClaudeFileWriteApprovalInput(value);
     // Write can replace an existing file: its new body is the preview, not a diff from an empty file.
-    return Option.isSome(decoded) && decoded.value.content.length > 0
-      ? bound(`Write replaces ${decoded.value.file_path} with:\n${decoded.value.content}`)
+    return Option.isSome(decoded)
+      ? bound(
+          `Write replaces ${decoded.value.file_path} with:\n${
+            decoded.value.content.length > 0 ? decoded.value.content : "(empty file)"
+          }`,
+        )
       : undefined;
   }
   const decoded = decodeClaudeFileEditApprovalInput(value);
