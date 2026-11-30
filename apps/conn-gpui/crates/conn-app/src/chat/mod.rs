@@ -42,6 +42,7 @@ mod image_viewer_shots;
 mod inline_code;
 #[cfg(test)]
 mod left_align_shots;
+mod link_glint;
 mod link_menu;
 pub(crate) use self::link_menu::LinkedPullRequest;
 mod link_preview;

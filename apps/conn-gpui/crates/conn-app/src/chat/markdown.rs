@@ -27,6 +27,7 @@ use super::card_face::{
 use super::color::{SyntaxRole, hsla, hsla_alpha, prose_foreground};
 use super::icons;
 use super::inline_code::{self, Built, ChipPlan, InlineCodeText};
+use super::link_glint;
 use super::link_preview::{LinkHoverEvent, Rect, is_previewable, link_anchor};
 use super::selection::{FlowInfo, FlowProbe, PressSlot, SelectableFlow, SelectionScope};
 use super::thread_links::{
@@ -1459,10 +1460,11 @@ fn render_inline_spans_weighted(
         };
         let build_probe = probe.clone();
         let build_press = press.clone();
-        InlineCodeText::new(background, move |window| {
+        InlineCodeText::new(background, span_id.to_owned(), move |window| {
             let StyledFlow {
                 styled,
                 text,
+                runs,
                 ranges,
                 targets,
                 chips,
@@ -1478,7 +1480,7 @@ fn render_inline_spans_weighted(
             );
             let layout = styled.layout().clone();
             build_probe.set(FlowInfo {
-                text,
+                text: text.clone(),
                 layout: layout.clone(),
                 chips: chips
                     .iter()
@@ -1488,10 +1490,14 @@ fn render_inline_spans_weighted(
             let inner = interactive_inline_text(
                 &owned_id,
                 styled,
+                LinkText {
+                    text,
+                    runs,
+                    layout: layout.clone(),
+                },
                 ranges,
                 targets,
                 callbacks.clone(),
-                layout.clone(),
                 build_press,
             );
             Built {
@@ -1505,6 +1511,7 @@ fn render_inline_spans_weighted(
         let StyledFlow {
             styled,
             text,
+            runs,
             ranges,
             targets,
             ..
@@ -1520,17 +1527,17 @@ fn render_inline_spans_weighted(
         );
         let layout = styled.layout().clone();
         probe.set(FlowInfo {
-            text,
+            text: text.clone(),
             layout: layout.clone(),
             chips: Vec::new(),
         });
         interactive_inline_text(
             span_id,
             styled,
+            LinkText { text, runs, layout },
             ranges,
             targets,
             callbacks,
-            layout,
             press.clone(),
         )
     };
@@ -1551,18 +1558,28 @@ struct LinkCallbacks {
     on_open_thread: Option<OpenThreadCallback>,
 }
 
+/// A paragraph's text, runs and layout: where its links are, and what to paint a pressed link
+/// again lit with (`link_glint`).
+struct LinkText {
+    text: SharedString,
+    runs: Vec<gpui_kit::TextRun>,
+    layout: gpui_kit::TextLayout,
+}
+
 /// `styled`, made clickable over `ranges` (URLs and workspace file paths) when there are any. A
 /// right-click on a web link or a workspace file link asks `on_link_menu` for its menu. The
-/// pointer over a pull request or issue link goes to `on_link_hover` (the preview card).
+/// pointer over a pull request or issue link goes to `on_link_hover` (the preview card). A left
+/// press on any link glints it.
 fn interactive_inline_text(
     span_id: &str,
     styled: StyledText,
+    link_text: LinkText,
     ranges: Vec<Range<usize>>,
     targets: Vec<ClickTarget>,
     callbacks: LinkCallbacks,
-    layout: gpui_kit::TextLayout,
     press: PressSlot,
 ) -> AnyElement {
+    let layout = link_text.layout.clone();
     if ranges.is_empty() {
         return styled.into_any_element();
     }
@@ -1584,6 +1601,9 @@ fn interactive_inline_text(
     // selection and not a click.
     let click_press = press.clone();
     let down_press = press.clone();
+    let glint_ranges = ranges.clone();
+    let glint_span = span_id.to_owned();
+    let paint_span = span_id.to_owned();
     let text = InteractiveText::new(SharedString::from(format!("inline-{span_id}")), styled)
         .on_click(ranges, move |ix, window, cx| {
             if click_press.take_drag() {
@@ -1629,6 +1649,12 @@ fn interactive_inline_text(
             let Ok(index) = press_layout.index_for_position(event.position) else {
                 return;
             };
+            if event.button == gpui_kit::MouseButton::Left
+                && let Some(range) = glint_ranges.iter().find(|range| range.contains(&index))
+            {
+                link_glint::start(&glint_span, range.clone(), event.position, cx);
+                window.refresh();
+            }
             if event.button != gpui_kit::MouseButton::Right {
                 // A press on a pull request or issue link opens it: the card gives way.
                 if let Some(on_hover) = &press_hover
@@ -1714,7 +1740,65 @@ fn interactive_inline_text(
                 }
             });
     }
-    wrapper.child(text).into_any_element()
+    wrapper
+        .child(text)
+        .child(
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    paint_link_glint(&paint_span, &link_text, window, cx);
+                },
+            )
+            .absolute(),
+        )
+        .into_any_element()
+}
+
+/// Paints the glint of a link just pressed in this paragraph over its words (`link_glint`).
+fn paint_link_glint(span_id: &str, link_text: &LinkText, window: &mut Window, cx: &mut App) {
+    let Some((range, at, t)) = link_glint::playing(span_id, cx) else {
+        return;
+    };
+    let layout = &link_text.layout;
+    let line_height = layout.line_height();
+    let rows = link_glint::text_rows(&link_text.text, range, layout.bounds().origin.x, |index| {
+        layout.position_for_index(index)
+    });
+    let masks: Vec<link_glint::Row> = rows
+        .iter()
+        .map(|(_, left, right, top)| link_glint::Row {
+            left: *left,
+            right: *right,
+            top: *top,
+            height: line_height,
+        })
+        .collect();
+    let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+    link_glint::paint(&masks, at, t, window, cx, |index, strength, window, cx| {
+        let Some((bytes, left, _, top)) = rows.get(index) else {
+            return;
+        };
+        let Some(words) = link_text.text.get(bytes.clone()) else {
+            return;
+        };
+        let runs = link_glint::lit_runs(&link_text.runs, bytes.clone(), strength);
+        let line = window.text_system().shape_line(
+            SharedString::from(words.to_owned()),
+            font_size,
+            &runs,
+            None,
+        );
+        if let Err(err) = line.paint(
+            gpui_kit::point(*left, *top),
+            line_height,
+            gpui_kit::TextAlign::Left,
+            None,
+            window,
+            cx,
+        ) {
+            log::debug!("link glint paint failed: {err}");
+        }
+    });
 }
 
 /// The pull request and issue links that get a hover card: the click targets that are URLs
@@ -2048,8 +2132,9 @@ fn build_styled_text_with_targets(
     }
     let text = SharedString::from(text);
     StyledFlow {
-        styled: StyledText::new(text.clone()).with_runs(runs),
+        styled: StyledText::new(text.clone()).with_runs(runs.clone()),
         text,
+        runs,
         ranges,
         targets,
         chips,
@@ -2059,8 +2144,9 @@ fn build_styled_text_with_targets(
 /// A paragraph's styled text and what it needs around it.
 struct StyledFlow {
     styled: StyledText,
-    /// The text exactly as `styled` lays it out.
+    /// The text exactly as `styled` lays it out, and its runs.
     text: SharedString,
+    runs: Vec<gpui_kit::TextRun>,
     /// Byte ranges of the links and the targets they open.
     ranges: Vec<Range<usize>>,
     targets: Vec<ClickTarget>,
@@ -2073,7 +2159,7 @@ fn resolve_clickable_file_path(
     raw: &str,
     workspace_root: Option<&str>,
 ) -> Option<conn_contract::source::SourceLocation> {
-    use conn_contract::source::{SourceLines, SourceLocation};
+    use conn_contract::source::SourceLocation;
 
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
@@ -2090,23 +2176,11 @@ fn resolve_clickable_file_path(
         return None;
     }
 
-    let line_span = |first: &str, last: &str| {
-        let start_line: usize = first.parse().ok()?;
-        let end_line: usize = last.parse().ok()?;
-        (start_line > 0 && end_line >= start_line).then_some(SourceLines {
-            start_line,
-            end_line,
-        })
-    };
     let lines = if let Some((_, anchor)) = without_scheme.split_once("#L") {
         let (start, end) = anchor.split_once("-L").unwrap_or((anchor, anchor));
         line_span(start, end)
     } else {
-        without_frag
-            .strip_prefix(candidate)
-            .and_then(|suffix| suffix.strip_prefix(':'))
-            .and_then(|suffix| suffix.split(':').next())
-            .and_then(|line| line_span(line, line))
+        suffix_lines(&without_frag[candidate.len()..])
     };
     let location = |rel: &str| {
         (conn_contract::source::workspace_relative(rel) && looks_like_file_path(rel)).then(|| {
@@ -2301,7 +2375,7 @@ fn resolve_markdown_file_link(
     href: &str,
     workspace_root: Option<&str>,
 ) -> Option<conn_contract::source::SourceLocation> {
-    use conn_contract::source::{SourceLines, SourceLocation};
+    use conn_contract::source::SourceLocation;
 
     let trimmed = href.trim();
     let trimmed = trimmed
@@ -2335,18 +2409,7 @@ fn resolve_markdown_file_link(
     }
 
     let file = strip_line_col_suffix(&path);
-    let line_span = |first: &str, last: &str| {
-        let start_line: usize = first.parse().ok()?;
-        let end_line: usize = last.parse().ok()?;
-        (start_line > 0 && end_line >= start_line).then_some(SourceLines {
-            start_line,
-            end_line,
-        })
-    };
-    let from_suffix = path[file.len()..]
-        .strip_prefix(':')
-        .and_then(|suffix| suffix.split(':').next())
-        .and_then(|line| line_span(line, line));
+    let from_suffix = suffix_lines(&path[file.len()..]);
     let from_hash = hash.strip_prefix('L').and_then(|anchor| {
         let line_of = |s: &str| {
             s.chars()
@@ -2420,13 +2483,9 @@ fn resolve_clickable_file_link(raw: &str, workspace_root: Option<&str>) -> Optio
         Some((before, fragment)) => (before, Some(fragment)),
         None => (without_scheme, None),
     };
-    let from_suffix = {
-        let rest = &before_fragment[strip_line_col_suffix(before_fragment).len()..];
-        rest.trim_start_matches(':')
-            .split(':')
-            .next()
-            .and_then(|n| n.parse::<usize>().ok())
-    };
+    let from_suffix =
+        suffix_lines(&before_fragment[strip_line_col_suffix(before_fragment).len()..])
+            .map(|lines| lines.start_line);
     let from_fragment = fragment
         .and_then(|f| f.strip_prefix('L'))
         .map(|f| {
@@ -2441,7 +2500,33 @@ fn resolve_clickable_file_link(raw: &str, workspace_root: Option<&str>) -> Optio
     }
 }
 
+/// `first..=last` as lines, when both are line numbers and the span runs forward from line 1 on.
+fn line_span(first: &str, last: &str) -> Option<conn_contract::source::SourceLines> {
+    let start_line: usize = first.parse().ok()?;
+    let end_line: usize = last.parse().ok()?;
+    (start_line > 0 && end_line >= start_line).then_some(conn_contract::source::SourceLines {
+        start_line,
+        end_line,
+    })
+}
+
+/// The lines a `:12`, `:12:4` or `:121-125` suffix names.
+fn suffix_lines(suffix: &str) -> Option<conn_contract::source::SourceLines> {
+    let position = suffix.strip_prefix(':')?.split(':').next()?;
+    let (start, end) = position.split_once('-').unwrap_or((position, position));
+    line_span(start, end)
+}
+
+/// `path` without a `:line`, `:line:col` or `:start-end` suffix.
 fn strip_line_col_suffix(path: &str) -> &str {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some((prefix, suffix)) = path.rsplit_once(':')
+        && let Some((start, end)) = suffix.split_once('-')
+        && digits(start)
+        && digits(end)
+    {
+        return prefix;
+    }
     let mut current = path;
     for _ in 0..2 {
         if let Some((prefix, suffix)) = current.rsplit_once(':')
@@ -2590,6 +2675,7 @@ mod tests {
         );
         assert_eq!(link("src/a.rs").as_deref(), Some("src/a.rs"));
         assert_eq!(link("src/a.rs:0").as_deref(), Some("src/a.rs"));
+        assert_eq!(link("src/a.ts:121-125").as_deref(), Some("src/a.ts:121"));
         assert_eq!(link("https://example.com/a.rs"), None);
     }
 
@@ -2615,6 +2701,26 @@ mod tests {
                 })
             })
         );
+        let range = |raw| {
+            resolve_clickable_file_path(raw, Some("/repo")).map(|location| {
+                (
+                    location.path,
+                    location.lines.map(|l| (l.start_line, l.end_line)),
+                )
+            })
+        };
+        assert_eq!(
+            range("src/a.ts:121-125"),
+            Some(("src/a.ts".into(), Some((121, 125))))
+        );
+        assert_eq!(
+            range("/repo/src/a.ts:7-7"),
+            Some(("src/a.ts".into(), Some((7, 7))))
+        );
+        // A reversed or zero range still opens the file, at no line.
+        assert_eq!(range("src/a.ts:125-121"), Some(("src/a.ts".into(), None)));
+        assert_eq!(range("src/a.ts:0-4"), Some(("src/a.ts".into(), None)));
+        assert_eq!(range("src/a.ts:12-"), None);
         assert_eq!(
             resolve_clickable_file_path("./src/main.rs", None),
             Some(conn_contract::source::SourceLocation {
@@ -2989,6 +3095,15 @@ mod tests {
             file_link("<src/lib.rs#L10-L20>", root),
             at("src/lib.rs", Some((10, 20)))
         );
+        assert_eq!(
+            file_link("src/a.ts:121-125", root),
+            at("src/a.ts", Some((121, 125)))
+        );
+        assert_eq!(
+            file_link("/Users/me/notes/plan.md:3-9", root),
+            at("/Users/me/notes/plan.md", Some((3, 9)))
+        );
+        assert_eq!(file_link("src/a.ts:9-3", root), at("src/a.ts", None));
         // A relative path resolves against the workspace.
         assert_eq!(
             file_link("docs/review.md", root),

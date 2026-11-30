@@ -88,17 +88,21 @@ pub(super) struct Built {
 pub(super) struct InlineCodeText {
     build: Option<Box<dyn FnOnce(&mut Window) -> Built>>,
     background: Hsla,
+    /// The paragraph's span id, which a pressed chip link glints under (`link_glint`).
+    span_id: SharedString,
     built: Option<Built>,
 }
 
 impl InlineCodeText {
     pub(super) fn new(
         background: Hsla,
+        span_id: impl Into<SharedString>,
         build: impl FnOnce(&mut Window) -> Built + 'static,
     ) -> Self {
         Self {
             build: Some(Box::new(build)),
             background,
+            span_id: span_id.into(),
             built: None,
         }
     }
@@ -207,6 +211,7 @@ impl InlineCodeText {
         );
         let (body_ascent, body_descent) = (f32::from(body.ascent), f32::from(body.descent));
         let line_height = built.layout.line_height();
+        let glint = super::link_glint::playing(&self.span_id, cx);
 
         for chip in &built.chips {
             let (ascent, descent) = (
@@ -258,6 +263,49 @@ impl InlineCodeText {
                         cx,
                     ) {
                         log::debug!("inline code paint failed: {err}");
+                    }
+                    // A chip that wraps across lines does not glint.
+                    if let Some((range, at, t)) = &glint
+                        && *range == chip.range
+                    {
+                        let row = super::link_glint::Row {
+                            left: text_x,
+                            right: text_x + chip.shaped.width(),
+                            top: y,
+                            height: line_height,
+                        };
+                        super::link_glint::paint(
+                            &[row],
+                            *at,
+                            *t,
+                            window,
+                            cx,
+                            |_, strength, window, cx| {
+                                let line = shape(
+                                    window,
+                                    &chip.shaped.text,
+                                    gpui_kit::Font {
+                                        family: chip.font_family.into(),
+                                        features: gpui_kit::FontFeatures::default(),
+                                        fallbacks: None,
+                                        weight: gpui_kit::FontWeight::NORMAL,
+                                        style: gpui_kit::FontStyle::Normal,
+                                    },
+                                    px(chip.code_px),
+                                    super::link_glint::lit(chip.color, strength),
+                                );
+                                if let Err(err) = line.paint(
+                                    point(text_x, y),
+                                    text_line_height,
+                                    TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                ) {
+                                    log::debug!("inline code glint paint failed: {err}");
+                                }
+                            },
+                        );
                     }
                 } else if cursor < code_len {
                     // A chip wider than the line: the code continues on each fragment.

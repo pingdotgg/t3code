@@ -2005,6 +2005,9 @@ impl FilesPanel {
                         })
                     });
                     if let Some(range) = range {
+                        if let Some(old) = self.highlight.take() {
+                            old.dispose(cx);
+                        }
                         self.highlight = Some(editor.update(cx, |e, cx| {
                             let row = e
                                 .display_map()
@@ -3420,6 +3423,27 @@ mod tests {
             assert_eq!(
                 files.read(cx).highlight.as_ref().unwrap().get_ranges(cx),
                 vec![13..18]
+            );
+            // A second link into the open file moves the tint instead of adding one.
+            let previous = files.read(cx).highlight.clone().unwrap();
+            let (done, mut reply) = tokio::sync::oneshot::channel();
+            files.update(cx, |p, cx| {
+                p.reveal = Some(PendingReveal {
+                    lines: SourceLines {
+                        start_line: 1,
+                        end_line: 2,
+                    },
+                    excerpt: None,
+                    done,
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(reply.try_recv().unwrap().is_ok());
+            assert!(previous.get_ranges(cx).is_empty());
+            assert_eq!(
+                files.read(cx).highlight.as_ref().unwrap().get_ranges(cx),
+                vec![0..12]
             );
             let (done, mut reply) = tokio::sync::oneshot::channel();
             files.update(cx, |p, cx| {

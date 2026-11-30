@@ -965,6 +965,46 @@ mod tests {
         assert!(!has_selection(cx, window), "a click is not a selection");
     }
 
+    /// A left press on a link, or on an inline-code file link, glints it; a press on plain text,
+    /// a right press, and any press with Reduce Motion on do not.
+    #[gpui_kit::test]
+    fn a_press_on_a_link_glints_it_unless_motion_is_reduced(cx: &mut TestAppContext) {
+        let glinted = |cx: &mut TestAppContext| {
+            cx.read(|cx| super::super::link_glint::last(cx).map(|(_, range)| range))
+        };
+        let press = |cx: &mut TestAppContext, window, x: f32, button| {
+            act(cx, window, |window, cx| {
+                window.pointer_down(point(px(x), px(LINE_MID)), button, cx);
+                window.pointer_up(point(px(x), px(LINE_MID)), button, cx);
+            });
+        };
+        let (window, _, _) = open(cx, "See [main](file:///ws/src/main.rs) now", Body::Markdown);
+        let on_link = x_after(cx, window, "See ") + 4.0;
+        press(cx, window, 1.0, gpui_kit::MouseButton::Left);
+        assert_eq!(glinted(cx), None, "plain text does not glint");
+        press(cx, window, on_link, gpui_kit::MouseButton::Right);
+        assert_eq!(glinted(cx), None, "a right press opens the menu, no glint");
+        press(cx, window, on_link, gpui_kit::MouseButton::Left);
+        assert_eq!(glinted(cx), Some(4..8), "the link's own words glint");
+
+        let (window, _, _) = open(cx, "See `src/main.rs` now", Body::Markdown);
+        let on_chip = x_after(cx, window, "See ") + 6.0;
+        press(cx, window, on_chip, gpui_kit::MouseButton::Left);
+        assert!(
+            glinted(cx).is_some_and(|range| range.start == 4 && range.len() > 4),
+            "an inline-code file link glints its chip: {:?}",
+            glinted(cx)
+        );
+
+        cx.update(|cx| {
+            cx.remove_global::<super::super::link_glint::LinkGlint>();
+            cx.set_reduce_motion(true);
+        });
+        let (window, _, _) = open(cx, "See [main](file:///ws/src/main.rs) now", Body::Markdown);
+        press(cx, window, on_link, gpui_kit::MouseButton::Left);
+        assert_eq!(glinted(cx), None, "Reduce Motion plays nothing");
+    }
+
     /// A link to a file outside the workspace opens its host path in the Files panel; it never
     /// goes to the system's URL handler.
     #[gpui_kit::test]
