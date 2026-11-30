@@ -2286,6 +2286,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("sets one MCP server in a project's overrides and keeps the rest of the entry", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project-app");
+      const linear = {
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url: "https://mcp.linear.app/mcp",
+          headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+        },
+      };
+      yield* serverSettings.updateSettings({
+        projectSettingsOverrides: {
+          [project]: { defaultAutoPull: false, mcpServers: { linear } },
+        },
+      });
+
+      const saved = yield* serverSettings.updateProjectMcpServer(project, "docs", {
+        enabled: false,
+      });
+
+      assert.deepStrictEqual(saved.projectSettingsOverrides[project], {
+        defaultAutoPull: false,
+        mcpServers: {
+          // The stored secret is kept.
+          linear: {
+            ...linear,
+            transport: {
+              ...linear.transport,
+              headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
+            },
+          },
+          docs: { enabled: false },
+        },
+      });
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("keeps both MCP secrets when two variables swap names", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
@@ -2342,15 +2381,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
-  it.effect("reads MCP servers pasted into settings.json and moves their secrets out", () =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      // The shape servers' docs and other agents' configs use.
-      yield* fileSystem.writeFileString(
-        serverConfig.settingsPath,
-        JSON.stringify({
+  it.effect(
+    "reads MCP servers pasted into settings.json as written, without touching the file",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        // The shape servers' docs and other agents' configs use.
+        const file = JSON.stringify({
           defaultRuntimeMode: "full-access",
           mcpServers: {
             linear: {
@@ -2360,78 +2399,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             docs: {
               command: "npx",
               args: ["-y", "docs-mcp"],
-              env: {
-                DOCS_TOKEN: "${DOCS_TOKEN}",
-                DOCS_AUTH: "Bearer ${DOCS_TOKEN}",
-                DOCS_KEY: "${DOCS_KEY:-docs-fallback-key}",
-                DOCS_LOGIN: "docs-literal-key:${DOCS_USER}",
-              },
+              env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
             },
           },
           projectSettingsOverrides: {
             "project-a": { mcpServers: { tracker: { command: "tracker-mcp" } } },
           },
-        }),
-      );
+        });
+        yield* fileSystem.writeFileString(serverConfig.settingsPath, file);
 
-      const settings = yield* serverSettings.getSettings;
+        const settings = yield* serverSettings.getSettings;
 
-      // The rest of the file still counts.
-      assert.equal(settings.defaultRuntimeMode, "full-access");
-      assert.deepEqual(settings.mcpServers, {
-        linear: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: "https://mcp.linear.app/mcp",
-            headers: [
-              {
-                name: "Authorization",
-                value: "Bearer hand-edited",
-                sensitive: true,
-                valueRedacted: true,
-              },
-            ],
+        // The rest of the file still counts.
+        assert.equal(settings.defaultRuntimeMode, "full-access");
+        assert.deepEqual(settings.mcpServers, {
+          linear: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: false }],
+            },
           },
-        },
-        // A value naming an environment variable isn't a secret.
-        docs: {
-          enabled: true,
-          transport: {
-            type: "stdio",
-            command: "npx",
-            args: ["-y", "docs-mcp"],
-            env: [
-              { name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false },
-              { name: "DOCS_AUTH", value: "Bearer ${DOCS_TOKEN}", sensitive: false },
-              // Other literal text, a default included, may be a secret.
-              {
-                name: "DOCS_KEY",
-                value: "${DOCS_KEY:-docs-fallback-key}",
-                sensitive: true,
-                valueRedacted: true,
-              },
-              {
-                name: "DOCS_LOGIN",
-                value: "docs-literal-key:${DOCS_USER}",
-                sensitive: true,
-                valueRedacted: true,
-              },
-            ],
+          docs: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "npx",
+              args: ["-y", "docs-mcp"],
+              env: [{ name: "DOCS_TOKEN", value: "${DOCS_TOKEN}", sensitive: false }],
+            },
           },
-        },
-      });
-      // A project's server is added, not read as a switch for one it lacks.
-      assert.deepEqual(
-        settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
-        { enabled: true, transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] } },
-      );
-      const persisted = yield* fileSystem.readFileString(serverConfig.settingsPath);
-      assert.notInclude(persisted, "hand-edited");
-      assert.include(persisted, "${DOCS_TOKEN}");
-      assert.notInclude(persisted, "docs-fallback-key");
-      assert.notInclude(persisted, "docs-literal-key");
-    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+        });
+        // A project's server is added, not read as a switch for one it lacks.
+        assert.deepEqual(
+          settings.projectSettingsOverrides[ProjectId.make("project-a")]?.mcpServers?.tracker,
+          {
+            enabled: true,
+            transport: { type: "stdio", command: "tracker-mcp", args: [], env: [] },
+          },
+        );
+        // Even a key typed into the file is left where it is.
+        assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), file);
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("shows a hand-renamed MCP server's secret as missing in settings.json", () =>
@@ -2622,7 +2632,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(db?.type === "stdio" ? db.env[0]?.value : undefined, "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
-  it.effect("keeps a typed MCP value when the secret store can't take it", () => {
+  it.effect("keeps a value typed into settings.json over a stored MCP secret", () => {
     const layerSettings = ServerSettingsModule.layer.pipe(
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provide(
