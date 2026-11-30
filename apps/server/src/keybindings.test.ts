@@ -52,6 +52,17 @@ const readKeybindingsConfig = (configPath: string) =>
     return yield* decodeKeybindingsConfigJson(rawConfig);
   });
 
+function scriptBindingsAtChatNewCutoff(hiddenChatNewBindings: 0 | 1) {
+  const defaults = SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS;
+  const firstChatNew = defaults.findIndex((binding) => binding.command === "chat.new");
+  assert.isAtLeast(firstChatNew, 0);
+  const visibleDefaults = defaults.length - firstChatNew - hiddenChatNewBindings;
+  return Array.from({ length: MAX_KEYBINDINGS_COUNT - visibleDefaults }, (_, index) => ({
+    key: "mod+alt+f1",
+    command: `script.filler-${index}.run` as const,
+  }));
+}
+
 it.layer(NodeServices.layer)("keybindings", (it) => {
   it.effect("parses shortcuts including plus key", () =>
     Effect.sync(() => {
@@ -71,6 +82,15 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         altKey: false,
         modKey: true,
       });
+      assert.deepEqual(SharedKeybindings.parseKeybindingShortcut(" mod + shift + k "), {
+        key: "k",
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: true,
+        altKey: false,
+        modKey: true,
+      });
+      assert.strictEqual(SharedKeybindings.parseKeybindingShortcut("mod+space")?.key, " ");
     }),
   );
 
@@ -184,6 +204,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           { key: "mod+x", command: "invalid.command" },
           { key: "mod+", command: "sidebar.toggle" },
           { key: "mod+a+++", command: "sidebar.toggle" },
+          { key: "mod+shift k", command: "commandPalette.toggle" },
         ]),
       );
 
@@ -217,7 +238,18 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           index: 4,
           message: configState.issues[3]?.message ?? "",
         },
+        {
+          kind: "keybindings.invalid-entry",
+          index: 5,
+          message: configState.issues[4]?.message ?? "",
+        },
       ]);
+      assert.deepEqual(
+        configState.keybindings
+          .filter((entry) => entry.command === "commandPalette.toggle")
+          .map((entry) => entry.shortcut.key),
+        ["k"],
+      );
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
@@ -533,13 +565,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
-      yield* writeKeybindingsConfig(
-        keybindingsConfigPath,
-        Array.from({ length: 210 }, (_, index) => ({
-          key: "mod+alt+f1",
-          command: `script.filler-${index}.run` as const,
-        })),
-      );
+      yield* writeKeybindingsConfig(keybindingsConfigPath, scriptBindingsAtChatNewCutoff(1));
 
       const target = { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" } as const;
       const local = { ...target, key: "mod+shift+n", command: "chat.newLocal" } as const;
@@ -566,13 +592,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       Effect.gen(function* () {
         const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
         const keybindings = yield* Keybindings.Keybindings;
-        yield* writeKeybindingsConfig(
-          keybindingsConfigPath,
-          Array.from({ length: 209 }, (_, index) => ({
-            key: "mod+alt+f1",
-            command: `script.filler-${index}.run` as const,
-          })),
-        );
+        yield* writeKeybindingsConfig(keybindingsConfigPath, scriptBindingsAtChatNewCutoff(0));
 
         const target = { key: "mod+n", command: "chat.new", when: "!terminalFocus" } as const;
         const sibling = { ...target, key: "mod+shift+o" };

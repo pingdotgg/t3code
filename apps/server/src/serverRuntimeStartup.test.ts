@@ -24,6 +24,7 @@ import * as Path from "effect/Path";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 
+import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -127,6 +128,7 @@ it.effect.each([
             return published;
           }),
       }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
       Layer.mock(ServerSettings.ServerSettingsService)({
         start: Effect.void,
         getSettings: Effect.succeed({
@@ -304,16 +306,27 @@ it.effect("enqueueCommand fails queued work when readiness fails", () =>
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
+    const workingTreeReads: string[] = [];
+    const facts = (cwd: string) => ({
+      isRepo: true,
+      isDefaultBranch: cwd !== "/feature",
+      hasUpstream: true,
+      aheadCount: cwd === "/ahead" ? 1 : 0,
+      behindCount: cwd === "/current" ? 0 : 1,
+    });
     const git = {
-      statusDetails: (cwd: string) =>
-        Effect.succeed({
-          isRepo: true,
-          isDefaultBranch: cwd !== "/feature",
-          hasUpstream: true,
-          hasWorkingTreeChanges: cwd === "/dirty",
-          aheadCount: cwd === "/ahead" ? 1 : 0,
-          behindCount: cwd === "/current" ? 0 : 1,
-        } as never),
+      statusDetailsRemote: (cwd: string) =>
+        Effect.gen(function* () {
+          // Ahead/behind must come from the fetch this pass waits for, not old references.
+          assert.isTrue(yield* GitVcsDriver.AwaitStatusFetch);
+          return facts(cwd) as never;
+        }),
+      // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
+      statusDetailsLocal: (cwd: string) =>
+        Effect.sync(() => {
+          workingTreeReads.push(cwd);
+          return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
+        }),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
@@ -356,6 +369,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
+    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

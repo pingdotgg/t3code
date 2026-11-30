@@ -1,3 +1,4 @@
+import { previewUnlock } from "./previewUnlock";
 import type { Database } from "sql.js";
 
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
@@ -11,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { PreviewError, previewFailure } from "./previewFailure";
+import { PreviewError } from "./previewFailure";
 
 let database: Database | null = null;
 let tables: string[] = [];
@@ -44,12 +45,22 @@ async function gunzip(bytes: ArrayBuffer) {
 
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
+  // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = (offset: number, length: number) =>
-    new TextDecoder().decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+    utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
     return Number.parseInt(value || "0", 8);
+  };
+  const gnuNumber = (offset: number, length: number) => {
+    const first = bytes[offset]!;
+    if ((first & 0x80) === 0) return number(offset, length);
+    let value = BigInt(first & 0x40 ? first - 0x100 : first & 0x7f);
+    for (let index = 1; index < length; index++)
+      value = (value << 8n) | BigInt(bytes[offset + index]!);
+    return Number(value);
   };
   let longPath: string | null = null;
   let longLink: string | null = null;
@@ -68,7 +79,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
     const attributes: Record<string, string> = metadata ? {} : { ...globalPax, ...localPax };
-    const size = attributes.size ? Number(attributes.size) : number(offset + 124, 12);
+    const size = attributes.size ? Number(attributes.size) : gnuNumber(offset + 124, 12);
     if (attributes.size && !/^\d+$/.test(attributes.size))
       throw new PreviewError({ code: "archive-entry-damaged" });
     const prefix =
@@ -92,8 +103,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = new TextDecoder().decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = new TextDecoder().decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
+    else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
@@ -133,7 +144,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       if (attributes.mtime && !/^[+-]?\d+(?:\.\d+)?$/.test(attributes.mtime))
         throw new PreviewError({ code: "tar-metadata-damaged" });
       const modified =
-        (attributes.mtime ? Number(attributes.mtime) : number(offset + 136, 12)) * 1000;
+        (attributes.mtime ? Number(attributes.mtime) : gnuNumber(offset + 136, 12)) * 1000;
       const date = new Date(modified);
       const linked = type === "1" ? files.get(linkpath) : undefined;
       entries.push({
@@ -151,11 +162,16 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }
-  if (entries.length === 0) throw new PreviewError({ code: "archive-empty" });
-  return entries;
+  // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
+  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
+  const listed = entries.filter(
+    (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+  );
+  if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
+  return listed;
 }
 
-async function handle(input: BinaryWorkerRequest) {
+async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
   if (input.type === "entry") {
     const bytes = files.get(input.path);
     if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
@@ -180,7 +196,7 @@ async function handle(input: BinaryWorkerRequest) {
         .slice(0, 50) ?? [];
     const fields = columns.map((name) => {
       const field = quote(name);
-      return `CASE WHEN typeof(${field}) = 'blob' THEN '[blob: ' || length(${field}) || ' bytes]' ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
+      return `CASE WHEN typeof(${field}) = 'blob' THEN '[blob: ' || length(${field}) || CASE length(${field}) WHEN 1 THEN ' byte]' ELSE ' bytes]' END ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
     });
     const result = database.exec(
       `SELECT ${fields.join(",")} FROM ${quote(input.table)} LIMIT ${SQLITE_PAGE_SIZE} OFFSET ${input.page * SQLITE_PAGE_SIZE}`,
@@ -230,17 +246,22 @@ async function handle(input: BinaryWorkerRequest) {
       (input.bytes.byteLength >= 4 &&
         [0x04034b50, 0x06054b50].includes(new DataView(input.bytes).getUint32(0, true)))
     ) {
-      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES);
+      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, { password });
       entries = [...archive].map(([path, file]) => {
         files.set(path, file.bytes);
         return {
           path,
           size: file.bytes.length,
           directory: file.directory,
-          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString(),
+          // ZIP stores wall-clock time without a zone, while JSZip reads those fields as UTC.
+          // Omitting "Z" marks the timestamp as wall-clock so the viewer formats its calendar date.
+          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
         };
       });
-    } else if (/\.(gz|tgz)$/i.test(input.name) || new Uint8Array(input.bytes)[0] === 0x1f) {
+    } else if (
+      /\.(gz|tgz)$/i.test(input.name) ||
+      (input.bytes.byteLength >= 2 && new DataView(input.bytes).getUint16(0) === 0x1f8b)
+    ) {
       const bytes = await gunzip(input.bytes);
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
@@ -256,8 +277,7 @@ async function handle(input: BinaryWorkerRequest) {
   }
 }
 
+const receive = previewUnlock(handle, reply, "preview-failed");
 self.addEventListener("message", (event: MessageEvent<BinaryWorkerRequest>) => {
-  void handle(event.data).catch((cause: unknown) =>
-    reply({ type: "error", ...previewFailure(cause, "preview-failed") }),
-  );
+  void receive(event.data);
 });
