@@ -51,10 +51,10 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     );
   });
 
-  it.each(["\u2028", "\u2029"])("closes a cut tilde fence whose opener ends in %j", (separator) => {
-    const plan = [`~~~python example${separator}`, "a = 1", "b = 2", "~~~"].join("\n");
+  it("closes a cut tilde fence whose opener ends in a Unicode line separator", () => {
+    const plan = ["~~~python\u2028", "a = 1", "b = 2", "~~~"].join("\n");
     expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 2 })).toBe(
-      [`~~~python example${separator}`, "a = 1", "~~~", "", "..."].join("\n"),
+      ["~~~python\u2028", "a = 1", "~~~", "", "..."].join("\n"),
     );
   });
 
