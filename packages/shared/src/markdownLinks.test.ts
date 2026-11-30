@@ -486,6 +486,21 @@ describe("resolveMarkdownFileLinkTarget", () => {
     );
   });
 
+  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
+    expect(
+      resolveMarkdownFileLink("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
+    ).toMatchObject({
+      targetPath: "C:/My Folder/100%/notes.md:10",
+      position: { path: "C:/My Folder/100%/notes.md", line: 10, endLine: 20 },
+    });
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
+      "/tmp/My Folder/100%%/a%20b.md",
+    );
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
+      "/tmp/100%/notes%FF.md:10",
+    );
+  });
+
   it("opens an explicit file URL to an extensionless file outside known roots", () => {
     expect(resolveMarkdownFileLink("file:///nix/store/test/bin/tool#L10-L20")).toMatchObject({
       targetPath: "/nix/store/test/bin/tool:10",

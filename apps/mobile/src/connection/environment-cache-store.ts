@@ -8,6 +8,7 @@ import {
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
+import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
   ServerConfig,
@@ -25,7 +26,6 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
-import { decodeStoredShellSnapshot } from "./shell-cache-decoding";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
