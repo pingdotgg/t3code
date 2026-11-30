@@ -349,8 +349,10 @@ export const make = Effect.gen(function* () {
       return hold === undefined ? Effect.void : Deferred.await(hold.released);
     });
 
-  const trackWorkspaceRetry = (threadId: ThreadId) =>
-    Effect.acquireRelease(
+  const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
+    threadId: ThreadId,
+  ) {
+    const stopped = yield* Effect.acquireRelease(
       Effect.sync(() => {
         const stopped = Deferred.makeUnsafe<void>();
         let retries = workspaceRetries.get(threadId);
@@ -364,19 +366,22 @@ export const make = Effect.gen(function* () {
           retries?.delete(stopped);
           if (retries?.size === 0) workspaceRetries.delete(threadId);
         }),
-    ).pipe(
-      Effect.map((stopped) => ({
-        awaitStop: Deferred.await(stopped),
-        isStopped: Deferred.isDone(stopped),
-      })),
     );
+    return {
+      awaitStop: Deferred.await(stopped),
+      isStopped: Deferred.isDone(stopped),
+    };
+  });
 
-  const stopWorkspaceRetries = (threadId: ThreadId) =>
-    Effect.sync(() => {
+  const stopWorkspaceRetries = Effect.fn("WorktreeSetupTracker.stopWorkspaceRetries")(function* (
+    threadId: ThreadId,
+  ) {
+    yield* Effect.sync(() => {
       for (const stopped of workspaceRetries.get(threadId) ?? []) {
         Deferred.doneUnsafe(stopped, Effect.void);
       }
     });
+  });
 
   // One-slot sliding mailboxes bound slow WebSockets to the newest setup snapshot.
   const stream: WorktreeSetupTracker["Service"]["stream"] = (threadId) =>
