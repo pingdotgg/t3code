@@ -74,6 +74,7 @@ import * as Budget from "./KinBudget.ts";
 import * as KinIdentity from "../chat/KinIdentity.ts";
 import * as Writer from "../memory/MemoryWriter.ts";
 import { OWNER_CHAT_THREAD_PREFIX } from "./sessionAudience.ts";
+import { KinCacheSessions } from "../host/cacheSessions.ts";
 import * as Memory from "../memory/Memory.ts";
 import { MemoryLanderHooks } from "../memory/MemoryLander.ts";
 import * as SecretScan from "../memory/secretScan.ts";
@@ -524,10 +525,16 @@ const carryRows = Effect.gen(function* () {
     missed: number;
     compacted: number | null;
     captured: number;
+    outsideAtBuild: number | null;
+    carriedFrom: string | null;
+    throwaway: number | null;
     delta: string | null;
   }>`SELECT wakeup_id AS "wakeupId", thread_id AS "threadId", status, delta_json AS delta,
     json_extract(carry_json, '$.reason') AS reason, json_extract(carry_json, '$.sent') AS sent,
     json_extract(carry_json, '$.markSource') AS "markSource",
+    json_extract(carry_json, '$.outsideAtBuild') AS "outsideAtBuild",
+    json_extract(carry_json, '$.carriedFrom') AS "carriedFrom",
+    json_extract(carry_json, '$.throwaway') AS throwaway,
     json_extract(carry_json, '$.endedDetail') AS "endedDetail",
     json_extract(carry_json, '$.lane') AS lane,
     json_extract(carry_json, '$.gapMs') AS "gapMs",
@@ -3102,7 +3109,11 @@ describe("WakeupRunner", () => {
           });
           assert.deepStrictEqual(yield* sessions(), [1, 2, 3]);
         }
-      }).pipe(Effect.provide(carryHarness({ prepare, beforeTurn, database })));
+      }).pipe(
+        Effect.provide(
+          carryHarness({ prepare, beforeTurn, database, settings: { kinSessionFork: false } }),
+        ),
+      );
     }).pipe(Effect.provide(database), provideDeterministicTestRuntime);
   });
 
@@ -3145,7 +3156,7 @@ describe("WakeupRunner", () => {
       yield* sql`UPDATE kin_wakeups SET status = ${status},
         aborted_at = ${aborted ? 1 : null},
         carry_json = CASE WHEN ${scenario !== "intact" && scenario !== "fresh" && scenario !== "clean-abort"}
-          THEN NULL ELSE carry_json END
+          THEN NULL ELSE json_remove(carry_json, '$.outsideAtBuild') END
         WHERE wakeup_id = ${mail!.wakeupId}`;
       if (scenario === "restart") {
         yield* sql`UPDATE kin_wakeups SET carry_json = json_set(carry_json, '$.bootId', 'older')
@@ -3239,8 +3250,14 @@ describe("WakeupRunner", () => {
         yield* Fiber.join(yield* run());
         return (yield* carryRows).at(-1)!;
       });
-      for (const attempt of [yield* retry, yield* retry]) {
-        assert.include(attempt, { sent: "fresh", reason: "marked", markSource: "earlier_outside" });
+      const firstRetry = yield* retry;
+      assert.include(firstRetry, {
+        sent: "fresh",
+        reason: "marked",
+        markSource: "earlier_outside_mid_turn",
+      });
+      for (const attempt of [firstRetry, yield* retry]) {
+        assert.include(attempt, { sent: "fresh", reason: "marked" });
         assert.isTrue(yield* outsideRead({ orgId, wakeupId: attempt.wakeupId }));
       }
       yield* wake("tidewater-clean");
@@ -3249,7 +3266,10 @@ describe("WakeupRunner", () => {
       assert.include(clean, { sent: "fresh", reason: "marked", markSource: "earlier_outside" });
       assert.include(followUp, { sent: "carried", reason: null });
       assert.deepStrictEqual(yield* sessions(), [1, 1, 2, 3, 4, 4]);
-    }).pipe(Effect.provide(carryHarness({ prepare })), provideDeterministicTestRuntime);
+    }).pipe(
+      Effect.provide(carryHarness({ prepare, settings: { kinSessionFork: false } })),
+      provideDeterministicTestRuntime,
+    );
   });
 
   it.effect("a session past the history bound starts fresh when its mail wake lies beyond it", () =>
@@ -3275,85 +3295,74 @@ describe("WakeupRunner", () => {
     }).pipe(Effect.provide(carryHarness()), provideDeterministicTestRuntime),
   );
 
-  it.effect(
-    "a finished task that lands in a session a mail wake continued runs outside-read and ends it",
-    () =>
-      Effect.gen(function* () {
-        const held = yield* Deferred.make<void>();
-        let show = false;
-        let database: SqlClient.SqlClient | undefined;
-        const prepare: Memory.Memory["Service"]["prepareWakeup"] = (org, wakeupId) =>
-          Effect.gen(function* () {
-            if (show && wakeupId !== undefined && database !== undefined)
-              yield* markOutside({ orgId: org, wakeupId }, "check-in").pipe(
-                Effect.provideService(SqlClient.SqlClient, database),
-              );
-            return { head: "abc", indexAsOf: DateTime.makeUnsafe(0), read: "/private/tmp" };
-          }).pipe(Effect.orDie);
-        yield* Effect.gen(function* () {
-          const sql = yield* seedCarry;
-          database = sql;
-          yield* wake("tidewater-first");
-          const [asked] = yield* carryRows;
-          yield* sql`INSERT INTO kin_wakeup_sensitive_reads (org_id, wakeup_id, read_at)
+  it.effect("an already-adopted outside-marked run stays on its thread and marks it as today", () =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        yield* wake("tidewater-first");
+        const [asked] = yield* carryRows;
+        yield* sql`INSERT INTO kin_wakeup_sensitive_reads (org_id, wakeup_id, read_at)
             VALUES (${orgId}, ${asked!.wakeupId}, 1)`;
-          const first = yield* carryProjection;
-          const task = yield* taskNotice(first.thread.id, first.runs[0]!, "tidewater");
-          show = true;
-          yield* wake("tidewater-mail");
-          show = false;
-          const [clean, mail] = yield* carryRows;
-          assert.include(mail, { sent: "carried", reason: null });
-          assert.isTrue(yield* outsideRead({ orgId, wakeupId: mail!.wakeupId }));
-          const { run: notice, message } = yield* task.dispatch;
-          assert.strictEqual(notice.providerThreadId, first.runs[0]!.providerThreadId);
-          yield* (yield* TaskWake.make).enqueue(message);
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          yield* threads
-            .streamStoredEventsFrom({
-              threadId: first.thread.id,
-              afterSequence: 0,
-              eventType: "provider-turn.updated",
-            })
-            .pipe(
-              Stream.filter(
-                ({ event }) =>
-                  event.type === "provider-turn.updated" &&
-                  event.payload.ordinal === notice.ordinal &&
-                  event.payload.status === "running",
-              ),
-              Stream.take(1),
-              Stream.runDrain,
-            );
-          const active = yield* run();
-          const [claim] = yield* sql<{ wakeupId: KinWakeupId }>`SELECT wakeup_id AS "wakeupId"
+        const first = yield* carryProjection;
+        const task = yield* taskNotice(first.thread.id, first.runs[0]!, "tidewater");
+        yield* wake("tidewater-mail");
+        const [clean, mail] = yield* carryRows;
+        yield* markOutside({ orgId, wakeupId: mail!.wakeupId }, "file");
+        assert.include(mail, { sent: "carried", reason: null });
+        assert.isTrue(yield* outsideRead({ orgId, wakeupId: mail!.wakeupId }));
+        const { run: notice, message } = yield* task.dispatch;
+        assert.strictEqual(notice.providerThreadId, first.runs[0]!.providerThreadId);
+        yield* (yield* TaskWake.make).enqueue(message);
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        yield* threads
+          .streamStoredEventsFrom({
+            threadId: first.thread.id,
+            afterSequence: 0,
+            eventType: "provider-turn.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" &&
+                event.payload.ordinal === notice.ordinal &&
+                event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        const active = yield* run();
+        const [claim] = yield* sql<{ wakeupId: KinWakeupId }>`SELECT wakeup_id AS "wakeupId"
             FROM kin_wakeups WHERE status = 'running' AND run_id = ${notice.id}`;
-          assert.isDefined(claim);
-          assert.isTrue(yield* outsideRead({ orgId, wakeupId: claim!.wakeupId }));
-          assert.isTrue(yield* turnSensitive(orgId, claim!.wakeupId));
-          assert.strictEqual(yield* fullSessionRefusal(first.thread.id), SESSION_REFUSAL.outside);
-          yield* Deferred.succeed(held, undefined);
-          yield* Fiber.join(active);
-          const continued = (yield* carryRows).at(-1)!;
-          assert.strictEqual(continued.wakeupId, claim!.wakeupId);
-          const stamps = yield* sql<{ wakeupId: string; sessionStart: string }>`
+        assert.isDefined(claim);
+        assert.isTrue(yield* outsideRead({ orgId, wakeupId: claim!.wakeupId }));
+        assert.isTrue(yield* turnSensitive(orgId, claim!.wakeupId));
+        assert.strictEqual(yield* fullSessionRefusal(first.thread.id), SESSION_REFUSAL.outside);
+        yield* Deferred.succeed(held, undefined);
+        yield* Fiber.join(active);
+        const continued = (yield* carryRows).at(-1)!;
+        assert.include(continued, {
+          wakeupId: claim!.wakeupId,
+          threadId: first.thread.id,
+          outsideAtBuild: 1,
+        });
+        const stamps = yield* sql<{ wakeupId: string; sessionStart: string }>`
             SELECT wakeup_id AS "wakeupId", json_extract(carry_json, '$.sessionStart') AS "sessionStart"
             FROM kin_wakeups WHERE wakeup_id IN (${clean!.wakeupId}, ${continued.wakeupId})`;
-          assert.strictEqual(new Set(stamps.map((row) => row.sessionStart)).size, 1);
-          yield* wake("tidewater-after");
-          const after = (yield* carryRows).at(-1)!;
-          assert.include(after, { sent: "fresh", reason: "marked", markSource: "earlier_outside" });
-          assert.isFalse(yield* outsideRead({ orgId, wakeupId: after.wakeupId }));
-          assert.deepStrictEqual(yield* sessions(), [1, 1, 1, 2]);
-        }).pipe(
-          Effect.provide(
-            carryHarness({
-              prepare,
-              holdRunning: (ordinal) => (ordinal === 3 ? held : undefined),
-            }),
-          ),
-        );
-      }).pipe(provideDeterministicTestRuntime),
+        assert.strictEqual(new Set(stamps.map((row) => row.sessionStart)).size, 1);
+        yield* wake("tidewater-after");
+        const after = (yield* carryRows).at(-1)!;
+        assert.include(after, { sent: "fresh", reason: "marked", markSource: "earlier_outside" });
+        assert.isFalse(yield* outsideRead({ orgId, wakeupId: after.wakeupId }));
+        assert.deepStrictEqual(yield* sessions(), [1, 1, 1, 2]);
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            holdRunning: (ordinal) => (ordinal === 3 ? held : undefined),
+          }),
+        ),
+      );
+    }).pipe(provideDeterministicTestRuntime),
   );
 
   it.effect("a change list over 9,000 characters goes inside the message", () =>
@@ -3424,7 +3433,8 @@ describe("WakeupRunner", () => {
         yield* wake("tidewater-second");
         const fresh = (yield* carryRows).at(-1);
         assert.strictEqual(fresh?.reason, reason);
-        if (scenario === "marked") assert.strictEqual(fresh?.markSource, "earlier_outside");
+        if (scenario === "marked")
+          assert.strictEqual(fresh?.markSource, "earlier_outside_mid_turn");
         assert.strictEqual(fresh?.sent, "fresh");
         assert.deepStrictEqual(yield* sessions(), [1, 2]);
         const sent = carriedSend(yield* carryProjection);
@@ -4369,7 +4379,362 @@ describe("WakeupRunner", () => {
     }).pipe(provideDeterministicTestRuntime),
   );
 
-  it.effect("an outside GitHub wake defaults to direct and marks only that session", () => {
+  const forkPrefix = "kin:owner-fork:";
+  const forkEvent = (id: string) => ({
+    ...event(id),
+    _tag: "github" as const,
+    deliveryId: id,
+    eventName: "push",
+    repo: "invented/dispatch",
+    summary: "SENTINEL-JUNIPER-7731",
+  });
+  const outsideFixture = () => {
+    let sql: SqlClient.SqlClient;
+    const prepare: Memory.Memory["Service"]["prepareWakeup"] = (orgId, wakeupId) =>
+      Effect.gen(function* () {
+        if (wakeupId !== undefined) {
+          const claimed = yield* sql<{
+            eventId: string;
+            tag: string;
+          }>`SELECT event_id AS "eventId", tag
+            FROM kin_events WHERE org_id = ${orgId} AND wakeup_id = ${wakeupId}`;
+          yield* inheritOutside({
+            orgId,
+            wakeupId,
+            eventIds: claimed.map(({ eventId }) => eventId),
+            shows: claimed.some(({ tag }) => tag === "github") ? "github" : undefined,
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        }
+        return { head: "abc", indexAsOf: DateTime.makeUnsafe(0), read: "/private/tmp" };
+      }).pipe(Effect.orDie);
+    return {
+      prepare,
+      use: (database: SqlClient.SqlClient) => {
+        sql = database;
+      },
+    };
+  };
+
+  it.effect(
+    "an outside-marked owner wake forks the clean session and leaves it carried for the next chat turn",
+    () => {
+      const fixture = outsideFixture();
+      const notes = new Map<ThreadId, string>();
+      const sources = new Map<ThreadId, string | undefined>();
+      let sessions: KinSessionContext["Service"];
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        sessions = yield* KinSessionContext;
+        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind, agent_id, role, joined_at)
+        VALUES ('direct-lead', ${orgId}, 'direct', 'agent', ${agentId}, 'member', '2026-11-26')`;
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        const cleanKey = { orgId, agentId, threadId: clean!.threadId };
+        const cleanSeen = yield* sessions.previous(cleanKey);
+        assert.isDefined(cleanSeen);
+        const queue = yield* KinEventQueue.KinEventQueue;
+        yield* queue.enqueue(forkEvent("outside-one"));
+        yield* Fiber.join(yield* run());
+        const fork = (yield* carryRows).at(-1)!;
+        assert.isTrue(fork.threadId.startsWith(forkPrefix));
+        assert.include(fork, { sent: "fork", carriedFrom: clean!.threadId, outsideAtBuild: 1 });
+        assert.strictEqual(sources.get(fork.threadId), cleanSeen?.nativeSessionId);
+        assert.deepEqual(yield* sessions.previous(cleanKey), cleanSeen);
+        assert.isTrue(yield* outsideRead({ orgId, wakeupId: fork.wakeupId }));
+        const own = yield* carryProjection;
+        assert.include(carriedSend(own).text, "SENTINEL-JUNIPER-7731");
+        assert.isTrue(
+          own.turnItems.some(
+            (item) => item.type === "dynamic_tool" && item.output === "SENTINEL-JUNIPER-7731",
+          ),
+        );
+        const posted = "I summarized the dispatch change.";
+        yield* sql`INSERT INTO kin_messages (message_id, org_id, chat_id, seq, change_seq, author_kind,
+        author_agent_id, author_thread_id, author_owner_person_id, author_member_id, source_wakeup_id,
+        author_role, kind, body, mentions_json, status, created_at)
+        SELECT 'fork-post', ${orgId}, 'direct', MAX(seq) + 1, MAX(change_seq) + 1, 'agent',
+          ${agentId}, ${fork.threadId}, 'owner', 'direct-lead', ${fork.wakeupId},
+          'member', 'text', ${posted}, '[]', 'posted', '2026-11-26'
+        FROM kin_messages WHERE chat_id = 'direct'`;
+        yield* sql`UPDATE kin_chats SET last_seq = (SELECT MAX(seq) FROM kin_messages WHERE chat_id = 'direct')
+        WHERE chat_id = 'direct'`;
+        assert.deepEqual(yield* sql`SELECT thread_id FROM kin_leads`, [
+          { thread_id: clean!.threadId },
+        ]);
+        yield* queue.enqueue(forkEvent("outside-two"));
+        yield* Fiber.join(yield* run());
+        const nextFork = (yield* carryRows).at(-1)!;
+        assert.include(
+          nextFork,
+          { sent: "fork", carriedFrom: clean!.threadId },
+          JSON.stringify(nextFork),
+        );
+        assert.notEqual(nextFork.threadId, fork.threadId);
+        assert.deepStrictEqual(yield* sql`SELECT thread_id FROM kin_session_seen`, [
+          { thread_id: clean!.threadId },
+        ]);
+        const ended = yield* sql<{
+          ended: number;
+        }>`SELECT ended_at IS NOT NULL AS ended FROM kin_agent_threads
+        WHERE thread_id IN (${fork.threadId}, ${nextFork.threadId})`;
+        assert.deepStrictEqual(ended, [{ ended: 1 }, { ended: 1 }]);
+        yield* wake("clean-next");
+        const next = (yield* carryRows).at(-1)!;
+        assert.include(next, { sent: "carried", threadId: clean!.threadId });
+        assert.include(notes.get(clean!.threadId), posted);
+        assert.notInclude(notes.get(clean!.threadId), "SENTINEL-JUNIPER-7731");
+        assert.notInclude(carriedSend(yield* carryProjection).text, "SENTINEL-JUNIPER-7731");
+        assert.notInclude(
+          JSON.stringify(yield* sessions.previous(cleanKey)),
+          "SENTINEL-JUNIPER-7731",
+        );
+        assert.isUndefined(sessions.forThread(clean!.threadId));
+        assert.isFalse(yield* outsideRead({ orgId, wakeupId: next.wakeupId }));
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            prepare: fixture.prepare,
+            recentChat: true,
+            turnText: (input) => input.events.find((entry) => entry._tag === "github")?.summary,
+            toolOutputs: (id) =>
+              id.startsWith(forkPrefix)
+                ? [{ tool: "kin_github_diff", output: "SENTINEL-JUNIPER-7731" }]
+                : [],
+            beforeTurn: ({ threadId }) =>
+              Effect.gen(function* () {
+                sources.set(threadId, sessions.takeForkSource?.(threadId));
+                notes.set(threadId, yield* readCarryHook(threadId, sessions));
+              }),
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
+  it.effect.each([
+    ["cold large", "cold_large", 10_000],
+    ["already marked", "marked", 10_000],
+    ["membership changed", "members", 10_000],
+    ["over the fork bound", "fork_large", 120_001],
+    ["right at the fork bound", null, 120_000],
+    ["no native id", "unseen", 10_000],
+  ] as const)(
+    "an outside wake against a %s clean session uses the right disposable mode",
+    ([scenario, reason, tokens]) => {
+      const fixture = outsideFixture();
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = ${tokens}, cache_measurement = '{"read":500,"written":0}'
+        WHERE wakeup_id = ${clean!.wakeupId}`;
+        if (scenario === "cold large") yield* TestClock.adjust(WARM_SESSION_MS + 1);
+        if (scenario === "already marked")
+          yield* markOutside({ orgId, wakeupId: clean!.wakeupId }, "file");
+        if (scenario === "membership changed")
+          yield* sql`UPDATE kin_chat_members SET joined_at = '2026-11-30'
+          WHERE chat_id = 'direct' AND member_id = 'direct-owner'`;
+        if (scenario === "no native id")
+          yield* sql`UPDATE kin_session_seen SET native_session_id = ''`;
+        const existing = yield* sql`SELECT * FROM kin_session_seen`;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        const last = (yield* carryRows).at(-1)!;
+        assert.isTrue(last.threadId.startsWith(forkPrefix));
+        assert.include(last, {
+          sent: reason === null ? "fork" : "fresh",
+          reason,
+          throwaway: reason === null ? null : 1,
+        });
+        assert.deepEqual(yield* sql`SELECT * FROM kin_session_seen`, existing);
+        assert.strictEqual(
+          yield* outsideRead({ orgId, wakeupId: clean!.wakeupId }),
+          scenario === "already marked",
+        );
+        assert.strictEqual(
+          carriedSend(yield* carryProjection).text,
+          reason === null ? "Tidewater message" : "Wake up",
+        );
+      }).pipe(
+        Effect.provide(
+          carryHarness({
+            prepare: fixture.prepare,
+            beforeTurn: ({ threadId }) =>
+              Effect.gen(function* () {
+                // The dedicated isolation case exercises the SDK hook with the runner's context.
+                if (!threadId.startsWith(forkPrefix)) yield* readCarryHook(threadId);
+              }),
+          }),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
+  it.effect("an unlaunched inherited-mark wake forks", () => {
+    const fixture = outsideFixture();
+    return Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      fixture.use(sql);
+      yield* wake("clean");
+      const [clean] = yield* carryRows;
+      const parent = yield* carryProjection;
+      const queue = yield* KinEventQueue.KinEventQueue;
+      yield* queue.enqueue({
+        ...event("inherited-task"),
+        _tag: "task.finished",
+        threadId: clean!.threadId,
+        messageId: MessageId.make("notice-not-dispatched"),
+        taskIds: [NodeId.make("dispatch-task")],
+        chatId: KinChatId.make("direct"),
+        askedIn: [clean!.wakeupId],
+      });
+      yield* sql`INSERT INTO kin_event_outside (org_id, event_id, outside_from) VALUES
+        (${orgId}, 'inherited-task', 'github')`;
+      yield* Fiber.join(yield* run());
+      const last = (yield* carryRows).at(-1)!;
+      assert.include(last, { sent: "fork", outsideAtBuild: 1, carriedFrom: clean!.threadId });
+      assert.isTrue(last.threadId.startsWith(forkPrefix));
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      assert.deepEqual((yield* threads.getThreadProjection(clean!.threadId)).runs, parent.runs);
+    }).pipe(
+      Effect.provide(carryHarness({ prepare: fixture.prepare })),
+      provideDeterministicTestRuntime,
+    );
+  });
+
+  it.effect("a wake marked only mid-turn keeps today's reset", () => {
+    const fixture = outsideFixture();
+    let mark = Effect.void;
+    return Effect.gen(function* () {
+      const sql = yield* seedCarry;
+      fixture.use(sql);
+      yield* wake("clean");
+      const [clean] = yield* carryRows;
+      mark = Effect.gen(function* () {
+        const [live] = yield* sql<{ wakeupId: KinWakeupId }>`SELECT wakeup_id AS "wakeupId"
+          FROM kin_wakeups WHERE status = 'running'`;
+        yield* markOutside({ orgId, wakeupId: live!.wakeupId }, "file");
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+      yield* wake("mid-turn");
+      mark = Effect.void;
+      const [, read] = yield* carryRows;
+      assert.include(read, { sent: "carried", threadId: clean!.threadId, outsideAtBuild: 0 });
+      yield* wake("after-mid-turn");
+      assert.include((yield* carryRows).at(-1), {
+        sent: "fresh",
+        reason: "marked",
+        threadId: clean!.threadId,
+        markSource: "earlier_outside_mid_turn",
+      });
+    }).pipe(
+      Effect.provide(carryHarness({ prepare: fixture.prepare, onTurn: () => mark })),
+      provideDeterministicTestRuntime,
+    );
+  });
+
+  it.effect.each(["mixed", "co-owner", "room", "confined"] as const)(
+    "an outside wake on the %s road never forks",
+    (lane) => {
+      const fixture = outsideFixture();
+      return Effect.gen(function* () {
+        const sql = yield* seedCarryRoom;
+        fixture.use(sql);
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        const queue = yield* KinEventQueue.KinEventQueue;
+        if (lane === "confined") {
+          yield* sql`INSERT INTO kin_bill_reads (org_id, sha256, attachment_id, chat_id, message_id,
+            name, file_type, mime_type, size_bytes, batch_id, position, agent_id, card_chat_id,
+            widget_id, added_by_person_id, added_at, state, event_id, reads)
+          VALUES (${orgId}, ${"a".repeat(64)}, 'kin-chat-00000000-0000-4000-8000-000000000001',
+            'direct', 'bills:fixture', 'IMG_0001.png', 'image', 'image/png', 68, 'fixture', 0, ${agentId},
+            'direct', 'bills:fixture', 'owner', 0, 'reading', 'outside', 1)`;
+          yield* queue.enqueue({
+            ...event("outside"),
+            _tag: "bills.read",
+            chatId: KinChatId.make("direct"),
+            batchId: "fixture",
+            bills: ["a".repeat(64)],
+          });
+        } else {
+          if (lane === "co-owner")
+            yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = 'zoya'`;
+          const ask = yield* ownerSays("outside", lane === "mixed" ? "direct" : "room");
+          if (ask._tag !== "chat.message") throw new Error("Expected a chat event");
+          yield* queue.enqueue(
+            lane === "mixed"
+              ? { ...ask, origin: { agentId, chatId: KinChatId.make("room") } }
+              : ask,
+          );
+        }
+        yield* sql`INSERT INTO kin_event_outside (org_id, event_id, outside_from) VALUES (${orgId}, 'outside', 'github')`;
+        yield* Fiber.join(yield* run());
+        const last = (yield* carryRows).at(-1)!;
+        assert.include(last, { outsideAtBuild: 1, sent: "fresh" });
+        assert.isFalse(last.threadId.startsWith(forkPrefix));
+        if (lane === "confined") assert.isTrue(last.threadId.startsWith(BILLS_THREAD_PREFIX));
+        assert.notEqual(last.threadId, clean!.threadId);
+        assert.isFalse(yield* outsideRead({ orgId, wakeupId: clean!.wakeupId }));
+      }).pipe(
+        Effect.provide(carryHarness({ prepare: fixture.prepare })),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
+  it.effect.each([
+    [499, 1],
+    [500, 0],
+  ] as const)(
+    "a fork's first request reading %d of 1,000 parent tokens has missed=%d",
+    ([firstRead, missed]) => {
+      const fixture = outsideFixture();
+      let context: KinSessionContext["Service"];
+      return Effect.gen(function* () {
+        const sql = yield* seedCarry;
+        fixture.use(sql);
+        context = yield* KinSessionContext;
+        yield* wake("clean");
+        const [clean] = yield* carryRows;
+        yield* sql`UPDATE kin_wakeups SET context_tokens = 1000 WHERE wakeup_id = ${clean!.wakeupId}`;
+        yield* (yield* KinEventQueue.KinEventQueue).enqueue(forkEvent("outside"));
+        yield* Fiber.join(yield* run());
+        assert.include((yield* carryRows).at(-1), { sent: "fork", missed });
+        yield* wake("clean-next");
+        assert.include((yield* carryRows).at(-1), { sent: "carried", threadId: clean!.threadId });
+      }).pipe(
+        Effect.provide(
+          harnessWith(
+            {
+              prepare: fixture.prepare,
+              settings: { kinSessionCarry: true },
+              beforeTurn: ({ threadId }) => readCarryHook(threadId, context).pipe(Effect.asVoid),
+            },
+            Layer.merge(
+              carryServices(),
+              Layer.effect(
+                KinCacheSessions,
+                KinCacheSessions.pipe(
+                  Effect.map((cache) => ({
+                    ...cache,
+                    recordTurn: ({ threadId }) =>
+                      Effect.succeed(threadId.startsWith(forkPrefix) ? firstRead : undefined),
+                  })),
+                ),
+              ).pipe(Layer.provide(KinCacheSessions.layer)),
+            ),
+          ),
+        ),
+        provideDeterministicTestRuntime,
+      );
+    },
+  );
+
+  it.effect("with kinSessionFork off, outside wakes run as today", () => {
     let database: SqlClient.SqlClient | undefined;
     const prepare: Memory.Memory["Service"]["prepareWakeup"] = (org, wakeupId) =>
       Effect.gen(function* () {
@@ -4406,7 +4771,7 @@ describe("WakeupRunner", () => {
       });
       yield* Fiber.join(yield* run());
       const github = (yield* carryRows).at(-1)!;
-      assert.include(github, { sent: "carried", threadId: direct!.threadId });
+      assert.include(github, { sent: "carried", threadId: direct!.threadId, outsideAtBuild: 1 });
       assert.isTrue(yield* outsideRead({ orgId, wakeupId: github.wakeupId }));
       yield* wake("dispatch-group-next", "private");
       assert.include((yield* carryRows).at(-1), { sent: "carried", threadId: group!.threadId });
@@ -4420,6 +4785,7 @@ describe("WakeupRunner", () => {
       Effect.provide(
         carryHarness({
           prepare,
+          settings: { kinSessionFork: false },
           beforeTurn: ({ threadId }) => readCarryHook(threadId).pipe(Effect.asVoid),
         }),
       ),

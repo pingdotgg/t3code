@@ -40,6 +40,7 @@ import {
   fullSessionRefusal,
   leadNameOf,
   webSearchRefusal,
+  visibleOnKinEndpoint,
 } from "../../AgentSession.ts";
 import { SESSION_REFUSAL } from "../../Audience.ts";
 import { BILLS_REFUSAL } from "../../billsOnly.ts";
@@ -195,8 +196,35 @@ it.effect("every seat's options match Kin byte for byte", () =>
         agentName: () => Effect.succeed("Tech lead"),
       }),
     ) as Context.Context<KinServices>;
+    const sql = yield* SqlClient.SqlClient;
+    const orgId = KinOrgId.make("tidewater");
+    const agentId = KinAgentId.make("dispatch");
+    yield* ownerOnlyWakeup({ orgId, agentId, wakeupId: "owner-roster" });
+    const parent = ThreadId.make("kin:owner-chat:tech");
+    const fork = ThreadId.make("kin:owner-fork:tech");
+    yield* sql`INSERT INTO kin_agent_threads (thread_id, org_id, agent_id, chat_id, started_at)
+      VALUES (${parent}, ${orgId}, ${agentId}, ${orgId + ":owner-chat"}, '2026-11-30'),
+        (${fork}, ${orgId}, ${agentId}, ${orgId + ":owner-chat"}, '2026-11-30')`;
+    const kin = {
+      taskCardUpdater: Layer.empty,
+      services: Option.some(Context.add(services, SqlClient.SqlClient, sql)),
+      subscribeForViewer: Option.none(),
+    };
+    for (const [domain, tool] of [
+      ["marketing", "social_read"],
+      ["engineering", "delegate_task"],
+    ]) {
+      yield* sql`UPDATE kin_leads SET domain = ${domain} WHERE org_id = ${orgId}`;
+      for (const id of [parent, fork])
+        assert.isTrue(
+          yield* visibleOnKinEndpoint(tool!, id).pipe(Effect.provideService(KinServer, kin)),
+          id,
+        );
+    }
+    let ownerBytes: string | undefined;
     for (const [seat, thread, cwd, toolLookup] of [
-      ["owner with lookup", "kin:tech", memory, true],
+      ["owner with lookup", "kin:owner-chat:tech", memory, true],
+      ["owner fork", "kin:owner-fork:tech", memory, true],
       ["owner without lookup", "kin:tech", memory, false],
       ["shared", "kin-shared:tech", memory, true],
       ["review", "kin-shared:review:tech", memory, true],
@@ -281,6 +309,11 @@ it.effect("every seat's options match Kin byte for byte", () =>
         if (typeof value === "function") return "[Function]";
         return value;
       });
+      if (seat === "owner with lookup") ownerBytes = bytes;
+      if (seat === "owner fork") {
+        assert.strictEqual(bytes, ownerBytes);
+        continue;
+      }
       const hash = yield* Effect.promise(() =>
         crypto.subtle.digest("SHA-256", new TextEncoder().encode(bytes)),
       );
@@ -291,9 +324,76 @@ it.effect("every seat's options match Kin byte for byte", () =>
       ServerConfig.layerTest(process.cwd(), { prefix: "kin-claude-options-" }).pipe(
         Layer.provideMerge(NodeServices.layer),
         Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
+        Layer.provideMerge(KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
       ),
     ),
   ),
+);
+
+it.effect(
+  "a registered fork opens with resume of the clean session and forkSession, without the leading block",
+  () =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const context = yield* KinSessionContext;
+      const thread = "kin:owner-fork:tech";
+      const id = ThreadId.make(thread);
+      context.setForkSource?.(id, "clean");
+      const input = {
+        thread,
+        cwd: `${stateDir}/kin/memory-read`,
+        model: "claude-sonnet-4-6",
+        environment: { PATH: "/usr/bin", HOME: stateDir },
+      };
+      const first = yield* captureClaudeOptions(input);
+      assert.include(first.options, { sessionId: "native", resume: "clean", forkSession: true });
+      assert.isUndefined(first.leadingCacheBlock);
+      const again = yield* captureClaudeOptions(input);
+      assert.isUndefined(again.options.resume);
+      assert.isDefined(again.leadingCacheBlock);
+    }).pipe(Effect.provide(claudeForkFixture)),
+);
+
+it.effect.each([true, false])(
+  "the short-cache switch (%s) only sets the five-minute lifetime on forks",
+  (short) =>
+    Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      for (const thread of ["kin:owner-chat:tech", "kin:owner-fork:tech"]) {
+        const { options, leadingCacheBlock } = yield* captureClaudeOptions({
+          thread,
+          cwd: `${stateDir}/kin/memory-read`,
+          model: "claude-sonnet-4-6",
+          environment: { PATH: "/usr/bin", HOME: stateDir },
+        }).pipe(Effect.provide(ServerSettingsService.layerTest({ kinForkShortCache: short })));
+        const ttl = short && thread.startsWith("kin:owner-fork:") ? "5m" : "1h";
+        assert.strictEqual(options.env?.CLAUDE_CODE_PROMPT_CACHE_TTL, ttl);
+        assert.strictEqual(leadingCacheBlock?.cache_control.ttl, ttl);
+      }
+    }).pipe(Effect.provide(claudeForkFixture)),
+);
+
+const ownerPolicyFixture = Layer.succeed(KinServer, {
+  taskCardUpdater: Layer.empty,
+  services: Option.some(
+    Context.make(KinAgentSessionPolicy, {
+      refusal: () => Effect.undefined,
+      webSearch: () => Effect.undefined,
+      delegated: () => Effect.succeed(false),
+      toolDirectories: [],
+      agentName: () => Effect.undefined,
+    }) as Context.Context<KinServices>,
+  ),
+  subscribeForViewer: Option.none(),
+});
+
+const claudeForkFixture = ServerConfig.layerTest(process.cwd(), {
+  prefix: "kin-claude-fork-",
+}).pipe(
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(KinSessionContext.layer),
+  Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
+  Layer.provideMerge(ownerPolicyFixture),
 );
 
 it.effect.each(["first_block", "system"] as const)(
@@ -341,21 +441,7 @@ it.effect.each(["first_block", "system"] as const)(
           Layer.provideMerge(
             ServerSettingsService.layerTest({ kinInstructionPlacement: placement }),
           ),
-          Layer.provideMerge(
-            Layer.succeed(KinServer, {
-              taskCardUpdater: Layer.empty,
-              services: Option.some(
-                Context.make(KinAgentSessionPolicy, {
-                  refusal: () => Effect.undefined,
-                  webSearch: () => Effect.undefined,
-                  delegated: () => Effect.succeed(false),
-                  toolDirectories: [],
-                  agentName: () => Effect.undefined,
-                }) as Context.Context<KinServices>,
-              ),
-              subscribeForViewer: Option.none(),
-            }),
-          ),
+          Layer.provideMerge(ownerPolicyFixture),
         ),
       ),
     ),

@@ -90,6 +90,7 @@ const make = Effect.gen(function* () {
   const probe = yield* Effect.serviceOption(KinSessionFileProbe);
   const path = yield* Effect.serviceOption(Path.Path);
   const contexts = new Map<ThreadId, PreparedContext>();
+  const forkSources = new Map<ThreadId, string>();
   const locks = new Map<ThreadId, { readonly lock: Semaphore.Semaphore; users: number }>();
   const withMaintenance = <A, E, R>(thread: ThreadId, effect: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
@@ -132,6 +133,14 @@ const make = Effect.gen(function* () {
   return {
     withMaintenance,
     forThread: (thread: ThreadId) => contexts.get(thread),
+    setForkSource: (thread: ThreadId, nativeSessionId: string) => {
+      forkSources.set(thread, nativeSessionId);
+    },
+    takeForkSource: (thread: ThreadId) => {
+      const source = forkSources.get(thread);
+      forkSources.delete(thread);
+      return source;
+    },
     trackConfig: (thread: ThreadId, root: string) => projects.set(thread, root),
     present: (session: SeenSession) => {
       if (Option.isSome(probe)) return probe.value.present(session);
@@ -175,6 +184,7 @@ const make = Effect.gen(function* () {
     forget: Effect.fn("KinSessionContext.forget")(
       function* (thread: ThreadId) {
         contexts.delete(thread);
+        forkSources.delete(thread);
         projects.delete(thread);
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM kin_session_seen WHERE thread_id = ${thread}`;

@@ -29,6 +29,7 @@ type Counts = {
   readonly sent: string | null;
   readonly reason: string | null;
   readonly counted: number;
+  readonly throwaway: number;
   readonly count: number;
   readonly withoutUsage: number;
   readonly failedOrWithoutUsage: number;
@@ -129,6 +130,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
       SELECT ${sql.literal(kindOf)} AS kind, w.status, w.ended_at, c.units,
         CASE WHEN w.kind <> 'turn' OR w.status = 'completed' THEN 1 ELSE 0 END AS counted,
         CASE WHEN w.kind = 'turn' THEN json_extract(w.carry_json, '$.sent') END AS sent,
+        json_type(w.carry_json, '$.throwaway') = 'true' AS throwaway,
         CASE WHEN w.kind = 'turn' AND json_extract(w.carry_json, '$.sent') = 'fresh'
           AND json_type(w.carry_json, '$.reason') = 'text' THEN json_extract(w.carry_json, '$.reason')
         END AS reason,
@@ -141,6 +143,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
       WHERE ${inDay}
     )
     SELECT kind, sent, reason, counted, COUNT(*) AS count, SUM(1 - metered) AS "withoutUsage",
+      COUNT(*) FILTER (WHERE throwaway) AS throwaway,
       SUM(CASE WHEN status NOT IN ('running', 'completed')
         OR (ended_at IS NOT NULL AND metered = 0) THEN 1 ELSE 0 END) AS "failedOrWithoutUsage",
       COALESCE(SUM(units), 0) AS "budgetUnits"
@@ -206,7 +209,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
     )
     SELECT scope, kind, NULL AS model,
       COUNT(*) FILTER (WHERE counted) AS count,
-      COUNT(*) FILTER (WHERE counted AND sent IN ('carried', 'refill')) AS carried,
+      COUNT(*) FILTER (WHERE counted AND sent IN ('carried', 'refill', 'fork')) AS carried,
       COUNT(*) FILTER (WHERE counted AND sent = 'fresh') AS fresh,
       COUNT(*) FILTER (WHERE counted AND silent) AS "postedNothing",
       COUNT(*) FILTER (WHERE counted AND NOT EXISTS (
@@ -319,6 +322,8 @@ const make = Effect.gen(function* () {
     const reasons = new Map<string, number>();
     let carried = 0;
     let fresh = 0;
+    let forked = 0;
+    let throwaway = 0;
     let turnsWithoutUsage = 0;
     for (const row of counts) {
       const prior = byKind.get(row.kind) ?? empty();
@@ -334,7 +339,10 @@ const make = Effect.gen(function* () {
       });
       if (row.kind !== "turn") continue;
       turnsWithoutUsage += row.withoutUsage;
-      if (row.sent === "carried" || row.sent === "refill") carried += row.count;
+      if (row.sent === "carried" || row.sent === "refill" || row.sent === "fork")
+        carried += row.count;
+      if (row.sent === "fork") forked += row.count;
+      throwaway += row.throwaway;
       if (row.sent !== "fresh") continue;
       fresh += row.count;
       if (row.reason !== null) reasons.set(row.reason, (reasons.get(row.reason) ?? 0) + row.count);
@@ -373,6 +381,8 @@ const make = Effect.gen(function* () {
       carried,
       fresh,
       freshByReason: Object.fromEntries(reasons),
+      ...(forked === 0 ? {} : { forked }),
+      ...(throwaway === 0 ? {} : { throwaway }),
       turnBudgetUnits: turn.budgetUnits,
       turnCostUsd,
       costPerTurnUsd: turn.count === 0 || combined === null ? null : combined / turn.count,

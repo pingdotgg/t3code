@@ -134,6 +134,22 @@ const figure = CacheDaily.KinCacheDaily.pipe(
 const withFixture = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   seed.pipe(Effect.andThen(effect), Effect.provide(services));
 
+it.effect("counts fork turns as carried and forked, disposable turns as fresh and throwaway", () =>
+  withFixture(
+    Effect.gen(function* () {
+      yield* event("fork-trigger", "github");
+      yield* wake("fork", { carry: '{"sent":"fork"}', eventIds: ["fork-trigger"] });
+      const disposable = '{"sent":"fresh","reason":"fork_large","throwaway":true}';
+      yield* wake("disposable", { carry: disposable, eventIds: ["fork-trigger"] });
+      yield* wake("failed", { carry: disposable, status: "failed" });
+      const day = yield* figure;
+      assert.include(day, { carried: 1, forked: 1, fresh: 1, throwaway: 1 });
+      assert.deepEqual(day.freshByReason, { fork_large: 1 });
+      assert.include(day.byWake?.[0], { carried: 1, fresh: 1 });
+    }),
+  ),
+);
+
 it.effect("read share, carried and fresh counts and reasons for a fixed day of rows", () =>
   withFixture(
     Effect.gen(function* () {

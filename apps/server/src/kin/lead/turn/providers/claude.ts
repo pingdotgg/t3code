@@ -17,6 +17,7 @@ import { cacheSessionsOf } from "../../../host/cacheSessions.ts";
 import { KinServer } from "../../../KinServer.ts";
 import { type KinSessionPlan, KinSessions } from "../session.ts";
 import * as SessionContext from "../sessionContext.ts";
+import { OWNER_FORK_THREAD_PREFIX } from "../../sessionAudience.ts";
 import type { KinProvider } from "./provider.ts";
 
 const DRIVER = "claudeAgent";
@@ -195,6 +196,7 @@ const apply = (
     readonly context: SessionContext.KinSessionContext["Service"] | undefined;
     readonly logCompaction: (summaryLength: number) => Promise<void>;
     readonly leadingInstructions: string | undefined;
+    readonly forkShortCache: boolean;
   },
 ): Options => {
   // Narrow, never widen: a dream's `[]` stays `[]` whichever wrapper runs first.
@@ -286,9 +288,11 @@ const apply = (
           }),
       ENABLE_TOOL_SEARCH: loading.search,
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      ...(conversational && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
-        ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
-        : {}),
+      ...(session.forkShortCache && plan.thread.startsWith(OWNER_FORK_THREAD_PREFIX)
+        ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" }
+        : conversational && environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
+          ? { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }
+          : {}),
       // Wait for Kin's tools before the first request; a different tool block misses the cache.
       ...(plan.seat === "delegated" ? {} : { MCP_CONNECTION_NONBLOCKING: "0" }),
     },
@@ -396,21 +400,45 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
           }
           const leadingInstructions =
             plan.instructions?.placement === "leadingBlock" ? plan.instructions.text : undefined;
-          const options = apply(input.options, plan, {
-            // The refresh already denies all tools; the normal policy hook could mark a wake-up.
-            hook: input.refresh ? undefined : decisionHook(plan),
-            auth: yield* confiner.ownerAuth(input.options.env),
-            environment,
-            context,
-            leadingInstructions,
-            logCompaction: (summaryLength) =>
-              runHook(
-                Effect.logDebug("kin.claude.compact_summary", {
-                  threadId: plan.thread,
-                  summaryLength,
-                }),
-              ),
-          });
+          const forkThread = input.threadId.startsWith(OWNER_FORK_THREAD_PREFIX);
+          const host =
+            forkThread && Option.isSome(settings)
+              ? yield* settings.value.getSettings.pipe(Effect.option)
+              : Option.none();
+          const forkSource =
+            !input.refresh &&
+            forkThread &&
+            plan.seat === "owner" &&
+            input.options.sessionId !== undefined
+              ? context?.takeForkSource(input.threadId)
+              : undefined;
+          const options = apply(
+            forkSource === undefined || input.options.sessionId === undefined
+              ? input.options
+              : {
+                  ...input.options,
+                  sessionId: input.options.sessionId,
+                  resume: forkSource,
+                  forkSession: true,
+                },
+            plan,
+            {
+              // The refresh already denies all tools; the normal policy hook could mark a wake-up.
+              hook: input.refresh ? undefined : decisionHook(plan),
+              auth: yield* confiner.ownerAuth(input.options.env),
+              environment,
+              context,
+              leadingInstructions,
+              forkShortCache: Option.exists(host, (settings) => settings.kinForkShortCache),
+              logCompaction: (summaryLength) =>
+                runHook(
+                  Effect.logDebug("kin.claude.compact_summary", {
+                    threadId: plan.thread,
+                    summaryLength,
+                  }),
+                ),
+            },
+          );
           if (
             (plan.seat === "owner" || (plan.seat === "confined" && plan.abilities === "lookup")) &&
             context !== undefined &&
@@ -445,13 +473,13 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
           if (
             cache === undefined ||
             input.refresh ||
-            block === undefined ||
+            (block === undefined && !forkThread) ||
             (plan.seat !== "owner" && plan.seat !== "confined") ||
             Option.isNone(settings)
           )
             return query;
-          const host = yield* settings.value.getSettings.pipe(Effect.option);
-          if (Option.isNone(host)) return query;
+          const current = forkThread ? host : yield* settings.value.getSettings.pipe(Effect.option);
+          if (Option.isNone(current)) return query;
           return yield* cache.observeQuery(
             {
               options,
@@ -459,7 +487,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
               threadId: plan.thread,
               seat: plan.seat,
             },
-            host.value,
+            current.value,
             query,
           );
         }),

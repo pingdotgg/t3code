@@ -397,6 +397,8 @@ export const KinCacheDailyResult = Schema.Struct({
   carried: NonNegativeInt,
   fresh: NonNegativeInt,
   freshByReason: Schema.Record(Schema.String, NonNegativeInt),
+  forked: Schema.optionalKey(NonNegativeInt),
+  throwaway: Schema.optionalKey(NonNegativeInt),
   turnBudgetUnits: CacheAmount,
   // Ledger-based USD estimate; null means that some turn usage could not be priced.
   turnCostUsd: Schema.NullOr(CacheAmount),

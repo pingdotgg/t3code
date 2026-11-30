@@ -24,6 +24,7 @@ import type {
   ClaudeAgentSdkQuerySession,
 } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { KinServer } from "../KinServer.ts";
+import { OWNER_FORK_THREAD_PREFIX } from "../lead/sessionAudience.ts";
 import { instructionVersion } from "../lead/instructions.ts";
 import { sdkCostOf, totalsOf, type SessionUsage } from "./sessionUsage.ts";
 import { storedRoster } from "./sessionRoster.ts";
@@ -49,7 +50,7 @@ type SessionTotals = SessionUsage & { readonly sessionId: string };
 
 interface Prepared {
   readonly options: ClaudeAgentSdkQueryOptions;
-  readonly block: LeadingBlock;
+  readonly block: LeadingBlock | undefined;
   readonly seat: CachePart["seat"];
   readonly threadId: ThreadId;
   readonly authHash: string;
@@ -145,17 +146,18 @@ const make = () => {
         return query;
       const now = yield* Clock.currentTimeMillis;
       prune(now);
+      const disposable = input.threadId.startsWith(OWNER_FORK_THREAD_PREFIX);
       const entry: Prepared = {
         ...input,
         options: { ...input.options, mcpServers: { "t3-code": { ...server, headers: {} } } },
         authHash: hash(auth),
         configHash: configHash(settings),
         model: input.options.model,
-        replayable: true,
+        replayable: !disposable,
         expiresAt: now + CACHE_LIFETIME_MS,
-        observed: undefined,
+        observed: disposable ? prepared.get(input.threadId)?.observed : undefined,
         offeredAt: undefined,
-        fresh: input.options.resume === undefined,
+        fresh: input.options.resume === undefined || disposable,
       };
       prepared.set(input.threadId, entry);
       const invalidate = Effect.sync(() => {
@@ -181,9 +183,10 @@ const make = () => {
           Clock.currentTimeMillis.pipe(
             Effect.tap((at) =>
               Effect.sync(() => {
+                if (disposable && entry.offeredAt !== undefined) return;
                 entry.offeredAt = at;
                 entry.expiresAt = at + CACHE_LIFETIME_MS;
-                entry.observed = undefined;
+                if (!disposable) entry.observed = undefined;
                 prepared.set(input.threadId, entry);
               }),
             ),
@@ -231,10 +234,15 @@ const make = () => {
       readonly lastRequestAt: number | null;
     }) {
       const entry = prepared.get(row.threadId);
+      if (row.threadId.startsWith(OWNER_FORK_THREAD_PREFIX)) {
+        prepared.delete(row.threadId);
+        lists.delete(row.threadId);
+        return entry?.observed?.usage?.read;
+      }
       const roster = lists.get(row.threadId);
       if (
         row.lastRequestAt === null ||
-        entry === undefined ||
+        entry?.block === undefined ||
         entry.observed === undefined ||
         roster?.authHash !== entry.authHash
       )
@@ -344,7 +352,9 @@ export const recordTurn = Effect.fn("KinSessionUpkeep.recordTurn")(
     lastRequestAt: number | null,
   ) {
     const service = Option.getOrUndefined(yield* Effect.serviceOption(KinCacheSessions));
-    if (service !== undefined) yield* service.recordTurn({ ...row, threadId, lastRequestAt });
+    return yield* service?.recordTurn({ ...row, threadId, lastRequestAt }) ?? Effect.undefined;
   },
-  Effect.catch(() => Effect.logWarning("Kin could not record cache-part use")),
+  Effect.catch(() =>
+    Effect.logWarning("Kin could not record cache-part use").pipe(Effect.as(undefined)),
+  ),
 );

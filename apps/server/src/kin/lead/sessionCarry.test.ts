@@ -138,13 +138,35 @@ effectIt.effect("names the lane, mark source and ending behind a refusal", () =>
     const wakeup = { orgId, agentId, wakeupId };
     const compare = carryFacts(wakeup, input);
     const withoutUpkeep = yield* compare;
+    const fork = yield* carryFacts(wakeup, {
+      ...input,
+      threadId: ThreadId.make("kin:owner-fork:disposable"),
+    });
+    expect(
+      decideCarry({ ...fork.facts, enabled: true }),
+      "a fork thread is never an owner thread",
+    ).toEqual({ carry: false, reason: "thread" });
     yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, model, kind,
       started_at, ended_at, last_request_at, last_request_kin_at, status, event_ids, carry_json)
       VALUES (${orgId}, ${agentId}, 'tidewater-upkeep', ${selection.model}, 'upkeep',
         ${now}, ${now}, ${now}, ${now}, 'completed', '[]', NULL),
         (${orgId}, ${agentId}, 'tidewater-compaction', ${selection.model}, 'upkeep',
           ${now}, ${now}, ${now}, ${now}, 'completed', '[]', '{"action":"compaction"}')`;
+    yield* sql`INSERT INTO kin_wakeups (org_id, agent_id, wakeup_id, thread_id, model, kind,
+      started_at, ended_at, status, event_ids, carry_json)
+      SELECT org_id, agent_id, 'fork-row', 'kin:owner-fork:disposable', model, kind,
+        started_at + 1, ended_at, status, event_ids,
+        json_set(carry_json, '$.sent', 'fork', '$.carriedFrom', thread_id)
+      FROM kin_wakeups WHERE wakeup_id = ${prior!.wakeupId}`;
+    yield* sql`INSERT INTO kin_agent_threads (org_id, agent_id, thread_id, chat_id, started_at)
+      VALUES (${orgId}, ${agentId}, 'kin:owner-fork:disposable', 'direct', '2026-11-29')`;
+    yield* sql`INSERT INTO kin_wakeup_outside_reads (org_id, wakeup_id, read_at, source)
+      VALUES (${orgId}, 'fork-row', 1, 'mail')`;
     const withUpkeep = yield* compare;
+    expect(withUpkeep.sessionWakeupIds, "history ignores a fork row of the same chat").toEqual(
+      withoutUpkeep.sessionWakeupIds,
+    );
+    expect(withUpkeep.facts.marked).toBe(false);
     expect(withUpkeep.previousWakeupId).toBe(prior!.wakeupId);
     expect(withUpkeep.facts.gapMs).toBe(withoutUpkeep.facts.gapMs);
     expect(withUpkeep.facts.companyGapMs).toBe(withoutUpkeep.facts.companyGapMs);
