@@ -297,6 +297,44 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  describe("version mismatch diagnosis", () => {
+    const outdated = new ConnectionBlockedError({
+      reason: "unsupported",
+      detail: "Update required.",
+    });
+    const transport = new ConnectionTransientError({
+      reason: "transport",
+      detail: "Socket closed.",
+    });
+    const refused = new ConnectionBlockedError({
+      reason: "authentication",
+      hop: "server",
+      detail: "Session token revoked.",
+    });
+
+    it.effect.each([
+      { check: "answered", failure: transport, expected: transport },
+      { check: "answered", failure: refused, expected: refused },
+      { check: "silent", failure: transport, expected: outdated },
+      { check: "answered", failure: outdated, expected: outdated },
+    ] as const)(
+      "diagnoses $failure.reason from a $check preferred route",
+      ({ check, failure, expected }) =>
+        Effect.gen(function* () {
+          const error = yield* ConnectionDriver.connectOverRoutes(
+            ENTRY,
+            (route) =>
+              Effect.succeed<ConnectionDriver.RouteCheck>(
+                route.target === ENTRY.target ? check : "answered",
+              ),
+            (route) => Effect.fail(route.target === ENTRY.target ? failure : outdated),
+          ).pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toBe(expected);
+        }),
+    );
+  });
+
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
     const relay = {
