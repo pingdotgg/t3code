@@ -7716,14 +7716,20 @@ describe("money answers", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  /** A bank alert mail's printed balance for an HDFC Bank account, sent at `sentAt`. */
-  const bankAlert = (id: string, account: string, minor: number, sentAt: number) =>
+  /** A bank alert mail's printed balance, an HDFC Bank INR account's unless said, sent at `sentAt`. */
+  const bankAlert = (
+    id: string,
+    account: string,
+    minor: number,
+    sentAt: number,
+    { bank = "HDFC Bank", currency = "INR" } = {},
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO kin_bank_alerts (org_id, alert_id, connection_id, thread_id, sent_at,
           outcome, bank, account, currency, balance_minor, seen_at)
-        VALUES (${orgId}, ${id}, 'inbox', ${id}, ${sentAt}, 'recorded', 'HDFC Bank', ${account},
-          'INR', ${minor}, ${sentAt})`;
+        VALUES (${orgId}, ${id}, 'inbox', ${id}, ${sentAt}, 'recorded', ${bank}, ${account},
+          ${currency}, ${minor}, ${sentAt})`;
     });
   const named = (cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>, name: string) =>
     (cash.figures ?? []).filter((one) => one.name === name);
@@ -7979,6 +7985,33 @@ describe("money answers", () => {
       // The new figures say what moved since, and give no estimate on a fresh statement.
       assert.deepStrictEqual(named(cash, "cash.moved_since")[0]?.values, [inr(20_000)]);
       assert.deepStrictEqual(named(cash, "cash.estimate"), []);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("one account's alerts count once, the newest, however the bank's name is cased", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* Clock.currentTimeMillis;
+      const balances = (cash: Effect.Success<ReturnType<typeof OwnerMoneyAnswers.cash>>) =>
+        named(cash, "cash.balance").map((one) => [one.values, one.parts?.length]);
+      // No statement: yesterday's alert and today's, one sender spelled two ways, are one account.
+      yield* bankAlert("yesterday", "4821", 10_000_00, now - 86_400_000, { bank: "HDFC Bank" });
+      yield* bankAlert("today", "4821", 12_000_00, now - 3_600_000, { bank: "hdfc bank" });
+      const alone = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(balances(alone), [[[inr(12_000)], 1]]);
+      assert.lengthOf(alone.alertAccounts ?? [], 1);
+      // Beside an older statement, the newest alert is the balance, whichever spelling sent it.
+      yield* sql`DELETE FROM kin_bank_alerts`;
+      yield* hdfc("2026-11-02", 9_000_00);
+      yield* bankAlert("yesterday", "4821", 10_000_00, now - 86_400_000, { bank: "hdfc bank" });
+      yield* bankAlert("today", "4821", 12_000_00, now - 3_600_000, { bank: "HDFC Bank" });
+      const beside = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(balances(beside), [[[inr(12_000)], 1]]);
+      assert.deepStrictEqual(beside.accounts[0]?.alert?.balance, {
+        minor: 12_000_00,
+        currency: "INR",
+      });
     }).pipe(Effect.provide(layer)),
   );
 
