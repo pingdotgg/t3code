@@ -2,6 +2,24 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.13-pr.16076.43] - 2026-11-30
+
+### Pre-Deploy Security Gate Remediations
+
+- **Live MCP evaluation now fails closed on unverifiable provenance (`McpHttpServer`).** A thread-scoped tool call whose thread shell is missing, deleted, or unreadable is denied and audited (`provenance:unverified`) instead of falling back to the managed ceiling or `full-access`, matching the approval-replay path. Covered by a new regression test.
+- **Lease release is retried and never silently dropped (`OrchestratorMcpService`).** The settlement watcher retries a transient wait instead of exiting, and releases only when the target is confirmed gone (deleted thread, `ThreadManagement*NotFoundError`). The once-guard is an explicit `idle → releasing → released` state: a competing caller never re-enters an in-flight release, a failed decrement returns to `idle` after three attempts, and only success marks the lease released.
+- **Durable run-level idempotency for stretch accounting (`Mncode005`, `Mncode006`).** A redelivered terminal run event is claimed in SQLite inside the same transaction as the usage update. The receipt is keyed by `run_id`, so a replay can neither double count within a stretch nor charge a successor stretch, and receipts are retained rather than pruned. `Mncode006` rebuilds the table for databases that already applied the first shape. A restart regression test proves both cases.
+- **Desktop packaging (`build-desktop-artifact.ts`).** Clerk passkey staging skips only when the package directory is absent; a present package with no entry point still fails loudly.
+
+### Type-Correctness Follow-Up (Incremental Typecheck False Clean)
+
+- **Stale incremental state masked four `apps/server` type errors.** A full `effect-tsgo tsrs --noEmit` run reports them; earlier cached runs replayed a stale clean result. All are fixed at the source:
+  - **Delegation leases (`OrchestratorMcpService`):** the `acquireStretchLease` caller parameter now accepts `initiator?: … | undefined`, matching `McpThreadCaller` under `exactOptionalPropertyTypes` for both the remote and local delegation paths.
+  - **Child-run settlement watcher (`OrchestratorMcpService`):** the child run id is hoisted out of the `run.created` event narrowing so the watcher closure keeps the narrowed type instead of reading `.id` from the event union.
+  - **Stretch turn accounting (`StretchBudgetService`):** provider turns carry `runAttemptId`, not `runId`. Per-run uncached tokens are now attributed through the thread's `attempts` for the completing run, so `recordTurnUsage` receives real usage instead of a zero sum.
+- Re-verified after the fix: typecheck clean across all 45 packages, affected suites green (server 541 tests, web unit 74, desktop 76, contracts/shared 35), `i18n:check`, `brand:sync:check`, `knip:check`, and `verify:tla` (6 specs, 0 errors).
+- **Test expectations now match the branded product:** `brand:sync` deliberately skips `*.test.*`, so contracts, shared, web, and desktop assertions still expected `T3 Code` in user-facing copy. They now expect `mncode`. The control-plane toolkit test stubs the `ThreadManagementService` provenance methods the governance wrapper calls, and the `runtimeLayer` automation fixture creates its 60s routines as a user so the new agent routine guard (15-minute floor) no longer refuses the setup step while the deletion behaviour under test is unchanged.
+
 ## [0.1.13-pr.16076.38] - 2026-11-30
 
 ### Agent Control Plane Integration & Unified Fork Migrations

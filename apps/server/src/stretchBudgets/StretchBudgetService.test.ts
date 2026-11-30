@@ -1,4 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_AGENT_SAFETY_CONFIG,
@@ -6,8 +11,6 @@ import {
   type AgentSafetyConfig,
   type PeerDelegationEnvelope,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as StretchBudgetService from "./StretchBudgetService.ts";
@@ -431,6 +434,81 @@ describe("StretchBudgetService", () => {
       effectiveMaxTotal: 4,
     });
   });
+
+  it.effect(
+    "does not double count a redelivered run after the service restarts (durable claim)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectory({ prefix: "mncode-stretch-dedupe-" });
+        const dbPath = path.join(tempDir, "state.sqlite");
+        const layerFor = () =>
+          StretchBudgetService.layer.pipe(
+            Layer.provideMerge(
+              Sqlite.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+            ),
+            Layer.provideMerge(NodeCrypto.layer),
+          );
+
+        return yield* Effect.gen(function* () {
+          const thread = ThreadId.make("thread-stretch-restart");
+          const limits = safetyLimits({ maxRunsPerStretch: 10 });
+
+          const first = yield* Effect.gen(function* () {
+            const service = yield* StretchBudgetService.StretchBudgetService;
+            yield* service.ensureStretch({
+              stretchId: `stretch:${thread}`,
+              rootThreadId: thread,
+              initiator: "user",
+            });
+            return yield* service.recordTurnUsage({
+              stretchId: `stretch:${thread}`,
+              runId: "run-restart-1",
+              uncachedTokens: 250,
+              estimatedCostMicroUsd: 100,
+              limits,
+            });
+          }).pipe(Effect.provide(layerFor()));
+          expect(first.snapshot.uncachedTokensUsed).toBe(250);
+
+          // A fresh service instance shares only the database with the first one.
+          const replay = yield* Effect.gen(function* () {
+            const service = yield* StretchBudgetService.StretchBudgetService;
+            return yield* service.recordTurnUsage({
+              stretchId: `stretch:${thread}`,
+              runId: "run-restart-1",
+              uncachedTokens: 250,
+              estimatedCostMicroUsd: 100,
+              limits,
+            });
+          }).pipe(Effect.provide(layerFor()));
+          expect(replay.snapshot.uncachedTokensUsed).toBe(250);
+          expect(replay.snapshot.estimatedCostMicroUsd).toBe(100);
+
+          // The receipt is keyed by run, so a successor stretch is not charged the same run again.
+          const successor = yield* Effect.gen(function* () {
+            const service = yield* StretchBudgetService.StretchBudgetService;
+            yield* service.ensureStretch({
+              stretchId: `stretch:${thread}:successor`,
+              rootThreadId: thread,
+              initiator: "user",
+            });
+            return yield* service.recordTurnUsage({
+              stretchId: `stretch:${thread}:successor`,
+              runId: "run-restart-1",
+              uncachedTokens: 250,
+              estimatedCostMicroUsd: 100,
+              limits,
+            });
+          }).pipe(Effect.provide(layerFor()));
+          expect(successor.snapshot.uncachedTokensUsed).toBe(0);
+          expect(successor.snapshot.estimatedCostMicroUsd).toBe(0);
+        }).pipe(
+          Effect.ensuring(fs.remove(tempDir, { recursive: true, force: true }).pipe(Effect.ignore)),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.effect(
     "resolveActiveStretchId follows continuation successor and recordTurnUsage deduplicates runId",

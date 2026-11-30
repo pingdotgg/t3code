@@ -126,6 +126,8 @@ describe("MncodeMigrations", () => {
           [2, "Bots"],
           [3, "PerfIndexes"],
           [4, "BotPerfIndexes"],
+          [5, "StretchRunUsage"],
+          [6, "StretchRunUsageRunKey"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -138,11 +140,22 @@ describe("MncodeMigrations", () => {
           [2, "Bots"],
           [3, "PerfIndexes"],
           [4, "BotPerfIndexes"],
+          [5, "StretchRunUsage"],
+          [6, "StretchRunUsageRunKey"],
         ],
       );
       const botsTable =
         yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bots'`;
       assert.equal(botsTable.length, 1);
+
+      // 8. The run receipt table is keyed by run_id after the rebuild migration.
+      const runUsageColumns = yield* sql<{ readonly name: string; readonly pk: number }>`
+        SELECT name, pk FROM pragma_table_info('orchestration_v2_stretch_run_usage')
+      `;
+      assert.deepEqual(
+        runUsageColumns.filter((column) => column.pk > 0).map((column) => column.name),
+        ["run_id"],
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

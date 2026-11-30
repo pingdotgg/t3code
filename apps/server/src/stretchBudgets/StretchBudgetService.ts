@@ -494,90 +494,99 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.mapError(toBudgetError("releaseDelegateLease", stretchId)));
   });
 
-  const recordedRunIds = new Set<string>();
-  const MAX_RECORDED_RUN_IDS = 10_000;
-  const rememberRecordedRunId = (runId: string) => {
-    recordedRunIds.add(runId);
-    if (recordedRunIds.size > MAX_RECORDED_RUN_IDS) {
-      const oldest = recordedRunIds.values().next().value;
-      if (oldest !== undefined) recordedRunIds.delete(oldest);
-    }
-  };
-
+  // Durable per-run usage receipts: a redelivered terminal event must not count the same run twice,
+  // even across restarts or against a successor stretch.
   const recordTurnUsage = Effect.fn("StretchBudgetService.recordTurnUsage")(function* (
     input: RecordTurnUsageInput,
   ): Effect.fn.Return<RecordTurnUsageResult, StretchBudgetError> {
-    if (input.runId !== undefined && recordedRunIds.has(input.runId)) {
-      const existing = yield* readStretchRow(input.stretchId, "recordTurnUsage");
-      const snapshot = yield* decodeRow(existing, "recordTurnUsage");
-      return { paused: snapshot.pausedAt !== null, snapshot };
-    }
     const now = yield* nowIso();
     const uncachedDelta = Math.max(0, Math.trunc(input.uncachedTokens));
     const costDelta = Math.max(0, Math.trunc(input.estimatedCostMicroUsd));
 
-    const updatedRows = yield* sql<StretchBudgetRow>`
-      UPDATE orchestration_v2_stretch_budgets
-      SET
-        runs_count = runs_count + 1,
-        uncached_tokens_used = uncached_tokens_used + ${uncachedDelta},
-        estimated_cost_micro_usd = estimated_cost_micro_usd + ${costDelta},
-        updated_at = ${now}
-      WHERE stretch_id = ${input.stretchId}
-      RETURNING
-        stretch_id,
-        root_thread_id,
-        initiator,
-        live_delegates,
-        total_delegates,
-        runs_count,
-        uncached_tokens_used,
-        estimated_cost_micro_usd,
-        paused_at,
-        pause_reason,
-        pause_token,
-        created_at,
-        updated_at
-    `.pipe(Effect.mapError(toBudgetError("recordTurnUsage", input.stretchId)));
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (input.runId !== undefined) {
+            const claimed = yield* sql<{ readonly run_id: string }>`
+              INSERT INTO orchestration_v2_stretch_run_usage (run_id, stretch_id, recorded_at)
+              VALUES (${input.runId}, ${input.stretchId}, ${now})
+              ON CONFLICT (run_id) DO NOTHING
+              RETURNING run_id
+            `.pipe(Effect.mapError(toBudgetError("recordTurnUsage", input.stretchId)));
+            if (claimed.length === 0) {
+              const existing = yield* readStretchRow(input.stretchId, "recordTurnUsage");
+              const snapshot = yield* decodeRow(existing, "recordTurnUsage");
+              return { paused: snapshot.pausedAt !== null, snapshot };
+            }
+          }
 
-    const row = updatedRows[0];
-    if (row === undefined) {
-      return yield* new StretchBudgetError({
-        operation: "recordTurnUsage",
-        stretchId: input.stretchId,
-        cause: new Error("Stretch budget row not found"),
-      });
-    }
-    if (input.runId !== undefined) {
-      rememberRecordedRunId(input.runId);
-    }
+          const updatedRows = yield* sql<StretchBudgetRow>`
+          UPDATE orchestration_v2_stretch_budgets
+          SET
+            runs_count = runs_count + 1,
+            uncached_tokens_used = uncached_tokens_used + ${uncachedDelta},
+            estimated_cost_micro_usd = estimated_cost_micro_usd + ${costDelta},
+            updated_at = ${now}
+          WHERE stretch_id = ${input.stretchId}
+          RETURNING
+            stretch_id,
+            root_thread_id,
+            initiator,
+            live_delegates,
+            total_delegates,
+            runs_count,
+            uncached_tokens_used,
+            estimated_cost_micro_usd,
+            paused_at,
+            pause_reason,
+            pause_token,
+            created_at,
+            updated_at
+        `.pipe(Effect.mapError(toBudgetError("recordTurnUsage", input.stretchId)));
 
-    if (row.paused_at !== null) {
-      const snapshot = yield* decodeRow(row, "recordTurnUsage");
-      return { paused: true, snapshot };
-    }
+          const row = updatedRows[0];
+          if (row === undefined) {
+            return yield* new StretchBudgetError({
+              operation: "recordTurnUsage",
+              stretchId: input.stretchId,
+              cause: new Error("Stretch budget row not found"),
+            });
+          }
 
-    const maxRuns =
-      row.initiator === "user"
-        ? input.limits.maxRunsPerStretch
-        : Math.min(
-            input.limits.maxRunsPerStretch,
-            input.limits.maxUnattendedRunsPerStretch ?? input.limits.maxRunsPerStretch,
-          );
+          if (row.paused_at !== null) {
+            const snapshot = yield* decodeRow(row, "recordTurnUsage");
+            return { paused: true, snapshot };
+          }
 
-    const tokenBudgetExceeded =
-      input.limits.stretchUncachedTokenBudget !== undefined &&
-      row.uncached_tokens_used >= input.limits.stretchUncachedTokenBudget;
-    const runsLimitExceeded = row.runs_count >= maxRuns;
+          const maxRuns =
+            row.initiator === "user"
+              ? input.limits.maxRunsPerStretch
+              : Math.min(
+                  input.limits.maxRunsPerStretch,
+                  input.limits.maxUnattendedRunsPerStretch ?? input.limits.maxRunsPerStretch,
+                );
 
-    if (tokenBudgetExceeded || runsLimitExceeded) {
-      const pauseReason = tokenBudgetExceeded ? "stretch_uncached_token_budget" : "max_runs";
-      const snapshot = yield* pauseStretchCas(input.stretchId, pauseReason, now, "recordTurnUsage");
-      return { paused: true, snapshot };
-    }
+          const tokenBudgetExceeded =
+            input.limits.stretchUncachedTokenBudget !== undefined &&
+            row.uncached_tokens_used >= input.limits.stretchUncachedTokenBudget;
+          const runsLimitExceeded = row.runs_count >= maxRuns;
 
-    const snapshot = yield* decodeRow(row, "recordTurnUsage");
-    return { paused: false, snapshot };
+          if (tokenBudgetExceeded || runsLimitExceeded) {
+            const pauseReason = tokenBudgetExceeded ? "stretch_uncached_token_budget" : "max_runs";
+            const snapshot = yield* pauseStretchCas(
+              input.stretchId,
+              pauseReason,
+              now,
+              "recordTurnUsage",
+            );
+            return { paused: true, snapshot };
+          }
+
+          const snapshot = yield* decodeRow(row, "recordTurnUsage");
+          return { paused: false, snapshot };
+        }),
+      )
+      .pipe(Effect.mapError(toBudgetError("recordTurnUsage", input.stretchId)));
   });
 
   const continuePausedStretch = Effect.fn("StretchBudgetService.continuePausedStretch")(function* (
@@ -731,7 +740,10 @@ export const layerUsageReactor = Layer.effectDiscard(
         }
         return Effect.gen(function* () {
           const thread = yield* projections.getThread(event.threadId);
-          const records = yield* projections.getThreadRecords(event.threadId, ["providerTurns"]);
+          const records = yield* projections.getThreadRecords(event.threadId, [
+            "providerTurns",
+            "attempts",
+          ]);
           const messages = yield* projections.getMessagesById(event.threadId, [
             event.payload.userMessageId,
           ]);
@@ -745,8 +757,14 @@ export const layerUsageReactor = Layer.effectDiscard(
               ? "delegated"
               : "user";
           const rootThreadId = thread.lineage.rootThreadId ?? thread.id;
+          // Provider turns bind to attempts, not runs; attribute through this run's attempts.
+          const runAttemptIds = new Set(
+            records.attempts
+              .filter((attempt) => attempt.runId === event.payload.id)
+              .map((attempt) => attempt.id),
+          );
           const uncachedTokens = records.providerTurns
-            .filter((turn) => turn.runId === event.payload.id)
+            .filter((turn) => turn.runAttemptId !== null && runAttemptIds.has(turn.runAttemptId))
             .reduce((sum, turn) => sum + Math.max(0, turn.tokenUsage?.usedTokens ?? 0), 0);
           const currentSettings = yield* settings.getSettings;
           const stretchId = yield* stretchBudgets.resolveActiveStretchId(rootThreadId);

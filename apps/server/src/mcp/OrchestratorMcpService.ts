@@ -2949,7 +2949,8 @@ const make = Effect.gen(function* () {
             | "workflow"
             | "delegated"
             | "peer"
-            | "outside_client";
+            | "outside_client"
+            | undefined;
         },
       ) {
         if (Option.isNone(stretchBudgets)) return null;
@@ -3024,15 +3025,35 @@ const make = Effect.gen(function* () {
         if (stretchId === null || Option.isNone(stretchBudgets)) {
           return Effect.void;
         }
-        const releasedRef = yield* Ref.make(false);
+        // idle -> releasing -> released. A competing caller never re-enters while a release is in
+        // flight, and a failed decrement returns to idle so the next caller retries it.
+        type ReleaseState = "idle" | "releasing" | "released";
+        const stateRef = yield* Ref.make<ReleaseState>("idle");
         const budgets = stretchBudgets.value;
-        return Effect.flatMap(
-          Ref.modify(releasedRef, (already) => [!already, true] as const),
-          (shouldRelease) =>
-            shouldRelease
-              ? budgets.releaseDelegateLease(stretchId).pipe(Effect.ignore)
-              : Effect.void,
-        );
+        return Effect.gen(function* () {
+          const claimed = yield* Ref.modify(stateRef, (current) =>
+            current === "idle" ? [true, "releasing" as const] : [false, current],
+          );
+          if (!claimed) return;
+          let released = false;
+          for (let attempt = 0; attempt < 3 && !released; attempt += 1) {
+            const result = yield* budgets.releaseDelegateLease(stretchId).pipe(Effect.result);
+            if (result._tag === "Success") {
+              released = true;
+            } else {
+              yield* Effect.sleep("250 millis");
+            }
+          }
+          if (released) {
+            yield* Ref.set(stateRef, "released");
+            return;
+          }
+          yield* Ref.set(stateRef, "idle");
+          yield* Effect.logWarning(
+            "Failed to release the delegate lease after three attempts; leaving it retryable.",
+            { stretchId },
+          );
+        });
       });
       const environmentId =
         input.target === undefined
@@ -3256,8 +3277,12 @@ const make = Effect.gen(function* () {
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
+          // Hoist the id so the settlement watcher closure keeps the narrowing.
+          const childRunId =
+            childRunEvent?.event.type === "run.created" ? childRunEvent.event.payload.id : null;
           if (
             childThreadId !== null &&
+            childRunId !== null &&
             childRunEvent?.event.type === "run.created" &&
             childRunEvent.event.payload.workspacePreparation !== undefined
           ) {
@@ -3265,23 +3290,27 @@ const make = Effect.gen(function* () {
               .prepareRun({
                 commandId,
                 threadId: childThreadId,
-                runId: childRunEvent.event.payload.id,
+                runId: childRunId,
               })
               .pipe(Effect.tapError(() => releaseLease));
           }
           // Install settlement watcher before restoring interruption so cancelling wait cannot orphan lease cleanup.
-          if (
-            acquiredStretchId !== null &&
-            childThreadId !== null &&
-            childRunEvent?.event.type === "run.created"
-          ) {
+          if (acquiredStretchId !== null && childThreadId !== null && childRunId !== null) {
             yield* Effect.gen(function* () {
+              const isPermanentWaitFailure = (error: unknown): boolean => {
+                if (typeof error !== "object" || error === null || !("_tag" in error)) return false;
+                const tag = (error as { readonly _tag: unknown })._tag;
+                return (
+                  tag === "ThreadManagementThreadNotFoundError" ||
+                  tag === "ThreadManagementRunNotFoundError"
+                );
+              };
               while (true) {
                 const waitedResult = yield* threadManagement
                   .waitForThread({
                     projectId: parent.thread.projectId,
                     threadId: childThreadId,
-                    runId: childRunEvent.event.payload.id,
+                    runId: childRunId,
                     timeoutMs: 60 * 60 * 1_000,
                   })
                   .pipe(Effect.result);
@@ -3289,11 +3318,16 @@ const make = Effect.gen(function* () {
                   const shell = yield* threadManagement
                     .getThreadShell(childThreadId)
                     .pipe(Effect.orElseSucceed(() => undefined));
-                  // Release only if the child thread is confirmed deleted/missing; keep lease on transient errors.
-                  if (shell === null || (shell !== undefined && shell.deletedAt !== null)) {
+                  // Release only when the target is confirmed gone. A transient error keeps the
+                  // lease, because the child may still be running and holds the slot.
+                  const removed =
+                    shell === null || (shell !== undefined && shell.deletedAt !== null);
+                  if (removed || isPermanentWaitFailure(waitedResult.failure)) {
                     yield* releaseLease;
+                    return;
                   }
-                  return;
+                  yield* Effect.sleep("30 seconds");
+                  continue;
                 }
                 if (!waitedResult.success.timedOut) {
                   yield* releaseLease;

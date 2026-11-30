@@ -6,6 +6,8 @@ import Mncode001AgentControlPlane from "./Migrations/Mncode001_AgentControlPlane
 import Mncode002Bots from "./Migrations/Mncode002_Bots.ts";
 import Mncode003PerfIndexes from "./Migrations/Mncode003_PerfIndexes.ts";
 import Mncode004BotPerfIndexes from "./Migrations/Mncode004_BotPerfIndexes.ts";
+import Mncode005StretchRunUsage from "./Migrations/Mncode005_StretchRunUsage.ts";
+import Mncode006StretchRunUsageRunKey from "./Migrations/Mncode006_StretchRunUsageRunKey.ts";
 
 // One id sequence and one table schema for every fork branch.
 const mncodeMigrationEntries = [
@@ -13,6 +15,8 @@ const mncodeMigrationEntries = [
   [2, "Bots", Mncode002Bots],
   [3, "PerfIndexes", Mncode003PerfIndexes],
   [4, "BotPerfIndexes", Mncode004BotPerfIndexes],
+  [5, "StretchRunUsage", Mncode005StretchRunUsage],
+  [6, "StretchRunUsageRunKey", Mncode006StretchRunUsageRunKey],
 ] as const;
 
 export const mncodeMigrationManifest = mncodeMigrationEntries.map(

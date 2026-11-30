@@ -1471,18 +1471,53 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
           const thread = scopeValue?.thread;
           let isScheduledTurn = false;
           let threadRuntimeMode: RuntimeMode | undefined;
-          if (thread !== undefined && Option.isSome(threadsOption)) {
-            const shell = yield* threadsOption.value
-              .getThreadShell(thread.threadId)
-              .pipe(Effect.orElseSucceed(() => null));
-            threadRuntimeMode = shell?.runtimeMode;
-            const records = yield* threadsOption.value
+          // Generated before provenance so a refusal can be audited.
+          const attemptId = Option.isSome(randomOption)
+            ? yield* randomOption.value.uuidV4().pipe(Effect.orElseSucceed(() => toolName))
+            : `attempt:${toolName}`;
+          const agentProfileId = thread?.agentProfileId ?? null;
+          if (thread !== undefined) {
+            // Authorization must never run on unverifiable provenance: a thread-scoped call without a
+            // live, non-deleted shell fails closed, matching the approval replay path.
+            const threads = Option.getOrUndefined(threadsOption);
+            const shellOutcome =
+              threads === undefined
+                ? null
+                : yield* threads.getThreadShell(thread.threadId).pipe(Effect.result);
+            const shell =
+              shellOutcome !== null && shellOutcome._tag === "Success"
+                ? shellOutcome.success
+                : null;
+            if (threads === undefined || shell === null || shell.deletedAt !== null) {
+              const reason = `Refused tool "${toolName}": the calling thread's runtime mode could not be verified.`;
+              yield* auditStore
+                .recordAttempt({
+                  attemptId,
+                  threadId: thread.threadId,
+                  agentProfileId,
+                  initiator: thread.initiator ?? "user",
+                  toolName,
+                  externalServer: false,
+                  decision: "deny",
+                  matchedRuleId: "provenance:unverified",
+                  outcome: "denied",
+                  redactedArgsPreview: McpAuditStore.redactArgsPreview(payload, toolName),
+                  reason,
+                })
+                .pipe(Effect.ignore);
+              return {
+                isError: true,
+                content: [{ type: "text" as const, text: reason }],
+              };
+            }
+            threadRuntimeMode = shell.runtimeMode;
+            const records = yield* threads
               .getThreadRecords(thread.threadId, ["runs"])
               .pipe(Effect.orElseSucceed(() => null));
             const activeRun =
               records === null ? undefined : ThreadManagementService.latestActiveRun(records);
             if (activeRun !== undefined) {
-              const messages = yield* threadsOption.value
+              const messages = yield* threads
                 .getMessagesById(thread.threadId, [activeRun.userMessageId])
                 .pipe(Effect.orElseSucceed(() => new Map()));
               isScheduledTurn =
@@ -1499,11 +1534,7 @@ const withMcpGovernance = Effect.fn("McpHttpServer.withMcpGovernance")(function*
                 : thread?.subagent === true
                   ? "delegated"
                   : "user"));
-          const agentProfileId = thread?.agentProfileId ?? null;
           const group = McpPolicyService.toolGroupForMcpTool(toolName);
-          const attemptId = Option.isSome(randomOption)
-            ? yield* randomOption.value.uuidV4().pipe(Effect.orElseSucceed(() => toolName))
-            : `attempt:${toolName}`;
           let resolvedProfile: AgentProfile | null = null;
           if (agentProfileId !== null && Option.isSome(profileOption)) {
             const profileResult = yield* profileOption.value

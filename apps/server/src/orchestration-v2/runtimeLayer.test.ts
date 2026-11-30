@@ -565,7 +565,8 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
-            createdBy: "agent",
+            // The routine guard refuses agent-created 60s intervals; cleanup does not depend on who created it.
+            createdBy: "user",
             creationSource: "mcp",
           });
         const { task: bound } = yield* save("bound", threadId);

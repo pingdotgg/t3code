@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AgentProfileId,
   EnvironmentId,
+  OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
   type McpPolicyConfig,
@@ -57,12 +58,24 @@ const makeScope = (overrides?: {
   },
 });
 
-const makeLayer = (mcpPolicy: McpPolicyConfig) => {
+const verifiedThreadShell = {
+  id: ThreadId.make("thread-1"),
+  runtimeMode: "full-access",
+  deletedAt: null,
+} as unknown as OrchestrationV2ThreadShell;
+
+const makeLayer = (mcpPolicy: McpPolicyConfig, options?: { readonly verifiedThread?: boolean }) => {
+  const shell = options?.verifiedThread === false ? null : verifiedThreadShell;
   const base = Layer.mergeAll(
     Sqlite.layerMemory,
     NodeCrypto.layer,
     ServerSettings.layerTest({ mcpPolicy }),
-    Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      // The governance wrapper fails closed without a live shell, so the default models a verified thread.
+      getThreadShell: () => Effect.succeed(shell),
+      getThreadRecords: () => Effect.succeed({ runs: [] } as never),
+      getMessagesById: () => Effect.succeed(new Map()),
+    }),
   );
   const controlPlane = ControlPlaneLayer.layer.pipe(Layer.provideMerge(base));
   return McpHttpServer.toolkitRegistration(ControlPlaneToolkit, ControlPlaneHandlers.layer).pipe(
@@ -216,5 +229,24 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
           }),
         ),
       ),
+  );
+
+  it.effect("fails closed when the calling thread cannot be verified", () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const audit = yield* McpAuditStore.McpAuditStore;
+      const result = yield* server
+        .callTool({ name: "t3_agent_profiles", arguments: {} })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+      expect(result.isError).toBe(true);
+
+      const records = yield* audit.queryAudit({ toolName: "t3_agent_profiles" });
+      expect(records).toHaveLength(1);
+      expect(records[0]?.outcome).toBe("denied");
+      expect(records[0]?.matchedRuleId).toBe("provenance:unverified");
+    }).pipe(Effect.provide(makeLayer({ mode: "dry-run", rules: [] }, { verifiedThread: false }))),
   );
 });

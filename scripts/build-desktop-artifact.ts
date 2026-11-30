@@ -1561,6 +1561,7 @@ const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(funct
 });
 
 // Stage pnpm-nested Clerk binaries beside index.js so the loader finds them and electron-builder unpacks them.
+// OpenConnect replaced Clerk, so the package is absent unless a build restores it; skipping keeps unpackaged runs building.
 const stageClerkPasskeyNativeBinaries = Effect.fn("stageClerkPasskeyNativeBinaries")(function* (
   stageAppDir: string,
   platform: typeof BuildPlatform.Type,
@@ -1568,9 +1569,15 @@ const stageClerkPasskeyNativeBinaries = Effect.fn("stageClerkPasskeyNativeBinari
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const packageEntryPath = yield* fs.realPath(
-    path.join(stageAppDir, "node_modules", "@clerk", "electron-passkeys", "index.js"),
-  );
+  const packageDirCandidate = path.join(stageAppDir, "node_modules", "@clerk", "electron-passkeys");
+  if (!(yield* fs.exists(packageDirCandidate))) {
+    yield* Effect.log(
+      "[desktop-artifact] Skipping Clerk passkey binaries: @clerk/electron-passkeys is not installed.",
+    );
+    return;
+  }
+  // A present package with no entry point is a broken install and must fail loudly.
+  const packageEntryPath = yield* fs.realPath(path.join(packageDirCandidate, "index.js"));
   const packageDir = path.dirname(packageEntryPath);
   const packageRequire = NodeModule.createRequire(packageEntryPath);
 
