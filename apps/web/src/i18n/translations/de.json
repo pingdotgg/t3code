@@ -13253,5 +13253,20 @@
   "59b9cba556120d6f": "Geteilte Ansicht mit neuem Thread",
   "218bbdb2babfc1c0": "Geteilte Ansicht anpassen",
   "62ce49f2099538d7": "Nebeneinander anzeigen",
-  "849e340389ee8502": "Dieser neue Thread hat noch keine Nachrichten."
+  "849e340389ee8502": "Dieser neue Thread hat noch keine Nachrichten.",
+  "72e787b86af3972c": "Änderungen an der Desktop-Shell (apps/desktop) erfordern weiterhin eine Neuinstallation.",
+  "45a744e7cb423570": "Upgrade fehlgeschlagen",
+  "8689bb8b903733a9": "Auf den neuesten Build aktualisiert",
+  "bbf61a933cc27d41": "Die App nutzt bereits den neuesten Build ihres Quellcode-Checkouts.",
+  "91cdfdc0d2791a30": "Ein Upgrade läuft bereits",
+  "18a78492f0eefcf7": "Das Upgrade ist gebaut",
+  "ca2b0b00d6fdac3c": "Es wird nach einem Backend-Neustart wirksam. Starte das Upgrade erneut, wenn du bereit bist.",
+  "a7d59ac87082b648": "Neuester Quellcode wird gebaut…",
+  "fa5eed3f3d997f05": "Backend wird neu gestartet…",
+  "b43cc3bbbfa1f7c8": "Aus Quellcode aktualisieren",
+  "9b4f012cae3c20e3": "Ein gebautes Upgrade wartet auf einen Backend-Neustart.",
+  "4497719afac7e505": "Es läuft der Build vom {time}.",
+  "583327367351a966": "Es läuft die mitgelieferte Version.",
+  "f41f62ee1f9fc38b": "Der neue Build ändert das Backend. Backend jetzt neu starten?",
+  "264e4751dfa53877": "Laufende Aufgaben werden unterbrochen."
 }

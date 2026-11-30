@@ -13262,5 +13262,20 @@
   "59b9cba556120d6f": "Split view with a new thread",
   "218bbdb2babfc1c0": "Resize split view",
   "62ce49f2099538d7": "Show side by side",
-  "849e340389ee8502": "This new thread has no messages yet."
+  "849e340389ee8502": "This new thread has no messages yet.",
+  "72e787b86af3972c": "Changes to the desktop shell (apps/desktop) still need a reinstall.",
+  "45a744e7cb423570": "Upgrade failed",
+  "8689bb8b903733a9": "Upgraded to the latest build",
+  "bbf61a933cc27d41": "The app already runs the latest build of its source checkout.",
+  "91cdfdc0d2791a30": "An upgrade is already running",
+  "18a78492f0eefcf7": "The upgrade is built",
+  "ca2b0b00d6fdac3c": "It takes effect after a backend restart. Upgrade again when ready.",
+  "a7d59ac87082b648": "Building the latest source…",
+  "fa5eed3f3d997f05": "Restarting the backend…",
+  "b43cc3bbbfa1f7c8": "Upgrade from source",
+  "9b4f012cae3c20e3": "A built upgrade is waiting for a backend restart.",
+  "4497719afac7e505": "Running the build from {time}.",
+  "583327367351a966": "Running the bundled version.",
+  "f41f62ee1f9fc38b": "The new build changes the backend. Restart the backend now?",
+  "264e4751dfa53877": "Any running tasks will be interrupted."
 }

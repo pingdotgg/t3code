@@ -40,7 +40,7 @@ describe("ElectronProtocol", () => {
       const protocol = yield* ElectronProtocol.ElectronProtocol;
       yield* protocol.registerDesktopProtocol({
         scheme: "t3code",
-        assetDirectory: directory,
+        assetDirectory: Effect.succeed(directory),
         clerkFrontendApiHostname: undefined,
       });
       const request = (pathname: string, init?: RequestInit) =>
@@ -63,6 +63,35 @@ describe("ElectronProtocol", () => {
       assert.equal((yield* request("/%invalid")).status, 400);
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
       assert.equal(netFetchMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
+  it.effect("serves each request from the client directory in use at that moment", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const bundled = yield* fileSystem.makeTempDirectoryScoped();
+      const upgraded = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.writeFileString(`${bundled}/index.html`, "<html>bundled</html>");
+      yield* fileSystem.writeFileString(`${upgraded}/index.html`, "<html>upgraded</html>");
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      let directory = bundled;
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        assetDirectory: Effect.sync(() => directory),
+        clerkFrontendApiHostname: undefined,
+      });
+      const page = Effect.promise(async () =>
+        (await handler!(new Request("t3code://app/"))).text(),
+      );
+
+      assert.equal(yield* page, "<html>bundled</html>");
+      // An upgrade from source switches the directory while the app runs.
+      directory = upgraded;
+      assert.equal(yield* page, "<html>upgraded</html>");
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 

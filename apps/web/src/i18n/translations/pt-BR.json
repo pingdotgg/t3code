@@ -13253,5 +13253,20 @@
   "59b9cba556120d6f": "Visualização dividida com nova conversa",
   "218bbdb2babfc1c0": "Redimensionar visualização dividida",
   "62ce49f2099538d7": "Mostrar lado a lado",
-  "849e340389ee8502": "Esta nova conversa ainda não tem mensagens."
+  "849e340389ee8502": "Esta nova conversa ainda não tem mensagens.",
+  "72e787b86af3972c": "Alterações no shell do desktop (apps/desktop) ainda exigem reinstalação.",
+  "45a744e7cb423570": "Falha na atualização",
+  "8689bb8b903733a9": "Atualizado para a compilação mais recente",
+  "bbf61a933cc27d41": "O app já executa a compilação mais recente do código-fonte.",
+  "91cdfdc0d2791a30": "Já existe uma atualização em andamento",
+  "18a78492f0eefcf7": "A atualização está compilada",
+  "ca2b0b00d6fdac3c": "Ela entra em vigor após reiniciar o backend. Atualize novamente quando estiver pronto.",
+  "a7d59ac87082b648": "Compilando o código-fonte mais recente…",
+  "fa5eed3f3d997f05": "Reiniciando o backend…",
+  "b43cc3bbbfa1f7c8": "Atualizar a partir do código-fonte",
+  "9b4f012cae3c20e3": "Uma atualização compilada aguarda o reinício do backend.",
+  "4497719afac7e505": "Executando a compilação de {time}.",
+  "583327367351a966": "Executando a versão incluída.",
+  "f41f62ee1f9fc38b": "A nova compilação altera o backend. Reiniciar o backend agora?",
+  "264e4751dfa53877": "As tarefas em execução serão interrompidas."
 }
