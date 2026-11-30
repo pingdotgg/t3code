@@ -7,7 +7,8 @@ import { RowPressable } from "./RowPressable";
 
 export function ListActionRow(
   props: ListRowContentProps & {
-    readonly tone?: "default" | "danger";
+    /** `accent` marks an action row the way iOS Settings tints one, so it reads as a button. */
+    readonly tone?: "default" | "accent" | "danger";
     readonly loading?: boolean;
     /** When the row's label alone doesn't say what tapping it does. */
     readonly accessibilityLabel?: string;

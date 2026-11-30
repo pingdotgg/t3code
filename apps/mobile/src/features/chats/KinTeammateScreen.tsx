@@ -254,6 +254,7 @@ function KinTeammateDetails(props: {
     offered.link === null ? null : (
       <ListSection title="Invite link" footer={offered.link.hint}>
         <ListActionRow
+          tone="accent"
           label={offered.link.label}
           icon="link"
           loading={busy}
@@ -263,6 +264,7 @@ function KinTeammateDetails(props: {
         {offered.cancel === null ? null : (
           <View className="border-t border-border-subtle">
             <ListActionRow
+              tone="accent"
               label={offered.cancel.label}
               icon="xmark"
               disabled={busy}
@@ -415,6 +417,7 @@ function KinTeammateDetails(props: {
                     {mayEdit ? (
                       <View className="border-t border-border-subtle">
                         <ListActionRow
+                          tone="accent"
                           icon="pencil"
                           label={KIN_PROFILE_COPY.edit}
                           onPress={() =>

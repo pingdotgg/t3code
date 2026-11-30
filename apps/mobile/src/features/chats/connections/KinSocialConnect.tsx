@@ -137,12 +137,14 @@ export function KinSocialSection(props: {
               }
             />
             <ListActionRow
+              tone="accent"
               label={row.linkLabel}
               onPress={() =>
                 navigation.navigate("KinSocialLink", { ...props.params, groupId: row.groupId })
               }
             />
             <ListActionRow
+              tone="accent"
               label={row.tone === "error" ? COPY.reconnect : COPY.refresh}
               loading={busy === row.groupId}
               onPress={() =>
@@ -159,6 +161,7 @@ export function KinSocialSection(props: {
         ))}
         {canAdd ? (
           <ListActionRow
+            tone="accent"
             label={COPY.add}
             onPress={() => navigation.navigate("KinSocialConnect", props.params)}
           />
@@ -300,6 +303,7 @@ function ConnectSheet(props: {
                         />
                       </View>
                       <ListActionRow
+                        tone="accent"
                         label={COPY.openService(view.service.label)}
                         onPress={() => void Linking.openURL(view.service.keyUrl)}
                       />
@@ -425,11 +429,13 @@ function LinkSheet(props: { readonly target: KinConnectionsTarget; readonly grou
                     </Text>
                   </View>
                   <ListActionRow
+                    tone="accent"
                     label={COPY.share}
                     // Closing the share sheet without sending is not a failure.
                     onPress={() => void Share.share({ message: made.url }).catch(() => undefined)}
                   />
                   <ListActionRow
+                    tone="accent"
                     label={COPY.copy}
                     onPress={() => void tryCopyTextWithHaptic(made.url, { target: "link" })}
                   />

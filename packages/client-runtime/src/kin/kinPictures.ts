@@ -23,7 +23,7 @@ const unclearPart = (unclear: number) =>
 export const KIN_PICTURES_COPY = {
   title: "Pictures",
   intro:
-    "Agents make photo-like pictures with a picture service you pay for, whenever someone asks in a chat, a teammate included. Each one counts toward this month's limit. Without a key, agents still design pictures such as posters, quote cards and infographics.",
+    "Agents make photo-like pictures with a service you pay for when anyone asks in a chat, and each counts toward the monthly limit. Without a key, agents still design posters, quote cards and infographics.",
   connectTitle: "Connect a picture service",
   connectDetail: (service: string) =>
     `Paste ${/^[aeiou]/i.test(service) ? "an" : "a"} ${service} API key. ${KIN_KEY_KEPT}`,
@@ -31,7 +31,7 @@ export const KIN_PICTURES_COPY = {
   newKeyLabel: "New API key",
   saveKey: "Save key",
   keyPlaceholder: "Paste the key",
-  openService: (service: string) => `Open ${service}`,
+  openService: (service: string) => `Get a key from ${service}`,
   connect: "Connect",
   connecting: "Connecting…",
   keySaved: (day: string) => `Key saved ${day}`,

@@ -35,6 +35,7 @@ import { View } from "react-native";
 import { AppBar } from "../../../components/ui/AppBar";
 import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
+import { EmptyState } from "../../../components/ui/EmptyState";
 import { ErrorBanner } from "../../../components/ui/ErrorBanner";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
@@ -180,6 +181,7 @@ export function KinMailRulesSection(props: Target & { readonly connectionId: str
         )}
         {listed ? (
           <ListActionRow
+            tone="accent"
             label={showRemoved ? COPY.removedHide : COPY.removedShow}
             onPress={() => setShowRemoved((shown) => !shown)}
           />
@@ -287,11 +289,7 @@ function AllRules(props: { readonly target: Target }) {
               />
             </ListSection>
           ) : block._tag === "empty" ? (
-            <ListSection footer={COPY.empty}>
-              <View className="bg-grouped-card">
-                <ListRowLayout label={COPY.emptyTitle} />
-              </View>
-            </ListSection>
+            <EmptyState variant="plain" title={COPY.emptyTitle} detail={COPY.empty} />
           ) : (
             mailboxes.map((mailbox) => (
               <ListSection key={mailbox.connectionId} title={breakable(mailbox.name)}>
@@ -601,6 +599,7 @@ function RulePage(props: {
           }
         >
           <ListActionRow
+            tone="accent"
             label={ran._tag === "busy" ? COPY.running : COPY.runNow}
             loading={ran._tag === "busy"}
             onPress={() => void runNow()}
@@ -629,6 +628,7 @@ function RulePage(props: {
             )
           ) : null}
           <ListActionRow
+            tone="accent"
             label={preview._tag === "busy" ? COPY.previewing : COPY.preview}
             loading={preview._tag === "busy"}
             onPress={() => void runPreview()}
@@ -655,6 +655,7 @@ function RulePage(props: {
               <LineRows rows={shownRuns} />
               {shownRuns.length < runs.length ? (
                 <ListActionRow
+                  tone="accent"
                   label={COPY.historyShowAll(runs.length)}
                   onPress={() => setAllRuns(true)}
                 />
@@ -684,6 +685,7 @@ function RulePage(props: {
         <ListSection title={COPY.actionsTitle}>
           {actions.pause ? (
             <ListActionRow
+              tone="accent"
               label={COPY.pause}
               description={COPY.pauseRow}
               loading={busy === "pause"}
@@ -693,6 +695,7 @@ function RulePage(props: {
           ) : null}
           {actions.resume ? (
             <ListActionRow
+              tone="accent"
               label={COPY.resume}
               description={COPY.resumeRow}
               loading={busy === "resume"}

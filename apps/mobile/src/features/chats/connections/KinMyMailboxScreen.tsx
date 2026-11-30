@@ -147,21 +147,26 @@ function MyMailbox(props: { readonly target: KinConnectionsTarget }) {
             )
           ) : all.length === 0 ? (
             <ListSection footer={line.text}>
-              {view.services.map((service) => (
-                <ListActionRow
+              {view.services.map((service, index) => (
+                <View
                   key={service.service}
-                  label={COPY.connect(service.label)}
-                  {...(service.ready
-                    ? {}
-                    : {
-                        description: COPY.notReady(service.label, {
-                          connectionsInSettings: false,
-                        }),
-                      })}
-                  disabled={!service.ready}
-                  loading={busy}
-                  onPress={() => void signIn(service.service)}
-                />
+                  className={index === 0 ? undefined : "border-t border-border-subtle"}
+                >
+                  <ListActionRow
+                    tone="accent"
+                    label={COPY.connect(service.label)}
+                    {...(service.ready
+                      ? {}
+                      : {
+                          description: COPY.notReady(service.label, {
+                            connectionsInSettings: false,
+                          }),
+                        })}
+                    disabled={!service.ready}
+                    loading={busy}
+                    onPress={() => void signIn(service.service)}
+                  />
+                </View>
               ))}
             </ListSection>
           ) : (
@@ -176,6 +181,7 @@ function MyMailbox(props: { readonly target: KinConnectionsTarget }) {
                 >
                   {mailbox.state === "needs_sign_in" && mailbox.preset !== null ? (
                     <ListActionRow
+                      tone="accent"
                       label={COPY.signInAgain}
                       loading={busy}
                       onPress={() => void signIn(mailbox.preset!, mailbox.connectionId)}
@@ -183,6 +189,7 @@ function MyMailbox(props: { readonly target: KinConnectionsTarget }) {
                   ) : null}
                   {canMove ? (
                     <ListActionRow
+                      tone="accent"
                       label={COPY.makeCompanys}
                       loading={busy}
                       onPress={() => confirmGive(mailbox)}
@@ -197,21 +204,26 @@ function MyMailbox(props: { readonly target: KinConnectionsTarget }) {
                 </ListSection>
               ))}
               <ListSection title={COPY.connectAnother}>
-                {view.services.map((service) => (
-                  <ListActionRow
+                {view.services.map((service, index) => (
+                  <View
                     key={service.service}
-                    label={COPY.connect(service.label)}
-                    {...(service.ready
-                      ? {}
-                      : {
-                          description: COPY.notReady(service.label, {
-                            connectionsInSettings: false,
-                          }),
-                        })}
-                    disabled={!service.ready}
-                    loading={busy}
-                    onPress={() => void signIn(service.service)}
-                  />
+                    className={index === 0 ? undefined : "border-t border-border-subtle"}
+                  >
+                    <ListActionRow
+                      tone="accent"
+                      label={COPY.connect(service.label)}
+                      {...(service.ready
+                        ? {}
+                        : {
+                            description: COPY.notReady(service.label, {
+                              connectionsInSettings: false,
+                            }),
+                          })}
+                      disabled={!service.ready}
+                      loading={busy}
+                      onPress={() => void signIn(service.service)}
+                    />
+                  </View>
                 ))}
               </ListSection>
             </>

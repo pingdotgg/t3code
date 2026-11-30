@@ -259,6 +259,7 @@ function AddForm(props: {
                       </View>
                     ))}
                     <ListActionRow
+                      tone="accent"
                       label={`${COPY.copy}: ${COPY.redirectLabel}`}
                       onPress={() =>
                         void tryCopyTextWithHaptic(view.signInAddress, { target: "address" })
@@ -291,6 +292,7 @@ function AddForm(props: {
                   </Field>
                   <ListSection>
                     <ListActionRow
+                      tone="accent"
                       label={COPY.saveClient}
                       loading={busy}
                       onPress={() => void saveClient()}
@@ -300,11 +302,16 @@ function AddForm(props: {
               ) : signIn && clientSetup !== null && !ownClient ? (
                 <ListSection>
                   <ListActionRow
+                    tone="accent"
                     label={clientSetup.changeClient}
                     onPress={() => setChangingClient(true)}
                   />
                   {accountClient === null ? null : (
-                    <ListActionRow label={accountClient.label} onPress={() => setOwnClient(true)} />
+                    <ListActionRow
+                      tone="accent"
+                      label={accountClient.label}
+                      onPress={() => setOwnClient(true)}
+                    />
                   )}
                 </ListSection>
               ) : null}
@@ -339,6 +346,7 @@ function AddForm(props: {
                   </Field>
                   <ListSection>
                     <ListActionRow
+                      tone="accent"
                       label={COPY.usualClient}
                       onPress={() => {
                         setOwnClient(false);

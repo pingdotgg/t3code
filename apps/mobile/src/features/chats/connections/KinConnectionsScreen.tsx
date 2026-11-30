@@ -3,11 +3,13 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_CONNECTIONS_COPY as COPY,
+  KIN_MAIL_COPY as MAIL,
   KIN_MY_MAILBOX_COPY as MINE,
   kinConnectionProvider,
   kinIsMailConnection,
   kinConnectionStatus,
 } from "@t3tools/client-runtime/kin/kinConnections";
+import type { KinConnection } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
@@ -43,6 +45,40 @@ export function KinConnectionsScreen({ route }: StaticScreenProps<KinConnections
   );
 }
 
+const needsLook = (connection: KinConnection) => {
+  const tone = kinConnectionStatus(connection).tone;
+  return tone === "error" || tone === "attention" ? 0 : 1;
+};
+
+function ConnectionRow(props: {
+  readonly connection: KinConnection;
+  readonly onPress: () => void;
+}) {
+  const { connection } = props;
+  const status = kinConnectionStatus(connection);
+  return (
+    <ListRow
+      icon={
+        status.tone === "error"
+          ? "exclamationmark.triangle"
+          : status.tone === "attention"
+            ? "exclamationmark.circle"
+            : connection.paused
+              ? "pause"
+              : "link"
+      }
+      label={connection.accountLabel ?? connection.label}
+      description={[
+        kinConnectionProvider(connection),
+        ...(kinIsMailConnection(connection) ? [MINE.companys] : []),
+        status.detail,
+      ].join(" · ")}
+      detail={status.label}
+      onPress={props.onPress}
+    />
+  );
+}
+
 function ConnectionsList(props: {
   readonly params: KinConnectionsParams;
   readonly target: KinConnectionsTarget;
@@ -58,6 +94,12 @@ function ConnectionsList(props: {
   const reload = useAtomRefresh(listAtom);
   const view = Option.getOrNull(AsyncResult.value(result));
   const add = () => navigation.navigate("KinConnectionAdd", route.params);
+  // Mail leads, as on the web, and within each group whatever needs you comes first.
+  const sorted = [...(view?.connections ?? [])].sort(
+    (a, b) => needsLook(a) - needsLook(b) || a.label.localeCompare(b.label),
+  );
+  const mail = sorted.filter(kinIsMailConnection);
+  const others = sorted.filter((connection) => !kinIsMailConnection(connection));
 
   return (
     <View collapsable={false} className="flex-1 bg-screen">
@@ -68,9 +110,6 @@ function ConnectionsList(props: {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 20 }}
         >
-          <KinGitHubSection params={props.params} target={target} />
-          <KinSocialSection params={props.params} target={target} />
-          <KinPicturesSection target={target} />
           {view === null ? (
             AsyncResult.isFailure(result) ? (
               <Notice
@@ -85,48 +124,44 @@ function ConnectionsList(props: {
             <>
               <EmptyState variant="plain" title={COPY.emptyTitle} detail={COPY.emptyDetail} />
               <ListSection>
-                <ListActionRow label={COPY.add} onPress={add} />
+                <ListActionRow tone="accent" icon="plus" label={COPY.add} onPress={add} />
               </ListSection>
             </>
           ) : (
             <>
+              {[
+                { key: "mail", title: MAIL.section, list: mail },
+                { key: "other", title: MAIL.otherServices, list: others },
+              ].map((group) =>
+                group.list.length === 0 ? null : (
+                  <ListSection key={group.key} title={group.title}>
+                    {group.list.map((connection, index) => (
+                      <View
+                        key={connection.connectionId}
+                        className={index === 0 ? undefined : "border-t border-border-subtle"}
+                      >
+                        <ConnectionRow
+                          connection={connection}
+                          onPress={() =>
+                            navigation.navigate("KinConnection", {
+                              ...route.params,
+                              connectionId: connection.connectionId,
+                            })
+                          }
+                        />
+                      </View>
+                    ))}
+                  </ListSection>
+                ),
+              )}
               <ListSection footer={COPY.intro}>
-                {view.connections.map((connection) => {
-                  const status = kinConnectionStatus(connection);
-                  return (
-                    <ListRow
-                      key={connection.connectionId}
-                      icon={
-                        status.tone === "error"
-                          ? "exclamationmark.triangle"
-                          : status.tone === "attention"
-                            ? "exclamationmark.circle"
-                            : connection.paused
-                              ? "pause"
-                              : "link"
-                      }
-                      label={connection.label}
-                      description={[
-                        kinConnectionProvider(connection),
-                        ...(kinIsMailConnection(connection) ? [MINE.companys] : []),
-                        status.detail,
-                      ].join(" · ")}
-                      detail={status.label}
-                      onPress={() =>
-                        navigation.navigate("KinConnection", {
-                          ...route.params,
-                          connectionId: connection.connectionId,
-                        })
-                      }
-                    />
-                  );
-                })}
-              </ListSection>
-              <ListSection>
-                <ListActionRow label={COPY.add} onPress={add} />
+                <ListActionRow tone="accent" icon="plus" label={COPY.add} onPress={add} />
               </ListSection>
             </>
           )}
+          <KinGitHubSection params={props.params} target={target} />
+          <KinSocialSection params={props.params} target={target} />
+          <KinPicturesSection target={target} />
           <KinVisualHosts environmentId={target.environmentId} orgId={target.orgId} />
         </ScreenScrollView>
       </ScreenContent>
