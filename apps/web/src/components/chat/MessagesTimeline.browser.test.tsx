@@ -2518,6 +2518,43 @@ describe("MessagesTimeline attachments", () => {
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
   });
 
+  it("loads a sent image from the server when its local preview no longer loads", async () => {
+    const released = URL.createObjectURL(new Blob(["png"], { type: "image/png" }));
+    URL.revokeObjectURL(released);
+    const serverUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    stubbedAsset.url = serverUrl;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    await using screen = await renderTimeline(
+      [
+        message(
+          "Look at this.",
+          {
+            attachments: [
+              {
+                type: "image",
+                id: "attachment-image",
+                name: "image.png",
+                mimeType: "image/png",
+                sizeBytes: 3,
+                previewUrl: released,
+              },
+            ],
+          },
+          "sent-image",
+        ),
+      ],
+      baseProps(),
+    );
+    await vi.waitFor(() => {
+      const image = screen.container.querySelector<HTMLImageElement>('img[alt="image.png"]');
+      expect(image?.src).toBe(serverUrl);
+      expect(image?.naturalWidth).toBe(1);
+    });
+  });
+
   it("opens a viewed image as a gallery of the images beside it", async () => {
     stubbedAsset.url =
       "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
