@@ -3862,6 +3862,8 @@ export const layerWithOptions = (
                     const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
                     const unload = (archiveThread: boolean) =>
                       unloadThread({ providerThread, archive: archiveThread }).pipe(
+                        // Retry a rejected unload before forgetting the detached thread.
+                        Effect.retry({ times: archiveThread ? 0 : 1 }),
                         Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                       );
                     yield* unload(archive).pipe(
