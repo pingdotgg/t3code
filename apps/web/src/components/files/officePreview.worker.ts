@@ -61,7 +61,7 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
           isFormula: signedColumns?.includes(column) ?? false,
         }));
       });
-      reply({ type: "sheet-copy", text: toTsv(cells) });
+      reply({ type: "sheet-copy", sheet: input.sheet, text: toTsv(cells) });
       return;
     }
     reply({

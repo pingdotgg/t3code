@@ -92,4 +92,4 @@ export type OfficeWorkerResult =
       readonly index: number;
       readonly rows: string[][];
     }
-  | { readonly type: "sheet-copy"; readonly text: string };
+  | { readonly type: "sheet-copy"; readonly sheet: number; readonly text: string };

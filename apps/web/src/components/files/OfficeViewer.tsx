@@ -8,7 +8,6 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { toastManager } from "~/components/ui/toast";
 
 import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
@@ -30,12 +29,6 @@ const DocumentPages = lazy(() => import("./DocumentPages"));
 const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
-
-interface SheetClipboardSession {
-  sheet: number;
-  pending?: ReturnType<typeof Promise.withResolvers<string>>;
-  staged?: string;
-}
 
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
@@ -104,13 +97,17 @@ function ExtendedOfficeViewer(props: {
     OfficeWorkerResult,
     { type: "notebook" }
   > | null>(null);
+  const [sheetCopy, setSheetCopy] = useState<Extract<
+    OfficeWorkerResult,
+    { type: "sheet-copy" }
+  > | null>(null);
   const [workbook, setWorkbook] = useState<Workbook | null>(null);
   const [count, setCount] = useState(0);
   const [fileSize, setFileSize] = useState(props.sizeBytes);
   const [page, setPage] = useState(0);
   const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
-  const clipboardSession = useRef<SheetClipboardSession>({ sheet: 0 });
+  const selectedSheet = useRef(0);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
@@ -127,7 +124,6 @@ function ExtendedOfficeViewer(props: {
     workerRef.current = worker;
     const fail = (message: string) => {
       if (!controller.signal.aborted) setError(message);
-      clipboardSession.current.pending?.reject(new Error(message));
       controller.abort();
       worker.terminate();
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -168,8 +164,9 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setWorkbook(result);
         setCount(result.sheets.length);
+        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current });
       } else if (result.type === "sheet-copy") {
-        clipboardSession.current.pending?.resolve(result.text);
+        if (result.sheet === selectedSheet.current) setSheetCopy(result);
       } else if (result.type === "sheet-page") {
         const key = `${result.sheet}:${result.index}`;
         pendingPages.current.delete(key);
@@ -193,9 +190,6 @@ function ExtendedOfficeViewer(props: {
       );
     return () => {
       submitPassword.current = null;
-      const session = clipboardSession.current;
-      clipboardSession.current = { sheet: session.sheet };
-      session.pending?.reject(new Error("Office preview closed"));
       controller.abort();
       worker.terminate();
       workerRef.current = null;
@@ -203,57 +197,12 @@ function ExtendedOfficeViewer(props: {
     };
   }, [props.src, props.kind, props.sizeBytes]);
   const selectPage = (index: number) => {
-    const session = clipboardSession.current;
-    if (session.sheet !== index) {
-      session.sheet = index;
-      delete session.staged;
+    if (workbook && index !== selectedSheet.current) {
+      selectedSheet.current = index;
+      setSheetCopy(null);
+      workerRef.current?.postMessage({ type: "sheet-copy", sheet: index });
     }
     setPage(index);
-  };
-  const copySheet = async (clipboard: DataTransfer) => {
-    const session = clipboardSession.current;
-    if (session.staged !== undefined) {
-      clipboard.setData("text/plain", session.staged);
-      delete session.staged;
-      return;
-    }
-    if (session.pending) {
-      toastManager.add({ type: "info", title: m(msg("Another copy is in progress.")) });
-      return;
-    }
-    const worker = workerRef.current;
-    if (!worker) return;
-    const pending = Promise.withResolvers<string>();
-    session.pending = pending;
-    try {
-      worker.postMessage({ type: "sheet-copy", sheet: page });
-      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-        // Start the clipboard write during the gesture while the worker serializes the sheet.
-        const data = pending.promise.then((text) => new Blob([text], { type: "text/plain" }));
-        void data.catch(() => undefined);
-        try {
-          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
-          delete session.pending;
-          return;
-        } catch {
-          // A second native copy can write the staged text when async clipboard access is denied.
-        }
-      }
-      const text = await pending.promise;
-      if (clipboardSession.current === session && session.sheet === page) {
-        session.staged = text;
-        toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
-      }
-    } catch (cause) {
-      if (clipboardSession.current === session) {
-        toastManager.add({
-          type: "error",
-          title: gt("Could not copy file"),
-          description: thrownErrorMessage(cause, m) ?? gt("Try again."),
-        });
-      }
-    }
-    delete session.pending;
   };
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
@@ -301,6 +250,7 @@ function ExtendedOfficeViewer(props: {
       </Suspense>
     );
   const sheet = workbook?.sheets[page];
+  const copyText = sheetCopy?.sheet === page ? sheetCopy.text : undefined;
   const documentPage = previewDocument?.pages[page];
   const navigation = workbook ? "sheet" : (previewDocument?.navigation ?? "slide");
   const documentCount = previewDocument?.pages.length ?? 0;
@@ -424,6 +374,8 @@ function ExtendedOfficeViewer(props: {
             <p className="p-6 text-xs text-muted-foreground">
               <T>This sheet is empty.</T>
             </p>
+          ) : copyText === undefined ? (
+            <FileSurfaceLoading />
           ) : (
             <PreviewPositionKey
               value={filePositionKey === null ? null : `${filePositionKey}:${page}`}
@@ -435,7 +387,7 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                onCopyAll={copySheet}
+                onCopyAll={(clipboard) => clipboard.setData("text/plain", copyText)}
                 getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
                 loadPage={(index) => {
                   const key = `${page}:${index}`;
