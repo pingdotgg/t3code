@@ -455,6 +455,16 @@ describe("DesktopBrowserHost", () => {
       expect(painting).toEqual([true, false]);
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(5);
+      // Nor is a screenshot Chromium still has not answered when the turn ends.
+      yield* command(host, 8, "Page.captureScreenshot");
+      yield* settle;
+      yield* host.handleCommandLine(
+        encodeJson({ type: "turn", threadId: key.threadId, active: false }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      expect(debuggee.nativeCaptures()).toBe(7);
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(8);
 
       // Captures Electron never settles pile up no further than two.
       capturesStall = true;

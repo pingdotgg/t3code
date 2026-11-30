@@ -449,10 +449,12 @@ export const make = Effect.gen(function* () {
 
   /**
    * Chromium can leave a command unanswered, so the screenshot guard's release points
-   * also end every focus hold: a released relay has no one waiting, and a new document
-   * answers nothing pending from the old one. A released relay's screencast has no viewer.
+   * also end every focus hold and stop prodding unanswered captures: a released relay has no
+   * one waiting, and a new document answers nothing pending from the old one. A released
+   * relay's screencast has no viewer.
    */
   const dropFocusHolds = (tab: AttachedTab) => {
+    tab.frameWaits.clear();
     tab.focusPending.clear();
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
