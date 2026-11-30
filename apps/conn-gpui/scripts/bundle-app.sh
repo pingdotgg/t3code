@@ -75,6 +75,8 @@ if [[ -z "$BROWSER_PANEL_BIN" ]]; then
   exit 1
 fi
 cp "$BROWSER_PANEL_BIN" "$APP/Contents/MacOS/conn-browser-panel"
+mkdir -p "$APP/Contents/Resources"
+cp "$ROOT/icons/Conn.icns" "$APP/Contents/Resources/Conn.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -83,6 +85,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>conn-app</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleName</key><string>Conn GPUI</string>
+  <key>CFBundleIconFile</key><string>Conn</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

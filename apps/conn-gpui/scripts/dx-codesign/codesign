@@ -48,6 +48,21 @@ if [[ "$HAS_EXPECTED_SIGN" == "1" && -n "$EXPECTED_NORM" && "$TARGET_NORM" == "$
     /usr/bin/plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
   fi
 
+  # `dx` names the app after the binary (`ConnApp`); show the product name instead.
+  if [[ -n "${CONN_DX_APP_NAME:-}" && -f "$PLIST" ]]; then
+    /usr/bin/plutil -replace CFBundleName -string "$CONN_DX_APP_NAME" "$PLIST"
+    /usr/bin/plutil -replace CFBundleDisplayName -string "$CONN_DX_APP_NAME" "$PLIST"
+  fi
+
+  # `dx` names `icon.icns` in Info.plist but ships no file; add the shared Conn icon.
+  if [[ -n "${CONN_DX_ICON:-}" && -f "${CONN_DX_ICON}" ]]; then
+    mkdir -p "$TARGET_REAL/Contents/Resources"
+    cp "$CONN_DX_ICON" "$TARGET_REAL/Contents/Resources/icon.icns"
+    if [[ -f "$PLIST" ]]; then
+      /usr/bin/plutil -replace CFBundleIconFile -string "icon.icns" "$PLIST"
+    fi
+  fi
+
   ENTITLEMENT_ARGS=()
   if [[ -n "${CONN_DEV_ENTITLEMENTS:-}" && -f "${CONN_DEV_ENTITLEMENTS}" ]]; then
     ENTITLEMENT_ARGS+=(--entitlements "$CONN_DEV_ENTITLEMENTS")

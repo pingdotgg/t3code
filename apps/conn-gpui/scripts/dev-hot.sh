@@ -99,9 +99,22 @@ SIGN_IDENTITY="$(pick_signing_identity)"
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   # Vault Mac is App-Sandboxed and verifies the parent's code signature on disk, so in live mode
   # place the signed dev bundle in `/Applications` (matching `scripts/bundle-app.sh --install`)
-  # and point `dx`'s `ConnApp.app` staging path at it.
+  # and point `dx`'s `ConnApp.app` staging path at it. dx names the bundle after the binary
+  # (`conn-app` -> `ConnApp`); the installed copy is `Conn.app` and the codesign wrapper
+  # names it Conn.
   if [[ "$SANDBOX" == "0" ]]; then
-    INSTALL_APP="${CONN_DEV_APP_INSTALL_PATH:-/Applications/Conn GPUI Dev.app}"
+    INSTALL_APP="${CONN_DEV_APP_INSTALL_PATH:-/Applications/Conn.app}"
+    # Never build into another app that holds the name (the Electron Conn was `Conn.app`).
+    # Only read the id of an app that exists: PlistBuddy prints "File Doesn't Exist, Will
+    # Create…" on stdout for a missing plist, which must not count as a foreign id.
+    INSTALLED_ID=""
+    if [[ -f "$INSTALL_APP/Contents/Info.plist" ]]; then
+      INSTALLED_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INSTALL_APP/Contents/Info.plist" 2>/dev/null || true)"
+    fi
+    if [[ -n "$INSTALLED_ID" && "$INSTALLED_ID" != "$BUNDLE_ID" ]]; then
+      echo "$INSTALL_APP is $INSTALLED_ID, not $BUNDLE_ID; rename it or set CONN_DEV_APP_INSTALL_PATH" >&2
+      exit 1
+    fi
     if [[ -w "$(dirname "$INSTALL_APP")" ]]; then
       mkdir -p "$(dirname "$DEV_APP_BUNDLE")" "$INSTALL_APP"
       if [[ -L "$DEV_APP_BUNDLE" ]]; then
@@ -118,6 +131,8 @@ if [[ "$SIGN_IDENTITY" != "-" ]]; then
 
   rm -f "$DEV_APP_BUNDLE/index.html"
   export CONN_DX_SIGN_BUNDLE="$DEV_APP_BUNDLE"
+  export CONN_DX_ICON="$ROOT/icons/Conn.icns"
+  export CONN_DX_APP_NAME="Conn"
   export CONN_DX_SIGN_IDENTITY="$SIGN_IDENTITY"
   export CONN_DX_BUNDLE_ID="$BUNDLE_ID"
   export PATH="$ROOT/scripts/dx-codesign:$PATH"
