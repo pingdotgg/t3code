@@ -77,7 +77,7 @@ export type OfficeWorkerResult =
         name: string | undefined;
         rows: string[][];
         /** Visible row and column offsets of signed numeric values. */
-        signedNumberColumns: Readonly<Partial<Record<number, readonly number[]>>>;
+        signedNumberColumns: Partial<Record<number, number[]>>;
         truncated: boolean;
         rowCount: number;
         columns: number;
