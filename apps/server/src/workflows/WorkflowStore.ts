@@ -1220,16 +1220,12 @@ export const make = Effect.gen(function* () {
         SELECT * FROM workflow_runs WHERE parent_run_id = ${runId} AND ended_at IS NULL
       `.pipe(Effect.orDie);
     }),
-    stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(function* (
-      runId,
-      except,
-      stopped: ReadonlyArray<string>,
-      closeUnstarted: boolean,
-    ) {
-      const at = yield* now;
-      yield* write(
-        runId,
-        sql`
+    stepsCancelled: Effect.fn("WorkflowStore.stepsCancelled")(
+      function* (runId, except, stopped, closeUnstarted) {
+        const at = yield* now;
+        yield* write(
+          runId,
+          sql`
           UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
           WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
             AND (
@@ -1237,8 +1233,9 @@ export const make = Effect.gen(function* () {
               OR ${sql.in("name", stopped)}
             )
         `,
-      );
-    }),
+        );
+      },
+    ),
     runsToEnd: Effect.fn("WorkflowStore.runsToEnd")(function* (step, tries) {
       return yield* sql<
         RunRow & { end_attempts: number | bigint | null; end_ended_at: string | null }
