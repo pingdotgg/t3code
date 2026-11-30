@@ -12258,7 +12258,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             continue;
           }
           const text = typeof answer === "string" ? answer : answer.join(", ");
-          const note = notesByQuestionId?.[question.id];
+          const note =
+            notesByQuestionId !== undefined && Object.hasOwn(notesByQuestionId, question.id)
+              ? notesByQuestionId[question.id]
+              : undefined;
           replies.push(
             `${question.question}\n${text.trim()}${note === undefined ? "" : `\nNote: ${note}`}`,
           );

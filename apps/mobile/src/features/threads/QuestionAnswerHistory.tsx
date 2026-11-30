@@ -66,7 +66,9 @@ export function QuestionAnswerHistory(props: {
               {getQuestionAnswerText(props.answer.answers[questionId])}
             </Text>
           ) : null}
-          {props.answer.notesByQuestionId?.[questionId] ? (
+          {props.answer.notesByQuestionId &&
+          Object.hasOwn(props.answer.notesByQuestionId, questionId) &&
+          props.answer.notesByQuestionId[questionId] ? (
             <Text className="ml-3 text-sm text-foreground-muted">
               {gt("Note: {note}", {
                 note: getQuestionAnswerText(props.answer.notesByQuestionId[questionId]),

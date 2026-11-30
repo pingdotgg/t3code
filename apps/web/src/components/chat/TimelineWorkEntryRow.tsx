@@ -855,7 +855,9 @@ function QuestionAnswerHistory({
               {getQuestionAnswerText(answer.answers[questionId])}
             </p>
           ) : null}
-          {answer.notesByQuestionId?.[questionId] ? (
+          {answer.notesByQuestionId &&
+          Object.hasOwn(answer.notesByQuestionId, questionId) &&
+          answer.notesByQuestionId[questionId] ? (
             <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
               {gt("Note: {note}", {
                 note: getQuestionAnswerText(answer.notesByQuestionId[questionId]),

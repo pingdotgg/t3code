@@ -3032,7 +3032,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             options,
             supportsNote: true,
           },
-          { id: "shade", header: "Shade", question: "Which shade?", options },
+          { id: "constructor", header: "Shade", question: "Which shade?", options },
         ],
       );
       const rejected = yield* orchestrator
@@ -3041,8 +3041,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           commandId: CommandId.make("runtime-question-note-invalid"),
           threadId,
           requestId,
-          answers: { color: "Blue", shade: "Red" },
-          notesByQuestionId: { shade: "darker" },
+          answers: { color: "Blue", constructor: "Red" },
+          notesByQuestionId: { constructor: "darker" },
         })
         .pipe(Effect.result);
       assert.equal(rejected._tag, "Failure");
@@ -3052,7 +3052,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make("runtime-question-note-answer"),
         threadId,
         requestId,
-        answers: { color: "Blue", shade: "Red" },
+        answers: { color: "Blue", constructor: "Red" },
         notesByQuestionId: { color: "keep the old one for a release" },
       });
       const answered = yield* orchestrator.getThreadProjection(threadId);
