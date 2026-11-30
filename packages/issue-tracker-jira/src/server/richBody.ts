@@ -1,6 +1,6 @@
 import type { IssueRichBlock } from "@t3tools/contracts";
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { attr, blocks, children, isNode, quoteMarkdown, type AdfNode } from "./adf.ts";
+import { attr, blocks, children, isNode, type AdfNode } from "./adf.ts";
 
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -119,6 +119,21 @@ export function richBody(
         const image = matched.get(node);
         return image ? [image] : undefined;
       }
+      case "bulletList":
+      case "orderedList": {
+        const items = children(node).map((item) => render(children(item)));
+        if (!items.some((item) => item.some((part) => part.kind !== "markdown"))) {
+          return undefined;
+        }
+        const order = Number(node.attrs?.["order"]);
+        const start =
+          node.type === "orderedList"
+            ? Number.isSafeInteger(order) && order > 0
+              ? order
+              : 1
+            : null;
+        return [{ kind: "list", start, items }];
+      }
       case "mediaSingle":
       case "mediaGroup":
       case "layoutSection":
@@ -130,9 +145,7 @@ export function richBody(
       case "blockquote": {
         const result = render(children(node));
         return result.some((part) => part.kind !== "markdown")
-          ? result.map((part) =>
-              part.kind === "markdown" ? { ...part, text: quoteMarkdown(part.text) } : part,
-            )
+          ? [{ kind: "quote", blocks: result }]
           : undefined;
       }
       case "paragraph": {

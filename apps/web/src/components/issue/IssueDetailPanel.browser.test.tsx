@@ -89,11 +89,34 @@ vi.mock(import("~/state/issues"), async (original) => {
       bodyEditorHtml: "<p>Sample description</p>",
       richBody: [
         {
+          kind: "quote",
+          blocks: [
+            {
+              kind: "list",
+              start: 4,
+              items: [
+                [
+                  { kind: "markdown", text: "Check the example." },
+                  { kind: "image", attachmentId: "11", alt: "Fixture image" },
+                ],
+                [{ kind: "markdown", text: "Continue." }],
+              ],
+            },
+          ],
+        },
+        {
           kind: "expand",
           title: "Runbook notes",
           blocks: [{ kind: "markdown", text: "Internal troubleshooting steps." }],
         },
       ],
+    }),
+  );
+  const imageAtom = Atom.make(
+    AsyncResult.success({
+      mimeType: "image/png",
+      base64:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/SKkAAAAASUVORK5CYII=",
     }),
   );
   const candidatesAtom = Atom.make(
@@ -116,6 +139,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       ...actual.issueEnvironment,
       detail: (({ input }: { input: { key: string } }) =>
         input.key === "SUP-12" ? serviceDeskAtom : detailAtom) as never,
+      image: (() => imageAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -278,5 +302,19 @@ describe("IssueDetailPanel", () => {
         body: expect.stringMatching(/<(b|strong)>We have shipped a fix\.<\/(b|strong)>/),
       },
     });
+  });
+
+  it("renders a Jira attachment inside its quoted and numbered list item", async () => {
+    await using screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-12" }}
+      />,
+    );
+    const list = screen.container.querySelector("blockquote ol");
+    expect(list?.getAttribute("start")).toBe("4");
+    expect(list?.children.length).toBe(2);
+    await expect.element(page.getByRole("img", { name: "Fixture image" })).toBeVisible();
+    expect(list?.querySelector("li img")?.getAttribute("alt")).toBe("Fixture image");
   });
 });

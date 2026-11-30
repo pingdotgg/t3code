@@ -196,6 +196,26 @@ function IssueBodyBlock({
       return <JiraExpand block={block} context={context} />;
     case "image":
       return <JiraImage key={block.attachmentId} block={block} context={context} />;
+    case "quote":
+      return (
+        <View className="border-s-2 border-separator ps-3">
+          <IssueRichBody blocks={block.blocks} context={context} />
+        </View>
+      );
+    case "list":
+      return (
+        <View role="list" className="gap-2">
+          {block.items.map((item, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- Jira list items are identified by document position
+            <View key={index} role="listitem" className="flex-row items-start gap-2">
+              <Text>{block.start === null ? "•" : `${block.start + index}.`}</Text>
+              <View className="min-w-0 flex-1">
+                <IssueRichBody blocks={item} context={context} />
+              </View>
+            </View>
+          ))}
+        </View>
+      );
     case "table":
       return <JiraTable block={block} context={context} />;
   }

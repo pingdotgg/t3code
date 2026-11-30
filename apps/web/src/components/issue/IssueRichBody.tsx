@@ -112,6 +112,30 @@ function IssueBodyBlock({
       return <JiraExpand block={block} context={context} />;
     case "image":
       return <JiraImage key={block.attachmentId} block={block} context={context} />;
+    case "quote":
+      return (
+        <blockquote className="border-s-2 border-border ps-3">
+          <IssueRichBody blocks={block.blocks} context={context} />
+        </blockquote>
+      );
+    case "list": {
+      const List = block.start === null ? "ul" : "ol";
+      return (
+        <List
+          start={block.start ?? undefined}
+          className={
+            block.start === null ? "ms-5 list-disc space-y-2" : "ms-5 list-decimal space-y-2"
+          }
+        >
+          {block.items.map((item, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- Jira list items are identified by document position
+            <li key={index}>
+              <IssueRichBody blocks={item} context={context} />
+            </li>
+          ))}
+        </List>
+      );
+    }
     case "table":
       return (
         <div className="max-w-full overflow-x-auto rounded-md border border-border/60">

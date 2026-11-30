@@ -126,4 +126,54 @@ describe("Jira visual editing", () => {
       { type: "expand", attrs: { title: "Outer" }, content: expandedText },
     ]);
   });
+
+  it("honors explicit defaults and removed HTML attributes while keeping Jira metadata", () => {
+    const doc = {
+      type: "doc",
+      version: 1,
+      content: [
+        {
+          type: "orderedList",
+          attrs: { order: 5, localId: "numbered-list" },
+          content: [{ type: "listItem", content: [{ type: "paragraph" }] }],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  attrs: { colspan: 2, rowspan: 2, background: "#eee" },
+                  content: [{ type: "paragraph" }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "codeBlock",
+          attrs: { language: "typescript", localId: "code-block" },
+          content: [{ type: "text", text: "const count = 2" }],
+        },
+      ],
+    };
+    const html = editorHtml(doc)!;
+    const after = editorDocument(
+      html
+        .replace('start="5"', 'start="1"')
+        .replace('colspan="2"', 'colspan="1"')
+        .replace(' rowspan="2"', "")
+        .replace(' data-language="typescript"', ""),
+      doc,
+    );
+    expect(after?.content?.[0]?.attrs).toEqual({ order: 1, localId: "numbered-list" });
+    expect(after?.content?.[1]?.content?.[0]?.content?.[0]?.attrs).toEqual({
+      colspan: 1,
+      background: "#eee",
+    });
+    expect(after?.content?.[2]?.attrs).toEqual({ localId: "code-block" });
+    expect(editorDocument(editorHtml(after)!, after)).toEqual(after);
+  });
 });
