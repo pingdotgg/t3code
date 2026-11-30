@@ -1382,7 +1382,7 @@ export function VoiceSettingsPanel() {
     setMicrophones(devices);
     updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open; a layout cleanup ends the scan session at unmount commit
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone changes while settings are open; layout cleanup ends the scan session in the unmount commit
   useLayoutEffect(() => {
     const scans = { latest: 0 };
     microphoneScans.current = scans;
