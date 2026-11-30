@@ -35,6 +35,10 @@
       "types": "./src/server/pullRequestChecks.ts",
       "import": "./src/server/pullRequestChecks.ts"
     },
+    "./server/Deployments": {
+      "types": "./src/server/Deployments.ts",
+      "import": "./src/server/Deployments.ts"
+    },
     "./server/IssueTracker": {
       "types": "./src/server/IssueTracker.ts",
       "import": "./src/server/IssueTracker.ts"

@@ -225,6 +225,12 @@ import {
   ThreadIssueKey,
 } from "./issue.ts";
 import {
+  DeploymentListInput,
+  DeploymentListResult,
+  DeploymentOperationError,
+  DeploymentUnavailableError,
+} from "./deployment.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -705,6 +711,9 @@ export const WS_METHODS = {
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
   pullRequestsSetLabels: "pullRequests.setLabels",
+
+  // Issue tracking methods
+  deploymentsList: "deployments.list",
 
   // Issue tracking methods
   issuesList: "issues.list",
@@ -1451,6 +1460,18 @@ const WsPullRequestsSetLabelsRpc = Rpc.make(WS_METHODS.pullRequestsSetLabels, {
   payload: PullRequestLabelChangeInput,
   success: Schema.Void,
   error: PullRequestRpcError,
+});
+
+const DeploymentRpcError = Schema.Union([
+  DeploymentUnavailableError,
+  DeploymentOperationError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsDeploymentsListRpc = Rpc.make(WS_METHODS.deploymentsList, {
+  payload: DeploymentListInput,
+  success: DeploymentListResult,
+  error: DeploymentRpcError,
 });
 
 const IssueRpcError = Schema.Union([
@@ -2498,6 +2519,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsDeploymentsListRpc,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

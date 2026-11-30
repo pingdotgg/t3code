@@ -1,0 +1,44 @@
+# Deployments: a repository's recent deployments, newest first, each with its latest
+# status. `state` is the deployment's own rollup; `latestStatus` carries the time it last
+# moved and the links people follow (the deployed site, else the run log).
+
+fragment DeploymentRow on Deployment {
+  id
+  environment
+  originalEnvironment
+  state
+  description
+  commitOid
+  ref {
+    name
+  }
+  createdAt
+  creator {
+    login
+    avatarUrl
+    ... on User {
+      name
+    }
+  }
+  latestStatus {
+    state
+    description
+    environmentUrl
+    logUrl
+    createdAt
+  }
+}
+
+query DeploymentList($owner: String!, $name: String!, $rows: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    deployments(first: $rows, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ...DeploymentRow
+      }
+    }
+  }
+}

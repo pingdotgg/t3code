@@ -5,6 +5,7 @@ import {
   RunId,
   SourceControlProviderKind,
   ThreadId,
+  type DeploymentListEntry,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
@@ -13,10 +14,12 @@ import { render } from "../../test/render";
 import "../index.css";
 import { ensureClientSettingsHydrated } from "../hooks/useSettings";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import { type MergedDeploymentListView, useDeploymentList } from "../state/deployments";
 import {
   useAllEnvironmentShellsBootstrapped,
   useDelegatedUnderParent,
   useQuietThreadShells,
+  useServerConfigs,
 } from "../state/entities";
 import { type MergedPullRequestListView, usePullRequestList } from "../state/pullRequests";
 import { makeThreadFixture } from "../test-fixtures";
@@ -27,6 +30,7 @@ import { useSettingsProjectGroups } from "./settings/useSettingsProjectGroups";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/deployments", { spy: true });
 vi.mock("../state/pullRequests", { spy: true });
 vi.mock("./settings/useSettingsProjectGroups", { spy: true });
 
@@ -53,8 +57,60 @@ function setupDashboard() {
   vi.mocked(useSettingsProjectGroups).mockReturnValue([group!]);
   vi.mocked(useAllEnvironmentShellsBootstrapped).mockReturnValue(true);
   vi.mocked(useDelegatedUnderParent).mockReturnValue(new Set());
+  vi.mocked(useServerConfigs).mockReturnValue(serverConfigs(true));
   vi.mocked(usePullRequestList).mockReturnValue(pullRequestView({}));
+  vi.mocked(useDeploymentList).mockReturnValue(deploymentView({}));
   return { project, group: group! };
+}
+
+function serverConfigs(deployments: boolean) {
+  return new Map([[environmentId, { environment: { capabilities: { deployments } } }]]) as never;
+}
+
+type DeploymentListView = MergedDeploymentListView;
+
+function deploymentView(overrides: Partial<DeploymentListView>): DeploymentListView {
+  return {
+    answers: [],
+    error: null,
+    isPending: false,
+    refresh: () => {},
+    retry: () => {},
+    ...overrides,
+  };
+}
+
+function deploymentEntry(overrides: Partial<DeploymentListEntry> & { id: string }) {
+  return {
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    repository: "acme/dashboard",
+    environment: "production",
+    state: "success",
+    sha: "0123456789abcdef0123456789abcdef01234567",
+    url: `https://example.com/${overrides.id}`,
+    creator: null,
+    createdAt: "2026-11-29T00:00:00.000Z",
+    updatedAt: "2026-11-30T00:00:00.000Z",
+    projectId: "dashboard-project",
+    projectTitle: "Dashboard project",
+    ...overrides,
+  } as DeploymentListEntry;
+}
+
+function deploymentListData(entries: ReadonlyArray<DeploymentListEntry>) {
+  return [
+    [
+      environmentId,
+      {
+        providers: [],
+        entries,
+        errors: [],
+        truncated: false,
+        nextCursors: {},
+      },
+    ],
+  ] as DeploymentListView["answers"];
 }
 
 function pullRequestView(overrides: Partial<MergedPullRequestListView>): MergedPullRequestListView {
@@ -268,4 +324,93 @@ it("retries pull requests after a load failure", async () => {
   screen.getByText("Couldn't load pull requests.");
   await screen.getByRole("button", { name: "Retry" }).click();
   expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("lists recent deployments with their state", async () => {
+  await ensureClientSettingsHydrated();
+  const { group } = setupDashboard();
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useDeploymentList).mockReturnValue(
+    deploymentView({
+      answers: deploymentListData([
+        deploymentEntry({ id: "one", environment: "production", state: "success", ref: "main" }),
+        deploymentEntry({ id: "two", environment: "staging", state: "failure" }),
+      ]),
+    }),
+  );
+
+  await using screen = await render(
+    <SidebarProvider>
+      <ProjectDashboard projectKey={group.projectKey} />
+    </SidebarProvider>,
+    { router: `/project-overview/${group.projectKey}` },
+  );
+
+  screen.getByText("Recent deployments");
+  screen.getByText("production");
+  screen.getByText("staging");
+  screen.getByText("Successful");
+  screen.getByText("Failed");
+  const row = screen.container.querySelector('a[href="https://example.com/one"]');
+  expect(row?.textContent).toContain("acme/dashboard");
+  expect(row?.textContent).toContain("main");
+});
+
+it("shows deployments loading and empty states", async () => {
+  await ensureClientSettingsHydrated();
+  const { group } = setupDashboard();
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useDeploymentList).mockReturnValue(deploymentView({ isPending: true }));
+
+  await using loading = await render(
+    <SidebarProvider>
+      <ProjectDashboard projectKey={group.projectKey} />
+    </SidebarProvider>,
+    { router: `/project-overview/${group.projectKey}` },
+  );
+  loading.getByText("Loading deployments…");
+
+  vi.mocked(useDeploymentList).mockReturnValue(deploymentView({ answers: deploymentListData([]) }));
+  await using empty = await render(
+    <SidebarProvider>
+      <ProjectDashboard projectKey={group.projectKey} />
+    </SidebarProvider>,
+    { router: `/project-overview/${group.projectKey}` },
+  );
+  empty.getByText("No recent deployments.");
+});
+
+it("retries deployments after a load failure", async () => {
+  await ensureClientSettingsHydrated();
+  const { group } = setupDashboard();
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  const retry = vi.fn();
+  vi.mocked(useDeploymentList).mockReturnValue(deploymentView({ error: "offline", retry }));
+
+  await using screen = await render(
+    <SidebarProvider>
+      <ProjectDashboard projectKey={group.projectKey} />
+    </SidebarProvider>,
+    { router: `/project-overview/${group.projectKey}` },
+  );
+
+  screen.getByText("Couldn't load deployments.");
+  await screen.getByRole("button", { name: "Retry" }).click();
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+it("hides deployments where the server answers no listing", async () => {
+  await ensureClientSettingsHydrated();
+  const { group } = setupDashboard();
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  vi.mocked(useServerConfigs).mockReturnValue(serverConfigs(false));
+
+  await using screen = await render(
+    <SidebarProvider>
+      <ProjectDashboard projectKey={group.projectKey} />
+    </SidebarProvider>,
+    { router: `/project-overview/${group.projectKey}` },
+  );
+
+  expect(screen.container.textContent).not.toContain("Recent deployments");
 });

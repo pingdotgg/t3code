@@ -1,24 +1,33 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { DeploymentState, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
   CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  CircleXIcon,
   HistoryIcon,
   RadioIcon,
+  RocketIcon,
   SettingsIcon,
 } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "~/lib/utils";
+
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
+import { useDeploymentList } from "../state/deployments";
 import {
   useAllEnvironmentShellsBootstrapped,
   useDelegatedUnderParent,
   useQuietThreadShells,
+  useServerConfigs,
 } from "../state/entities";
 import { usePullRequestList } from "../state/pullRequests";
 import { formatDateTimeTimestamp } from "../timestampFormat";
@@ -32,6 +41,7 @@ import { useSettingsProjectGroups } from "./settings/useSettingsProjectGroups";
 import { WorkspacePageContainer } from "./WorkspacePageContainer";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarInset } from "./ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
@@ -187,6 +197,7 @@ function ProjectActivity({ group }: { group: SidebarProjectSnapshot }) {
               rows={recent}
             />
             <DashboardPullRequests group={group} />
+            <DashboardDeployments group={group} />
           </div>
         </div>
       )}
@@ -404,6 +415,178 @@ function DashboardPullRequests({ group }: { group: SidebarProjectSnapshot }) {
               <T>Show fewer pull requests</T>
             ) : (
               gt("Show all {count} pull requests", { count: entries.length })
+            )}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+const DEPLOYMENT_LIMIT = 10;
+
+const DEPLOYMENT_STATE_PRESENTATION = {
+  pending: {
+    Icon: CircleDotIcon,
+    toneClassName: "text-amber-600 dark:text-amber-400/90",
+  },
+  in_progress: {
+    Icon: CircleDotIcon,
+    toneClassName: "text-amber-600 dark:text-amber-400/90",
+  },
+  success: {
+    Icon: CircleCheckIcon,
+    toneClassName: "text-emerald-600 dark:text-emerald-300/90",
+  },
+  failure: {
+    Icon: CircleXIcon,
+    toneClassName: "text-destructive",
+  },
+  inactive: {
+    Icon: CircleDashedIcon,
+    toneClassName: "text-muted-foreground/70",
+  },
+} as const satisfies Record<
+  DeploymentState,
+  { Icon: typeof CircleCheckIcon; toneClassName: string }
+>;
+
+function deploymentStateLabel(state: DeploymentState, gt: ReturnType<typeof useGT>): string {
+  switch (state) {
+    case "pending":
+      return gt("Pending");
+    case "in_progress":
+      return gt("In progress");
+    case "success":
+      return gt("Successful");
+    case "failure":
+      return gt("Failed");
+    case "inactive":
+      return gt("Inactive");
+  }
+}
+
+function DashboardDeployments({ group }: { group: SidebarProjectSnapshot }) {
+  const gt = useGT();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const configs = useServerConfigs();
+  const [expanded, setExpanded] = useState(false);
+  const projectIdsByEnvironment = new Map<EnvironmentId, ProjectId[]>();
+  for (const member of group.memberProjects) {
+    const projectIds = projectIdsByEnvironment.get(member.environmentId) ?? [];
+    projectIds.push(member.id);
+    projectIdsByEnvironment.set(member.environmentId, projectIds);
+  }
+  // Older servers answer no deployments listing; the section stays hidden there.
+  const targets = [...projectIdsByEnvironment]
+    .filter(
+      ([environmentId]) =>
+        configs.get(environmentId)?.environment.capabilities.deployments === true,
+    )
+    .map(([environmentId, projectIds]) => ({
+      environmentId,
+      input: { projectIds, limit: DEPLOYMENT_LIMIT },
+    }));
+  const deployments = useDeploymentList(targets);
+  if (targets.length === 0) return null;
+  const entries = deployments.answers
+    .flatMap(([, result]) => result.entries)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const visibleRows = expanded ? entries : entries.slice(0, INITIAL_THREAD_COUNT);
+
+  return (
+    <section className="min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card">
+      <h2 className="flex items-center gap-2 px-4 py-3.5 text-sm font-medium">
+        <RocketIcon aria-hidden className="size-4 text-muted-foreground" />
+        {gt("Recent deployments")}
+        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{entries.length}</span>
+      </h2>
+      {deployments.isPending && deployments.answers.length === 0 ? (
+        <p
+          role="status"
+          className="border-t border-border/60 px-4 py-4 text-sm text-muted-foreground"
+        >
+          <T>Loading deployments…</T>
+        </p>
+      ) : deployments.error !== null && deployments.answers.length === 0 ? (
+        <div className="flex items-center justify-between gap-3 border-t border-border/60 px-4 py-4">
+          <p className="text-sm text-muted-foreground">
+            <T>Couldn't load deployments.</T>
+          </p>
+          <Button variant="outline" size="sm" onClick={() => deployments.retry()}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : entries.length === 0 ? (
+        <p className="border-t border-border/60 px-4 py-4 text-sm text-muted-foreground">
+          <T>No recent deployments.</T>
+        </p>
+      ) : (
+        <ul className="divide-y divide-border/60 border-t border-border/60">
+          {visibleRows.map((entry) => {
+            const state = DEPLOYMENT_STATE_PRESENTATION[entry.state];
+            const label = deploymentStateLabel(entry.state, gt);
+            const source = `${entry.repository} · ${entry.ref ?? entry.sha.slice(0, 7)}`;
+            return (
+              <li key={`${entry.projectId}:${entry.id}`}>
+                <a
+                  href={entry.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-3 px-4 py-3 hover:bg-muted/55 focus-visible:bg-muted/55 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <div className="min-w-0 flex-1">
+                    <Tooltip>
+                      <TooltipTrigger render={<div className="truncate text-sm font-medium" />}>
+                        {entry.environment}
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{entry.environment}</TooltipPopup>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<div className="truncate text-xs text-muted-foreground" />}
+                      >
+                        {source}
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{source}</TooltipPopup>
+                    </Tooltip>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <SharedTooltipTrigger
+                      render={<span className="inline-flex shrink-0" />}
+                      label={label}
+                    >
+                      <state.Icon aria-hidden className={cn("size-3.5", state.toneClassName)} />
+                      <span className="sr-only">{label}</span>
+                    </SharedTooltipTrigger>
+                  </div>
+                  <div className="shrink-0 text-end text-xs text-muted-foreground">
+                    <time dateTime={entry.updatedAt}>
+                      {formatDateTimeTimestamp(entry.updatedAt, timestampFormat)}
+                    </time>
+                  </div>
+                  <ArrowUpRightIcon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {entries.length > INITIAL_THREAD_COUNT ? (
+        <div className="border-t border-border/60 px-2 py-1.5">
+          <Button
+            variant="ghost-muted"
+            size="sm"
+            onClick={() => setExpanded(!expanded)}
+            aria-expanded={expanded}
+          >
+            {expanded ? (
+              <T>Show fewer deployments</T>
+            ) : (
+              gt("Show all {count} deployments", { count: entries.length })
             )}
           </Button>
         </div>
