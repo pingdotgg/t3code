@@ -296,9 +296,9 @@ export function continueIssuePage(
     return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
   }
   const failed = failedIssueCursors(next, asked);
-  const moreErrors = page.moreErrors
-    .map((more) => ({ ...more, asked: more.asked.filter((key) => !(key in asked)) }))
-    .filter((more) => more.asked.length > 0);
+  // An older server's error names no scope, so it may sit beside several cursors; any retry of
+  // them clears it rather than leaving it under a tracker that has since answered.
+  const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
   for (const error of next.errors) {
     const keys = error.cursorKey === undefined ? [...failed] : [error.cursorKey];
     const retryKeys = keys.filter((key) => key in asked);

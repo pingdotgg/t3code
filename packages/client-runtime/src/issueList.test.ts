@@ -16,6 +16,7 @@ import {
   issueCursorsForHost,
   issueFilterScopes,
   issueMoreFailureForHost,
+  loadIssuePage,
   rereadIssuePage,
   type HeldIssuePage,
 } from "./issueList.ts";
@@ -45,7 +46,7 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
   };
 }
 
-function answer(overrides: Partial<IssueListResult>): IssueListResult {
+function answer(overrides: Partial<IssueListResult> = {}): IssueListResult {
   return { viewers: {}, trackers: [], entries: [], errors: [], nextCursors: {}, ...overrides };
 }
 
@@ -97,6 +98,18 @@ describe("continueIssuePage", () => {
       issueCursorsForHost(next.nextCursors, "github.com"),
     );
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
+  });
+
+  it("clears an older server's unscoped error once a tracker it may belong to is retried", () => {
+    const linearFailure = { ...failure, message: "Linear failed" };
+    const failed = continueIssuePage(
+      hold(answer({ nextCursors: cursors })),
+      answer({ errors: [failure, linearFailure], nextCursors: cursors }),
+      cursors,
+    );
+    const github = issueCursorsForHost(cursors, "github.com");
+    const retried = continueIssuePage(failed, answer({ entries: [entry({ key: "2" })] }), github);
+    expect(retried.errors.map((error) => error.message)).not.toContain("rate limited");
   });
 
   it("shows a failed Load more only under the tracker it asked for", () => {
@@ -412,5 +425,144 @@ describe("groupIssues", () => {
       "https://linear.app/acme/issue/ENG-1",
       "https://linear.app/globex/issue/ENG-1",
     ]);
+  });
+});
+
+describe("rereadIssuePage after a failed refresh", () => {
+  const apiKey = "github.com acme/api";
+  const team = "linear.app account/eng";
+  const cursors = { [apiKey]: "a2", [team]: "b2" };
+  const issue = (key: string, cursorKey = apiKey) =>
+    cursorKey === team
+      ? entry({
+          key,
+          cursorKey,
+          tracker: "linear" as IssueTrackerKind,
+          host: "linear.app",
+          scope: "ENG",
+          url: `https://linear.app/issues/${key}`,
+        })
+      : entry({ key, cursorKey });
+  const apiFirst = issue("api-first");
+  const apiSecond = issue("api-second");
+  const teamFirst = issue("team-first", team);
+  const teamSecond = issue("team-second", team);
+  const apiError = {
+    projectId: api,
+    projectTitle: "api",
+    message: "api failed",
+    cursorKey: apiKey,
+  };
+  const teamError = { ...apiError, message: "team failed", cursorKey: team };
+
+  function loaded() {
+    return continueIssuePage(
+      hold(answer({ entries: [apiFirst, teamFirst], nextCursors: cursors })),
+      answer({ entries: [apiSecond, teamSecond], nextCursors: { [apiKey]: "a3" } }),
+    );
+  }
+
+  it("keeps the failed first-page scope when a sibling sharing its project answers", async () => {
+    const refreshed = answer({ entries: [apiFirst], errors: [teamError] });
+    const held = holdIssuePages(
+      [[environmentId, refreshed]],
+      new Map([[environmentId, loaded()]]),
+    ).get(environmentId)!;
+    const reread = await rereadIssuePage({ ...held, rereading: refreshed }, async () => {
+      throw new Error("The first-page failure has no continuation cursor");
+    });
+    expect(reread.entries.map(({ key }) => key)).toEqual([
+      "api-first",
+      "team-first",
+      "team-second",
+    ]);
+    expect(reread.errors).toEqual([teamError]);
+  });
+
+  it("keeps a displaced first-page row through a failed reread and removes it on retry", async () => {
+    const refreshed = answer({ entries: [issue("new"), teamFirst], nextCursors: cursors });
+    const failed = await rereadIssuePage({ ...loaded(), rereading: refreshed }, async () =>
+      answer({ errors: [apiError, teamError], nextCursors: cursors }),
+    );
+    expect(failed.entries.map(({ key }) => key)).toContain(apiFirst.key);
+    const retried = await loadIssuePage(failed, { [apiKey]: cursors[apiKey] }, async () =>
+      answer({ entries: [apiSecond] }),
+    );
+    expect(retried.entries.map(({ key }) => key)).toEqual([
+      "new",
+      "team-first",
+      "api-second",
+      "team-second",
+    ]);
+    expect(retried.errors).toEqual([teamError]);
+  });
+
+  it.each([false, true])(
+    "reuses an older server's account-scoped rows (ambiguous account: %s)",
+    async (ambiguous) => {
+      const { cursorKey: _firstKey, ...first } = teamFirst;
+      const { cursorKey: _secondKey, ...second } = teamSecond;
+      const { cursorKey: _errorKey, ...error } = teamError;
+      const nextCursors = ambiguous
+        ? { [team]: "b2", "linear.app another/eng": "c2" }
+        : { [team]: "b2" };
+      const failedCursor = ambiguous ? { "linear.app another/eng": "c2" } : { [team]: "b2" };
+      const previous = continueIssuePage(
+        hold(answer({ entries: [first], nextCursors })),
+        answer({ entries: [second] }),
+      );
+      const failed = await rereadIssuePage(
+        { ...previous, rereading: answer({ entries: [first], nextCursors }) },
+        async () => answer({ errors: [error], nextCursors: failedCursor }),
+      );
+      expect(failed.entries.map(({ key }) => key)).toEqual(["team-first", "team-second"]);
+      const recovered = await loadIssuePage(failed, failed.nextCursors, async () => answer());
+      expect(recovered.entries.map(({ key }) => key)).toEqual(["team-first"]);
+    },
+  );
+
+  it("keeps an older server's one-page account when another project answers for the same team key", async () => {
+    const { cursorKey: _firstKey, ...first } = teamFirst;
+    const { cursorKey: _secondKey, ...second } = teamSecond;
+    const other = { ...first, projectId: "other" as ProjectId, url: "https://linear.app/other/1" };
+    const nextCursors = { [team]: "b2" };
+    const previous = continueIssuePage(
+      hold(answer({ entries: [first, other], nextCursors })),
+      answer({ entries: [second] }),
+    );
+    const reread = await rereadIssuePage(
+      {
+        ...previous,
+        rereading: answer({
+          entries: [first],
+          errors: [{ projectId: other.projectId, projectTitle: "Other", message: "rate limited" }],
+          nextCursors,
+        }),
+      },
+      async () => answer({ entries: [second] }),
+    );
+    expect(reread.entries.map(({ url }) => url)).toEqual([first.url, second.url, other.url]);
+  });
+
+  it("remembers a one-page list before any continuation and keeps it on a failed refresh", async () => {
+    const reread = createIssuePageRereader();
+    const pages = new Map<EnvironmentId, HeldIssuePage>();
+    let resolveRefresh!: (page: HeldIssuePage) => void;
+    const refreshed = new Promise<HeldIssuePage>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    const load = async () => {
+      throw new Error("There is no continuation cursor");
+    };
+    const commit = (id: EnvironmentId, page: HeldIssuePage) => {
+      pages.set(id, page);
+      if (page.errors.length > 0) resolveRefresh(page);
+    };
+    reread(holdIssuePages([[environmentId, answer({ entries: [apiFirst] })]], pages), load, commit);
+    expect(pages.get(environmentId)?.entries).toEqual([apiFirst]);
+    const failed = answer({ errors: [apiError] });
+    reread(holdIssuePages([[environmentId, failed]], pages), load, commit);
+    expect((await refreshed).entries).toEqual([apiFirst]);
+    expect(pages.get(environmentId)?.errors).toEqual([apiError]);
   });
 });
