@@ -5,6 +5,10 @@ import { notebookStreamText } from "./notebookOutput.ts";
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
   ["Status: waiting\r\u001b[9G\u001b[\0Kdone", "Status: done"],
+  ["Status: waiting\r\u001b[9\0G\u001b[\0Kdone", "Status: done"],
+  ["Status: waiting\u001b[7\0D\u001b[Kdone", "Status: done"],
+  ["Status: waiting\r\u001b\0[9G\u001b[Kdone", "Status: done"],
+  ["Status: waiting\u009b1;\u00009f\u009bKdone", "Status: done"],
   ["first\r\nwaiting\r\u009b\u00002\0Klonger\r\u009b2\0Kdone", "first\r\ndone"],
   ["ABCDE\rX\u001b\0[1\0K!", " !CDE"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
