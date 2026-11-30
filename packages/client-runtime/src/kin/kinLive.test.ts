@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   KIN_LABEL_HOLD_MS,
+  KIN_SEND_HOLD_MS,
   applyKinPresence,
   createKinLabelHold,
   kinComposerAction,
@@ -166,7 +167,16 @@ describe("kinComposerAction", () => {
     mayStop: (agentId: string) => boolean,
     hasContent = false,
     stops: ReadonlyMap<string, "idle" | "stopping" | "failed"> = new Map(),
-  ) => kinComposerAction({ presence: entries, mayStop, hasContent, stops });
+    sinceSend: number | null = null,
+  ) =>
+    kinComposerAction({
+      presence: entries,
+      mayStop,
+      hasContent,
+      stops,
+      sentAt: sinceSend === null ? null : START,
+      now: START + (sinceSend ?? 0),
+    });
 
   it.each([
     ["an empty composer while an agent works", [presence()], owner, false, "stop"],
@@ -177,6 +187,16 @@ describe("kinComposerAction", () => {
     ["nothing working", [], owner, false, "send"],
   ] as const)("%s", (_name, entries, mayStop, hasContent, kind) => {
     expect(action(entries, mayStop, hasContent).kind).toBe(kind);
+  });
+
+  // A double click or tap on Send must not stop the run it just started, nor one already going.
+  it.each([
+    [0, "send"],
+    [KIN_SEND_HOLD_MS - 1, "send"],
+    [KIN_SEND_HOLD_MS, "stop"],
+  ] as const)("%i ms after this person's own send: %s", (sinceSend, kind) => {
+    expect(action([presence()], owner, false, new Map(), sinceSend).kind).toBe(kind);
+    expect(action(two, group, false, new Map(), sinceSend).kind).toBe(kind);
   });
 
   it("names each agent it can stop, in start order, and holds while every one is stopping", () => {

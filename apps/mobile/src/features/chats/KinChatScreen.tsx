@@ -168,6 +168,7 @@ import {
   kinLatestReadableSeq,
   type KinStopState,
 } from "@t3tools/client-runtime/kin/kinLive";
+import { kinNowMs } from "@t3tools/client-runtime/kin/kinNow";
 import {
   kinAgentAvatar,
   type KinAvatarView,
@@ -1147,6 +1148,9 @@ function KinChatFeed(props: {
   };
   // Per wake-up, so a new run starts with a fresh Stop and one agent's Stop never shows on another.
   const [stops, setStops] = useState<ReadonlyMap<string, KinStopState>>(new Map());
+  // This person's last send here, from the composer or a tapped prompt: the composer's Stop waits on it.
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const markSent = () => setSentAt(kinNowMs());
   const { stopLead } = props;
   const setStopState = (wakeupId: string, state: KinStopState) =>
     setStops((current) => new Map(current).set(wakeupId, state));
@@ -1466,6 +1470,7 @@ function KinChatFeed(props: {
   const sendSample = (body: string) => {
     if (sendingSample.current) return;
     sendingSample.current = true;
+    markSent();
     void kinOutbox
       .enqueue({
         environmentId: props.environmentId,
@@ -1693,6 +1698,8 @@ function KinChatFeed(props: {
         connected={props.connected}
         bottomInset={composerInset}
         onSend={jumpToEnd}
+        onSending={markSent}
+        sentAt={sentAt}
         onFocusChange={onComposerFocus}
         editorRef={editorRef}
         ref={composerRef}

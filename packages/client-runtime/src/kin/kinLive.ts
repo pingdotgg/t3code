@@ -632,17 +632,22 @@ export interface KinStopTarget {
   readonly wakeupId: NonNullable<KinPresence["wakeupId"]>;
 }
 
+/** After this person sends here, the Send spot stays Send this long: a double tap never stops the run it started. */
+export const KIN_SEND_HOLD_MS = 600;
+
 /**
- * The composer's action button, by the thread composer's rule: Stop while an agent here is working
- * that this person may stop and nothing is typed or attached; anything in the box makes it Send.
- * `targets` are the runs not already stopping, in start order; `stopping` when every one is;
- * `several` while more than one run here can be stopped, stopping or not, so a tap asks which.
+ * The composer's button: Stop while an agent here works that this person may stop and the box is
+ * empty, Send otherwise and within the hold after their own send (`sentAt`, `now`: `kinNowMs`).
+ * `targets`: runs not yet stopping, in start order; `stopping` when none is left; `several` while
+ * more than one run here can be stopped, stopping or not, so a tap asks which.
  */
 export function kinComposerAction(input: {
   readonly presence: ReadonlyArray<KinPresence>;
   readonly mayStop: (agentId: string) => boolean;
   readonly hasContent: boolean;
   readonly stops: ReadonlyMap<string, KinStopState>;
+  readonly sentAt: number | null;
+  readonly now: number;
 }):
   | { readonly kind: "send" }
   | {
@@ -652,6 +657,7 @@ export function kinComposerAction(input: {
       readonly several: boolean;
     } {
   if (input.hasContent) return { kind: "send" };
+  if (input.sentAt !== null && input.now < input.sentAt + KIN_SEND_HOLD_MS) return { kind: "send" };
   const stoppable = input.presence
     .flatMap((entry): Array<KinStopTarget & { readonly startedAt: string }> =>
       entry.wakeupId !== null && kinPresenceStop(entry, input.mayStop) !== "none"
