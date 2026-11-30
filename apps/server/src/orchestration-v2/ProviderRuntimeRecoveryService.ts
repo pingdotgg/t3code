@@ -779,6 +779,7 @@ export const make = Effect.gen(function* () {
             candidate.type !== "link_request" &&
             // So does a feedback card, answered from what it recorded.
             candidate.type !== "feedback_request" &&
+            candidate.type !== "handoff_request" &&
             // The orchestrator queues a steer the provider never reported reading.
             !(
               candidate.type === "user_message" &&

@@ -1060,7 +1060,115 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "is not a worktree of");
+      assert.equal(
+        refused.message,
+        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+      );
+    }),
+  ),
+);
+
+it.live(
+  "links the other entries of every folder on the way to a repository added deep inside a link",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository, isLink } = yield* fixture;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        yield* fileSystem.makeDirectory(path.join(shop, "tools", "libs"), { recursive: true });
+        yield* fileSystem.writeFileString(path.join(shop, "tools", "libs", "notes.md"), "notes\n");
+        state.workspaceRoot = shop;
+        // Too deep for the scan to find, so someone added it as a folder.
+        state.trackedFolders = tracked(path.join(shop, "tools", "libs", "deep"));
+        const { taskFolder } = yield* create("feature", [{ path: api }]);
+        const root = taskFolder.root;
+        assert.isTrue(yield* isLink(path.join(root, "tools")));
+        state.thread = { worktreePath: root, branch: "feature" };
+        // Cloned two folders down after the task folder exists.
+        const deep = yield* repository("shop/tools/libs/deep");
+
+        yield* taskFolders.addRepository({ threadId, repositoryPath: deep });
+        assert.isTrue(yield* isLink(path.join(root, "tools", "libs", "notes.md")));
+        assert.equal(
+          yield* fileSystem.readLink(path.join(root, "tools", "libs", "notes.md")),
+          path.join(shop, "tools", "libs", "notes.md"),
+        );
+      }),
+    ),
+);
+
+it.live("keeps the link to a repository inside a linked folder when adding it fails", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, isLink } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const unborn = path.join(shop, "tools", "unborn");
+      yield* fileSystem.makeDirectory(unborn, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(shop, "tools", "run.sh"), "#!/bin/sh\n");
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature", [{ path: api }]);
+      const root = taskFolder.root;
+      assert.isTrue(yield* isLink(path.join(root, "tools")));
+      state.thread = { worktreePath: root, branch: "feature" };
+      // Made a repository after the thread folder was laid out.
+      yield* run(unborn, "init", "-b", "main");
+
+      // A repository with no commit gets no worktree, and the thread folder still shows it.
+      yield* taskFolders.addRepository({ threadId, repositoryPath: unborn }).pipe(Effect.flip);
+      assert.equal(
+        yield* fileSystem.readLink(path.join(root, "tools", "run.sh")),
+        path.join(shop, "tools", "run.sh"),
+      );
+      assert.isTrue(yield* fileSystem.exists(path.join(root, "tools", "unborn")));
+    }),
+  ),
+);
+
+it.live("takes back a checkout whose hook failed and restores the repository's link", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      yield* fileSystem.makeDirectory(path.join(shop, "tools"), { recursive: true });
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature", [{ path: api }]);
+      const root = taskFolder.root;
+      state.thread = { worktreePath: root, branch: "feature" };
+      const web = yield* repository("shop/tools/web");
+      // Git keeps a worktree whose post-checkout hook failed.
+      const hook = path.join(web, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+      yield* fileSystem.chmod(hook, 0o755);
+
+      yield* taskFolders.addRepository({ threadId, repositoryPath: web }).pipe(Effect.flip);
+      assert.equal(yield* fileSystem.readLink(path.join(root, "tools", "web")), web);
+      assert.equal(yield* worktreeCount(web), 1);
+      assert.notInclude(yield* run(web, "branch", "--list", "feature"), "feature");
+    }),
+  ),
+);
+
+it.live("takes back a checkout whose hook failed when creating a task folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      // Git keeps a worktree whose post-checkout hook failed.
+      const hook = path.join(api, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+      yield* fileSystem.chmod(hook, 0o755);
+
+      yield* create("feature", [{ path: api }]).pipe(Effect.flip);
+      assert.equal(yield* worktreeCount(api), 1);
+      assert.notInclude(yield* run(api, "branch", "--list", "feature"), "feature");
     }),
   ),
 );
@@ -1187,7 +1295,7 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
 
       // Tracked by hand, the clone is still not the thread's worktree.
       state.trackedFolders = tracked(dependency);
-      assert.include((yield* Effect.flip(restore)).detail, "is not a worktree of");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
 
       state.trackedFolders = [];
       yield* restore;

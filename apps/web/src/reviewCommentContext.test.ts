@@ -193,6 +193,38 @@ describe("review comment context parsing", () => {
       end: 2,
       endSide: "additions",
     });
+
+    const upwardSameSide = buildDiffReviewComment({
+      id: "comment-upward-same",
+      sectionId: "turn:6",
+      sectionTitle: "Turn 6",
+      filePath: "src/app.ts",
+      fileDiff,
+      range: { start: 3, side: "additions", end: 1, endSide: "additions" },
+      text: "Check lines 1-3.",
+    });
+    expect(restoreDiffReviewCommentRange(fileDiff, upwardSameSide!)).toEqual({
+      start: 1,
+      side: "additions",
+      end: 3,
+      endSide: "additions",
+    });
+
+    const upwardCrossSide = buildDiffReviewComment({
+      id: "comment-upward-cross",
+      sectionId: "turn:6",
+      sectionTitle: "Turn 6",
+      filePath: "src/app.ts",
+      fileDiff,
+      range: { start: 2, side: "additions", end: 2, endSide: "deletions" },
+      text: "Keep both sides upward.",
+    });
+    expect(restoreDiffReviewCommentRange(fileDiff, upwardCrossSide!)).toEqual({
+      start: 2,
+      side: "deletions",
+      end: 2,
+      endSide: "additions",
+    });
   });
 
   it("anchors review comments only on lines inside the host's hunks", () => {
