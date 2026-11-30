@@ -142,6 +142,10 @@ const columns = `org_id AS "orgId", ask_id AS "askId", agent_id AS "agentId",
 const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const notAllowed = new KinChatError({ reason: "not_allowed", message: "This ask is not for you." });
+export const confinedAskClose = new KinChatError({
+  reason: "not_allowed",
+  message: "This turn read outside text, so close only an ask in this chat.",
+});
 const changed = new KinChatError({
   reason: "widget_changed",
   message: "This card changed or was answered. Look at it again.",
@@ -487,6 +491,11 @@ const make = Effect.gen(function* () {
         AND ending IS NULL
         AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
       ORDER BY serial`;
+    if (
+      (outside !== undefined || privatePerson !== null) &&
+      replacing.some((row) => row.chatId !== askerChatId)
+    )
+      return yield* confinedAskClose;
     if (
       existing.length -
         replacing.filter((row) => row.personId === personId && row.recipient === recipient)

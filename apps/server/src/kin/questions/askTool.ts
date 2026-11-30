@@ -41,7 +41,7 @@ import { unreadableBy } from "../work/teamView.ts";
 import { DRAFT_OPTIONS } from "./approval.ts";
 import { askDraft } from "./askPerson.ts";
 import { reopenAsked, turnTaskKeys } from "./cardTask.ts";
-import { KinAsks } from "./KinAsks.ts";
+import { confinedAskClose, KinAsks } from "./KinAsks.ts";
 import { closeQuestion, personClock, personOfChat, readQuestion } from "./openQuestions.ts";
 import { namedDue } from "./rules.ts";
 
@@ -225,7 +225,6 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
             ? []
             : [...(yield* plansOf(lead.orgId, legacy.widgetId)).values()];
         if (
-          legacy.draft !== null ||
           plans.some(
             (plan) =>
               isCompanyAskPlan(plan) || plan.kind === "create_list" || plan.kind === "take_default",
@@ -263,8 +262,7 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
   if (row.ending !== null)
     return yield* refuseAsk("That ask already ended; use an open id from Waiting.");
   if (answer === undefined) {
-    if (row.chatId !== chatId && confined)
-      return yield* denied("This turn read outside text, so close only an ask in this chat.");
+    if (row.chatId !== chatId && confined) return yield* confinedAskClose;
     if ((yield* service.withdraw({ ...lead, askId: row.askId })) !== 1) return yield* missingAsk();
   } else {
     if (row.protected === 1 || row.chatId !== chatId || (yield* turnAsker(lead)) !== row.personId)
@@ -371,7 +369,8 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   const request = askRequest(lead, chatId, target, "kin_ask", input);
   const previous = yield* asks.retry(request);
   if (previous !== undefined) return askReceipt(previous);
-  const about = [...new Set([...(input.about ?? []), ...(yield* turnTaskKeys(lead))])];
+  const taskKeys = target === asker && target === direct ? yield* turnTaskKeys(lead) : [];
+  const about = [...new Set([...(input.about ?? []), ...taskKeys])];
   const options =
     input.fill !== undefined
       ? [

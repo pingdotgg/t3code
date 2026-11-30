@@ -181,13 +181,70 @@ it.effect("in a task's turn, asking Rhea leaves Meera's separate ask open", () =
       question: "Which day can the Juniper van load?",
       answers: [{ label: "Monday" }, { label: "Tuesday" }],
     });
-    yield* call({
+    const toRhea = yield* call({
       to: "Rhea",
       question: "Is the cold room free on Monday?",
       answers: [{ label: "Yes" }, { label: "No" }],
     });
+    const toZoya = yield* call({
+      to: "Zoya",
+      question: "When does the loading bay open?",
+      answers: [{ label: "Morning" }, { label: "Afternoon" }],
+    });
+    assert.isNull((yield* chat.readAsk([zoya], toZoya.askId)).widget.closedAt);
+    assert.deepStrictEqual(
+      yield* sql`SELECT about_json AS about FROM kin_asks
+        WHERE org_id = ${orgId} AND ask_id = ${toRhea.askId}`,
+      [{ about: JSON.stringify([task.key]) }],
+    );
     const meeraCard = decode((yield* chat.readAsk([meera], toMeera.askId)).widget.state);
     assert.isUndefined(meeraCard.outcome, JSON.stringify(meeraCard.outcome));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a confined ask cannot replace a card in another chat", () =>
+  Effect.gen(function* () {
+    const { chat, direct } = yield* seed();
+    const lead = yield* askTurn("Plan the Juniper move", direct.chatId, rhea);
+    const call = (input: Parameters<typeof askQuestion>[2]) =>
+      inAskTurn(lead, "kin_ask", input, (turn, chatId) => askQuestion(turn, chatId, input));
+    const answers = [{ label: "Yes" }, { label: "No" }];
+    const away = yield* call({
+      to: "Meera",
+      question: "Is the van ready?",
+      answers,
+      about: ["JUNIPER-1"],
+    });
+    const here = yield* call({
+      question: "Is the loading bay ready?",
+      answers,
+      about: ["JUNIPER-2"],
+    });
+    yield* markOutside(lead, "connection:mail");
+    const refusal = yield* call({
+      question: "Is the Juniper move confirmed?",
+      answers,
+      about: ["JUNIPER-1", "JUNIPER-2"],
+    }).pipe(Effect.result);
+    assert.strictEqual(refusal._tag, "Failure");
+    if (refusal._tag === "Failure")
+      assert.strictEqual(
+        refusal.failure.message,
+        "This turn read outside text, so close only an ask in this chat.",
+      );
+    assert.isNull((yield* chat.readAsk([meera], away.askId)).widget.closedAt);
+    assert.isNull((yield* chat.readAsk([rhea], here.askId)).widget.closedAt);
+
+    const newer = yield* call({
+      question: "Can we load today?",
+      answers,
+      about: ["JUNIPER-2"],
+    });
+    const oldCard = decode((yield* chat.readAsk([rhea], here.askId)).widget.state);
+    assert.strictEqual(
+      oldCard.replacedBy?.widgetId,
+      (yield* chat.readAsk([rhea], newer.askId)).widget.widgetId,
+    );
   }).pipe(Effect.provide(layer)),
 );
 

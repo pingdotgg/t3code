@@ -1048,8 +1048,12 @@ it.effect("only the asker takes an answer from the person's own words, and she c
       yield* refused("finance", /own message/);
 
       yield* wake("finance", yield* say(chatOf("finance"), "Yes, draft it."));
-      const answered = yield* answer("finance");
+      const answered = yield* callAs("finance", "kin_ask", {
+        close: questionId,
+        answer: "Draft it",
+      });
       assert.isTrue(answered.ok, JSON.stringify(answered.value));
+      assert.strictEqual(answered.value.askId, questionId);
       const closed = yield* questionRow(sql, questionId);
       assert.strictEqual(closed.state, "answered");
       assert.lengthOf(yield* dueEvents(sql, orgId), 0);
@@ -1059,7 +1063,9 @@ it.effect("only the asker takes an answer from the person's own words, and she c
         repo
           .getWidget({ orgId, widgetId: KinWidgetId.make(id) })
           .pipe(Effect.map(Option.getOrThrow));
-      assert.deepInclude((yield* widget(card!.widgetId)).state, {
+      const versionZero = (yield* widget(card!.widgetId)).state;
+      assert.notProperty(versionZero, "blocks");
+      assert.deepInclude(versionZero, {
         outcome: { title: "Answered", text: "Finance took this from what you wrote: Draft it" },
       });
       const [note] = yield* repo.listOpenWaiting({ orgId, personId: owner.personId });
@@ -4426,19 +4432,15 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       // her tap. No turn in Zoya's chat, Kin's line there, her card sendable, and Rhea's card
       // doesn't ask her to say again what she just said.
       const edit = yield* turnOn("rhea", chatOf("chief"), "Say 3 December, fee 300000.");
-      yield* Questions.closeQuestion(
-        {
-          orgId: org,
-          agentId: chief,
-          wakeupId: edit.wakeupId,
-          questionId: again!.questionId,
-          outcome: "answered",
-          answer: "Changes first",
-          now: yield* Clock.currentTimeMillis,
-        },
-        chats,
-        Context.get(services, KinEventQueue.KinEventQueue),
-      );
+      const closedFromWords = yield* callAs("chief", "kin_ask", {
+        close: again!.questionId,
+        answer: "Changes first",
+      });
+      assert.isTrue(closedFromWords.ok, JSON.stringify(closedFromWords.value));
+      assert.deepInclude(yield* questionRow(sql, again!.questionId), {
+        state: "answered",
+        answer: "Changes first",
+      });
       assert.deepStrictEqual(yield* team.answeredWakes, []);
       assert.strictEqual(
         (yield* team.kinLines(zoyaChat)).at(-1),
