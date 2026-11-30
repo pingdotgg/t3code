@@ -10786,8 +10786,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !live.stopping &&
             live.nativeThreadId === input.context.nativeThreadId
           ) {
-            live.pendingSelection = undefined;
-            yield* applySelectionBeforeWake(live, pendingSelection).pipe(
+            yield* applySelectionBeforeWake(live, pendingSelection, { onlyIfPending: true }).pipe(
               Effect.forkIn(sessionScope),
             );
           }
@@ -14245,15 +14244,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
           selection: CompiledClaudeModelSelection,
-        ) => selectionApplyLock.withPermits(1)(applySelectionLiveUnlocked(live, selection));
+          options?: { readonly onlyIfPending: true },
+        ) =>
+          selectionApplyLock.withPermits(1)(
+            Effect.suspend(() =>
+              options?.onlyIfPending && live.pendingSelection !== selection
+                ? Effect.void
+                : applySelectionLiveUnlocked(live, selection),
+            ),
+          );
 
         // Runs while a wake may be in flight; a failed or unanswered apply must not cost it.
         // The cleared identity makes the next turn retry.
         const applySelectionBeforeWake = (
           live: ClaudeLiveQueryContext,
           selection: CompiledClaudeModelSelection,
+          options?: { readonly onlyIfPending: true },
         ) =>
-          applySelectionLive(live, selection).pipe(
+          applySelectionLive(live, selection, options).pipe(
             Effect.timeoutOrElse({
               duration: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
               orElse: () =>
