@@ -2705,12 +2705,12 @@ it.effect.each([false, true])(
     ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a long emoji title is cut without splitting an emoji and watched as reported", () =>
+it.effect("a long title is cut without splitting an emoji or flag and watched as reported", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { tabId } = yield* ready;
       const { page, sessions } = contexts[0]!;
-      const documentTitle = `a${"😀".repeat(300)}`;
+      const documentTitle = `a${"😀".repeat(254)}🇯🇵END`;
       page.title.mockImplementation(async () => documentTitle);
       const send = sessions[0]!.send;
       const respond = send.getMockImplementation()!;
@@ -2734,55 +2734,14 @@ it.effect("a long emoji title is cut without splitting an emoji and watched as r
         event = yield* PubSub.take(events);
       }
       const { title } = event.snapshot.navStatus;
-      expect(title).toBe(`a${"😀".repeat(255)}`);
+      expect(title).toBe(`a${"😀".repeat(254)}`);
       expect(title.isWellFormed()).toBe(true);
 
       const watch = yield* Effect.promise(() => watched.promise);
-      const changed = /const changed = \(\) => (.*);\n/.exec(watch)![1]!;
-      const titleChanged = new Function("document", `return ${changed};`) as (document: {
-        title: string;
-      }) => boolean;
-      expect(titleChanged({ title: documentTitle })).toBe(false);
-      expect(titleChanged({ title: "Other" })).toBe(true);
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
-it.effect("a long flag title is cut without splitting the flag and watched as reported", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { tabId } = yield* ready;
-      const { page, sessions } = contexts[0]!;
-      const flag = "\uD83C\uDDEF\uD83C\uDDF5";
-      const documentTitle = `${"a".repeat(510)}${flag}END`;
-      page.title.mockImplementation(async () => documentTitle);
-      const send = sessions[0]!.send;
-      const respond = send.getMockImplementation()!;
-      const watched = Promise.withResolvers<string>();
-      send.mockImplementation((method, input) => {
-        const evaluate = input as { contextId?: number; expression?: string } | undefined;
-        if (method === "Runtime.evaluate" && evaluate?.contextId === 11) {
-          watched.resolve(evaluate.expression!);
-        }
-        return respond(method, input);
-      });
-      const manager = yield* Manager.PreviewManager;
-      const events = yield* manager.subscribeEvents;
-      yield* Effect.promise(() => page.goto("https://example.com/flag"));
-      let event = yield* PubSub.take(events);
-      while (
-        event.type !== "navigated" ||
-        event.tabId !== tabId ||
-        event.snapshot.navStatus._tag !== "Success"
-      ) {
-        event = yield* PubSub.take(events);
-      }
-      const { title } = event.snapshot.navStatus;
-      expect(title).toBe("a".repeat(510));
-
-      const watch = yield* Effect.promise(() => watched.promise);
-      const changed = /const changed = \(\) => (.*);\n/.exec(watch)![1]!;
-      const titleChanged = new Function("document", `return ${changed};`) as (document: {
+      const prelude = /^new Promise\(\(resolve\) => \{\n([\s\S]*?)\n  if \(changed\(\)\)/.exec(
+        watch,
+      )![1]!;
+      const titleChanged = new Function("document", `${prelude}\nreturn changed();`) as (document: {
         title: string;
       }) => boolean;
       expect(titleChanged({ title: documentTitle })).toBe(false);
