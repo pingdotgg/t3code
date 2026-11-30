@@ -131,12 +131,12 @@ function makeEnvironmentDraftRow(
   };
 }
 
-// A freshly added row is skipped until it is touched; any other row with a bad name holds back every edit.
+// A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
 function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   const name = row.name.trim();
   if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
   return (
-    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted !== undefined
+    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
   );
 }
 
