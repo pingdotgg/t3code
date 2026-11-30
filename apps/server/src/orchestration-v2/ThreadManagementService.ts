@@ -1449,7 +1449,7 @@ const make = Effect.gen(function* () {
     if (explicitRun !== undefined && interruptibleRun.id !== explicitRun.id) {
       return yield* new ThreadManagementThreadNotInterruptibleError({
         threadId: input.threadId,
-        runId: input.runId,
+        runId: explicitRun.id,
       });
     }
     const dispatch = yield* orchestrator.dispatch({
