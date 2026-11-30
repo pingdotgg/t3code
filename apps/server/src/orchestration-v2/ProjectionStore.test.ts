@@ -4802,24 +4802,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ordinalsFrom(915, 75),
         );
         assert.strictEqual(decodeThreadHistoryCursor(page.nextCursor!).p, 914);
-        // A jump to an entry reads the full index and leaves it cached. With work, it looks for
-        // inline output only in its page's runs, not in a run after its cursor.
-        const scannedRuns: Array<string> = [];
+        // A jump to an entry reads the full index and leaves it cached. The index says which
+        // rows hold inline output, so no run is scanned for it.
+        let outputScans = 0;
         yield* read("turn-item:bounded-sql-history:950").pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            const [query, params] = statement.compile();
-            if (query.includes("item.inline_work_output = 1")) scannedRuns.push(String(params[0]));
+            if (statement.compile()[0].includes("item.inline_work_output = 1")) outputScans += 1;
             return Effect.succeed(statement);
           }),
         );
-        assert.deepEqual(
-          [
-            scannedRuns.length,
-            scannedRuns.some((runs) => runs.includes('"run:bounded-sql-history:950"')),
-            scannedRuns.some((runs) => runs.includes('"run:bounded-sql-history:995"')),
-          ],
-          workMode === undefined ? [0, false, false] : [1, true, false],
-        );
+        assert.strictEqual(outputScans, 0);
         assert.deepEqual(yield* read(), page);
       }
       for (const [view, ordinals] of [

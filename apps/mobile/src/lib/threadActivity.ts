@@ -1280,7 +1280,13 @@ function deriveThreadFeedRunFolds(
         : ownRunId;
     let group = groupsByRunId.get(runId);
     if (!group) {
-      group = { entries: [], startBoundary: pendingUserBoundary, steerSegments: [] };
+      // A prompt starts only its own run. After a gap in the history the run's prompt can
+      // be unloaded, and the last prompt above the gap is not when this run began.
+      group = {
+        entries: [],
+        startBoundary: responseKey === runId ? pendingUserBoundary : null,
+        steerSegments: [],
+      };
       pendingUserBoundary = null;
       groupsByRunId.set(runId, group);
     }

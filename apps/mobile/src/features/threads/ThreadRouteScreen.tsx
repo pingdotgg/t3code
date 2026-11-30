@@ -100,6 +100,7 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { threadEnvironment } from "../../state/threads";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  historyGapSeams,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { useProjects } from "../../state/entities";
@@ -442,13 +443,20 @@ function ThreadRouteContent(
     if (!selectedThread) {
       return undefined;
     }
-    if (!history.hasMoreHistory && history.error === null) {
+    const gaps = historyGapSeams(history, selectedThreadDetail?.visibleTurnItems ?? []);
+    if (!history.hasMoreHistory && history.error === null && gaps.length === 0) {
       return undefined;
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
+      gaps,
+      onLoadGap: (gapSeamItemId: string) =>
+        loadEarlierHistory({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, gapSeamItemId },
+        }),
       onLoadEarlier: () => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -458,7 +466,8 @@ function ThreadRouteContent(
       onLoadThrough: (throughEntryId: string) => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, throughEntryId },
+          // The feed draws gaps, so a message far back loads as the page around it.
+          input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
       },
     };

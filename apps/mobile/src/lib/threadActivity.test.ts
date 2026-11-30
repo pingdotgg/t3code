@@ -448,6 +448,20 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("times a run from its own rows when the prompt above it is another run's", () => {
+    // After a jump leaves a gap, the rows below it can start mid-run, under an older prompt.
+    const later = RunId.make("run-2");
+    const feed = buildThreadFeed([
+      projected(userMessage("2026-05-20T00:00:01.000Z"), 0),
+      projected({ ...command(), runId: later }, 1),
+      projected({ ...assistantMessage(), runId: later }, 2),
+    ]);
+    const fold = deriveThreadFeedPresentation(feed, null, new Set()).find(
+      (entry) => entry.type === "run-fold",
+    );
+    expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
+  });
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {

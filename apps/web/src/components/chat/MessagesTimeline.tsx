@@ -230,6 +230,9 @@ export interface MessagesTimelineHistoryControls {
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => void;
+  /** Turns a jump skipped, each above the first row at or after `at`. */
+  readonly gaps?: ReadonlyArray<{ readonly seamItemId: string; readonly at: string }>;
+  readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
 
 interface MessagesTimelineProps {
@@ -1408,8 +1411,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
+  // A gap sits above the first row at or after its seam. Rows fold and group entries,
+  // so the seam is found by time rather than by id.
+  const gapSeamByRowId = new Map<string, string>();
+  for (const gap of historyControls?.gaps ?? []) {
+    const row = rows.find(
+      (candidate) => candidate.createdAt !== null && candidate.createdAt >= gap.at,
+    );
+    if (row !== undefined && !gapSeamByRowId.has(row.id))
+      gapSeamByRowId.set(row.id, gap.seamItemId);
+  }
+  const gapRowsKey = [...gapSeamByRowId].join("\n");
+  const onLoadGap = historyControls?.onLoadGap;
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
+      {onLoadGap && gapSeamByRowId.has(item.id) ? (
+        <TimelineHistoryGap
+          key={gapSeamByRowId.get(item.id)}
+          onLoad={() => onLoadGap(gapSeamByRowId.get(item.id)!)}
+        />
+      ) : null}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1429,7 +1450,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </div>
     </TimelineRowCtx>
   );
-  const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
+  const listExtraData = {
+    identity: listIdentityKey,
+    rowCount: rows.length,
+    sharedState,
+    gapRowsKey,
+  };
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
@@ -1600,6 +1626,38 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
             {threadErrorText(props.error, messages)}
           </p>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+function TimelineHistoryGap({ onLoad }: { onLoad: () => Promise<unknown> }) {
+  const gt = useGT();
+  const [loading, setLoading] = useState(false);
+  return (
+    <div className="messages-timeline-row-frame">
+      <div className="chat-content-lane pb-4">
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => {
+            setLoading(true);
+            void onLoad().finally(() => setLoading(false));
+          }}
+          className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+        >
+          <span
+            aria-hidden="true"
+            className="h-px flex-1 border-border/70 border-t border-dashed"
+          />
+          <span className="shrink-0">
+            {loading ? gt("Loading skipped turns…") : gt("Load skipped turns")}
+          </span>
+          <span
+            aria-hidden="true"
+            className="h-px flex-1 border-border/70 border-t border-dashed"
+          />
+        </button>
       </div>
     </div>
   );

@@ -106,7 +106,6 @@ function revealThreadFindMatch(
     // Activity can insert rows during LegendList layout; retarget pending jumps.
     const request = { key: matchKey, rowIndex, entries };
     state.positioning = request;
-
     void list
       .scrollToIndex({
         index: rowIndex,
@@ -204,6 +203,7 @@ export function useThreadFindNavigation({
   historyControls?:
     | {
         readonly hasMoreHistory: boolean;
+        readonly gaps?: ReadonlyArray<unknown>;
         readonly loading: boolean;
         readonly error: string | null;
         readonly onLoadEarlier: (throughEntryId?: string) => void;
@@ -271,8 +271,9 @@ export function useThreadFindNavigation({
       entries.some((entry) => entry.id === match.entryId)
     )
       return;
-    if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
-      return;
+    // An entry the timeline lacks is above its top or in a gap a jump left.
+    const unloaded = historyControls?.hasMoreHistory || (historyControls?.gaps?.length ?? 0) > 0;
+    if (!historyControls || !unloaded || historyControls.loading || historyControls.error) return;
     const cursor = entries[0]?.id ?? "first";
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
