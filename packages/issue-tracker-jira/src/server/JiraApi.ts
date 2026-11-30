@@ -390,13 +390,14 @@ export const make = Effect.gen(function* () {
       }
       const previousCount = items.size;
       for (const project of page.values) items.set(project.key, project);
-      // Jira may enforce a smaller page size than the one requested.
-      const pageSize = page.maxResults ?? PAGE;
-      if (page.isLast ?? page.values.length < pageSize) return [...items.values()];
+      // Jira may cap the page size below the request and return short pages before the last one.
+      if (page.isLast ?? page.values.length < (page.maxResults ?? PAGE)) {
+        return [...items.values()];
+      }
       if (items.size === previousCount) {
         return yield* fail("projects", "failed", "Jira did not advance to the next project page.");
       }
-      startAt += pageSize;
+      startAt += page.values.length;
     }
   });
 

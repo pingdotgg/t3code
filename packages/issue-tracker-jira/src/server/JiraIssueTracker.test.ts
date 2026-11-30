@@ -164,31 +164,23 @@ describe("JiraIssueTracker", () => {
         key: `PROJ${index + 1}`,
         name: `Project ${String(index + 1).padStart(3, "0")}`,
       }));
-      const { tracker, requests } = fakeJira({
+      const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/project/search": ({ query }) => {
           const startAt = Number(query.get("startAt"));
+          // The first page comes back short without being the last one.
+          const end = startAt + (startAt === 0 ? 37 : pageSize);
           return {
             startAt,
             maxResults: pageSize,
-            isLast: startAt + pageSize >= projects.length,
-            values: projects.slice(startAt, startAt + pageSize),
+            isLast: end >= projects.length,
+            values: projects.slice(startAt, end),
           };
         },
       });
       const api = yield* tracker;
       const probe = yield* api.probeCredential(STORED);
       expect(probe.scopes).toEqual(projects);
-      expect(
-        requests
-          .filter((request) => request.path === "/rest/api/3/project/search")
-          .map((request) => Number(request.query.get("startAt"))),
-      ).toEqual(
-        Array.from(
-          { length: Math.ceil(projects.length / pageSize) },
-          (_, index) => index * pageSize,
-        ),
-      );
     }),
   );
 
