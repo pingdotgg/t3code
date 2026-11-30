@@ -582,9 +582,16 @@ describe("SlackGatewayCli", () => {
     { command: "C:\\bin\\gateway.cmd", resolved: "C:\\bin\\gateway.cmd", spawn: null },
     { command: "gateway.BAT", resolved: "C:\\bin\\gateway.BAT", spawn: null },
     { command: "C:\\bin\\gateway.cmd\\", resolved: "C:\\bin\\gateway.cmd\\", spawn: null },
+    { command: "gateway", resolved: "C:\\bin\\gateway.cmd", spawn: "gateway", async: true },
+    {
+      command: "gateway",
+      resolved: "C:\\bin\\gateway.exe",
+      spawn: "C:\\bin\\gateway.exe",
+      async: true,
+    },
   ])(
-    "uses only a direct Windows spawn for $command resolved to $resolved",
-    ({ command, resolved, spawn }) =>
+    "uses only a direct Windows spawn for $command resolved to $resolved (async: $async)",
+    ({ command, resolved, spawn, async = false }) =>
       Effect.gen(function* () {
         const invocations: unknown[] = [];
         const spawner = ChildProcessSpawner.make((input) =>
@@ -614,7 +621,9 @@ describe("SlackGatewayCli", () => {
             ),
           ),
           Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(SpawnExecutableResolution, () => resolved),
+          Effect.provideService(SpawnExecutableResolution, () =>
+            async ? Promise.resolve(resolved) : resolved,
+          ),
         );
         expect(error.reason).toBe("missing-tool");
         expect(invocations).toEqual(

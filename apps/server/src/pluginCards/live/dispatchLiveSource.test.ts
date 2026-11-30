@@ -598,13 +598,30 @@ it.layer(NodeServices.layer)("dispatch live source", (it) => {
   it.effect("does not wake on a timer once nothing is running", () =>
     withSource((fixture, source) =>
       Effect.gen(function* () {
-        yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha"));
+        yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha", { totalRunning: 0 }));
         fixture.shows.set("alpha", initiativeShow("alpha"));
         yield* source.snapshot;
         const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
         yield* Effect.yieldNow;
         yield* TestClock.adjust("10 minutes");
         assert.isUndefined(signal.pollUnsafe());
+      }),
+    ),
+  );
+
+  it.effect("re-checks on a timer while only the registry counts runs as running", () =>
+    withSource((fixture, source) =>
+      Effect.gen(function* () {
+        yield* writeRegistry(fixture, "alpha.json", registryEntry("alpha"));
+        fixture.shows.set("alpha", initiativeShow("alpha"));
+        assert.strictEqual((yield* source.snapshot).initiatives[0]?.running, 2);
+        const signal = yield* Effect.forkChild(Stream.runHead(source.changes));
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("29 seconds");
+        assert.isUndefined(signal.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(signal);
       }),
     ),
   );

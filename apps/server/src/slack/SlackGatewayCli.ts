@@ -142,10 +142,14 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
   const resolveExecutable = yield* SpawnExecutableResolution;
   // ProcessRunner falls back to cmd.exe when Windows resolution returns a batch shim.
   const resolveDirectExecutable: SpawnExecutableResolver = (command, platform, env) => {
+    const direct = (resolved: string | undefined) =>
+      platform === "win32" && resolved !== undefined && windowsShellShim.test(resolved)
+        ? undefined
+        : resolved;
     const resolved = resolveExecutable(command, platform, env);
-    return platform === "win32" && resolved !== undefined && windowsShellShim.test(resolved)
-      ? undefined
-      : resolved;
+    return typeof resolved === "string" || resolved === undefined
+      ? direct(resolved)
+      : resolved.then(direct);
   };
 
   const call = Effect.fn("SlackGatewayCli.call")(function* <T extends SlackReadTool>(
