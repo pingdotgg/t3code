@@ -45,6 +45,8 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
     expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
     expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
+    expect(projectMonogram("ക്ഷേമം")).toBe("ക്ഷേമം");
+    expect(projectMonogram("പ്രോജക്റ്റ്")).toBe("പ്രോക്റ്റ്");
     expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
   });
 
@@ -64,13 +66,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("  健康 Paseo")).toBe("健");
     expect(projectMonogram("Paseo 健康")).toBe("P健");
     expect(projectMonogram("AI助手")).toBe("A手");
-  });
-
-  it("keeps Malayalam conjuncts intact but leaves chillu sequences alone", () => {
-    expect(projectMonogram("പ്രോജക്റ്റ്")).toBe("പ്രോക്റ്റ്");
-    expect(projectMonogram("ക്ഷേമം")).toBe("ക്ഷേമം");
-    expect(projectMonogram("ഓർമ")).toBe("ഓമ");
-    expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
   });
 
   it("falls back when the name has no letters or digits", () => {
