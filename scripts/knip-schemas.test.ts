@@ -31,7 +31,8 @@ it("allows types and schemas through the real Knip CLI without hiding runtime or
         "json",
         ...(filtered ? ["--preprocessor", preprocessor] : []),
       ],
-      { encoding: "utf8" },
+      // A shared verdict cache from the developer's shell must not leak into the fixture.
+      { encoding: "utf8", env: { ...NodeProcess.env, T3_KNIP_SCHEMA_CACHE: undefined } },
     );
   try {
     write(
