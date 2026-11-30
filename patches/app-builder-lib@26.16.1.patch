@@ -125,3 +125,31 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..d26a9ddd9e3496f60f44d466aab73858
            Quit
          ${else}
            Goto loop
+diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aacea54352ff 100644
+--- a/templates/nsis/installSection.nsh
++++ b/templates/nsis/installSection.nsh
+@@ -49,6 +49,12 @@ ${if} $isTryToKeepShortcuts == "true"
+   ${endIf}
+ ${endif}
+ 
++# An installed uninstaller from before the ARM64 fix runs emulated PowerShell, which can hang in
++# Get-CimInstance. A Restricted process policy sends its app-running check to the tasklist fallback.
++${if} ${IsNativeARM64}
++  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", t "Restricted")'
++${endIf}
++
+ !insertmacro uninstallOldVersion SHELL_CONTEXT
+ !insertmacro handleUninstallResult SHELL_CONTEXT
+ 
+@@ -57,6 +63,10 @@ ${if} $installMode == "all"
+   !insertmacro handleUninstallResult HKEY_CURRENT_USER
+ ${endIf}
+ 
++${if} ${IsNativeARM64}
++  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", p 0)'
++${endIf}
++
+ SetOutPath $INSTDIR
+ 
+ !ifdef UNINSTALLER_ICON
