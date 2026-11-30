@@ -387,7 +387,7 @@ private final class ComposerTextView: UITextView {
     }
 
     let nsString = textStorage.string as NSString
-    if nsString.range(of: Self.objectReplacementChar, options: [], range: range).location == NSNotFound {
+    if nsString.range(of: Self.objectReplacementChar, options: .literal, range: range).location == NSNotFound {
       return range.location == 0 && range.length == nsString.length
         ? textStorage.string
         : nsString.substring(with: range)
@@ -425,7 +425,7 @@ private final class ComposerTextView: UITextView {
 
     let range = NSRange(location: 0, length: boundedOffset)
     let nsString = textStorage.string as NSString
-    if nsString.range(of: Self.objectReplacementChar, options: [], range: range).location == NSNotFound {
+    if nsString.range(of: Self.objectReplacementChar, options: .literal, range: range).location == NSNotFound {
       return boundedOffset
     }
 
@@ -1395,7 +1395,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private func emitContentSizeIfNeeded() {
     guard bounds.width > 0 else { return }
     if contentSizeRevision == lastMeasuredContentSizeRevision &&
-      abs(bounds.width - lastMeasuredBoundsWidth) <= 0.5 {
+      bounds.width == lastMeasuredBoundsWidth {
       return
     }
     lastMeasuredContentSizeRevision = contentSizeRevision
