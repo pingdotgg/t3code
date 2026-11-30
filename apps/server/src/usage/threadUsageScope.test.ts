@@ -133,8 +133,10 @@ const makeReader = (
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly createdAt: DateTime.Utc;
+      readonly runId?: RunId | null;
     }>
   > = new Map(),
+  listCalls: Map<ThreadId, number> = new Map(),
 ): ThreadUsageScopeReader => ({
   getThreadRecords: <K extends ProjectionRecordField>(
     thread: ThreadId,
@@ -156,7 +158,15 @@ const makeReader = (
       ProjectionStoreV2Error
     >;
   },
-  listMessagesSentBy: (senderThreadId) => Effect.succeed(sent.get(senderThreadId) ?? []),
+  listMessagesSentBy: (senderThreadId) => {
+    listCalls.set(senderThreadId, (listCalls.get(senderThreadId) ?? 0) + 1);
+    return Effect.succeed(
+      (sent.get(senderThreadId) ?? []).map((message) => ({
+        ...message,
+        runId: message.runId ?? null,
+      })),
+    );
+  },
 });
 
 const expectScope = (
@@ -240,6 +250,7 @@ it.effect("reports active delegated threads, provider instances, and the settled
     const activeScope = yield* resolveThreadUsageScope(makeReader(fixtures), root);
     expect(activeScope.activeThreadIds).toEqual([child]);
     expect(activeScope.settledAtMs).toBeNull();
+    expect(activeScope.activityMs).toBe(100);
     expect(activeScope.instancesByThread).toEqual(
       new Map([
         [root, new Set([ProviderInstanceId.make("root-provider")])],
@@ -253,6 +264,7 @@ it.effect("reports active delegated threads, provider instances, and the settled
     const completedScope = yield* resolveThreadUsageScope(makeReader(completedFixtures), root);
     expect(completedScope.activeThreadIds).toEqual([]);
     expect(completedScope.settledAtMs).toBe(300);
+    expect(completedScope.activityMs).toBe(300);
   }),
 );
 
@@ -477,6 +489,91 @@ it.effect("includes a run started by a managed send", () =>
     );
     const scope = yield* resolveThreadUsageScope(reader, root);
     expectScope(scope, { "send-target-session": [{ startMs: 22, endMs: null }] }, { threads: 2 });
+  }),
+);
+
+it.effect("attributes a restarted managed target through the persisted message run id", () =>
+  Effect.gen(function* () {
+    const root = threadId("restart-send-root");
+    const target = threadId("restart-send-target");
+    const sentMessage = messageId("restart-send-message");
+    const parentRun = makeRun(root, "restart-send-parent", null, 10, 20);
+    const restartedRun = makeRun(target, "restart-send-run", "restart-send-provider", 22, null, {
+      userMessageId: messageId("replacement-user-message"),
+    });
+    const reader = makeReader(
+      new Map([
+        [root, { runs: [parentRun] }],
+        [
+          target,
+          {
+            runs: [restartedRun],
+            providerThreads: [makeProviderThread("restart-send-provider", "restart-send-session")],
+          },
+        ],
+      ]),
+      new Map([
+        [
+          root,
+          [{ threadId: target, messageId: sentMessage, createdAt: at(19), runId: restartedRun.id }],
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(scope, { "restart-send-session": [{ startMs: 22, endMs: null }] }, { threads: 2 });
+  }),
+);
+
+it.effect("loads sent messages once when a thread has many managed sends", () =>
+  Effect.gen(function* () {
+    const root = threadId("many-sends-root");
+    const child = threadId("many-sends-child");
+    const target = threadId("many-sends-target");
+    const firstTask = taskId("many-sends-first-task");
+    const secondTask = taskId("many-sends-second-task");
+    const firstParentRun = makeRun(root, "many-sends-first-parent", null, 10, 20);
+    const secondParentRun = makeRun(root, "many-sends-second-parent", null, 25, 35, { ordinal: 2 });
+    const firstChildRun = makeRun(child, "many-sends-first-child", null, 30, 40, {
+      ordinal: 1,
+      delegatedTaskId: firstTask,
+    });
+    const secondChildRun = makeRun(child, "many-sends-second-child", null, 50, 60, {
+      ordinal: 2,
+      delegatedTaskId: secondTask,
+    });
+    const messages = Array.from({ length: 50 }, (_, index) => ({
+      threadId: target,
+      messageId: messageId(`many-sends-message-${index}`),
+      createdAt: at(index < 25 ? 35 : 55),
+    }));
+    const targetRuns = messages.map((message, index) =>
+      makeRun(target, `many-sends-run-${index}`, null, 70 + index, null, {
+        userMessageId: message.messageId,
+      }),
+    );
+    const calls = new Map<ThreadId, number>();
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            runs: [firstParentRun, secondParentRun],
+            subagents: [
+              makeTask(root, "many-sends-first-task", firstParentRun.id, child),
+              makeTask(root, "many-sends-second-task", secondParentRun.id, child),
+            ],
+          },
+        ],
+        [child, { runs: [firstChildRun, secondChildRun] }],
+        [target, { runs: targetRuns }],
+      ]),
+      new Map([[child, messages]]),
+      calls,
+    );
+
+    yield* resolveThreadUsageScope(reader, root);
+    expect(calls.get(child)).toBe(1);
   }),
 );
 
@@ -801,6 +898,57 @@ it.effect("infers the first run of a legacy child when no transfer identifies it
       { "legacy-child-session": [{ startMs: 100, endMs: null }] },
       { threads: 2, inferredTasks: 1 },
     );
+  }),
+);
+
+it.effect("does not infer a legacy run already linked to another parent run", () =>
+  Effect.gen(function* () {
+    const root = threadId("legacy-exclusion-root");
+    const child = threadId("legacy-exclusion-child");
+    const grandchild = threadId("legacy-exclusion-grandchild");
+    const rootRun = makeRun(root, "legacy-exclusion-root-run", null, 10, 20);
+    const inScopeChildRun = makeRun(child, "legacy-exclusion-in-scope-run", null, 30, 40, {
+      delegatedTaskId: taskId("legacy-exclusion-parent-task"),
+    });
+    const otherChildRun = makeRun(child, "legacy-exclusion-other-run", null, 50, 60);
+    const transferredRun = makeRun(
+      grandchild,
+      "legacy-exclusion-transferred-run",
+      "excluded-provider",
+      70,
+    );
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            runs: [rootRun],
+            subagents: [makeTask(root, "legacy-exclusion-parent-task", rootRun.id, child)],
+          },
+        ],
+        [
+          child,
+          {
+            runs: [inScopeChildRun, otherChildRun],
+            subagents: [makeTask(child, "legacy-exclusion-task", inScopeChildRun.id, grandchild)],
+            contextTransfers: [
+              makeTransfer(child, grandchild, transferredRun.id, otherChildRun.id),
+            ],
+          },
+        ],
+        [
+          grandchild,
+          {
+            runs: [transferredRun],
+            providerThreads: [makeProviderThread("excluded-provider", "excluded-session")],
+          },
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(scope, {}, { threads: 2 });
+    expect(scope.inferredTasks).toBe(0);
   }),
 );
 

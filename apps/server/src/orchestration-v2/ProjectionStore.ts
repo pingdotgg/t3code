@@ -594,6 +594,7 @@ export interface ProjectionStoreV2Shape {
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly createdAt: DateTime.Utc;
+      readonly runId: RunId | null;
     }>,
     ProjectionStoreV2Error
   >;
@@ -6939,7 +6940,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly thread_id: string;
         readonly message_id: string;
         readonly created_at: string;
-      }>`SELECT thread_id, message_id, created_at
+        readonly run_id: string | null;
+      }>`SELECT thread_id, message_id, created_at, run_id
         FROM orchestration_v2_projection_messages
         WHERE json_valid(payload_json) AND json_extract(payload_json,'$.senderThreadId') = ${senderThreadId}
         ORDER BY created_at, message_id`.pipe(
@@ -6948,6 +6950,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             threadId: ThreadId.make(row.thread_id),
             messageId: MessageId.make(row.message_id),
             createdAt: DateTime.makeUnsafe(row.created_at),
+            runId: row.run_id === null ? null : RunId.make(row.run_id),
           })),
         ),
         Effect.mapError(controlReadError(senderThreadId)),

@@ -20,18 +20,20 @@ export interface UsageWindow {
   readonly endMs: number | null;
 }
 
+type SentMessage = {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly createdAt: DateTime.Utc;
+  readonly runId: RunId | null;
+};
+
 export type UsageSessions = ReadonlyMap<string, ReadonlyArray<UsageWindow>>;
 
 export interface ThreadUsageScopeReader {
   readonly getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"];
-  readonly listMessagesSentBy: (senderThreadId: ThreadId) => Effect.Effect<
-    ReadonlyArray<{
-      readonly threadId: ThreadId;
-      readonly messageId: MessageId;
-      readonly createdAt: DateTime.Utc;
-    }>,
-    ProjectionStoreV2Error
-  >;
+  readonly listMessagesSentBy: (
+    senderThreadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<SentMessage>, ProjectionStoreV2Error>;
 }
 
 export interface ThreadUsageScope {
@@ -42,6 +44,7 @@ export interface ThreadUsageScope {
   readonly activeThreadIds: ReadonlyArray<ThreadId>;
   readonly instancesByThread: ReadonlyMap<ThreadId, ReadonlySet<ProviderInstanceId>>;
   readonly settledAtMs: number | null;
+  readonly activityMs: number;
 }
 
 const THREAD_USAGE_FIELDS = ["runs", "attempts", "providerThreads", "subagents"] as const;
@@ -83,6 +86,8 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
 ) {
   const recordsByThread = new Map<ThreadId, ThreadUsageRecords>();
   const transfersByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2ContextTransfer>>();
+  const sentMessagesByThread = new Map<ThreadId, ReadonlyArray<SentMessage>>();
+  const runStartsByThread = new Map<ThreadId, Array<RunStart>>();
   const scopes = new Map<ThreadId, ScopeEntry>();
   const pending: Array<PendingScope> = [{ threadId: rootThreadId, all: true, runIds: [] }];
   const remoteTaskIds = new Set<NodeId>();
@@ -195,36 +200,54 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
           childRunIds = untaggedRunIds;
           inferredTaskIds.add(task.id);
         }
-      }
-      if (childRunIds.length === 0) {
-        const childRecords = recordsByThread.get(task.childThreadId);
-        const firstRun = childRecords?.runs[0];
-        if (firstRun !== undefined) {
-          childRunIds = [firstRun.id];
-          inferredTaskIds.add(task.id);
+        if (childRunIds.length === 0) {
+          const provenRunIds = new Set(
+            transfers.flatMap((transfer) =>
+              transfer.type === "subagent_spawn" &&
+              transfer.targetThreadId === task.childThreadId &&
+              transfer.targetRunId !== null &&
+              transfer.sourcePoint.runId !== undefined
+                ? [transfer.targetRunId]
+                : [],
+            ),
+          );
+          const childRecords = recordsByThread.get(task.childThreadId);
+          const firstRun = childRecords?.runs.find(
+            (run) => run.delegatedTaskId === undefined && !provenRunIds.has(run.id),
+          );
+          if (firstRun !== undefined) {
+            childRunIds = [firstRun.id];
+            inferredTaskIds.add(task.id);
+          }
         }
       }
       pending.push({ threadId: task.childThreadId, all: false, runIds: childRunIds });
     }
 
-    const sentMessages = yield* reader.listMessagesSentBy(request.threadId);
+    let sentMessages = sentMessagesByThread.get(request.threadId);
+    if (sentMessages === undefined) {
+      sentMessages = yield* reader.listMessagesSentBy(request.threadId);
+      sentMessagesByThread.set(request.threadId, sentMessages);
+    }
     if (sentMessages.length === 0) continue;
 
-    const senderRunStarts = request.all
-      ? []
-      : records.runs
-          .flatMap((run) =>
-            run.startedAt === null
-              ? []
-              : [
-                  {
-                    runId: run.id,
-                    ordinal: run.ordinal,
-                    startMs: DateTime.toEpochMillis(run.startedAt),
-                  },
-                ],
-          )
-          .sort(compareRunStarts);
+    let senderRunStarts = runStartsByThread.get(request.threadId);
+    if (senderRunStarts === undefined) {
+      senderRunStarts = records.runs
+        .flatMap((run) =>
+          run.startedAt === null
+            ? []
+            : [
+                {
+                  runId: run.id,
+                  ordinal: run.ordinal,
+                  startMs: DateTime.toEpochMillis(run.startedAt),
+                },
+              ],
+        )
+        .sort(compareRunStarts);
+      runStartsByThread.set(request.threadId, senderRunStarts);
+    }
     for (const message of sentMessages) {
       if (!request.all) {
         const messageTime = DateTime.toEpochMillis(message.createdAt);
@@ -237,7 +260,11 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         targetRecords = yield* reader.getThreadRecords(message.threadId, THREAD_USAGE_FIELDS);
         recordsByThread.set(message.threadId, targetRecords);
       }
-      const targetRun = targetRecords.runs.find((run) => run.userMessageId === message.messageId);
+      const targetRun =
+        (message.runId === null
+          ? undefined
+          : targetRecords.runs.find((run) => run.id === message.runId)) ??
+        targetRecords.runs.find((run) => run.userMessageId === message.messageId);
       if (targetRun !== undefined) {
         pending.push({ threadId: message.threadId, all: false, runIds: [targetRun.id] });
       }
@@ -346,6 +373,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
   const activeThreadIdSet = new Set<ThreadId>();
   const instancesByThread = new Map<ThreadId, ReadonlySet<ProviderInstanceId>>();
   let settledAtMs: number | null = null;
+  let activityMs = 0;
   let hasRunningCountedRun = false;
   for (const [threadId, scope] of scopes) {
     const records = recordsByThread.get(threadId);
@@ -365,10 +393,12 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         if (run.completedAt === null) hasRunningCountedRun = true;
         const startMs = DateTime.toEpochMillis(run.startedAt);
         settledAtMs = settledAtMs === null ? startMs : Math.max(settledAtMs, startMs);
+        activityMs = Math.max(activityMs, startMs);
       }
       if (run.completedAt !== null) {
         const completedMs = DateTime.toEpochMillis(run.completedAt);
         settledAtMs = settledAtMs === null ? completedMs : Math.max(settledAtMs, completedMs);
+        activityMs = Math.max(activityMs, completedMs);
       }
     }
     instancesByThread.set(threadId, instances);
@@ -385,5 +415,6 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     activeThreadIds,
     instancesByThread,
     settledAtMs: hasRunningCountedRun ? null : (settledAtMs ?? 0),
+    activityMs,
   } satisfies ThreadUsageScope;
 });
