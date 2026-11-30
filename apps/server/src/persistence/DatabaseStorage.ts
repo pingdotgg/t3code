@@ -158,8 +158,7 @@ const make = Effect.gen(function* () {
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
       result.purgedRowCount > 0 ||
-      inactive.strippedItemCount > 0 ||
-      inactive.deletedItemCount > 0
+      inactive.strippedItemCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", { ...result, ...inactive });
     }

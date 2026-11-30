@@ -88,7 +88,7 @@ For D3 Connect issues, see [D3 Connect troubleshooting](./t3-connect-troubleshoo
 
 ## Reclaim database space
 
-D3 Code automatically prunes old internal history while keeping conversations. A week after you archive a thread, it drops the thread's command output, file diffs, and large tool results; the conversation and every step still show, without their details. A week after you delete a thread, its steps are removed, unless a fork still shows them.
+D3 Code automatically prunes old internal history while keeping conversations. A week after you archive a thread, it drops the thread's command output, file diffs, and large tool results; the conversation and every step still show, without their details. Deleting a thread removes its conversation, unless a fork still shows it.
 
 Older databases that still hold freed space need a one-time offline repair. D3 Code runs it once at startup when there is enough free disk space, so that start can take as long as the repair. If it was skipped or failed, **Settings → Maintenance** (web, desktop, and mobile) shows a **Reclaim** button when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 

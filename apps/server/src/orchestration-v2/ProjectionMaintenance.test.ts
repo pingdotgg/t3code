@@ -390,7 +390,7 @@ it.effect("keeps an anchor that a row appended during the pass borrows from", ()
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("strips archived threads to their timeline and drops deleted threads no fork shows", () =>
+it.effect("strips archived threads to their timeline", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.UTC(2026, 10, 1));
     const sink = yield* EventSink.EventSinkV2;
@@ -401,8 +401,6 @@ it.effect("strips archived threads to their timeline and drops deleted threads n
     const threads = {
       archived: { archivedAt: longAgo, deletedAt: null },
       recentlyArchived: { archivedAt: DateTime.subtract(now, { days: 1 }), deletedAt: null },
-      deleted: { archivedAt: null, deletedAt: longAgo },
-      forkedDeleted: { archivedAt: null, deletedAt: longAgo },
     } as const;
     const items = (threadId: ThreadId): ReadonlyArray<OrchestrationV2TurnItem> => {
       const base = {
@@ -468,23 +466,14 @@ it.effect("strips archived threads to their timeline and drops deleted threads n
         VALUES (${`${threadId}:node`}, ${threadId}, ${`${threadId}:node`}, 'reasoning', 'completed', '{}')
       `;
     }
-    yield* sql`
-      UPDATE orchestration_v2_projection_threads
-      SET payload_json = json_set(payload_json, '$.forkedFrom', json_object('threadId', 'thread:forkedDeleted'))
-      WHERE thread_id = 'thread:archived'
-    `;
-
-    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), {
-      strippedItemCount: 4,
-      deletedItemCount: 3,
-    });
+    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), { strippedItemCount: 2 });
     const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
       SELECT thread_id, payload_json FROM orchestration_v2_projection_turn_items ORDER BY rowid
     `;
     const payloads = (threadId: string) =>
       rows.filter((row) => row.thread_id === threadId).map((row) => JSON.parse(row.payload_json));
-    for (const threadId of ["thread:archived", "thread:forkedDeleted"]) {
-      const [command, edit, thinking] = payloads(threadId);
+    {
+      const [command, edit, thinking] = payloads("thread:archived");
       assert.deepInclude(command, { input: "ls", outputIndicatesFailure: true });
       assert.notProperty(command, "output");
       assert.notProperty(command, "outputOmitted");
@@ -494,23 +483,7 @@ it.effect("strips archived threads to their timeline and drops deleted threads n
       assert.deepInclude(thinking, { text: "kept" });
     }
     assert.deepInclude(payloads("thread:recentlyArchived")[0], { output: "error: no such file" });
-    assert.deepEqual(payloads("thread:deleted"), []);
-    assert.deepEqual(
-      yield* sql`SELECT thread_id FROM orchestration_v2_projection_nodes ORDER BY thread_id`,
-      [
-        { thread_id: "thread:archived" },
-        { thread_id: "thread:forkedDeleted" },
-        { thread_id: "thread:recentlyArchived" },
-      ],
-    );
-    assert.deepEqual(
-      yield* sql`SELECT COUNT(*) AS count FROM orchestration_v2_turn_item_positions WHERE thread_id = 'thread:deleted'`,
-      [{ count: 0 }],
-    );
-    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), {
-      strippedItemCount: 0,
-      deletedItemCount: 0,
-    });
+    assert.deepEqual(yield* maintenance.pruneInactiveThreads(), { strippedItemCount: 0 });
   }).pipe(Effect.provide(layerTest)),
 );
 

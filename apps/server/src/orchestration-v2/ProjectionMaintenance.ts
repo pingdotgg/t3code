@@ -41,14 +41,10 @@ export interface ProjectionMaintenanceV2Shape {
   >;
   /**
    * Archived threads keep only what their timeline shows; their on-demand detail goes.
-   * Deleted threads that no fork shows lose their turn items and nodes.
    */
   readonly pruneInactiveThreads: (
     betweenPages?: Effect.Effect<void>,
-  ) => Effect.Effect<
-    { readonly strippedItemCount: number; readonly deletedItemCount: number },
-    ProjectionMaintenanceError
-  >;
+  ) => Effect.Effect<{ readonly strippedItemCount: number }, ProjectionMaintenanceError>;
   /**
    * Removes a deleted thread's conversation, and that of deleted run-fork sources it alone kept.
    * Returns the number of rows removed.
@@ -621,53 +617,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    const deleteThreadRows = Effect.fnUntraced(function* (
-      table: "orchestration_v2_projection_turn_items" | "orchestration_v2_projection_nodes",
-      threadId: string,
-      betweenPages: Effect.Effect<void>,
-    ) {
-      let deleted = 0;
-      for (;;) {
-        const rows = yield* sql<{ readonly row_id: number }>`
-          DELETE FROM ${sql(table)} WHERE rowid IN (
-            SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${PAGE_SIZE}
-          ) RETURNING rowid AS row_id
-        `;
-        deleted += rows.length;
-        yield* betweenPages;
-        if (rows.length < PAGE_SIZE) return deleted;
-      }
-    });
-
     const pruneInactiveThreads = Effect.fn("ProjectionMaintenance.pruneInactiveThreads")(
       function* (betweenPages: Effect.Effect<void> = Effect.void) {
         const cutoff = DateTime.formatIso(
           DateTime.subtractDuration(yield* DateTime.now, INACTIVE_THREAD_RETENTION),
         );
-        let deletedItemCount = 0;
-        // Deleted threads have no undelete; only a fork still shows a deleted thread's runs.
-        const deletedThreads = yield* sql<{ readonly thread_id: string }>`
-          SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE deleted_at < ${cutoff}
-            AND thread_id NOT IN (
-              SELECT json_extract(payload_json, '$.forkedFrom.threadId')
-              FROM orchestration_v2_projection_threads
-              WHERE json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
-            )
-        `.pipe(NodeSqliteClient.readOnly);
-        for (const { thread_id: threadId } of deletedThreads) {
-          deletedItemCount += yield* deleteThreadRows(
-            "orchestration_v2_projection_turn_items",
-            threadId,
-            betweenPages,
-          );
-          yield* sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId}`;
-          yield* deleteThreadRows("orchestration_v2_projection_nodes", threadId, betweenPages);
-        }
-
         const inactiveThreads = yield* sql<{ readonly thread_id: string }>`
           SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE deleted_at < ${cutoff} OR (deleted_at IS NULL AND archived_at < ${cutoff})
+          WHERE deleted_at IS NULL AND archived_at < ${cutoff}
         `.pipe(NodeSqliteClient.readOnly);
         let strippedItemCount = 0;
         for (const { thread_id: threadId } of inactiveThreads) {
@@ -718,7 +675,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             cursor = rows.at(-1)?.row_id ?? cursor;
           }
         }
-        return { strippedItemCount, deletedItemCount };
+        return { strippedItemCount };
       },
       Effect.mapError(
         (cause) => new ProjectionMaintenanceError({ operation: "prune inactive threads", cause }),

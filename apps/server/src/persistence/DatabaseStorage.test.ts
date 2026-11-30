@@ -79,7 +79,7 @@ const compactionLayer = (
     Layer.provide(
       Layer.succeed(ProjectionMaintenance.ProjectionMaintenanceV2, {
         pruneEventStore,
-        pruneInactiveThreads: () => Effect.succeed({ strippedItemCount: 0, deletedItemCount: 0 }),
+        pruneInactiveThreads: () => Effect.succeed({ strippedItemCount: 0 }),
         purgeDeletedThread: () => Effect.succeed(0),
       }),
     ),

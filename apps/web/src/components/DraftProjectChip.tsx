@@ -1,9 +1,13 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { T, useGT } from "gt-react";
 import { ChevronDownIcon, FolderIcon } from "lucide-react";
 import { memo, useState } from "react";
 
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useClientSettings } from "~/hooks/useSettings";
+import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -13,7 +17,6 @@ import { useProjects } from "~/state/entities";
 import type { DraftId } from "../composerDraftStore";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import { ComposerControl } from "./chat/ComposerControl";
-import { useSelectDraftProject } from "./chat/DraftHeroHeadline";
 import {
   Combobox,
   ComboboxEmpty,
@@ -36,11 +39,12 @@ export const DraftProjectChip = memo(function DraftProjectChip({
   projectId: string;
   disabled: boolean;
 }) {
+  const gt = useGT();
   const composerFloatingLayerProps = useComposerMenuProps();
   const projects = useProjects();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { scratchWorkspaceRootFor } = useScratchProject();
-  const selectDraftProject = useSelectDraftProject(draftId);
+  const openProjectDraft = useNewThreadHandler();
   const [query, setQuery] = useState("");
   const scratchRoot = scratchWorkspaceRootFor(environmentId);
   const options = projects
@@ -55,7 +59,7 @@ export const DraftProjectChip = memo(function DraftProjectChip({
   const active = options.find(({ project }) => project.id === projectId);
   const needle = query.trim().toLowerCase();
   const filtered = options.filter(({ project }) => project.title.toLowerCase().includes(needle));
-  const label = active?.project.title ?? "Project";
+  const label = active?.project.title ?? gt("Project");
   const content = (
     <>
       <FolderIcon className="size-3 shrink-0" />
@@ -81,25 +85,32 @@ export const DraftProjectChip = memo(function DraftProjectChip({
       value={active?.key ?? null}
       onValueChange={(key) => {
         const next = options.find((option) => option.key === key);
-        if (next && next.project.id !== projectId) selectDraftProject(next.project, next.key);
+        if (!next || next.project.id === projectId) return;
+        if (!moveDraftToProject(draftId, next.project)) {
+          void openProjectDraft(scopeProjectRef(next.project.environmentId, next.project.id), {
+            resumeDraft: true,
+          });
+        }
       }}
       onOpenChange={() => setQuery("")}
     >
       <ComboboxTrigger
         render={<ComposerControl size="xs" />}
         className="min-w-0 max-w-full"
-        aria-label="Project"
+        aria-label={gt("Project")}
       >
         {content}
         <ChevronDownIcon className="size-3 shrink-0 opacity-50" />
       </ComboboxTrigger>
       <ComboboxPopup align="start" side="top" className="w-72" {...composerFloatingLayerProps}>
         <ComboboxSearchInput
-          placeholder="Search projects..."
+          placeholder={gt("Search projects...")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <ComboboxEmpty>No projects found.</ComboboxEmpty>
+        <ComboboxEmpty>
+          <T>No projects found.</T>
+        </ComboboxEmpty>
         <ComboboxList className="max-h-56 overflow-x-hidden">
           {filtered.map(({ project, key }) => (
             <ComboboxItem key={key} value={key} hideIndicator>

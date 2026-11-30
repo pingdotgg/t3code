@@ -109,6 +109,16 @@ describe("opening a workspace tab", () => {
         }),
       ),
     ).toEqual(["Home"]);
+    const issue = {
+      environmentId: "env",
+      projectId: "project",
+      tracker: "github",
+      scope: "o/r",
+      issueKey: "12",
+    };
+    expect(names(workspaceTabNavigationState(state, "issues", { issues: issue }, columns))).toEqual(
+      ["Home", "Issue"],
+    );
     expect(names(workspaceTabNavigationState(state, "settings", {}, columns))).toEqual([
       "Home",
       "Settings",

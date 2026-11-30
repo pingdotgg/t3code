@@ -14,7 +14,6 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
-import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
@@ -54,20 +53,6 @@ const ADD_PROJECT_VALUE = "add-project";
 interface PickerItem {
   readonly value: string;
   readonly label: string;
-}
-
-// Retargets the open draft at `project` in place: the prompt stays in the same composer
-// session, and the model follows the project's default unless the user picked one.
-export function useSelectDraftProject(draftId: DraftId | null) {
-  const setLogicalProjectDraftThreadId = useComposerDraftStore(
-    (store) => store.setLogicalProjectDraftThreadId,
-  );
-  return (project: ReturnType<typeof useProjects>[number], logicalProjectKey: string) => {
-    if (!draftId) return;
-    const projectRef = scopeProjectRef(project.environmentId, project.id);
-    setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
-    seedDraftModelSelection(draftId, projectRef);
-  };
 }
 
 interface DraftHeroHeadlineProps {
