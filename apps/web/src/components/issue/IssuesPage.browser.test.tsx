@@ -1,3 +1,13 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueListInput,
+  type IssueListResult,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { use } from "react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -12,7 +22,16 @@ const selectedIssue = {
   scope: "owner/repo",
   key: "7",
 } as const;
-const state = vi.hoisted(() => ({ navigate: vi.fn() }));
+const state = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  loadPage:
+    vi.fn<
+      (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
+    >(),
+}));
+const environmentId = EnvironmentId.make("env-1");
+const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const registry = AtomRegistry.make();
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -45,15 +64,29 @@ vi.mock(import("~/state/entities"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => ({
   ...(await original()),
-  useIssueList: (() => ({
-    answers: [],
-    isPending: false,
-    error: null,
-    refresh: () => {},
-    reload: () => {},
-    retry: () => {},
-  })) as never,
+  useIssueList: () => {
+    const registry = use(RegistryContext);
+    return {
+      answers: useAtomValue(answers),
+      readAnswers: () => registry.get(answers),
+      isPending: false,
+      error: null,
+      refresh: () => {},
+      reload: () => {},
+      retry: () => {},
+    };
+  },
 }));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const { useAtomCommand } = await original();
+  const { issueEnvironment } = await import("~/state/issues");
+  return {
+    useAtomCommand: (command, options) =>
+      Object.is(command, issueEnvironment.listPage)
+        ? (state.loadPage as never)
+        : useAtomCommand(command, options),
+  };
+});
 
 import {
   ISSUES_PANEL_REF,
@@ -87,4 +120,102 @@ describe("IssuesPage shortcuts", () => {
     expect(state.navigate).toHaveBeenCalledOnce();
     expect(state.navigate).toHaveBeenCalledWith({ search: { who: "all", status: "open" } });
   });
+});
+
+const cursorKey = "github.com owner/repo";
+
+function issuePage(key: string, title: string, next: string): IssueListResult {
+  const tracker = IssueTrackerKind.make("github");
+  return {
+    viewers: {},
+    trackers: [
+      {
+        tracker,
+        host: "github.com",
+        projectCount: 1,
+        configured: true,
+        capabilities: null,
+        detail: null,
+      },
+    ],
+    errors: [],
+    entries: [
+      {
+        tracker,
+        host: "github.com",
+        scope: "owner/repo",
+        key,
+        displayKey: `#${key}`,
+        title,
+        url: `https://github.com/owner/repo/issues/${key}`,
+        projectId: ProjectId.make("project-1"),
+        projectTitle: "repo",
+        state: { category: "open", name: "Open" },
+        createdAt: "2026-10-01T00:00:00.000Z",
+        updatedAt: "2026-10-01T00:00:00.000Z",
+        closedAt: null,
+        author: null,
+        assignees: [],
+        labels: [],
+        commentCount: 0,
+      },
+    ],
+    nextCursors: { [cursorKey]: next },
+  };
+}
+
+it("ignores a continuation that settles before React renders the published refresh", async () => {
+  setup();
+  registry.set(answers, [[environmentId, issuePage("1", "Old first page", "old-2")]]);
+  const late = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
+  state.loadPage
+    .mockReset()
+    .mockResolvedValueOnce(AsyncResult.success(issuePage("2", "Old second page", "old-3")))
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(AsyncResult.success(issuePage("5", "Refreshed second page", "new-3")))
+    .mockResolvedValue(AsyncResult.success(issuePage("6", "Unexpected third page", "new-4")));
+  // Hold the first-page notification until the pending command has completed. The
+  // registry value is still available synchronously to code applying the response.
+  const subscribe = registry.subscribe.bind(registry);
+  let deliverRefresh: (() => void) | undefined;
+  using _subscription = vi
+    .spyOn(registry, "subscribe")
+    .mockImplementation((atom, notify, options) =>
+      subscribe(
+        atom,
+        (value) => {
+          if (atom === answers) deliverRefresh = () => notify(value);
+          else notify(value);
+        },
+        options,
+      ),
+    );
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <IssuesPage />
+    </RegistryContext>,
+  );
+  const loadMore = screen.getByRole("button", { name: "Load more", exact: true });
+  await act(() => (loadMore.element() as HTMLButtonElement).click());
+  await expect.element(screen.getByText("Old second page")).toBeVisible();
+  await act(() => (loadMore.element() as HTMLButtonElement).click());
+  await expect.element(screen.getByRole("button", { name: "Loading…" })).toBeVisible();
+  await act(async () => {
+    registry.set(answers, [[environmentId, issuePage("4", "Refreshed first page", "new-2")]]);
+    late.resolve(AsyncResult.success(issuePage("3", "Delayed third page", "old-4")));
+    await late.promise;
+    // The command and the list handler each resume from an await.
+    await Promise.resolve();
+    deliverRefresh?.();
+  });
+
+  await expect.element(screen.getByText("Refreshed first page")).toBeVisible();
+  expect(screen.getByText("Refreshed second page").element()).toBeVisible();
+  expect(screen.getByText("Old first page").query()).toBeNull();
+  expect(screen.getByText("Delayed third page").query()).toBeNull();
+  expect(state.loadPage.mock.calls.map(([request]) => request.input.cursors?.[cursorKey])).toEqual([
+    "old-2",
+    "old-3",
+    "new-2",
+  ]);
 });
