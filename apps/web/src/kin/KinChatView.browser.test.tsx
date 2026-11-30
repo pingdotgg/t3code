@@ -223,6 +223,17 @@ describe("sending from a chat", () => {
     });
   });
 
+  it("keeps the box focused after a clicked Send", async () => {
+    setup(null);
+    await using _screen = await screen("chat-c");
+    const box = page.getByRole("textbox");
+    await userEvent.type(box, "Invented: the van is booked for Saturday");
+    await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+    await expect.element(box).toHaveValue("");
+    await expect.element(box).toHaveFocus();
+    expect(host.sends).toHaveLength(1);
+  });
+
   it("shows the host's refusal on the message, and Edit puts its words back in the box", async () => {
     setup("refused");
     await using _screen = await screen("chat-b");
@@ -262,6 +273,8 @@ describe("Stop sits where Send is", () => {
     const stopping = page.getByRole("button", { name: "Stopping…" });
     await expect.element(stopping).toHaveAttribute("aria-disabled", "true");
     await expect.element(page.getByRole("status").filter({ hasText: /^Stopping…$/ })).toBeVisible();
+    // Once Stop is pressed, the person's place is the box again.
+    await expect.element(box).toHaveFocus();
     // aria-disabled keeps it focusable; a second click still asks nothing of the host.
     await userEvent.click(stopping, { force: true });
     expect(host.stopped).toEqual(["w-agent-ada"]);

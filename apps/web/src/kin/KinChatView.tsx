@@ -1683,13 +1683,15 @@ function KinComposer(props: {
         // Only once it is kept; anything typed meanwhile stays.
         const typed = appAtomRegistry.get(atom);
         appAtomRegistry.set(atom, typed.startsWith(drafted) ? typed.slice(drafted.length) : typed);
-        return;
+        return textareaRef.current?.focus();
       }
     }
     setSending(true);
     // `deliver` rejects only if a rejection escapes the outbox; the button must come back either way.
     await deliver(drafted, body).catch(() => undefined);
     setSending(false);
+    // A clicked Send went disabled while it sent, which drops focus: the next message starts here.
+    textareaRef.current?.focus();
   };
 
   const deliver = async (drafted: string, body: string) => {
@@ -1893,7 +1895,12 @@ function KinComposer(props: {
                   ) : null}
                 </div>
                 {action.kind === "stop" && props.stop !== null ? (
-                  <KinComposerStop action={action} stop={props.stop} />
+                  <KinComposerStop
+                    action={action}
+                    stop={props.stop}
+                    // Stop turns into "Stopping…" and then goes: the person's place is the box.
+                    onStopped={() => textareaRef.current?.focus()}
+                  />
                 ) : (
                   <div className="flex items-center gap-1">
                     {props.waiting === null || !hasContent ? null : (
@@ -1959,6 +1966,7 @@ interface KinComposerStopProps {
 function KinComposerStop(props: {
   readonly action: Extract<ReturnType<typeof kinComposerAction>, { readonly kind: "stop" }>;
   readonly stop: KinComposerStopProps;
+  readonly onStopped: () => void;
 }) {
   const { stop } = props;
   const { targets, several } = props.action;
@@ -1980,7 +1988,9 @@ function KinComposerStop(props: {
       // Stays focusable while stopping, so a keyboard user's place is kept.
       aria-disabled={stopping || undefined}
       onClick={() => {
-        if (!stopping && !several) stop.onStop(only.wakeupId);
+        if (stopping || several) return;
+        stop.onStop(only.wakeupId);
+        props.onStopped();
       }}
     />
   );
@@ -1994,7 +2004,10 @@ function KinComposerStop(props: {
             <MenuItem
               key={target.wakeupId}
               variant="destructive"
-              onClick={() => stop.onStop(target.wakeupId)}
+              onClick={() => {
+                stop.onStop(target.wakeupId);
+                props.onStopped();
+              }}
             >
               {KIN_CHAT_COPY.stopAgent(name(target.agentId))}
             </MenuItem>
@@ -2004,6 +2017,7 @@ function KinComposerStop(props: {
               variant="destructive"
               onClick={() => {
                 for (const target of targets) stop.onStop(target.wakeupId);
+                props.onStopped();
               }}
             >
               {KIN_CHAT_COPY.stopAll}
