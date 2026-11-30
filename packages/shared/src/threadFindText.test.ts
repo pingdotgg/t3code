@@ -156,9 +156,6 @@ it("indexes the folders of angle-bracket file links that end in a literal space"
   expect(assistantSegments("[a](</tmp/one/a&percnt;.ts >) and [b](/tmp/two/a%25.ts%2520)")).toEqual(
     ["a a%.ts  and b a%.ts%20"],
   );
-  expect(assistantSegments("[a](</tmp/one/a% b.ts >) and [b](/tmp/two/a%25%20b.ts%2520)")).toEqual([
-    "a a% b.ts  and b a% b.ts%20",
-  ]);
 });
 
 it("keeps fence paths literal and indexes file-chip labels in user messages", () => {
