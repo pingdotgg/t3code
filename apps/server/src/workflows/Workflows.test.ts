@@ -3004,9 +3004,10 @@ it.effect("a historical run retains invocation links beyond the recent run limit
           `,
         ).pipe(Effect.provide(database));
         const detail = yield* workflows.getWithRelatedRuns("history-0");
-        assert.lengthOf(detail.relatedRuns ?? [], 501);
+        const related = detail.relatedRuns ?? [];
+        assert.lengthOf(related, 501);
         assert.include(
-          detail.relatedRuns?.map((run) => run.parentStep),
+          related.map((run) => run.parentStep),
           "invoke-1",
         );
       }),
