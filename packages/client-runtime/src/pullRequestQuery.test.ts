@@ -62,6 +62,26 @@ describe("reading qualifiers out of a typed query", () => {
     ]);
   });
 
+  it("reads an escaped quote inside a quoted name as part of the label", () => {
+    expect(parsePullRequestQuery(String.raw`label:"needs \"repro\"" fix`)).toEqual({
+      text: "fix",
+      filters: { labels: [['needs "repro"']] },
+    });
+    expect(parsePullRequestQuery(String.raw`label:"say \"a,b\"",wip`).filters.labels).toEqual([
+      ['say "a,b"', "wip"],
+    ]);
+  });
+
+  it("still closes a quoted name that ends in a backslash", () => {
+    expect(parsePullRequestQuery(String.raw`label:"ends with \" fix`)).toEqual({
+      text: "fix",
+      filters: { labels: [["ends with \\"]] },
+    });
+    expect(parsePullRequestQuery(String.raw`label:"ends with \","draft"`).filters.labels).toEqual([
+      ["ends with \\", "draft"],
+    ]);
+  });
+
   // regression: #30131 a query pasted from github.com lists nothing
   it("ignores GitHub's own search qualifiers instead of reading them as labels", () => {
     expect(

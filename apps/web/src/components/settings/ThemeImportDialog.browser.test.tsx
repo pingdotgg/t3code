@@ -28,6 +28,7 @@ import { AppRouteModal } from "../AppRouteModal";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { ThemeLibrary } from "./ThemeSettings";
+import { useThemeEditorStore } from "./themeEditorStore";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
@@ -410,6 +411,40 @@ it("names an oversized file in a batch import in the UI language", async () => {
     );
 });
 
+it("names a duplicated theme in the UI language", async () => {
+  const translations = await getTranslationsSnapshot("de");
+  using _locale = {
+    [Symbol.dispose]() {
+      useThemeEditorStore.getState().closeThemeEditor();
+      // GTProvider leaves its locale in a cookie; this sets it back to English.
+      initializeI18n(() => {});
+    },
+  };
+  await using _screen = await render(
+    <GTProvider locale="de" translations={translations}>
+      <SharedTooltipProvider>
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={[]}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </SharedTooltipProvider>
+    </GTProvider>,
+  );
+
+  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
+});
+
 it.each(["failed read", "batch install"])(
   "keeps the oversized replacement warning after a superseded %s",
   async (earlierImport) => {
@@ -496,6 +531,34 @@ describe("ThemeImportDialog JSONC imports", () => {
 
     expect(getCustomThemes().map((theme) => theme.label)).toEqual(["JSONC Night"]);
     expect(themeColorToHex(getCustomThemes()[0]!.colors.canvas)).toBe("#002b36");
+  });
+
+  it("refuses pasted multibyte JSON over the byte limit", async () => {
+    using _themes = isolateThemes();
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const json = JSON.stringify({
+      version: 1,
+      name: "Dusk",
+      appearance: "dark",
+      colors: { accent: "#336699" },
+      notes: "語".repeat(90_000),
+    });
+    await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "That file is 264 KB. Theme files are only a few KB, so this one was not read (limit 256 KB).",
+      );
+    expect(getCustomThemes()).toEqual([]);
   });
 
   it("imports each VS Code JSONC theme in a file batch", async () => {
