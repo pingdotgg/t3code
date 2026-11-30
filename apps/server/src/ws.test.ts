@@ -3277,8 +3277,8 @@ it.effect("workflow RPCs read a run and pass an answer, a resume and a cancel to
     });
     const missing = yield* client[WS_METHODS.workflowsGet]({ runId: "gone" }).pipe(Effect.flip);
     assert.deepEqual(
-      [missing._tag, missing.message],
-      ["WorkflowRequestError", "Workflow run gone was not found."],
+      [missing._tag, missing.message, missing._tag === "WorkflowRequestError" && missing.notFound],
+      ["WorkflowRequestError", "Workflow run gone was not found.", true],
     );
 
     yield* client[WS_METHODS.workflowsAnswer]({

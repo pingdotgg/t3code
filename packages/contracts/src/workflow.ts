@@ -311,6 +311,7 @@ export const WorkflowRunDetail = Schema.Struct({
   run: WorkflowRun,
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
+  relatedRuns: Schema.optional(Schema.Array(WorkflowRun)),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 
@@ -331,5 +332,5 @@ export const WorkflowRunCancelInput = Schema.Struct({
 
 export class WorkflowRequestError extends Schema.TaggedError<WorkflowRequestError>()(
   "WorkflowRequestError",
-  { message: Schema.String },
+  { message: Schema.String, notFound: Schema.optional(Schema.Literal(true)) },
 ) {}

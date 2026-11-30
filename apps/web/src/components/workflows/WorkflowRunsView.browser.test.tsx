@@ -1,6 +1,7 @@
 import { Atom } from "effect/reactivity";
 import {
   EnvironmentId,
+  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -57,6 +58,9 @@ const state = vi.hoisted(() => ({
     runs: ReadonlyArray<unknown>;
     questions: ReadonlyArray<unknown>;
   },
+  historical: {} as Record<string, { run: WorkflowRun; relatedRuns?: ReadonlyArray<WorkflowRun> }>,
+  missing: false,
+  refreshDetail: vi.fn(),
   steps: {} as Record<string, ReadonlyArray<unknown>>,
   references: {} as Record<string, ReadonlyArray<unknown>>,
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
@@ -74,6 +78,9 @@ function setup(
   references: Record<string, ReadonlyArray<WorkflowRunReference>> = {},
 ) {
   state.snapshot = { workflows: [], ...given };
+  state.historical = {};
+  state.missing = false;
+  state.refreshDetail.mockReset();
   state.steps = steps;
   state.references = references;
   state.commands = [];
@@ -111,16 +118,25 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === state.live
         ? state.snapshot
-        : request === null || state.detailError !== null
+        : request === null || state.detailError !== null || state.missing
           ? null
           : {
-              run: null,
+              ...state.historical[request.runId ?? ""],
               steps: state.steps[request.runId ?? ""] ?? [],
               references: state.references[request.runId ?? ""] ?? [],
             },
-    error: request === null || request === state.live ? null : state.detailError,
+    error:
+      request === null || request === state.live
+        ? null
+        : state.missing
+          ? "Workflow run gone was not found."
+          : state.detailError,
+    failure:
+      request !== null && request !== state.live && state.missing
+        ? new WorkflowRequestError({ message: "Workflow run gone was not found.", notFound: true })
+        : null,
     isPending: false,
-    refresh: vi.fn(),
+    refresh: state.refreshDetail,
   })) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -321,6 +337,8 @@ describe("WorkflowRunsView", () => {
     }
 
     // A link to a run this environment does not have never shows another run in its place.
+    state.detailError = null;
+    state.missing = true;
     const select = vi.fn();
     await using screen = await render(page("gone", { select }));
     await expect.element(screen.getByText("This run is not here")).toBeVisible();
@@ -333,11 +351,48 @@ describe("WorkflowRunsView", () => {
 
   it("says a linked run is not here where nothing has run yet", async () => {
     setup({ runs: [], questions: [] });
+    state.missing = true;
     const select = vi.fn();
     await using screen = await render(page("gone", { select }));
     await expect.element(screen.getByText("This run is not here")).toBeVisible();
     await screen.getByRole("button", { name: "Back to the runs" }).click();
     expect(select).toHaveBeenCalledWith(null);
+  });
+
+  it.each([
+    { list: "empty", runs: [] },
+    { list: "populated", runs: [run({ runId: "recent", title: "Recent release" })] },
+  ])("can retry a failed lookup or return to the $list list", async ({ runs }) => {
+    setup({ runs, questions: [] });
+    state.detailError = "The server did not answer.";
+    const select = vi.fn();
+    await using screen = await render(page("older", { select }));
+    await expect.element(screen.getByText("The server did not answer.")).toBeVisible();
+    await expect.element(screen.getByText("This run is not here")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(state.refreshDetail).toHaveBeenCalledOnce();
+    await screen.getByRole("button", { name: "Back to the runs" }).click();
+    expect(select).toHaveBeenCalledWith(null);
+  });
+
+  it("selects a linked older skipped run in All", async () => {
+    setup({ runs: [run({ runId: "recent", title: "Recent release" })], questions: [] });
+    state.historical["older"] = {
+      run: run({ runId: "older", title: "Skipped release", status: "skipped", endedAt: at(4) }),
+    };
+    await using _desktop = await desktop();
+    await using screen = await render(page("older"));
+    await expect.element(screen.getByRole("heading", { name: "Skipped release" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "All", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(
+        screen
+          .getByRole("navigation", { name: "Workflow runs" })
+          .getByRole("button", { name: /Skipped release/ }),
+      )
+      .toHaveAttribute("aria-current", "true");
   });
 
   it("turns the answers off for a session that may not operate", async () => {
@@ -671,6 +726,42 @@ describe("WorkflowRunsView", () => {
     const invoked = screen.getByRole("region", { name: "Check web" });
     await invoked.getByRole("button", { name: "Open run" }).click();
     expect(select).toHaveBeenCalledWith("chk");
+  });
+
+  it("follows a historical invocation in both directions", async () => {
+    setup(
+      { runs: [], questions: [] },
+      { rel: [step({ name: "check/start", kind: "step" }), step({ name: "check", kind: "wait" })] },
+    );
+    const parent = run({ runId: "rel", title: "Release 1.3", status: "completed", endedAt: at(5) });
+    const child = run({
+      runId: "chk",
+      title: "Check web",
+      status: "completed",
+      endedAt: at(4),
+      parentRunId: "rel",
+      parentStep: "check",
+    });
+    state.historical = {
+      rel: { run: parent, relatedRuns: [child] },
+      chk: { run: child, relatedRuns: [parent] },
+    };
+    const select = vi.fn();
+    {
+      await using screen = await render(page("rel", { select }));
+      await screen
+        .getByRole("navigation", { name: "Steps so far" })
+        .getByRole("button", { name: /Check web/ })
+        .click();
+      await screen
+        .getByRole("region", { name: "Check web" })
+        .getByRole("button", { name: "Open run" })
+        .click();
+      expect(select).toHaveBeenLastCalledWith("chk");
+    }
+    await using screen = await render(page("chk", { select }));
+    await screen.getByRole("button", { name: "Part of Release 1.3" }).click();
+    expect(select).toHaveBeenLastCalledWith("rel");
   });
 
   it("switches between what is under way and everything, one workflow at a time", async () => {

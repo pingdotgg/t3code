@@ -1311,8 +1311,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const relatedRuns = yield* store.relatedRuns(runId, row.parent_run_id);
       return {
         run: toRun(row),
+        ...(relatedRuns.length === 0 ? {} : { relatedRuns: relatedRuns.map(toRun) }),
         references: yield* store.references(runId),
         steps: steps.map((step) => ({
           name: step.name,

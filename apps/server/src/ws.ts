@@ -1542,7 +1542,10 @@ export const layerWsRpc = (
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
-        new WorkflowRequestError({ message: error.message });
+        new WorkflowRequestError({
+          message: error.message,
+          ...(error._tag === "WorkflowRunNotFoundError" ? { notFound: true } : {}),
+        });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const guestShares = yield* GuestShareService.GuestShareService;

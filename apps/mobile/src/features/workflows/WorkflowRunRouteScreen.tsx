@@ -11,7 +11,7 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { EnvironmentId, WorkflowRequestError, type WorkflowQuestion } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -404,16 +404,26 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const snapshot = live.data;
+  const runId = route.params.runId;
+  const linked = useEnvironmentQuery(
+    snapshot !== null && !snapshot.runs.some((run) => run.runId === runId)
+      ? serverEnvironment.workflowRun({ environmentId, input: { runId } })
+      : null,
+  );
   const gt = useGT();
   const navigation = useNavigation();
   const groups =
     snapshot === null
       ? null
-      : groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions);
+      : groupWorkflowRuns(
+          snapshot.workflows,
+          linked.data === null ? snapshot.runs : [...snapshot.runs, linked.data.run],
+          snapshot.questions,
+        );
   const node =
     groups === null
       ? undefined
-      : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === route.params.runId);
+      : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === runId);
   return (
     <View className="flex-1 bg-screen">
       <AppBar
@@ -433,8 +443,14 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       ) : node === undefined ? (
         <EmptyState
           variant="plain"
-          title={gt("This run is not in the list")}
-          detail={gt("It may be older than the runs this server still lists.")}
+          title={
+            linked.isPending || linked.error === null
+              ? gt("Loading the run…")
+              : linked.failure instanceof WorkflowRequestError && linked.failure.notFound
+                ? gt("This run is not in the list")
+                : gt("Could not load the run")
+          }
+          detail={linked.isPending ? gt("One moment.") : (linked.error ?? gt("One moment."))}
         />
       ) : (
         <RunBody key={node.run.runId} environmentId={environmentId} node={node} />

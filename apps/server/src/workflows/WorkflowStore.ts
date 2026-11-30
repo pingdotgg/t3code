@@ -416,6 +416,10 @@ export class WorkflowStore extends Context.Service<
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
+    readonly relatedRuns: (
+      runId: string,
+      parentRunId: string | null,
+    ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
     readonly runs: (
@@ -1419,6 +1423,12 @@ export const make = Effect.gen(function* () {
         Effect.orDie,
       );
       return rows[0];
+    }),
+    relatedRuns: Effect.fn("WorkflowStore.relatedRuns")(function* (runId, parentRunId) {
+      return yield* sql<RunSummaryRow>`
+        SELECT ${summaryColumns} FROM workflow_runs
+        WHERE run_id = ${parentRunId} OR parent_run_id = ${runId}
+      `.pipe(Effect.orDie);
     }),
     runByKey: Effect.fn("WorkflowStore.runByKey")(function* (workflow, key) {
       const rows = yield* sql<RunRow>`

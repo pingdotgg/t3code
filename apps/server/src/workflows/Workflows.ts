@@ -2,7 +2,7 @@ import {
   type WorkflowCounts,
   type WorkflowHook,
   WorkflowQuestion,
-  type WorkflowRunReference,
+  type WorkflowRunDetail,
   type WorkflowRunsAboutInput,
   applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
@@ -131,14 +131,9 @@ export class Workflows extends Context.Service<
       name: string,
       options: { readonly by: string; readonly reason?: string | undefined },
     ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
-    readonly get: (runId: string) => Effect.Effect<
-      {
-        readonly run: WorkflowStore.WorkflowRun;
-        readonly steps: ReadonlyArray<WorkflowStore.WorkflowStep>;
-        readonly references: ReadonlyArray<WorkflowRunReference>;
-      },
-      WorkflowRunNotFoundError | WorkflowInputError
-    >;
+    readonly get: (
+      runId: string,
+    ) => Effect.Effect<WorkflowRunDetail, WorkflowRunNotFoundError | WorkflowInputError>;
     readonly list: (filter?: {
       readonly status?: WorkflowStore.WorkflowRunStatus;
       /** Only runs their workflow tagged with this. */

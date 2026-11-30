@@ -1,4 +1,8 @@
-import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import {
+  WorkflowRequestError,
+  type EnvironmentId,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -175,11 +179,42 @@ export function WorkflowRunsView({
       }
     />
   );
-  const linked = linkedRun.data?.run;
-  const runs = linked == null ? snapshot.runs : [...snapshot.runs, linked];
-  // A link to a run says it is not here, even where nothing has run at all.
+  const linkedUnavailable =
+    linkedRun.isPending || linkedRun.error === null ? (
+      loading
+    ) : linkedRun.failure instanceof WorkflowRequestError && linkedRun.failure.notFound ? (
+      notHere
+    ) : (
+      <WorkflowsEmpty
+        title={gt("Could not load workflow runs")}
+        description={
+          <>
+            <span>{linkedRun.error}</span>
+            <span className="mt-2 flex justify-center gap-2">
+              <Button size="xs" variant="outline" onClick={linkedRun.refresh}>
+                <T>Retry</T>
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => onSelect(null)}>
+                <T>Back to the runs</T>
+              </Button>
+            </span>
+          </>
+        }
+      />
+    );
+  const linked = linkedRun.data;
+  const runs =
+    linked === null
+      ? snapshot.runs
+      : [
+          ...snapshot.runs,
+          linked.run,
+          ...(linked.relatedRuns ?? []).filter(
+            (related) => !snapshot.runs.some((run) => run.runId === related.runId),
+          ),
+        ];
   if (runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
-    return withProblem(linkedRun.isPending ? loading : notHere);
+    return withProblem(linkedUnavailable);
   }
   if (runs.length === 0 && snapshot.workflows.length === 0) {
     return withProblem(
@@ -442,10 +477,8 @@ export function WorkflowRunsView({
           )}
         >
           {shown === null ? (
-            selectedRunId === null ? null : linkedRun.isPending ? (
-              loading
-            ) : (
-              notHere
+            selectedRunId === null ? null : (
+              linkedUnavailable
             )
           ) : (
             <WorkflowRunFeed

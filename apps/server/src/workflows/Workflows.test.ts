@@ -2013,6 +2013,15 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
         yield* workflows.cancel(held.runId, "not needed");
         assert.equal((yield* workflows.get(child.runId)).run.status, "cancelled");
 
+        assert.deepStrictEqual(
+          (yield* workflows.get(held.runId)).relatedRuns?.map((run) => run.runId),
+          [child.runId],
+        );
+        assert.deepStrictEqual(
+          (yield* workflows.get(child.runId)).relatedRuns?.map((run) => run.runId),
+          [held.runId],
+        );
+
         // A kid cancelled by itself is an outcome its parent hears, not a failure.
         const second = yield* workflows.start("parent", { mode: "hold" }, { idempotencyKey: "h2" });
         yield* workflows.waitFor(second.runId, (run) => run.detail === "kid");
