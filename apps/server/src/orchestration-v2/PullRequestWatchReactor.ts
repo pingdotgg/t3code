@@ -133,6 +133,7 @@ type WatchEndReason =
   | "unreadable"
   | "comment-limit"
   | "settled"
+  | "moved"
   | "subagent"
   | "stopped";
 
@@ -578,12 +579,11 @@ export const make = Effect.gen(function* () {
   };
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
-  const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
-    thread.settledOverride === "settled" || thread.settledAt !== null
-      ? "settled"
-      : thread.lineage.relationshipToParent === "subagent"
-        ? "subagent"
-        : undefined;
+  const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined => {
+    if (thread.handoff?.state === "departed") return "moved";
+    if (thread.settledOverride === "settled" || thread.settledAt !== null) return "settled";
+    if (thread.lineage.relationshipToParent === "subagent") return "subagent";
+  };
 
   const eachTarget = <E>(
     group: WatchGroup,
