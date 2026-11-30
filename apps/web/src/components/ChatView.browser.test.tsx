@@ -1370,9 +1370,7 @@ it("a running turn offers the quick prompt, and Tab then Enter sends it", async 
 
   await vi.waitFor(() => {
     expect(
-      dispatchedCommands().some((command) =>
-        JSON.stringify(command).includes("/bro where we at"),
-      ),
+      dispatchedCommands().some((command) => JSON.stringify(command).includes("/bro where we at")),
     ).toBe(true);
   });
 });
