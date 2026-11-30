@@ -119,7 +119,7 @@ export function IssueCommentComposer({
                 disabled={locked}
                 compact
                 editorRef={richEditor}
-                onChange={(_html, empty) => setRichEmpty(empty)}
+                onChange={(html, empty) => setRichEmpty(html === null || empty)}
                 onSubmit={() => {
                   if (!submitDisabled) submitAfterDictation();
                 }}

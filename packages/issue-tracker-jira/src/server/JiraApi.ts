@@ -218,6 +218,7 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the change history. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    readonly getDescription: (key: string) => Effect.Effect<unknown, IssueTrackerError>;
     readonly getAttachments: (
       key: string,
       includeDescription: boolean,
@@ -442,6 +443,17 @@ export const make = Effect.gen(function* () {
       },
     });
 
+  const getDescription: JiraApi["Service"]["getDescription"] = (key) =>
+    send(
+      "getDescription",
+      Schema.Struct({ fields: Schema.Struct({ description: Schema.optional(Schema.Unknown) }) }),
+      {
+        method: "GET",
+        path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
+        query: { fields: "description" },
+      },
+    ).pipe(Effect.map(({ fields }) => fields.description));
+
   const getAttachments: JiraApi["Service"]["getAttachments"] = (key, includeDescription) =>
     send("getAttachments", Attachments, {
       method: "GET",
@@ -638,6 +650,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    getDescription,
     getAttachments,
     getComment,
     getImage,

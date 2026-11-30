@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
+  ISSUE_BODY_MAX_LENGTH,
   type IssueActor,
   type IssueCapabilities,
   type IssueComment,
@@ -24,7 +25,7 @@ import type {
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import { richBody, hasRenderedImage } from "./richBody.ts";
-import { editorDocument, editorHtml } from "./richEditor.ts";
+import { editorDocument, editorHtml, editorRevision, editorTextLength } from "./richEditor.ts";
 import * as JiraApi from "./JiraApi.ts";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
@@ -418,10 +419,14 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         );
         const summary = toSummary(issue, origin, page.total);
         const rich = richBody(issue.fields.description, issue.renderedFields?.description, origin);
+        const bodyEditorHtml = editorHtml(issue.fields.description);
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
-          bodyEditorHtml: editorHtml(issue.fields.description),
+          bodyEditorHtml,
+          ...(bodyEditorHtml === null
+            ? {}
+            : { bodyEditorRevision: editorRevision(issue.fields.description) }),
           ...(rich === undefined ? {} : { richBody: rich }),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
@@ -528,24 +533,39 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         if (body === null || adfToMarkdown(body).trim().length === 0) {
           return yield* JiraApi.fail("comment", "failed", "A comment needs some text.");
         }
+        if (input.bodyFormat === "html" && editorTextLength(body) > ISSUE_BODY_MAX_LENGTH) {
+          return yield* JiraApi.fail("comment", "failed", "The comment text is too long.");
+        }
         yield* jira.addComment(key, body, input.audience);
       }),
 
       update: Effect.fn("JiraIssueTracker.update")(function* (input) {
         const key = yield* requireProjectKey("update", input);
+        const descriptionChanged = () =>
+          JiraApi.fail(
+            "update",
+            "failed",
+            "The Jira description changed while you were editing. Copy your draft, then reopen the editor to get the latest description.",
+          );
         let description;
+        let revision;
         if (input.body !== undefined) {
-          const current = yield* jira.getIssue(key);
           if (input.bodyFormat === "html") {
-            description = editorDocument(input.body, current.fields.description);
-            if (description === null || editorHtml(current.fields.description) === null) {
+            const current = yield* jira.getDescription(key);
+            revision = editorRevision(current);
+            if (revision !== input.bodyRevision) return yield* descriptionChanged();
+            description = editorDocument(input.body, current);
+            if (description === null || editorHtml(current) === null) {
               return yield* JiraApi.fail(
                 "update",
                 "failed",
                 "The description contains Jira content that changed or was removed. Reload it and keep the Jira content, or edit it in Jira.",
               );
             }
-          } else if (hasUnwritableContent(current.fields.description)) {
+            if (editorTextLength(description) > ISSUE_BODY_MAX_LENGTH) {
+              return yield* JiraApi.fail("update", "failed", "The description text is too long.");
+            }
+          } else if (hasUnwritableContent(yield* jira.getDescription(key))) {
             return yield* JiraApi.fail(
               "update",
               "failed",
@@ -555,7 +575,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             description = markdownToAdf(input.body);
           }
         }
-        yield* jira.updateIssue(key, {
+        const fields = {
           ...(input.title === undefined ? {} : { summary: input.title }),
           ...(description === undefined ? {} : { description }),
           ...(input.labels === undefined
@@ -566,7 +586,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             : yield* accountId("update", input.scope, input.assignees).pipe(
                 Effect.map((id) => ({ assignee: id === null ? null : { accountId: id } })),
               )),
-        });
+        };
+        // Jira's edit endpoint has no documented conditional write. Recheck after preparing the patch.
+        if (
+          revision !== undefined &&
+          editorRevision(yield* jira.getDescription(key)) !== revision
+        ) {
+          return yield* descriptionChanged();
+        }
+        yield* jira.updateIssue(key, fields);
       }),
 
       setState: Effect.fn("JiraIssueTracker.setState")(function* (input) {

@@ -24,8 +24,26 @@ function safeHref(value: string | undefined) {
 
 const headings = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
-const digest = (value: unknown) =>
-  bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(value))));
+const digest = (value: unknown) => {
+  const json = JSON.stringify(value, (_key, entry: unknown) =>
+    typeof entry === "object" && entry !== null && !Array.isArray(entry)
+      ? Object.fromEntries(
+          Object.entries(entry).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : entry,
+  );
+  return bytesToHex(sha256(new TextEncoder().encode(json)));
+};
+export const editorRevision = (document: unknown) => digest(document ?? null);
+
+export function editorTextLength(node: AdfNode): number {
+  const text = node.text?.length ?? 0;
+  const title =
+    node.type === "expand" || node.type === "nestedExpand" ? (attr(node, "title")?.length ?? 0) : 0;
+  return (
+    text + title + children(node).reduce((length, child) => length + editorTextLength(child), 0)
+  );
+}
 const metadataId = (node: AdfNode) =>
   node.attrs && Object.keys(node.attrs).length ? digest([node.type, node.attrs]) : null;
 const metadataAttribute = (node: AdfNode) => {

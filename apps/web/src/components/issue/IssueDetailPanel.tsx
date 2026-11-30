@@ -470,6 +470,10 @@ export function IssueDetailPanel({
   const [editing, setEditing] = useState<"title" | "body" | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [descriptionSeed, setDescriptionSeed] = useState<{
+    html: string;
+    revision?: string | undefined;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
@@ -560,7 +564,12 @@ export function IssueDetailPanel({
     }
   };
 
-  const save = async (patch: { title?: string; body?: string; bodyFormat?: "html" }) => {
+  const save = async (patch: {
+    title?: string;
+    body?: string;
+    bodyFormat?: "html";
+    bodyRevision?: string | undefined;
+  }) => {
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
@@ -872,6 +881,11 @@ export function IssueDetailPanel({
                 aria-label={gt("Edit description")}
                 onClick={() => {
                   setDescriptionDraft(null);
+                  setDescriptionSeed(
+                    typeof detail.bodyEditorHtml === "string"
+                      ? { html: detail.bodyEditorHtml, revision: detail.bodyEditorRevision }
+                      : null,
+                  );
                   setEditing("body");
                 }}
               />
@@ -879,7 +893,7 @@ export function IssueDetailPanel({
           }
         >
           <div className="flex flex-col gap-2">
-            {editing === "body" && typeof detail.bodyEditorHtml === "string" ? (
+            {editing === "body" && descriptionSeed !== null ? (
               <div
                 className="space-y-2"
                 onKeyDown={(event) => {
@@ -889,14 +903,18 @@ export function IssueDetailPanel({
                 }}
               >
                 <IssueRichTextEditor
-                  initialHtml={detail.bodyEditorHtml}
+                  initialHtml={descriptionSeed.html}
                   label={gt("Description")}
                   disabled={saving || !canEdit}
                   autofocus
                   onChange={setDescriptionDraft}
                   onSubmit={() => {
                     if (descriptionDraft !== null && !saving && canEdit)
-                      void save({ body: descriptionDraft, bodyFormat: "html" });
+                      void save({
+                        body: descriptionDraft,
+                        bodyFormat: "html",
+                        bodyRevision: descriptionSeed.revision,
+                      });
                   }}
                 />
                 <div className="flex justify-end gap-2">
@@ -914,7 +932,11 @@ export function IssueDetailPanel({
                     disabled={descriptionDraft === null || saving || !canEdit}
                     onClick={() => {
                       if (descriptionDraft !== null && !saving && canEdit)
-                        void save({ body: descriptionDraft, bodyFormat: "html" });
+                        void save({
+                          body: descriptionDraft,
+                          bodyFormat: "html",
+                          bodyRevision: descriptionSeed.revision,
+                        });
                     }}
                   >
                     {saving ? gt("Saving...") : gt("Save")}

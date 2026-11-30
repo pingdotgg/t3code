@@ -103,7 +103,7 @@ export function IssueCommentComposer(props: {
     voiceInput.elapsedSeconds,
   );
   const dictating = voicePresentation.statusKind === "active";
-  const locked = props.posting || voiceInput.blocksSubmission;
+  const locked = props.blocked !== null || props.posting || voiceInput.blocksSubmission;
   const canSend =
     props.blocked === null && !locked && (props.richText ? !richEmpty : draft.trim().length > 0);
 
@@ -143,7 +143,7 @@ export function IssueCommentComposer(props: {
       initialHtml=""
       label={gt("Add a comment")}
       placeholder={gt("Leave a comment")}
-      disabled={props.posting}
+      disabled={props.posting || props.blocked !== null}
       editorRef={richEditor}
       onChange={(change) => {
         richDraft.current = change?.html ?? "";
@@ -256,7 +256,7 @@ export function IssueCommentComposer(props: {
             paddingVertical: chrome.paddingVertical,
           }}
         >
-          {props.blocked !== null ? (
+          {props.blocked !== null && !props.richText ? (
             <View className="h-[44px] flex-row items-center">
               <Text
                 className="min-w-0 flex-1 text-base text-foreground-muted"
@@ -276,6 +276,11 @@ export function IssueCommentComposer(props: {
               />
               {props.audiences || props.richText ? (
                 <IssueCommentDraftContent richText={props.richText} hidden={dictating}>
+                  {props.blocked !== null ? (
+                    <Text className="px-3.5 pt-3 text-sm text-foreground-muted">
+                      {props.blocked}
+                    </Text>
+                  ) : null}
                   <View className="px-3.5 pt-3 pb-1">{editor}</View>
                   <View
                     className="flex-row items-center"

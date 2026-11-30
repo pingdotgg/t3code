@@ -3,6 +3,7 @@ import {
   issueEditorExpand,
   sanitizeIssueEditorHtml,
 } from "@t3tools/client-runtime/issue-editor";
+import { ISSUE_BODY_MAX_LENGTH, ISSUE_HTML_BODY_MAX_LENGTH } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   BoldIcon,
@@ -19,7 +20,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 
 export interface IssueRichTextEditorHandle {
-  read: () => string;
+  read: () => string | null;
   clear: () => void;
   insert: (text: string) => void;
 }
@@ -42,7 +43,7 @@ export function IssueRichTextEditor({
   readonly autofocus?: boolean;
   readonly compact?: boolean;
   readonly editorRef?: Ref<IssueRichTextEditorHandle>;
-  readonly onChange: (html: string, empty: boolean) => void;
+  readonly onChange: (html: string | null, empty: boolean) => void;
   readonly onSubmit: () => void;
 }) {
   const gt = useGT();
@@ -50,6 +51,7 @@ export function IssueRichTextEditor({
   const selection = useRef<Range | null>(null);
   const seed = useRef(initialHtml);
   const [activeFormats, setActiveFormats] = useState<ReadonlyArray<string>>([]);
+  const [tooLong, setTooLong] = useState(false);
   const format = [
     { command: "bold", label: gt("Bold"), Icon: BoldIcon },
     { command: "italic", label: gt("Italic"), Icon: ItalicIcon },
@@ -64,8 +66,22 @@ export function IssueRichTextEditor({
       html: issueEditorExpand(gt("Details")),
     },
   ];
-  const publish = (element: HTMLDivElement) =>
-    onChange(element.innerHTML, !(element.textContent ?? "").trim());
+  const snapshot = (element: HTMLDivElement) => {
+    const html = element.innerHTML;
+    const text = element.textContent ?? "";
+    return {
+      html:
+        html.length > ISSUE_HTML_BODY_MAX_LENGTH || text.length > ISSUE_BODY_MAX_LENGTH
+          ? null
+          : html,
+      empty: !text.trim(),
+    };
+  };
+  const publish = (element: HTMLDivElement) => {
+    const draft = snapshot(element);
+    setTooLong(draft.html === null);
+    onChange(draft.html, draft.empty);
+  };
   const rememberSelection = (element: HTMLDivElement) => {
     const active = element.ownerDocument.getSelection();
     if (active?.rangeCount && element.contains(active.anchorNode)) {
@@ -90,11 +106,16 @@ export function IssueRichTextEditor({
     }
     // The native editing command retains the DOM selection and joins the browser's undo history.
     element.ownerDocument.execCommand(command, false, value);
+    if (command === "insertHTML") {
+      element.querySelectorAll('summary[contenteditable="false"]').forEach((summary) => {
+        summary.removeAttribute("contenteditable");
+      });
+    }
     rememberSelection(element);
     publish(element);
   };
   useImperativeHandle(editorRef, () => ({
-    read: () => field.current?.innerHTML ?? "",
+    read: () => (field.current ? snapshot(field.current).html : null),
     clear: () => {
       const element = field.current;
       if (!element) return;
@@ -139,6 +160,7 @@ export function IssueRichTextEditor({
           if (!element || element.dataset["initialized"] === "true") return;
           element.innerHTML = sanitizeIssueEditorHtml(seed.current);
           element.dataset["initialized"] = "true";
+          setTooLong(snapshot(element).html === null);
           if (autofocus) element.focus();
         }}
         role="textbox"
@@ -176,10 +198,16 @@ export function IssueRichTextEditor({
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
             event.preventDefault();
-            if (!disabled && !event.repeat) onSubmit();
+            if (!disabled && !event.repeat && snapshot(event.currentTarget).html !== null)
+              onSubmit();
           }
         }}
       />
+      {tooLong ? (
+        <p role="alert" className="px-3.5 pb-2 text-sm text-destructive">
+          {gt("This text is too long. Shorten it to continue.")}
+        </p>
+      ) : null}
     </div>
   );
 }
