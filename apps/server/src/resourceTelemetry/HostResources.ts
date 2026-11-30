@@ -130,6 +130,7 @@ const RANK = { none: 0, elevated: 1, severe: 2 } as const;
 // A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO = 0.4;
 const SATURATED_CPU_IDLE = 0.1;
+const CPU_PSI_ELEVATED = 25;
 const SHORT_MEMORY_SHARE = 0.1;
 const GiB = 1024 ** 3;
 
@@ -209,7 +210,11 @@ export function nextPressureLevels(
     : previous.memory;
   const cpu =
     sample.cpuSome !== null
-      ? whileCpusBusy(previous.cpu, grade(previous.cpu, sample.cpuSome, 25, 60), sample.cpuIdle)
+      ? whileCpusBusy(
+          previous.cpu,
+          grade(previous.cpu, sample.cpuSome, CPU_PSI_ELEVATED, 60),
+          sample.cpuIdle,
+        )
       : sample.loadPerCpu !== null && sample.cpuIdle !== null
         ? whileCpusBusy(
             previous.cpu,
@@ -376,15 +381,26 @@ const make = Effect.fn("makeHostResources")(function* () {
         ? { ...(yield* sampleCpu()), at: yield* Clock.currentTimeMillis }
         : null;
     const lastCpu = yield* Ref.getAndSet(lastHostCpu, hostCpu);
-    const cpuIdle =
-      hostCpu !== null &&
-      lastCpu !== null &&
-      hostCpu.at - lastCpu.at <= CPU_SAMPLE_MAX_AGE_MS &&
-      lastCpu.count === hostCpu.count &&
-      hostCpu.total > lastCpu.total &&
-      hostCpu.idle >= lastCpu.idle
-        ? (hostCpu.idle - lastCpu.idle) / (hostCpu.total - lastCpu.total)
+    const idleBetween = (before: typeof lastCpu, after: typeof hostCpu) =>
+      before !== null &&
+      after !== null &&
+      after.at - before.at <= CPU_SAMPLE_MAX_AGE_MS &&
+      before.count === after.count &&
+      after.total > before.total &&
+      after.idle >= before.idle
+        ? (after.idle - before.idle) / (after.total - before.total)
         : null;
+    // PSI that could warn needs idle now: a one-shot read or a new listener has no earlier reading.
+    const cpuIdle =
+      idleBetween(lastCpu, hostCpu) ??
+      (hostCpu !== null && cpuSome !== null && cpuSome >= CPU_PSI_ELEVATED * EXIT_RATIO
+        ? yield* Effect.gen(function* () {
+            yield* Effect.sleep("200 millis");
+            const after = { ...(yield* sampleCpu()), at: yield* Clock.currentTimeMillis };
+            yield* Ref.set(lastHostCpu, after);
+            return idleBetween(hostCpu, after);
+          })
+        : null);
     const disk = yield* diskSpace;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),

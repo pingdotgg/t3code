@@ -487,6 +487,13 @@ describe("pressure levels", () => {
   });
 });
 
+// High CPU PSI with no earlier CPU reading takes a second one 200 ms later.
+const readPressureNow = Effect.gen(function* () {
+  const fiber = yield* Effect.forkChild((yield* HostResources.HostResources).readPressure);
+  yield* TestClock.adjust("200 millis");
+  return yield* Fiber.join(fiber);
+});
+
 describe("HostResources pressure on Linux", () => {
   const scope = "/agents/owned/t3code-claude-0123abcd.scope";
   const pressured = (overrides: Record<string, ReadonlyArray<string>>) =>
@@ -518,7 +525,7 @@ describe("HostResources pressure on Linux", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("5200 millis");
       const [first, second] = yield* Fiber.join(samples);
       expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
       // One reading cannot tell CPU use; the next one, 15 s of CPU in 5 s, can.
@@ -532,13 +539,12 @@ describe("HostResources pressure on Linux", () => {
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
     Effect.gen(function* () {
       setup(1);
-      const hostResources = yield* HostResources.HostResources;
       const starts: Array<number | undefined> = [];
       for (let sample = 0; sample < 4; sample++) {
         yield* TestClock.adjust("5 seconds");
-        starts.push((yield* hostResources.readPressure).severeSince?.cpu);
+        starts.push((yield* readPressureNow).severeSince?.cpu);
       }
-      expect(starts).toEqual([5_000, 5_000, undefined, 20_000]);
+      expect(starts).toEqual([5_200, 5_200, undefined, 20_600]);
     }).pipe(
       Effect.provide(
         pressured({
@@ -557,11 +563,10 @@ describe("HostResources pressure on Linux", () => {
     Effect.gen(function* () {
       // Every host CPU from os.cpus() is idle; only the pinned CPUs 0-1 matter.
       setup();
-      const hostResources = yield* HostResources.HostResources;
       const cpu: Array<string> = [];
       for (let sample = 0; sample < 3; sample++) {
         yield* TestClock.adjust("5 seconds");
-        cpu.push((yield* hostResources.readPressure).cpu);
+        cpu.push((yield* readPressureNow).cpu);
       }
       expect(cpu).toEqual(["severe", "severe", "severe"]);
     }).pipe(
@@ -578,15 +583,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  it.effect("does not report CPU PSI as overload on one-shot reads while the CPUs sit idle", () =>
+    Effect.gen(function* () {
+      // A cgroup held at its own cpu.max keeps host PSI high; reads too far apart to compare.
+      setup();
+      const cpu: Array<string> = [];
+      for (let sample = 0; sample < 3; sample++) {
+        yield* TestClock.adjust("40 seconds");
+        cpu.push((yield* readPressureNow).cpu);
+      }
+      expect(cpu).toEqual(["none", "none", "none"]);
+    }).pipe(Effect.provide(pressured({}))),
+  );
+
   it.effect("starts a new episode after a gap nobody sampled", () =>
     Effect.gen(function* () {
-      setup();
-      const hostResources = yield* HostResources.HostResources;
+      setup(1);
       yield* TestClock.adjust("5 seconds");
-      const first = (yield* hostResources.readPressure).severeSince?.cpu;
+      const first = (yield* readPressureNow).severeSince?.cpu;
       yield* TestClock.adjust("1 minute");
-      const afterGap = (yield* hostResources.readPressure).severeSince?.cpu;
-      expect([first, afterGap]).toEqual([5_000, 65_000]);
+      const afterGap = (yield* readPressureNow).severeSince?.cpu;
+      expect([first, afterGap]).toEqual([5_200, 65_400]);
     }).pipe(Effect.provide(pressured({}))),
   );
 
