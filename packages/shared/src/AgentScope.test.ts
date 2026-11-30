@@ -44,4 +44,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("launches the scope without a polkit agent", () => {
+    const launch = agentScopeCommand({
+      command: "/bin/zsh",
+      args: [],
+      scope: {
+        systemdRun: "/usr/bin/systemd-run",
+        slice: "t3-agents.slice",
+        unit: "t3-agent-test.scope",
+        runtimeDir: "/run/user/1000",
+        options: [],
+      },
+    });
+    const systemdRunArgs = launch.args.slice(
+      launch.args.indexOf("/usr/bin/systemd-run") + 1,
+      launch.args.indexOf("--"),
+    );
+    expect(systemdRunArgs).toContain("--no-ask-password");
+  });
 });
