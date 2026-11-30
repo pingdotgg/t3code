@@ -1,3 +1,4 @@
+import { defaultParseSearch, defaultStringifySearch } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -22,8 +23,21 @@ describe("the pane beside a run", () => {
       ),
     ).toEqual({ pane: [issue, transcript, { thread: "t1" }], tab: 0 });
     // The last tab shows unless the address says another; one it cannot have shows the last.
-    expect(readWorkflowPane([issue, pullRequest], 7)).toEqual({ pane: [issue, pullRequest] });
+    for (const rawTab of [7, "", " ", null, false]) {
+      const state = readWorkflowPane([issue, pullRequest], rawTab);
+      expect(state).toEqual({ pane: [issue, pullRequest] });
+      expect(activeWorkflowPaneTab(state)).toEqual(pullRequest);
+    }
     expect(readWorkflowPane("nope", 0)).toEqual({});
+  });
+
+  it("reads back a web address subject longer than a short id", () => {
+    const url = { kind: "url", key: `https://example.com/?q=${"x".repeat(400)}` };
+    const raw: Record<string, unknown> = defaultParseSearch(
+      defaultStringifySearch(openWorkflowPaneTab({}, url)),
+    );
+    expect(readWorkflowPane(raw.pane, raw.tab)).toEqual({ pane: [url] });
+    expect(readWorkflowPane([{ kind: "issue", key: url.key }], undefined)).toEqual({});
   });
 
   it("opens a tab once, shows it, and closing one shows the tab beside it", () => {

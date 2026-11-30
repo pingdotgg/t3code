@@ -1,3 +1,5 @@
+import { WorkflowReferenceKind } from "@t3tools/contracts";
+
 /**
  * What is open beside a run: agent transcripts and the things the run touched, one tab each. It
  * lives in the address, so a reload or a shared link opens the same tabs.
@@ -9,17 +11,19 @@ export type WorkflowPaneTab =
   | { readonly kind: string; readonly key: string };
 
 export interface WorkflowPaneState {
-  readonly pane?: ReadonlyArray<WorkflowPaneTab>;
+  readonly pane?: ReadonlyArray<WorkflowPaneTab> | undefined;
   /** Which tab shows; the last one when it names none. */
-  readonly tab?: number;
+  readonly tab?: number | undefined;
 }
 
 // A link is typed into an address bar: what it holds is capped like the rest of the address.
 const MOST_TABS = 12;
 const LONGEST = 400;
+// A web address subject is keyed by the whole address, which can run past a short id.
+const LONGEST_URL = 8192;
 
-const text = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && value.length <= LONGEST;
+const text = (value: unknown, longest = LONGEST): value is string =>
+  typeof value === "string" && value !== "" && value.length <= longest;
 
 function readTab(raw: unknown): WorkflowPaneTab | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -29,7 +33,10 @@ function readTab(raw: unknown): WorkflowPaneTab | null {
       ? { thread: fields.thread, env: fields.env }
       : { thread: fields.thread };
   }
-  return text(fields.kind) && text(fields.key) ? { kind: fields.kind, key: fields.key } : null;
+  if (!text(fields.kind)) return null;
+  return text(fields.key, fields.kind === WorkflowReferenceKind.url ? LONGEST_URL : LONGEST)
+    ? { kind: fields.kind, key: fields.key }
+    : null;
 }
 
 const sameWorkflowPaneTab = (left: WorkflowPaneTab, right: WorkflowPaneTab) =>
@@ -46,11 +53,18 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
     tabs.push(tab);
     if (tabs.length === MOST_TABS) break;
   }
-  if (tabs.length === 0) return {};
-  const tab = typeof rawTab === "number" ? rawTab : Number(rawTab);
-  return Number.isInteger(tab) && tab >= 0 && tab < tabs.length - 1
-    ? { pane: tabs, tab }
-    : { pane: tabs };
+  // The router keeps any address value validateSearch leaves out, so what cannot be read is cleared, not omitted.
+  if (tabs.length === 0) return { pane: undefined, tab: undefined };
+  const tab =
+    typeof rawTab === "number"
+      ? rawTab
+      : typeof rawTab === "string" && rawTab.trim() !== ""
+        ? Number(rawTab)
+        : Number.NaN;
+  return {
+    pane: tabs,
+    tab: Number.isInteger(tab) && tab >= 0 && tab < tabs.length - 1 ? tab : undefined,
+  };
 }
 
 /** The index of the tab that shows, or -1 when nothing is open. */
