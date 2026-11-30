@@ -16,13 +16,12 @@ rejected because it rewrites the published `main` that everyone has already pull
 
 ## The feature register
 
-Upstream moves by about 250 commits a day, so the first sync spans thousands of PRs and no one can
-decide them one by one. The [feature register](rucode-features.md) turns that into a short list of
+Upstream's PRs arrive faster than anyone can decide them one by one. The [feature register](rucode-features.md) turns that into a short list of
 decisions: each row is one RuCode feature, with the paths it owns, the upstream counterpart if
 there is one, and what a sync does with it. A sync is triaged by row, and the conflicts the trial
 merge reports are grouped under the row that owns them.
 
-A row's Decision is one of three, defined here once:
+A row's Decision is one of three:
 
 - `keep ours`: RuCode's version is the product. The merge keeps it and takes upstream's fix
   beside it where both fit.

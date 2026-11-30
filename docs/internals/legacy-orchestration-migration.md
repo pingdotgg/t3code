@@ -60,8 +60,8 @@ never receives this build's migration at that id. After repairing supported V2 p
 [`runMigrations`](../../apps/server/src/persistence/Migrations.ts) rejects history that would skip a
 requested migration at id 55 or later without its expected name. Earlier name clashes remain
 warnings for compatibility with site-local migrations. There is no safe id range for a fork inside
-this ledger: any id at or below a future upstream id masks it forever, so fork schema changes belong
-in a separate migration table or outside the migrator entirely.
+this ledger: any id at or below a future upstream id masks it forever, so RuCode adds no
+migrations at all.
 
 ## Recovery
 

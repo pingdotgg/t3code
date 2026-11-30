@@ -405,6 +405,53 @@ describe("register.ts check", () => {
     ]);
   });
 
+  it.each([
+    [
+      "a keep ours row wins over an adopt theirs row",
+      [row("Toolbar", ["web/toolbar.txt"], "adopt theirs")],
+      0,
+    ],
+    [
+      "a keep ours row wins over an adopt theirs, rebuild ours row",
+      [row("Toolbar", ["web/toolbar.txt"], "adopt theirs, rebuild ours")],
+      0,
+    ],
+    ["two rows with the same decision agree", [row("Toolbar", ["web/toolbar.txt"])], 0],
+  ])("exits 0 when %s", (_name, extra, status) => {
+    using fixture = createFixture();
+    const register = withRegister(fixture, registerText(WEB, SERVER, MOBILE, REST, MISC, ...extra));
+    const result = cli(fixture, ["check", "--upstream", "upstream", "--register", register]);
+    expect(result.status).toBe(status);
+    expect(outputLines(result.stdout)).toEqual([
+      "8 fork-changed path(s), all covered by a register row",
+    ]);
+  });
+
+  it.each([
+    ["adopt theirs", "adopt theirs, rebuild ours"],
+    ["adopt theirs, rebuild ours", "adopt theirs"],
+  ])("exits 3 naming the path and both rows when %s meets %s and no row keeps ours", (a, b) => {
+    using fixture = createFixture();
+    const register = withRegister(
+      fixture,
+      registerText(
+        row("Web", ["web/**", "apps/web/**"], a),
+        row("Toolbar", ["web/toolbar.txt"], b),
+        SERVER,
+        MOBILE,
+        REST,
+        MISC,
+      ),
+    );
+    const result = cli(fixture, ["check", "--upstream", "upstream", "--register", register]);
+    expect(result.status).toBe(3);
+    const named = outputLines(result.stdout).filter((line) => line.includes("web/toolbar.txt"));
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain(`Web (${a})`);
+    expect(named[0]).toContain(`Toolbar (${b})`);
+    expect(result.stdout).not.toContain("apps/web/src/feature/deep/a.ts");
+  });
+
   it("exits 3 and lists a path whose only change is the executable bit", () => {
     using repo = createRepo();
     repo.commit("chore: initial import", { "scripts/run.sh": "#!/bin/sh\n", "other/a.txt": "a\n" });
@@ -491,46 +538,51 @@ describe("register.ts check", () => {
 });
 
 describe("register.ts triage", () => {
-  it("groups the trial merge's conflicts by row, then lists rename-only and unregistered ones", () => {
-    using fixture = createFixture();
-    const register = withRegister(
-      fixture,
-      registerText(WEB, SERVER, MOBILE, row("Toolbar", ["web/toolbar.txt"], "adopt theirs")),
-    );
-    const result = cli(fixture, ["triage", "--upstream", "upstream", "--register", register]);
-    expect(result.status).toBe(0);
-    const [headline] = outputLines(result.stdout);
-    expect(headline).toMatch(/: 5 conflicted path\(s\)$/);
+  const TOOLBAR_ROW = row("Toolbar", ["web/toolbar.txt"], "adopt theirs");
+  it.each([
+    ["after", [WEB, SERVER, MOBILE, TOOLBAR_ROW]],
+    ["before", [TOOLBAR_ROW, WEB, SERVER, MOBILE]],
+  ])(
+    "groups conflicts by row, an adopt theirs row listed %s the keep ours row that owns the path loses it, then lists rename-only and unregistered ones",
+    (_name, rows) => {
+      using fixture = createFixture();
+      const register = withRegister(fixture, registerText(...rows));
+      const result = cli(fixture, ["triage", "--upstream", "upstream", "--register", register]);
+      expect(result.status).toBe(0);
+      const [headline] = outputLines(result.stdout);
+      expect(headline).toMatch(/: 5 conflicted path\(s\)$/);
 
-    expect(sectionOf(result.stdout, "Web (keep ours)")).toEqual([
-      "fork-changed paths covered: 2",
-      "upstream commits touching them: 2",
-      "conflicts:",
-      "  web/toolbar.txt",
-    ]);
-    const server = sectionOf(result.stdout, "Server (keep ours)");
-    expect(server.slice(0, 3)).toEqual([
-      "fork-changed paths covered: 2",
-      "upstream commits touching them: 1",
-      "conflicts:",
-    ]);
-    expect(server.slice(3).toSorted()).toEqual(["  server/gone.ts", "  server/stray.txt"]);
-    expect(sectionOf(result.stdout, "Mobile (keep ours)")).toEqual([
-      "fork-changed paths covered: 1",
-      "upstream commits touching them: 0",
-      "conflicts: none",
-    ]);
-    expect(sectionOf(result.stdout, "Toolbar (adopt theirs)")).toEqual([
-      "fork-changed paths covered: 1",
-      "upstream commits touching them: 2",
-      "conflicts:",
-      "  web/toolbar.txt",
-    ]);
-    expect(sectionOf(result.stdout, "Rename-only conflicts")).toEqual([
-      "  legacy/rename-conflict.md",
-    ]);
-    expect(sectionOf(result.stdout, "Conflicts in no register row")).toEqual(["  misc/shared.txt"]);
-  });
+      expect(sectionOf(result.stdout, "Web (keep ours)")).toEqual([
+        "fork-changed paths covered: 2",
+        "upstream commits touching them: 2",
+        "conflicts:",
+        "  web/toolbar.txt",
+      ]);
+      const server = sectionOf(result.stdout, "Server (keep ours)");
+      expect(server.slice(0, 3)).toEqual([
+        "fork-changed paths covered: 2",
+        "upstream commits touching them: 1",
+        "conflicts:",
+      ]);
+      expect(server.slice(3).toSorted()).toEqual(["  server/gone.ts", "  server/stray.txt"]);
+      expect(sectionOf(result.stdout, "Mobile (keep ours)")).toEqual([
+        "fork-changed paths covered: 1",
+        "upstream commits touching them: 0",
+        "conflicts: none",
+      ]);
+      expect(sectionOf(result.stdout, "Toolbar (adopt theirs)")).toEqual([
+        "fork-changed paths covered: 0",
+        "upstream commits touching them: 0",
+        "conflicts: none",
+      ]);
+      expect(sectionOf(result.stdout, "Rename-only conflicts")).toEqual([
+        "  legacy/rename-conflict.md",
+      ]);
+      expect(sectionOf(result.stdout, "Conflicts in no register row")).toEqual([
+        "  misc/shared.txt",
+      ]);
+    },
+  );
 
   it("prints rows in register order and reports none when nothing conflicts", () => {
     using fixture = createFixture();

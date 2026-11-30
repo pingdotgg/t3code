@@ -66,7 +66,8 @@ node .agents/skills/upstream-sync/scripts/register.ts triage --upstream <pin>
 
 It trial-merges the pin without touching the working tree and prints, per register row, its
 decision, how many fork-changed paths it covers, how many upstream commits touch them and which
-of its paths conflict. Then it lists the rename-only conflicts and any conflicts in no row.
+of its paths conflict. Then it lists the rename-only conflicts and any conflicts in no row. A path
+that several rows match is printed once, under its `keep ours` row, which wins over the adopt rows.
 
 Walk the rows with the person. For each row, confirm its decision or change it to another of the
 three the register defines, then set the row's Date to today and its Upstream commit to the pin.
@@ -193,7 +194,7 @@ upstream's side of a file.
 - Identity rename only (RuCode's name against new upstream text): take upstream's side. Step 6
   re-applies the rename.
 - `pnpm-lock.yaml`: take upstream's side. `vp i` in step 7 regenerates it.
-- Locale catalogs: keep both sides, then `vp run i18n:generate` regenerates `en.json`.
+- Locale catalogs (the Translations row): keep both sides' keys, then `vp run i18n:generate` regenerates `en.json`.
 - Behaviour no row decides: stop and ask. Never drop either side silently.
 
 ## Never

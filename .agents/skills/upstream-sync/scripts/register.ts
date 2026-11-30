@@ -233,11 +233,32 @@ function matchesRow(row: RegisterRow, path: string): boolean {
   return row.paths.some((glob) => NodePath.posix.matchesGlob(path, glob));
 }
 
+function matchingRows(rows: ReadonlyArray<RegisterRow>, path: string): Array<RegisterRow> {
+  return rows.filter((row) => matchesRow(row, path));
+}
+
+// A keep ours row wins an overlap: an adopt theirs glob must not delete code another row keeps.
+function owningRow(rows: ReadonlyArray<RegisterRow>, path: string): RegisterRow | undefined {
+  const matching = matchingRows(rows, path);
+  return matching.find((row) => row.decision === "keep ours") ?? matching[0];
+}
+
+function undecidedPaths(
+  rows: ReadonlyArray<RegisterRow>,
+  paths: ReadonlyArray<string>,
+): ReadonlyArray<{ path: string; rows: ReadonlyArray<RegisterRow> }> {
+  return paths.flatMap((path) => {
+    const matching = matchingRows(rows, path);
+    const decisions = new Set(matching.map((row) => row.decision));
+    return decisions.size > 1 && !decisions.has("keep ours") ? [{ path, rows: matching }] : [];
+  });
+}
+
 export function unregisteredPaths(
   rows: ReadonlyArray<RegisterRow>,
   paths: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
-  return paths.filter((path) => !rows.some((row) => matchesRow(row, path)));
+  return paths.filter((path) => matchingRows(rows, path).length === 0);
 }
 
 function trialMergeConflicts(cwd: string, upstreamSha: string): ReadonlyArray<string> {
@@ -301,18 +322,21 @@ const USAGE = `Usage:
   node ${SCRIPT_PATH} --help
 
 check   Print every path the fork changed since merge-base(HEAD, upstream) that no
-        register row's Paths glob matches. Vendored .repos/ paths and modified files
-        that differ from upstream only by the RuCode rename do not count.
+        register row's Paths glob matches, and every one that rows with different
+        decisions claim when none of them is keep ours. Vendored .repos/ paths and
+        modified files that differ from upstream only by the RuCode rename do not count.
 triage  Trial-merge upstream into HEAD without touching the working tree, then print,
         per register row in register order: its decision, how many fork-changed
-        paths it covers, how many first-parent upstream commits touch those paths,
+        paths it covers (a path in several rows counts under its keep ours row, else
+        its first), how many first-parent upstream commits touch those paths,
         and its conflicted paths. Then the rename-only conflicts (take upstream's
         side; the rebrand re-applies) and the conflicts no row covers.
 
 --register defaults to ${DEFAULT_REGISTER} under the repository top.
 
 Exit codes: 0 success, 1 a git command failed, 2 bad input or a malformed
-register, 3 check found fork-changed paths in no row.`;
+register, 3 check found fork-changed paths in no row, or in rows with different
+decisions where none is keep ours.`;
 
 function parseCommandArgs(args: ReadonlyArray<string>): { upstream: string; register: string } {
   const { values } = NodeUtil.parseArgs({
@@ -334,14 +358,25 @@ function runCheck(args: ReadonlyArray<string>): number {
   const rows = readRegister(register);
   const paths = forkChangedPaths({ cwd: process.cwd(), upstream });
   const unregistered = unregisteredPaths(rows, paths);
-  if (unregistered.length === 0) {
+  const undecided = undecidedPaths(rows, paths);
+  if (unregistered.length === 0 && undecided.length === 0) {
     console.log(`${paths.length} fork-changed path(s), all covered by a register row`);
     return 0;
   }
   for (const path of unregistered) console.log(path);
-  console.log(
-    `${unregistered.length} of ${paths.length} fork-changed path(s) match no register row`,
-  );
+  if (unregistered.length > 0) {
+    console.log(
+      `${unregistered.length} of ${paths.length} fork-changed path(s) match no register row`,
+    );
+  }
+  for (const { path, rows: matching } of undecided) {
+    console.log(`${path}: ${matching.map((row) => `${row.feature} (${row.decision})`).join(", ")}`);
+  }
+  if (undecided.length > 0) {
+    console.log(
+      `${undecided.length} of ${paths.length} fork-changed path(s) sit in rows that disagree, none keeping ours`,
+    );
+  }
   return 3;
 }
 
@@ -352,7 +387,7 @@ function runTriage(args: ReadonlyArray<string>): number {
   const upstreamSha = resolveCommit(cwd, upstream);
   const { mergeBase, changed, renameOnly } = diffAgainstUpstream({ cwd, upstream: upstreamSha });
   const conflicts = trialMergeConflicts(cwd, upstreamSha);
-  const covered = rows.map((row) => changed.filter((path) => matchesRow(row, path)));
+  const covered = rows.map((row) => changed.filter((path) => owningRow(rows, path) === row));
   const touching = upstreamCommitsTouching({
     cwd,
     range: `${mergeBase}..${upstreamSha}`,
@@ -361,7 +396,7 @@ function runTriage(args: ReadonlyArray<string>): number {
 
   console.log(`Trial merge of ${upstreamSha} into HEAD: ${conflicts.length} conflicted path(s)`);
   rows.forEach((row, index) => {
-    const own = conflicts.filter((path) => matchesRow(row, path));
+    const own = conflicts.filter((path) => owningRow(rows, path) === row);
     console.log(`\n## ${row.feature} (${row.decision})`);
     console.log(`fork-changed paths covered: ${covered[index]!.length}`);
     console.log(`upstream commits touching them: ${touching[index]}`);
@@ -375,7 +410,7 @@ function runTriage(args: ReadonlyArray<string>): number {
   for (const path of mechanical) console.log(`  ${path}`);
 
   const stray = conflicts.filter(
-    (path) => !renameOnly.has(path) && !rows.some((row) => matchesRow(row, path)),
+    (path) => !renameOnly.has(path) && owningRow(rows, path) === undefined,
   );
   console.log("\n## Conflicts in no register row");
   if (stray.length === 0) console.log("none");
