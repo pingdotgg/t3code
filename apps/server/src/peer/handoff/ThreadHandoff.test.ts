@@ -33,6 +33,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -1024,4 +1025,60 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.effect("a T3 Learn side chat stays with its lesson", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    for (const attempt of [
+      handoff.start({ threadId, environmentId: box.environmentId }),
+      handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "side-chat",
+          thread: {
+            threadId,
+            providerSessionId: "side-chat",
+            providerInstanceId: modelSelection.instanceId,
+          },
+        } as McpInvocationContext.McpThreadInvocationScope,
+        {},
+      ),
+    ]) {
+      expect(yield* Effect.flip(attempt)).toMatchObject({
+        reason: "refused",
+        message: "A side chat stays with its lesson. Use Done for side chats.",
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      ThreadHandoff.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadRecords: () =>
+                Effect.succeed({
+                  thread: { archivedAt: null, sideChat: { lessonThreadId: "thread:lesson" } },
+                  runs: [],
+                } as unknown as Effect.Success<
+                  ReturnType<ThreadManagement.ThreadManagementServiceShape["getThreadRecords"]>
+                >),
+            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(PeerLinks.PeerLinks)({}),
+            Layer.mock(HandoffGit.HandoffGit)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironment)({
+              getEnvironmentId: Effect.succeed(laptop.environmentId),
+            }),
+            FetchHttpClient.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  ),
 );

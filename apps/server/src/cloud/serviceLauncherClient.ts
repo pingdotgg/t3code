@@ -173,15 +173,20 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
+    const shimNames = [`${T3_LEARN_COMMAND}.cmd`, "t3.cmd"];
     const candidates = new Set(
       [
-        ...(installBinDir === undefined ? [] : [path.join(installBinDir, "t3.cmd")]),
+        ...(installBinDir === undefined ? [] : [installBinDir]),
         ...(environment["PATH"] ?? environment["Path"] ?? "")
           .split(";")
-          .filter((directory) => directory.trim().length > 0)
-          .map((directory) => path.join(directory, "t3.cmd")),
-        ...recorded.split(/\r?\n/).filter((shim) => path.basename(shim).toLowerCase() === "t3.cmd"),
+          .filter((directory) => directory.trim().length > 0),
       ]
+        .flatMap((directory) => shimNames.map((name) => path.join(directory, name)))
+        .concat(
+          recorded
+            .split(/\r?\n/)
+            .filter((shim) => shimNames.includes(path.basename(shim).toLowerCase())),
+        )
         .filter((shim) => path.isAbsolute(shim))
         .map((shim) => path.resolve(shim)),
     );

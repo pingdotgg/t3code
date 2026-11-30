@@ -279,7 +279,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
   );
 
   // regression: #45698 an update from the app left the Windows t3.cmd shim on the old runtime
-  it.effect("moves the Windows t3.cmd shim the installer wrote to the new runtime", () =>
+  it.effect("moves the Windows shims the installer wrote to the new runtime", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -287,13 +287,18 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const baseDir = path.join(root, ".t3");
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
       const shim = path.join(root, ".local/bin/t3.cmd");
+      const ominaxShim = path.join(root, ".local/bin/ominax.cmd");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
       yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
       yield* fs.writeFileString(shim, `@echo off\r\n"${exe("1.0.0")}" %*`);
-      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${shim}\n`);
+      yield* fs.writeFileString(ominaxShim, `@echo off\r\n"${exe("1.0.0")}" %*`);
+      yield* fs.writeFileString(
+        path.join(baseDir, "runtime/launchers"),
+        `${shim}\n${ominaxShim}\n`,
+      );
 
       yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
         Effect.provideService(HostProcess.Environment, {
@@ -304,6 +309,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       );
 
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${exe("2.0.0")}" %*`);
+      assert.equal(yield* fs.readFileString(ominaxShim), `@echo off\r\n"${exe("2.0.0")}" %*`);
     }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
