@@ -361,7 +361,7 @@ function shellPayloadProgram(posix: boolean, script: string, depth: number, segm
   }
 }
 
-function tokenizeShellCommand(command: string): string[] | null {
+function tokenizeShellCommand(command: string, substitutedTokens?: Set<number>): string[] | null {
   const input = command.trim();
   const tokens: string[] = [];
   let current = "";
@@ -424,6 +424,9 @@ function tokenizeShellCommand(command: string): string[] | null {
       continue;
     }
     if (quote !== null) {
+      if (quote === '"' && (character === "`" || (character === "$" && input[index + 1] === "("))) {
+        substitutedTokens?.add(tokens.length);
+      }
       if (character === (quote === "$'" ? "'" : quote)) {
         quote = null;
       } else {
@@ -433,6 +436,7 @@ function tokenizeShellCommand(command: string): string[] | null {
       continue;
     }
     if (character === "`") {
+      substitutedTokens?.add(tokens.length);
       current += character;
       inBackticks = true;
       tokenStarted = true;
@@ -458,6 +462,7 @@ function tokenizeShellCommand(command: string): string[] | null {
       continue;
     }
     if (character === "$" && input[index + 1] === "(") {
+      substitutedTokens?.add(tokens.length);
       current += "$(";
       substitutionDepth += 1;
       tokenStarted = true;
@@ -1680,7 +1685,8 @@ function withoutShellWrapper(command: string): string {
   const split = splitFirstShellCommand(trimmed);
   if (split.remainingCommand !== null) return trimmed;
   const joined = trimmed.includes("\\\n") ? withoutShellLineContinuations(trimmed, false) : trimmed;
-  let tokens = tokenizeShellCommand(joined);
+  const substitutedTokens = new Set<number>();
+  let tokens = tokenizeShellCommand(joined, substitutedTokens);
   const executable = tokens?.[0]?.split(/[\\/]/u).at(-1)?.toLowerCase();
   const program = executable?.replace(/\.exe$/u, "");
   if (!tokens || !executable || !program) return trimmed;
@@ -1695,6 +1701,8 @@ function withoutShellWrapper(command: string): string {
       : null;
   // Positional arguments can affect the script; keep those invocations intact.
   if (scriptIndex === null || scriptIndex !== tokens.length - 1) return trimmed;
+  // The outer shell does not reparse a substitution's output as a script.
+  if (SHELL_PROGRAMS.has(program) && substitutedTokens.has(scriptIndex)) return trimmed;
   return tokens[scriptIndex]?.trim() || trimmed;
 }
 

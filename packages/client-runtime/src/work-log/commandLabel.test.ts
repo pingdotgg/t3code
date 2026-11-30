@@ -299,6 +299,19 @@ describe("commandDisplayText with Windows shell wrappers", () => {
   });
 });
 
+describe("commandDisplayText with substituted shell scripts", () => {
+  it.each([
+    [
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+    ],
+    ["bash -c `cat script.sh`", "bash -c `cat script.sh`"],
+    ["bash -c '$(printf x); `printf y`'", "$(printf x); `printf y`"],
+  ])("shows %j as %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
 describe("commandDisplayText with ANSI-C and locale quoting", () => {
   it.each([
     ["bash -c $'npm test'", "npm test"],
