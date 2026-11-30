@@ -483,6 +483,23 @@ describe("DesktopSettings", () => {
     ),
   );
 
+  it.effect("keeps the launch-only WSL fallback out of later settings writes", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setWslBackendEnabled(true);
+        yield* settings.setWslOnly(true);
+
+        yield* settings.applyWslWindowsFallbackInMemory;
+        yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 1200, height: 800 }, false);
+
+        const diskReload = yield* settings.load;
+        assert.equal(diskReload.wslBackendEnabled, true);
+        assert.equal(diskReload.wslOnly, true);
+      }),
+    ),
+  );
+
   it.effect("migrates legacy wslMode=wsl to wslBackendEnabled on load", () =>
     withSettings(
       Effect.gen(function* () {
