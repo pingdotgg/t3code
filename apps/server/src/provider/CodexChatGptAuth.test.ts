@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import { subscribeChatGptHandoff } from "./CodexChatGptHandoff.ts";
@@ -294,6 +295,18 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     );
     yield* store.set(new TextEncoder().encode(JSON.stringify({ ...record, expiresAt: 0 })));
   });
+  const seedNearExpiry = Effect.gen(function* () {
+    const stored = yield* auth.read;
+    const record = Option.getOrThrow(stored);
+    const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId).pipe(
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+    );
+    // Two minutes left: under the old 60s lead this would return the saved
+    // token unchanged; the Codex refresh lead must rotate it instead.
+    const now = yield* Clock.currentTimeMillis;
+    const expiresAt = now + 2 * 60_000;
+    yield* store.set(new TextEncoder().encode(JSON.stringify({ ...record, expiresAt })));
+  });
   return {
     auth,
     jwksRequests: () => jwksRequests,
@@ -367,6 +380,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     reconnectProfile: (clientId: string) => signInWithMethod(`chatgpt-profile:${clientId}`),
     phase,
     seedExpired,
+    seedNearExpiry,
     exchanges,
     authorizationRequests,
     callbackResponses,
@@ -1733,6 +1747,24 @@ it.effect("telemetry failures do not fail a verified ChatGPT sign-in", () =>
       const state = yield* h.phase("succeeded");
       assert.strictEqual(state.phase, "succeeded");
       assert.isTrue(Option.isSome(yield* h.auth.read));
+    }),
+  ),
+);
+it.effect("access rotates a token with less than one Codex poll interval left", () =>
+  provision(
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
+      // Codex polls its token helper about every 5 minutes; a token with only
+      // two minutes left would expire before Codex's next poll and fail the
+      // next request with a generic 400. Access must rotate it up front.
+      yield* h.seedNearExpiry;
+      const renewed = yield* h.auth.access;
+      assert.equal(h.refreshes(), 1);
+      assert.equal(renewed.accessToken, "access-1");
+      const after = Option.getOrThrow(yield* h.auth.read);
+      assert.equal(after.expiresAt > (yield* Clock.currentTimeMillis) + 10 * 60_000, true);
     }),
   ),
 );

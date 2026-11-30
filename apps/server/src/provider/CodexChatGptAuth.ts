@@ -36,6 +36,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 const isSetupError = Schema.is(ProviderSetupError);
 const RESOURCE = "https://api.openai.com/v1";
 const REQUIRED_SCOPE = "chatgpt.tokens.use.direct";
+// Codex polls this helper ~5min and reuses that token until the next poll, so
+// a <60s refresh lead hands it tokens that expire mid-poll; the API then
+// rejects requests with a generic 400 codex won't retry as auth. Refresh a
+// full poll interval early instead.
+const CODEX_TOKEN_REFRESH_LEAD_MS = 5 * 60_000;
 const DISCOVERY = "https://auth.openai.com/.well-known/openid-configuration";
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
@@ -820,7 +825,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
       );
     const now = yield* Clock.currentTimeMillis;
-    if (record.expiresAt - now > 60_000) return record;
+    if (record.expiresAt - now > CODEX_TOKEN_REFRESH_LEAD_MS) return record;
     if (record.earliestRefreshAt !== null && record.earliestRefreshAt > now) {
       if (record.expiresAt > now) return record;
       return yield* failure(
