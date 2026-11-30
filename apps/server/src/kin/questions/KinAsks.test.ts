@@ -8,6 +8,7 @@ import {
   KinChoiceCardState,
   KinAgentId,
   type KinChatId,
+  type KinMessageId,
   KinWakeupId,
   type KinWidget,
 } from "@t3tools/contracts";
@@ -20,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { turnAudience } from "../lead/Audience.ts";
 import { wakeEvent } from "../lead/ChatWake.ts";
+import { keySentClientId } from "../chat/keySent.ts";
 import { DAY_MS } from "../durations.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
@@ -172,10 +174,20 @@ it.effect(
       assert.isNull((yield* chat.readAsk([rhea], fill.askId)).widget.closedAt);
       yield* queue.finish({ orgId, wakeupId: lead.wakeupId, status: "completed" });
       const herTurn = yield* askTurn(close.answer, direct.chatId, rhea);
-      const closed = yield* inAskTurn(herTurn, "kin_ask", close, (turn, chatId) =>
+      const closeInHers = inAskTurn(herTurn, "kin_ask", close, (turn, chatId) =>
         askQuestion(turn, chatId, close),
       );
-      assert.strictEqual(closed.askId, fill.askId);
+      const say = (body: string, extra: { replyTo?: KinMessageId; clientMessageId?: string }) =>
+        chat.send(rhea, { chatId: direct.chatId, body, clientMessageId: body, ...extra });
+      // Her latest line replies to another card: no older line of hers stands in for it.
+      yield* say("Thanks for the move.", { replyTo: hereCard.widget.messageId });
+      assert.strictEqual((yield* closeInHers.pipe(Effect.flip)).reason, "not_allowed");
+      // Her coding agent's send under her name is never her answer.
+      yield* say(close.answer, { clientMessageId: keySentClientId("rhea-session", "r1") });
+      assert.strictEqual((yield* closeInHers.pipe(Effect.flip)).reason, "not_allowed");
+      assert.isNull((yield* chat.readAsk([rhea], fill.askId)).widget.closedAt);
+      yield* say(close.answer, { clientMessageId: "answer-in-words" });
+      assert.strictEqual((yield* closeInHers).askId, fill.askId);
     }).pipe(Effect.provide(layer)),
 );
 
@@ -720,6 +732,7 @@ it.effect(
             personId: rhea.personId,
             button: "option-1",
             via: "words",
+            wakeupId: "no-turn",
             words: "Yes",
           }),
         ),

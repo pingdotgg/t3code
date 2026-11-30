@@ -39,6 +39,7 @@ import { DAY_MS } from "../durations.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import { mayReadChat, turnAsker } from "../lead/Audience.ts";
 import { outsideStamp, stampEvent, storedStamp } from "../lead/OutsideContent.ts";
+import { answerFromWords } from "./answerFromWords.ts";
 import { ownerLevel } from "../people/KinAccess.ts";
 import { hoursStartAfter } from "../triggers/quietHours.ts";
 import {
@@ -101,7 +102,12 @@ type Answer = KinAskSubmit & {
         readonly dismiss?: true;
         readonly run: (plan: CardPlan) => Effect.Effect<KinChoiceOutcome, ServiceError>;
       }
-    | { readonly via: "words"; readonly agentId: KinAgentId; readonly words: string }
+    | {
+        readonly via: "words";
+        readonly agentId: KinAgentId;
+        readonly wakeupId: string;
+        readonly words: string;
+      }
   );
 export type MootInput = {
   readonly orgId: KinOrgId;
@@ -735,16 +741,16 @@ const make = Effect.gen(function* () {
     if (input.via === "words") {
       if (row.protected === 1 || row.agentId !== input.agentId || sealed !== undefined)
         return yield* notAllowed;
-      // Their one message for it: their reply to this card, else their latest; never a reply elsewhere.
-      const [theirs] = yield* sql<{ body: string }>`SELECT m.body FROM kin_messages m
-        JOIN kin_messages anchor
-        ON anchor.org_id = m.org_id AND anchor.message_id = ${widget.messageId}
-        WHERE m.org_id = ${row.orgId} AND m.chat_id = ${row.chatId}
-          AND m.author_kind = 'human' AND m.author_person_id = ${input.personId}
-          AND m.kind = 'text' AND m.status = 'posted' AND m.origin_json IS NULL
-          AND m.seq > anchor.seq AND (m.reply_to IS NULL OR m.reply_to = anchor.message_id)
-        ORDER BY m.reply_to IS NOT NULL DESC, m.seq DESC LIMIT 1`;
-      if (theirs?.body.trim() !== input.words.trim()) return yield* notAllowed;
+      const [card] = yield* sql<{ seq: number }>`SELECT seq FROM kin_messages
+        WHERE org_id = ${row.orgId} AND message_id = ${widget.messageId}`;
+      if (card === undefined) return yield* notAllowed;
+      const theirs = yield* answerFromWords({
+        turn: { orgId: row.orgId, wakeupId: input.wakeupId },
+        chatId: row.chatId,
+        personId: input.personId,
+        since: { messageId: widget.messageId, seq: card.seq },
+      });
+      if (theirs?.body !== input.words.trim()) return yield* notAllowed;
     } else if (
       Object.keys(input.values ?? {}).some(
         (key) => !blocks.ask.some((one) => one.type === "value" && "id" in one && one.id === key),

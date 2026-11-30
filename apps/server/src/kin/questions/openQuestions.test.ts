@@ -4897,6 +4897,7 @@ it.effect(
         const rhea = yield* wakeOn("chief", "rhea", chatOf("chief"), "Ask Dev about the shoot.");
         const shoot = yield* askFor("chief", rhea, { to: "Dev" });
         const van = yield* askFor("chief", rhea, { to: "Dev", intent: "van" });
+        const crew = yield* askFor("chief", rhea, { to: "Dev", intent: "crew" });
         const devChat = yield* chiefChat("dev");
         const cardMessage = (questionId: string) =>
           Effect.gen(function* () {
@@ -4929,16 +4930,25 @@ it.effect(
         );
         assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
 
-        // His reply to the van card answers the van, never the shoot.
-        yield* team.wake("chief", yield* say("No van needed.", yield* cardMessage(van.questionId)));
-        const elsewhere = yield* close(shoot.questionId, "Friday");
+        // His latest line replies to the crew card: it answers neither other card, and no older
+        // line of his stands in for it.
+        yield* say("Thursday works.");
+        yield* team.wake(
+          "chief",
+          yield* say("No crew needed.", yield* cardMessage(crew.questionId)),
+        );
+        const elsewhere = yield* close(shoot.questionId, "Thursday");
         assert.isFalse(elsewhere.ok, JSON.stringify(elsewhere.value));
         assert.strictEqual((yield* questionRow(sql, shoot.questionId)).state, "open");
 
-        // Several messages in one turn, never joined: his reply to a card answers that card, and
-        // his latest message not replying to another answers the other.
+        // His reply to the shoot card, in a turn that closed nothing, is still its answer later.
+        yield* team.wake(
+          "chief",
+          yield* say("Friday works for me.", yield* cardMessage(shoot.questionId)),
+        );
+        // Several messages in one turn, never joined: the shoot takes his reply to its card, and
+        // the van, with no reply to its card, his latest message.
         yield* say("Thursday is out.");
-        yield* say("Friday works for me.", yield* cardMessage(shoot.questionId));
         yield* wakeOn("chief", "dev", devChat, "Keep the van for Friday.");
         const friday = yield* close(shoot.questionId, "Friday");
         assert.isTrue(friday.ok, JSON.stringify(friday.value));

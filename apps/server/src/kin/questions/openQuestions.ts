@@ -26,7 +26,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous id hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
 
-import { storedClientId } from "../chat/KinChatRepository.ts";
 import type { KinChatService } from "../chat/KinChatService.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { effectiveAudience, turnAsker, turnChat } from "../lead/Audience.ts";
@@ -81,7 +80,7 @@ import {
   wholeDraft,
   writtenOnApprove,
 } from "./approval.ts";
-import { keySentSql } from "../chat/keySent.ts";
+import { answerFromWords, ownTypingSql } from "./answerFromWords.ts";
 import { capital, inDocs, tellMade, writeApproved } from "./sentUpDraft.ts";
 
 /** The fixed headings of the open-questions sections; Kin's evals check a case's against these. */
@@ -1006,21 +1005,10 @@ export const answerByReaction = Effect.fn("KinQuestions.answerByReaction")(funct
 const cardIds = (row: QuestionRow) =>
   [row.raiseWidgetId ?? row.widgetId].filter((id): id is string => id !== null);
 
-/**
- * The one message of the person's, among those in the question's chat that woke this wake-up after
- * its card and its last Undo, its asker may take as the answer: their reply to the card, else their
- * latest. A reply to anything else, a copy passed on from elsewhere, another chat, another person,
- * a schedule or another agent never counts.
- */
-const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
+/** Where words that answer a question may start: after its card open now and its last Undo. */
+const answerBounds = Effect.fn("KinQuestions.answerBounds")(function* (
   orgId: KinOrgId,
-  agentId: KinAgentId,
-  wakeupId: string,
-  row: Pick<
-    QuestionRow,
-    "questionId" | "widgetId" | "raiseWidgetId" | "chatId" | "personId" | "askedAt"
-  >,
-  after?: number,
+  row: Pick<QuestionRow, "questionId" | "widgetId" | "raiseWidgetId" | "chatId" | "askedAt">,
 ) {
   const sql = yield* SqlClient.SqlClient;
   // The card open now: a raised card replaced the first, so words before it answer neither.
@@ -1040,35 +1028,41 @@ const theirWords = Effect.fn("KinQuestions.theirWords")(function* (
     WHERE p.org_id = ${orgId} AND p.chat_id = ${row.chatId}
       AND json_extract(p.plan_json, '$.kind') = 'undo_answer'
       AND json_extract(p.plan_json, '$.questionId') = ${row.questionId}`;
-  const rows = yield* sql<{ body: string; replyTo: string | null }>`SELECT DISTINCT m.seq, m.body,
-      m.reply_to AS "replyTo" FROM kin_events e
+  return {
+    since: card ?? { askedAt: iso(row.askedAt) },
+    afterSeq: undone?.seq ?? undefined,
+  };
+});
+
+/**
+ * Whether the person's own typing in the question's chat, since its card and last Undo, woke this
+ * wake-up: the only turn its asker may take an answer from words in (`answerFromWords`). A copy
+ * passed on from elsewhere, another chat, another person, a schedule or another agent never counts.
+ */
+export const wokenByTheirWords = Effect.fn("KinQuestions.wokenByTheirWords")(function* (
+  orgId: KinOrgId,
+  agentId: KinAgentId,
+  wakeupId: string,
+  row: Pick<
+    QuestionRow,
+    "questionId" | "widgetId" | "raiseWidgetId" | "chatId" | "personId" | "askedAt"
+  >,
+  after?: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const { since, afterSeq } = yield* answerBounds(orgId, row);
+  const woke = yield* sql`SELECT 1 FROM kin_events e
     JOIN kin_messages m ON m.org_id = e.org_id
       AND m.message_id = json_extract(e.json, '$.messageId')
     WHERE e.org_id = ${orgId} AND e.agent_id = ${agentId} AND e.wakeup_id = ${wakeupId}
       AND e.tag = 'chat.message' AND json_extract(e.json, '$.origin') IS NULL
-      AND m.chat_id = ${row.chatId} AND m.author_kind = 'human'
-      AND NOT ${sql.literal(keySentSql("m.client_message_id"))}
-      AND m.author_person_id = ${row.personId} AND m.origin_json IS NULL
-      AND m.status = 'posted' AND trim(m.body) <> ''
-      AND ${card === undefined ? sql`m.created_at > ${iso(row.askedAt)}` : sql`m.seq > ${card.seq}`}
-      AND m.seq > ${undone?.seq ?? -1}
+      AND m.chat_id = ${row.chatId} AND m.author_person_id = ${row.personId}
+      AND ${sql.literal(ownTypingSql("m"))}
+      AND ${"seq" in since ? sql`m.seq > ${since.seq}` : sql`m.created_at > ${since.askedAt}`}
+      AND m.seq > ${afterSeq ?? -1}
       ${after === undefined ? sql`` : sql`AND m.created_at > ${iso(after)}`}
-      -- A copy kin_take_private posted before copies were marked: its claim's key is its client id.
-      AND NOT EXISTS (SELECT 1 FROM kin_handoffs h WHERE h.org_id = m.org_id
-        AND m.client_message_id = ${storedClientId("send", "")} || h.message_id)
-    ORDER BY m.seq`;
-  const latest = (pick: (replyTo: string | null) => boolean) =>
-    rows.findLast((one) => pick(one.replyTo))?.body.trim();
-  return (
-    (card === undefined ? undefined : latest((to) => to === card.messageId)) ??
-    latest((to) => to === null)
-  );
-});
-
-export const wokenByTheirWords = Effect.fn("KinQuestions.wokenByTheirWords")(function* (
-  ...args: Parameters<typeof theirWords>
-) {
-  return (yield* theirWords(...args)) !== undefined;
+    LIMIT 1`;
+  return woke.length > 0;
 });
 
 const DISMISSAL_WINDOW_MS = 7 * 86_400_000;
@@ -1236,15 +1230,24 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
   let changed: KinChoiceOutcome | undefined;
   if (input.outcome === "answered") {
     if (row.agentId !== input.agentId) return yield* refuse(notTheAsker(row, who));
-    const words = yield* theirWords(input.orgId, input.agentId, input.wakeupId, row);
-    if (words === undefined) return yield* refuse(notTheirWords(who));
+    const theirs = yield* answerFromWords({
+      turn,
+      chatId: row.chatId,
+      personId: row.personId,
+      ...(yield* answerBounds(input.orgId, row)),
+    });
+    if (
+      theirs === undefined ||
+      !(yield* wokenByTheirWords(input.orgId, input.agentId, input.wakeupId, row))
+    )
+      return yield* refuse(notTheirWords(who));
     // The answer is the person's own message, never the asker's words for it, except a draft's
     // Changes first, which is her tap's status, stored as the tap's. Approve stays a tap.
     const said = input.answer?.trim().replace(/\.$/, "").toLowerCase();
     answer =
       row.draft !== null && said === CHANGES_FIRST.toLowerCase()
         ? CHANGES_FIRST
-        : oneLine(words, 200);
+        : oneLine(theirs.body, 200);
   }
   const neverPosted =
     input.outcome === "withdrawn" &&
