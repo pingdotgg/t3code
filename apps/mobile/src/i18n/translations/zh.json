@@ -5847,5 +5847,8 @@
   "38785e57e9d383b9": "添加项目并移动",
   "ebf7cdb4da8f6c59": "此机器上没有可用项目。",
   "a0e0e2640219f1b0": "选择项目",
-  "f8cfb0a4af931a49": "收藏"
+  "f8cfb0a4af931a49": "收藏",
+  "47d674b1232b75b5": "{count, plural, =1 {已搜索 PR} other {已搜索 PR {count} 次}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {已尝试搜索 PR} other {已尝试搜索 PR {count} 次}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}"
 }
