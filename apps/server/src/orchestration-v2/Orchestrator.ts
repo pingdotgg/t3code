@@ -10636,7 +10636,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   );
                 });
               const [match] = matches;
-              if (matches.length === 1 && match !== undefined && match.awaited === true) {
+              if (matches.length === 1 && match?.awaited === true) {
                 const owner = followups.find((row) => row.id === match.runId);
                 if (owner !== undefined) return owner.delegatedTaskId;
               }
