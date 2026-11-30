@@ -305,6 +305,7 @@ function SetupDetailsSheet({
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const canCancel = snapshot.phase === "running" && !turnStarted;
+  const canWorkLocally = onWorkLocally !== null && (canCancel || snapshot.phase !== "running");
   return (
     <Sheet title={gt("Worktree setup")} onClose={onClose}>
       <ScrollView
@@ -332,18 +333,20 @@ function SetupDetailsSheet({
             {snapshot.error}
           </Text>
         ) : null}
-        {canCancel ? (
+        {canCancel || canWorkLocally ? (
           <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
-            <Button
-              label={gt("Cancel setup")}
-              tone="danger"
-              accessibilityLabel={gt("Cancel worktree setup")}
-              onPress={() => {
-                onClose();
-                onCancel();
-              }}
-            />
-            {onWorkLocally ? (
+            {canCancel ? (
+              <Button
+                label={gt("Cancel setup")}
+                tone="danger"
+                accessibilityLabel={gt("Cancel worktree setup")}
+                onPress={() => {
+                  onClose();
+                  onCancel();
+                }}
+              />
+            ) : null}
+            {canWorkLocally && onWorkLocally ? (
               <Button
                 label={gt("Work locally")}
                 tone="secondary"

@@ -6,6 +6,10 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import {
+  workspacePreparationCanWorkLocally,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -1171,6 +1175,32 @@ function ThreadRouteContent(
       }),
     );
   };
+  const retryWorkspacePreparation = useAtomCommand(
+    threadEnvironment.retryWorkspacePreparation,
+    "work locally",
+  );
+  // Ended setup retries its run in the project folder, which releases messages held behind it.
+  const localRetryRunId = (() => {
+    if (!selectedThreadDetail) return null;
+    const retryable = workspacePreparationRetryRunIds(
+      selectedThreadDetail.runs,
+      selectedThreadDetail.turnItems,
+    );
+    return (
+      selectedThreadDetail.runs.findLast(
+        (run) =>
+          retryable.has(run.id) &&
+          workspacePreparationCanWorkLocally(run, selectedThreadDetail.thread.worktreePath),
+      )?.id ?? null
+    );
+  })();
+  const handleRetryLocally = () => {
+    if (!selectedThread || localRetryRunId === null) return;
+    void retryWorkspacePreparation({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id, runId: localRetryRunId, workLocally: true },
+    });
+  };
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
@@ -1316,7 +1346,14 @@ function ThreadRouteContent(
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: handleCancelWorktreeSetup,
-                onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
+                onWorkLocally:
+                  worktreeSetup.phase !== "running"
+                    ? localRetryRunId !== null
+                      ? handleRetryLocally
+                      : null
+                    : setupMessage && selectedThreadProject
+                      ? handleWorkLocally
+                      : null,
               }
             : null
         }

@@ -1952,10 +1952,18 @@ it.effect("does not release a prepared run after the project disables its provid
   });
 });
 
-it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as const)(
+const preparationEndings = [
+  "fails",
+  "fails, then works locally",
+  "is interrupted",
+  "is stopped again during retry",
+] as const;
+
+it.effect.each(preparationEndings)(
   "holds the queue until retry when workspace preparation %s",
   (ending) =>
     Effect.gen(function* () {
+      const workLocally = ending === "fails, then works locally";
       const fetchEntered = yield* Deferred.make<void>();
       const allowFetch = yield* Deferred.make<void>();
       let fetchFailures = 1;
@@ -2002,7 +2010,7 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
           creationSource: "web",
         });
         assert.equal(queued.delivery, "queued");
-        if (ending === "fails") {
+        if (ending === "fails" || workLocally) {
           yield* Deferred.succeed(allowFetch, undefined);
         } else {
           yield* threads.dispatch({
@@ -2051,6 +2059,7 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
           commandId: CommandId.make("command:launch:queued-setup-retry"),
           threadId: launched.threadId,
           runId: firstRunId,
+          workLocally,
         });
         yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
           Stream.filter(
@@ -2063,7 +2072,12 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
           Stream.runHead,
         );
         const retried = yield* threads.getThreadProjection(launched.threadId);
-        assert.isNotNull(retried.thread.worktreePath);
+        if (workLocally) {
+          assert.isNull(retried.thread.worktreePath);
+          assert.equal(retried.runs[0]?.workspacePreparation?.type, "root");
+        } else {
+          assert.isNotNull(retried.thread.worktreePath);
+        }
         assert.equal(retried.runs[0]?.id, firstRunId);
         assert.equal(retried.runs.at(-1)?.queueHeld, false);
         const shell = yield* threads.getShellSnapshot({ threadIds: [launched.threadId] });

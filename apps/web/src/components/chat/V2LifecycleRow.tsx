@@ -80,6 +80,7 @@ export function V2LifecycleRow(props: {
   readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onRetryWorkspacePreparation?: (() => void) | undefined;
+  readonly onWorkLocally?: (() => void) | undefined;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -99,10 +100,15 @@ export function V2LifecycleRow(props: {
           wrapDetail
         />
         {props.onRetryWorkspacePreparation ? (
-          <div className="flex justify-center pb-2">
+          <div className="flex justify-center gap-2 pb-2">
             <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
               <T>Retry</T>
             </Button>
+            {props.onWorkLocally ? (
+              <Button size="xs" variant="outline" onClick={props.onWorkLocally}>
+                <T>Work locally</T>
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </>

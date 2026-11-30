@@ -78,6 +78,11 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       onRetryWorkspacePreparation={
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
       }
+      onWorkLocally={
+        retryRunId === null || retryRunId !== ctx.localRetryWorkspacePreparationRunId
+          ? undefined
+          : () => ctx.onRetryWorkspacePreparation?.(retryRunId, true)
+      }
     />
   );
 }
