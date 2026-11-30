@@ -1109,10 +1109,10 @@ describe("relay environment unlink", () => {
                 }),
               revokeForUser: () => Effect.die("cleanup must never revoke a link"),
               revokeCredential: () => Effect.die("cleanup must never revoke credentials"),
-              deprovision: () =>
-                state === "revoked"
+              deprovision: ({ forceDisconnect }) =>
+                state === "revoked" && forceDisconnect === true
                   ? Effect.succeed(true)
-                  : Effect.die("cleanup must spare the re-linked tunnel"),
+                  : Effect.die("cleanup must force-disconnect only the revoked tunnel"),
             }),
           ),
           Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "cleaned" }),
