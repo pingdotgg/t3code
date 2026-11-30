@@ -532,7 +532,7 @@ function splitMarkdownBlocks(
   // Indented code holds literal `[^x]`; an indented line under a list item continues the item.
   let inIndentedCode = false;
   let inList = false;
-  let openedFence = false;
+  let openedStandaloneBlock = false;
   // The outermost list item's content column; a line indented less is outside every item.
   let listContentIndent = Infinity;
   let listMarker = "";
@@ -626,8 +626,8 @@ function splitMarkdownBlocks(
       }
     } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
       closes = (next) => {
-        openedFence = FRONTMATTER_CLOSE.test(next);
-        return openedFence;
+        openedStandaloneBlock = FRONTMATTER_CLOSE.test(next);
+        return openedStandaloneBlock;
       };
     } else if (lineIndex > definitionEnd) {
       if (inFootnoteDef) {
@@ -703,7 +703,7 @@ function splitMarkdownBlocks(
             activeFootnoteLines = null;
           }
           pendingFootnoteBlanks = [];
-          openedFence = false;
+          openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
           const continuesTable: boolean =
@@ -767,11 +767,13 @@ function splitMarkdownBlocks(
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
           }
-          const afterFence = afterHeading && openedFence && dedented;
+          const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
           const fence = FENCE_OPEN.test(line);
           // Fence tracking ignores lists, so it finds the real end of a fence indented two or more
           // spaces only when that fence is outside every list item.
-          openedFence = fence && (dedented || /^ ?[`~]/.test(line));
+          openedStandaloneBlock =
+            (fence && (dedented || /^ ?[`~]/.test(line))) ||
+            (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
           const thematicBreak = THEMATIC_BREAK.test(line);
           const contentColumn = dedented ? 0 : listContentIndent;
           const canStartBlock = indent - contentColumn <= 3;
@@ -812,7 +814,7 @@ function splitMarkdownBlocks(
           } else if (
             dedented &&
             !blank &&
-            (afterBlankLine || afterFence || opensNonParagraph(line))
+            (afterBlankLine || afterStandaloneBlock || opensNonParagraph(line))
           ) {
             // Dedented prose can still be a lazy continuation until a block boundary.
             listContentIndent = Infinity;
@@ -902,7 +904,10 @@ function splitMarkdownBlocks(
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
-      (openedFence || setextHeading || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
+      (openedStandaloneBlock ||
+        setextHeading ||
+        ATX_HEADING.test(line) ||
+        THEMATIC_BREAK.test(line));
   }
   if (inFootnoteDef) finishFootnoteDef();
   flush(sourceLines.length);
