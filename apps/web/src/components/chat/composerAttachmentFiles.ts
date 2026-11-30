@@ -41,7 +41,10 @@ function inferImageMimeTypeFromName(name: string): string | null {
   if (dotIndex <= 0) {
     return null;
   }
-  return IMAGE_MIME_TYPE_BY_EXTENSION[name.slice(dotIndex + 1).toLowerCase()] ?? null;
+  const extension = name.slice(dotIndex + 1).toLowerCase();
+  return Object.hasOwn(IMAGE_MIME_TYPE_BY_EXTENSION, extension)
+    ? (IMAGE_MIME_TYPE_BY_EXTENSION[extension] ?? null)
+    : null;
 }
 
 function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
