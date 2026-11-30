@@ -932,6 +932,47 @@ describe("pools", () => {
     ]);
   });
 
+  it("keeps an instance's chosen name when the same account also reports under the driver's name", () => {
+    const named = (instanceId: string, displayName: string, email: string) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make(instanceId),
+        displayName,
+        auth: { status: "authenticated", email },
+        usageLimits: { checkedAt, windows: [window] },
+      });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Other" } },
+          serverConfig: {
+            providers: [
+              named("claudeAgent", "Claude", "tobias@example.com"),
+              named("claudeAgent_2", "Claude", "schoolie@example.com"),
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [
+              named("claudeAgent", "Claude Tobias", "tobias@example.com"),
+              named("claudeAgent_2", "Claude Schoolie", "schoolie@example.com"),
+            ],
+          },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(input).map((account) => account.displayName)).toEqual([
+      "Claude Tobias",
+      "Claude Schoolie",
+    ]);
+  });
+
   it("pools Codex windows by kind, whichever slot reported them", () => {
     const codexAccount = (id: string, slots: readonly string[]) => ({
       id,
