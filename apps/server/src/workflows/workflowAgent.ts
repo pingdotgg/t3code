@@ -153,18 +153,21 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
       : stopping.pipe(Effect.orElseSucceed(() => "failed" as const));
     const late = `it was not done after ${Duration.format(limit)}`;
     if (stop === "ended") {
-      // The turn ended before it could be stopped, maybe long ago, as a run that resumes late
-      // finds it. What it left is the answer when it is one.
-      const ended = yield* resultOf(undefined);
-      if (ended.ending !== "completed" || !watch.owesOutput || ended.output !== undefined) {
-        return ended;
+      // Allow a final read of an answer that raced the stop, but bound the read because it
+      // can follow a restart continuation that is still running.
+      const read = yield* resultOf(undefined).pipe(Effect.timeoutOption("5 seconds"));
+      if (Option.isSome(read)) {
+        const ended = read.value;
+        if (ended.ending !== "completed" || !watch.owesOutput || ended.output !== undefined) {
+          return ended;
+        }
+        // Stopping the later turn it may answer from could stop someone else's.
+        return {
+          ending: "stopped" as const,
+          detail: `${late}: its turn ended without its result, and the agent may still be at work on its thread`,
+          reply: "",
+        };
       }
-      // Stopping the later turn it may answer from could stop someone else's.
-      return {
-        ending: "stopped" as const,
-        detail: `${late}: its turn ended without its result, and the agent may still be at work on its thread`,
-        reply: "",
-      };
     }
     return {
       ending: "stopped" as const,

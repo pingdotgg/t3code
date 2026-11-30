@@ -217,6 +217,8 @@ export interface ThreadManagementInterruptInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
+  /** Target the current restart continuation of the named run. */
+  readonly followRestart?: boolean;
   readonly reason?: string;
 }
 
@@ -1403,16 +1405,20 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.interruptThread",
   )(function* (input) {
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
-    const explicitRun =
+    const namedRun =
       input.runId === undefined
         ? undefined
         : target.runs.find((candidate) => candidate.id === input.runId);
-    if (input.runId !== undefined && explicitRun === undefined) {
+    if (input.runId !== undefined && namedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
         threadId: input.threadId,
         runId: input.runId,
       });
     }
+    const explicitRun =
+      namedRun !== undefined && input.followRestart === true
+        ? latestRestartContinuation(target.runs, namedRun)
+        : namedRun;
     if (explicitRun !== undefined && isTerminalRunStatus(explicitRun.status)) {
       return {
         type: "already_terminal",
@@ -1440,7 +1446,7 @@ const make = Effect.gen(function* () {
         runId: input.runId,
       });
     }
-    if (input.runId !== undefined && interruptibleRun.id !== input.runId) {
+    if (explicitRun !== undefined && interruptibleRun.id !== explicitRun.id) {
       return yield* new ThreadManagementThreadNotInterruptibleError({
         threadId: input.threadId,
         runId: input.runId,

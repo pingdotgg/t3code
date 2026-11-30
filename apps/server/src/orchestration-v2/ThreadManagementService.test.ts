@@ -386,6 +386,71 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
   }),
 );
 
+it.effect.each(["running", "completed"] as const)(
+  "interruptThread follows a restart continuation when it is %s",
+  (status) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:interrupt-restart");
+      const threadId = ThreadId.make("thread:thread-management:interrupt-restart");
+      const original = RunId.make("run:original");
+      const firstRestart = RunId.make("run:first-restart");
+      const lastRestart = RunId.make("run:last-restart");
+      const interrupted: RunId[] = [];
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(
+          ThreadManagementService.layer.pipe(
+            Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+            Layer.provide(
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    thread: { id: threadId, projectId, deletedAt: null },
+                    runs: [
+                      { id: original, status: "cancelled", ordinal: 1 },
+                      {
+                        id: firstRestart,
+                        status: "cancelled",
+                        ordinal: 2,
+                        restartContinuationOfRunId: original,
+                      },
+                      {
+                        id: lastRestart,
+                        status,
+                        ordinal: 3,
+                        restartContinuationOfRunId: firstRestart,
+                      },
+                      ...(status === "completed"
+                        ? [{ id: RunId.make("run:unrelated"), status: "running", ordinal: 4 }]
+                        : []),
+                    ],
+                  } as unknown as OrchestrationV2ThreadProjection),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    if (command.type === "run.interrupt") interrupted.push(command.runId);
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+              }),
+            ),
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(layerReceiptsTest),
+          ),
+        ),
+      );
+      const result = yield* service.interruptThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("command:interrupt-restart"),
+        runId: original,
+        followRestart: true,
+      });
+      expect(result).toMatchObject({
+        type: status === "running" ? "interrupt_requested" : "already_terminal",
+        run: { id: lastRestart },
+      });
+      expect(interrupted).toEqual(status === "running" ? [lastRestart] : []);
+    }),
+);
+
 it.effect(
   "waitForThread without runId skips a queued run cancelled while an earlier run is active",
   () =>
