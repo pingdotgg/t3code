@@ -15,6 +15,7 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   findScopedProject,
+  matchesPullRequestFilters,
   mergePullRequestLists,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
@@ -27,7 +28,10 @@ import {
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   selectedPullRequestAuthor,
+  selectedPullRequestLabels,
   pullRequestLabelChoices,
+  rememberPullRequestAuthors,
+  rememberPullRequestLabels,
   rankPullRequestMatches,
   rankPullRequestsBlockedOnAuthor,
   rankPullRequestsByMergeReadiness,
@@ -104,8 +108,32 @@ describe("visible pull request line-count targets", () => {
     );
     expect([...keys]).toEqual([secondKey]);
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
-      { projectId: "project-1", repository: "pingdotgg/t3code", number: 2 },
+      { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
+  });
+
+  it("keeps diff stats apart by host, and lets an older server's host-less stat stand in", () => {
+    const own = entry({ additions: 0, deletions: 0, number: 42 });
+    const stat = {
+      environmentId: ENV_1,
+      projectId: "project-1",
+      repository: "pingdotgg/t3code",
+      number: 42,
+      deletions: 0,
+    };
+    const mirrored = mergePullRequestDiffStats(new Map(), [
+      { ...stat, host: "gitlab.com", additions: 20 },
+    ]);
+    expect(withDiffStat(own, mirrored)).toEqual(own);
+    expect(
+      withDiffStat(
+        own,
+        mergePullRequestDiffStats(mirrored, [{ ...stat, host: "github.com", additions: 10 }]),
+      ),
+    ).toMatchObject({ additions: 10 });
+    expect(
+      withDiffStat(own, mergePullRequestDiffStats(new Map(), [{ ...stat, additions: 5 }])),
+    ).toMatchObject({ additions: 5 });
   });
 
   it("matches diff stats by repository, ignoring case", () => {
@@ -177,6 +205,23 @@ describe("pull request involvement filtering", () => {
     expect(
       filterPullRequestsByInvolvement(mixed, VIEWERS, "authored").map((item) => item.number),
     ).toEqual([1]);
+  });
+});
+
+describe("matchesPullRequestFilters", () => {
+  it.each([
+    ["passing", [1, 4]],
+    ["failing", [2, 4]],
+  ] as const)("narrows rows by checks:%s and keeps unknown check state", (checks, kept) => {
+    const rows = [
+      entry({ number: 1, checksState: "passing" }),
+      entry({ number: 2, checksState: "failing" }),
+      entry({ number: 3, checksState: "pending" }),
+      entry({ number: 4 }),
+    ];
+    expect(
+      rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
+    ).toEqual(kept);
   });
 });
 
@@ -437,6 +482,24 @@ describe("remembered pull request list controls", () => {
     const storage = makeStorage();
     storage.setItem("t3.pullRequests.preferences", "{not json");
     expect(readPullRequestListPreferences(storage)).toEqual({ involvement: "all", state: "open" });
+  });
+
+  // regression: a pasted search over 200 characters reset every remembered control
+  it("keeps every control when long text is remembered", () => {
+    const storage = makeStorage();
+    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
+    const text = (value: string) => ({ host: value, q: value, author: value });
+    const controls = { involvement: "authored", state: "merged" } as const;
+    writePullRequestListPreferences(
+      { ...controls, ...text(long), labels: [long, ...labels] },
+      storage,
+    );
+    expect(readPullRequestListPreferences(storage)).toEqual({
+      ...controls,
+      ...text(kept),
+      labels: [kept, ...labels.slice(0, 9)],
+    });
   });
 
   it("falls back when browser policy denies storage", () => {
@@ -1005,5 +1068,41 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+
+  it("restores a selected label's color and count from loaded facets or host labels", () => {
+    const loaded = [{ name: "bug", color: "d73a4a", count: 5 }];
+    const hosted = [{ name: "size:XL", color: "d93f0b" }];
+
+    expect(selectedPullRequestLabels(loaded, hosted, ["BUG", "size:xl", "custom"])).toEqual([
+      { name: "bug", color: "d73a4a", count: 5 },
+      { name: "size:XL", color: "d93f0b", count: 0 },
+      { name: "custom", color: null, count: 0 },
+    ]);
+  });
+
+  it("keeps a host-only label's color after the host answers a new search without it", () => {
+    const first = rememberPullRequestLabels([], [{ name: "release-blocker", color: "b60205" }]);
+    const next = rememberPullRequestLabels(first, [{ name: "docs", color: "0075ca" }]);
+
+    expect(selectedPullRequestLabels([], next, ["release-blocker"])).toEqual([
+      { name: "release-blocker", color: "b60205", count: 0 },
+    ]);
+    expect(rememberPullRequestLabels(next, [{ name: "docs", color: "0075ca" }])).toBe(next);
+  });
+
+  it("keeps a host-only author's avatar after the host answers a new search without them", () => {
+    const juliana = { login: "Juliana", name: "Juliana", avatarUrl: "https://host/juliana.png" };
+    const first = rememberPullRequestAuthors([], [juliana]);
+    const next = rememberPullRequestAuthors(first, [actor("theo")]);
+
+    expect(selectedPullRequestAuthor([], next, "juliana")?.actor).toEqual(juliana);
+    expect(rememberPullRequestAuthors(next, [actor("theo")])).toBe(next);
+    expect(rememberPullRequestAuthors(next, [])).toBe(next);
+
+    const moved = { ...juliana, avatarUrl: "https://host/juliana-new.png" };
+    expect(
+      selectedPullRequestAuthor([], rememberPullRequestAuthors(first, [moved]), "juliana")?.actor,
+    ).toEqual(moved);
   });
 });

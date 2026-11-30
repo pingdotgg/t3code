@@ -172,9 +172,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
     const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
-    return rest === undefined
-      ? undefined
-      : DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), Duration.fromInputUnsafe(rest));
+    if (rest === undefined) return undefined;
+    const due = DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), rest);
+    return Number.isNaN(DateTime.toDateUtc(due).getTime()) ? undefined : due;
   };
   const toRun = (row: WorkflowStore.RunSummaryRow): WorkflowStore.WorkflowRun => {
     const resumes = resumesAt(row);
@@ -398,6 +398,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     ),
   );
+  const unrepresentableSchedules = new Set<string>();
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
@@ -432,9 +433,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           }
         }
         const next = nextScheduledRunAt(trigger.schedule, now);
-        if (next !== null) {
-          yield* store.triggerSet(id, DateTime.formatIso(DateTime.toUtc(next)));
+        if (next === null) continue;
+        const nextAt = DateTime.toDateUtc(next);
+        if (Number.isNaN(nextAt.getTime())) {
+          if (!unrepresentableSchedules.has(id)) {
+            unrepresentableSchedules.add(id);
+            yield* Effect.logWarning("A scheduled workflow's next run time is out of range", {
+              trigger: id,
+            });
+          }
+          continue;
         }
+        yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
@@ -908,9 +918,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (trigger.schedule.type === "interval") {
       return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
     }
-    const days = trigger.schedule.weekdays;
+    // Read as the schedule does: repeats once, in order, and all seven are every day.
+    const days = [...new Set(trigger.schedule.weekdays)].toSorted();
     return `daily at ${trigger.schedule.timeOfDay}${
-      days === undefined ? "" : ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+      days.length > 0 && days.length < 7
+        ? ` on ${days.map((day) => WEEKDAYS[day] ?? day).join(", ")}`
+        : ""
     }`;
   };
   const summaries = [...new Set(registered.map(([definition]) => definition.name))].flatMap(
@@ -1327,7 +1340,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: false })),
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: true })),
       ];
-      return rows.toSorted((a, b) => b.started_at.localeCompare(a.started_at)).map(toRun);
+      // The two reads are separate, so a run that turned skipped between them can be in both.
+      return [...new Map(rows.map((row) => [row.run_id, row])).values()]
+        .toSorted((a, b) => b.started_at.localeCompare(a.started_at))
+        .map(toRun);
     }),
     about: Effect.fn("Workflows.about")(function* (item) {
       // Keyed as the subject was kept, so an item named without its address is found too.
@@ -1337,17 +1353,29 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           : item.pullRequest !== undefined
             ? pullRequestReferenceOf(item.pullRequest, { url: item.subject })
             : undefined;
-      const found = [
-        ...(yield* store.runsWhere({ subject: item.subject })),
-        ...(identity === undefined
-          ? []
-          : yield* store.runsWhere({ subject: { kind: identity.kind, key: identity.key } })),
-      ];
+      // Each partition is capped on its own, as in `list`, so skipped runs cannot push out the rest.
+      const newestFirst = (left: { started_at: string }, right: { started_at: string }) =>
+        right.started_at.localeCompare(left.started_at);
+      const found = [];
+      for (const skippedTopLevel of [false, true]) {
+        const rows = [
+          ...(yield* store.runsWhere({ subject: item.subject, skippedTopLevel })),
+          ...(identity === undefined
+            ? []
+            : yield* store.runsWhere({
+                subject: { kind: identity.kind, key: identity.key },
+                skippedTopLevel,
+              })),
+        ];
+        found.push(
+          ...[...new Map(rows.map((row) => [row.run_id, row])).values()]
+            .toSorted(newestFirst)
+            .slice(0, 500),
+        );
+      }
+      // The two lookups are separate reads, so a run that turned skipped between them can be in both.
       const runs = [...new Map(found.map((row) => [row.run_id, row])).values()]
-        .toSorted((left, right) =>
-          left.started_at === right.started_at ? 0 : left.started_at < right.started_at ? 1 : -1,
-        )
-        .slice(0, 500)
+        .toSorted(newestFirst)
         .map(toRun);
       const about = new Set(runs.map((run) => run.runId));
       const open = yield* questions;
