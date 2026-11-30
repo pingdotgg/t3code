@@ -3,7 +3,7 @@ import {
   issueEditorExpand,
   sanitizeIssueEditorHtml,
 } from "@t3tools/client-runtime/issue-editor";
-import { ISSUE_BODY_MAX_LENGTH } from "@t3tools/contracts";
+import { ISSUE_BODY_MAX_LENGTH, ISSUE_HTML_BODY_MAX_LENGTH } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { View } from "react-native";
@@ -27,16 +27,21 @@ export interface IssueRichTextEditorHandle {
 const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
 const EDITOR_SCRIPT = String.raw`
   const field = document.getElementById("editor");
+  const toolbar = document.getElementById("toolbar");
+  let tools = configuration.tools;
   field.innerHTML = configuration.html;
   const initialHtml = field.innerHTML;
   const send = (event) => window.ReactNativeWebView.postMessage(JSON.stringify(event));
+  const tooLong = (html, text) =>
+    html.length > configuration.maxHtmlLength || text.length > configuration.maxTextLength;
   const report = (kind = "change") => {
     const html = field.innerHTML;
+    const text = field.textContent;
     const changed = html !== initialHtml;
     if (kind === "submit" && !changed) return;
-    send(html.length > configuration.maxLength
+    send(tooLong(html, text)
       ? { kind: "tooLong" }
-      : { kind, html, empty: !field.textContent.trim(), changed });
+      : { kind, html, empty: !text.trim(), changed });
   };
   let selection = null;
   const formats = [];
@@ -83,6 +88,11 @@ const EDITOR_SCRIPT = String.raw`
       current.addRange(selection);
     }
     document.execCommand(command, false, dictated ? spaceTranscript(value, current) : value);
+    if (command === "insertHTML") {
+      field.querySelectorAll('summary[contenteditable="false"]').forEach((summary) => {
+        summary.removeAttribute("contenteditable");
+      });
+    }
     updateFormats();
     report();
   };
@@ -105,17 +115,19 @@ const EDITOR_SCRIPT = String.raw`
       document.documentElement.style.setProperty("--line", colors.line);
       document.documentElement.style.setProperty("--card", colors.card);
     },
+    setLabels: (labels) => {
+      field.setAttribute("aria-label", labels.label);
+      field.dataset.placeholder = labels.placeholder;
+      toolbar.setAttribute("aria-label", labels.formatting);
+      tools = labels.tools;
+      tools.forEach(({ label }, index) => toolbar.children[index].setAttribute("aria-label", label));
+    },
   };
-  field.setAttribute("aria-label", configuration.label);
-  field.dataset.placeholder = configuration.placeholder;
-  const toolbar = document.getElementById("toolbar");
-  toolbar.setAttribute("aria-label", configuration.formatting);
-  configuration.tools.forEach(({ command, glyph, label, html }) => {
+  tools.forEach(({ command, glyph, html }, index) => {
     const button = document.createElement("button");
     button.textContent = glyph;
-    button.setAttribute("aria-label", label);
     button.addEventListener("pointerdown", (event) => event.preventDefault());
-    button.addEventListener("click", () => apply(command, html));
+    button.addEventListener("click", () => apply(command, tools[index].html));
     if (!html) {
       button.setAttribute("aria-pressed", "false");
       formats.push({ command, button });
@@ -143,8 +155,9 @@ const EDITOR_SCRIPT = String.raw`
   });
   t3IssueEditor.setDisabled(configuration.disabled);
   t3IssueEditor.setColors(configuration.colors);
+  t3IssueEditor.setLabels(configuration);
   if (configuration.autofocus) field.focus();
-  if (field.innerHTML.length > configuration.maxLength) report();
+  if (tooLong(field.innerHTML, field.textContent)) report();
   new ResizeObserver(() => send({ kind: "height", height: document.body.offsetHeight }))
     .observe(document.body);
 `;
@@ -177,6 +190,7 @@ const EDITOR_STYLE = `
 
 export function IssueRichTextEditor({
   initialHtml,
+  revision,
   label,
   placeholder = "",
   disabled,
@@ -187,6 +201,7 @@ export function IssueRichTextEditor({
   onSubmit,
 }: {
   readonly initialHtml: string;
+  readonly revision?: string | undefined;
   readonly label: string;
   readonly placeholder?: string;
   readonly disabled: boolean;
@@ -194,7 +209,7 @@ export function IssueRichTextEditor({
   readonly editorRef?: Ref<IssueRichTextEditorHandle>;
   readonly onChange: (draft: IssueRichTextDraft | null) => void;
   readonly onFocusChange?: (focused: boolean) => void;
-  readonly onSubmit: (draft: IssueRichTextDraft) => void;
+  readonly onSubmit: (draft: IssueRichTextDraft, revision: string | undefined) => void;
 }) {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
@@ -207,33 +222,39 @@ export function IssueRichTextEditor({
   const webView = useRef<WebView<object>>(null);
   const [height, setHeight] = useState(96);
   const [tooLong, setTooLong] = useState(false);
-  const [source] = useState(() => {
+  const labels = {
+    label,
+    placeholder,
+    formatting: gt("Formatting"),
+    tools: [
+      { command: "bold", label: gt("Bold"), glyph: "B" },
+      { command: "italic", label: gt("Italic"), glyph: "𝘐" },
+      { command: "strikeThrough", label: gt("Strikethrough"), glyph: "S̶" },
+      { command: "insertUnorderedList", label: gt("Bulleted list"), glyph: "•≡" },
+      { command: "insertOrderedList", label: gt("Numbered list"), glyph: "1≡" },
+      { command: "insertHTML", label: gt("Insert table"), glyph: "⊞", html: ISSUE_EDITOR_TABLE },
+      {
+        command: "insertHTML",
+        label: gt("Insert expand block"),
+        glyph: "▸",
+        html: issueEditorExpand(gt("Details")),
+      },
+    ],
+  };
+  const [{ source, seedRevision }] = useState(() => {
     const configuration = {
       html: sanitizeIssueEditorHtml(initialHtml),
-      label,
-      placeholder,
-      maxLength: ISSUE_BODY_MAX_LENGTH,
+      maxHtmlLength: ISSUE_HTML_BODY_MAX_LENGTH,
+      maxTextLength: ISSUE_BODY_MAX_LENGTH,
       disabled,
       autofocus,
       colors,
-      formatting: gt("Formatting"),
-      tools: [
-        { command: "bold", label: gt("Bold"), glyph: "B" },
-        { command: "italic", label: gt("Italic"), glyph: "𝘐" },
-        { command: "strikeThrough", label: gt("Strikethrough"), glyph: "S̶" },
-        { command: "insertUnorderedList", label: gt("Bulleted list"), glyph: "•≡" },
-        { command: "insertOrderedList", label: gt("Numbered list"), glyph: "1≡" },
-        { command: "insertHTML", label: gt("Insert table"), glyph: "⊞", html: ISSUE_EDITOR_TABLE },
-        {
-          command: "insertHTML",
-          label: gt("Insert expand block"),
-          glyph: "▸",
-          html: issueEditorExpand(gt("Details")),
-        },
-      ],
+      ...labels,
     };
     return {
-      html: `<!doctype html><html><head>
+      seedRevision: revision,
+      source: {
+        html: `<!doctype html><html><head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-t3-editor'; base-uri 'none'; form-action 'none'">
         <style>${EDITOR_STYLE}</style>
@@ -241,14 +262,16 @@ export function IssueRichTextEditor({
         <div id="editor" role="textbox" aria-multiline="true"></div>
         <script nonce="t3-editor">const configuration = ${literal(configuration)};${EDITOR_SCRIPT}</script>
         </body></html>`,
+      },
     };
   });
-  const updateColors = `window.t3IssueEditor?.setColors(${literal(colors)}); true;`;
-  const updateDisabled = `window.t3IssueEditor?.setDisabled(${disabled}); true;`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- changes theme and read-only state without remounting the document or losing its selection
+  const updateSettings = `window.t3IssueEditor?.setColors(${literal(colors)});
+    window.t3IssueEditor?.setDisabled(${disabled});
+    window.t3IssueEditor?.setLabels(${literal(labels)}); true;`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs settings into the mounted WebView without replacing the draft or selection
   useEffect(() => {
-    webView.current?.injectJavaScript(updateColors + updateDisabled);
-  }, [updateColors, updateDisabled]);
+    webView.current?.injectJavaScript(updateSettings);
+  }, [updateSettings]);
 
   useImperativeHandle(editorRef, () => ({
     clear: () => webView.current?.injectJavaScript("window.t3IssueEditor?.clear(); true;"),
@@ -265,7 +288,7 @@ export function IssueRichTextEditor({
           source={source}
           originWhitelist={["*"]}
           onShouldStartLoadWithRequest={({ url }) => url === "about:blank"}
-          onLoad={() => webView.current?.injectJavaScript(updateColors + updateDisabled)}
+          onLoad={() => webView.current?.injectJavaScript(updateSettings)}
           onMessage={({ nativeEvent }) => {
             const message: unknown = JSON.parse(nativeEvent.data);
             if (typeof message !== "object" || message === null || !("kind" in message)) return;
@@ -287,7 +310,7 @@ export function IssueRichTextEditor({
               };
               setTooLong(false);
               onChange(draft);
-              if (message.kind === "submit") onSubmit(draft);
+              if (message.kind === "submit") onSubmit(draft, seedRevision);
             } else if (message.kind === "tooLong") {
               setTooLong(true);
               onChange(null);

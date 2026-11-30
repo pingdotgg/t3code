@@ -88,6 +88,7 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly body: string;
   readonly richBody?: ReadonlyArray<IssueRichBlock> | undefined;
   readonly bodyEditorHtml?: string | null | undefined;
+  readonly bodyEditorRevision?: string | undefined;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
   /** Every state the issue can be in, in workflow order; `setState` is asked for one by name. */
@@ -185,6 +186,7 @@ export interface IssueTrackerApi {
       readonly title?: string | undefined;
       readonly body?: string | undefined;
       readonly bodyFormat?: "html" | undefined;
+      readonly bodyRevision?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
     },

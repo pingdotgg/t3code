@@ -42,7 +42,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
-  const save = async (body = value) => {
+  const save = async (body = value, bodyRevision?: string) => {
     if (!allowed || original === null || body === original || invalid || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -53,7 +53,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         input: {
           ...target.input,
           ...(isTitle ? { title: body.trim() } : { body }),
-          ...(useRichText ? { bodyFormat: "html" as const } : {}),
+          ...(useRichText ? { bodyFormat: "html" as const, bodyRevision } : {}),
         },
       }),
     );
@@ -88,6 +88,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
       {useRichText ? (
         <IssueRichTextEditor
           initialHtml={original ?? ""}
+          revision={detail?.bodyEditorRevision}
           label={gt("Issue description")}
           disabled={busy || !allowed}
           autofocus
@@ -96,7 +97,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
             setRichTooLong(change === null);
             setDraft(change?.changed ? change.html : null);
           }}
-          onSubmit={({ html }) => void save(html)}
+          onSubmit={({ html }, revision) => void save(html, revision)}
         />
       ) : (
         <TextInput

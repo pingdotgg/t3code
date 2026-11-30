@@ -1,4 +1,4 @@
-import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { EnvironmentId, ISSUE_BODY_MAX_LENGTH, type IssueDetail } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -338,5 +338,36 @@ describe("IssueDetailPanel", () => {
     expect(list?.children.length).toBe(2);
     await expect.element(page.getByRole("img", { name: "Fixture image" })).toBeVisible();
     expect(list?.querySelector("li img")?.getAttribute("alt")).toBe("Fixture image");
+  });
+
+  it("accepts escaped Jira text and blocks a draft whose text is over the limit", async () => {
+    state.comment.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
+      />,
+    );
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    const post = page.getByRole("button", { name: "Comment", exact: true });
+    await userEvent.fill(field, "&".repeat(16_384));
+    await post.click();
+    await vi.waitFor(() => expect(state.comment).toHaveBeenCalledOnce());
+    expect(state.comment.mock.calls[0]?.[0]).toMatchObject({
+      input: { body: "&amp;".repeat(16_384), bodyFormat: "html" },
+    });
+    await userEvent.fill(field, "x".repeat(ISSUE_BODY_MAX_LENGTH + 1));
+    await expect.element(post).toBeDisabled();
+    await expect
+      .element(page.getByText("This text is too long. Shorten it to continue."))
+      .toBeVisible();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(state.comment).toHaveBeenCalledOnce();
+    await userEvent.fill(field, "Shortened draft");
+    await expect.element(post).toBeEnabled();
+    await page.getByRole("button", { name: "Insert expand block" }).click();
+    const summary = (await field.element()).querySelector("details summary");
+    expect(summary?.textContent).toBe("Details");
+    expect(summary?.hasAttribute("contenteditable")).toBe(false);
   });
 });

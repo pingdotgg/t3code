@@ -2,7 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import {
+  ISSUE_BODY_MAX_LENGTH,
+  ISSUE_HTML_BODY_MAX_LENGTH,
+  IssueCommentInput,
+  IssueUpdateInput,
+} from "@t3tools/contracts";
 import type {
   IssueTrackerCredential,
   StandaloneIssueTrackerApi,
@@ -11,6 +18,9 @@ import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrac
 
 import * as JiraApi from "./JiraApi.ts";
 import * as JiraIssueTracker from "./JiraIssueTracker.ts";
+
+const isIssueComment = Schema.is(IssueCommentInput);
+const isIssueUpdate = Schema.is(IssueUpdateInput);
 
 const STORED: IssueTrackerCredential = {
   token: "tok_stored",
@@ -292,6 +302,7 @@ describe("JiraIssueTracker", () => {
       expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "124" })).toBeNull();
       expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "123" })).toBeNull();
       expect(yield* api.getImage!({ ...ref, attachmentId: "13", commentId: "125" })).toBeNull();
+      expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "125" })).toBeNull();
       expect(yield* api.getImage!({ ...ref, attachmentId: "11", commentId: "123" })).toEqual({
         mimeType: "image/png",
         base64: "iVBORw0KGgo=",
@@ -598,6 +609,108 @@ describe("JiraIssueTracker", () => {
         method: "PUT",
         body: { fields: { summary: "Renamed", assignee: null } },
       });
+    }),
+  );
+
+  it.effect("rejects an edit based on older text and rechecks Jira before sending it", () =>
+    Effect.gen(function* () {
+      const document = (text: string) => ({
+        type: "doc",
+        version: 1,
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "Original paragraph" }] },
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    attrs: { colspan: 2 },
+                    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      const original = document("Original cell");
+      const newer = document("Newer cell");
+      let description: unknown = original;
+      let changeOnRead = 0;
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": ({ query }) => {
+          if (query.get("fields") === "description" && changeOnRead > 0 && --changeOnRead === 0) {
+            description = {
+              ...original,
+              content: [...original.content, { type: "mediaSingle", content: [] }],
+            };
+          }
+          return issue("ENG-7", { description });
+        },
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ comments: [], total: 0 }),
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      const ref = { ...target, key: "ENG-7" };
+      const detail = yield* api.getIssue(ref);
+      const edit = {
+        ...ref,
+        body: detail.bodyEditorHtml!.replace("Original paragraph", "My edited paragraph"),
+        bodyFormat: "html" as const,
+        bodyRevision: detail.bodyEditorRevision,
+      };
+      description = newer;
+      expect((yield* api.update(edit).pipe(Effect.flip)).detail).toContain("changed while");
+      description = original;
+      changeOnRead = 2;
+      expect((yield* api.update(edit).pipe(Effect.flip)).detail).toContain("changed while");
+      expect(requests.some(({ method }) => method === "PUT")).toBe(false);
+      description = original;
+      yield* api.update(edit);
+      expect(requests.at(-1)?.body).toMatchObject({
+        fields: {
+          description: {
+            content: [{ content: [{ text: "My edited paragraph" }] }, original.content[1]],
+          },
+        },
+      });
+    }),
+  );
+
+  it.effect("allows escaped HTML on the wire and bounds the converted Jira text", () =>
+    Effect.gen(function* () {
+      const ref = { ...target, projectId: "project-1", tracker: "jira", key: "ENG-7" };
+      const text = "&".repeat(ISSUE_BODY_MAX_LENGTH);
+      const body = `<p>${"&amp;".repeat(text.length)}</p>`;
+      const html = { ...ref, body, bodyFormat: "html" };
+      expect(isIssueComment(html)).toBe(true);
+      expect(isIssueUpdate(html)).toBe(true);
+      expect(isIssueComment({ ...ref, body })).toBe(false);
+      expect(isIssueUpdate({ ...html, body: "x".repeat(ISSUE_HTML_BODY_MAX_LENGTH + 1) })).toBe(
+        false,
+      );
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
+        "POST /rest/api/3/issue/ENG-7/comment": () => undefined,
+      });
+      const api = yield* tracker;
+      yield* api.comment({ ...target, key: ref.key, body, bodyFormat: "html" });
+      expect(requests.at(-1)?.body).toMatchObject({
+        body: { content: [{ content: [{ text }] }] },
+      });
+      const refused = yield* api
+        .comment({
+          ...target,
+          key: ref.key,
+          body: `<p>${text}x</p>`,
+          bodyFormat: "html",
+        })
+        .pipe(Effect.flip);
+      expect(refused.detail).toContain("text is too long");
+      expect(requests.filter(({ method }) => method === "POST")).toHaveLength(1);
     }),
   );
 

@@ -332,6 +332,7 @@ export const IssueDetail = Schema.Struct({
   body: Schema.String,
   richBody: Schema.optional(Schema.Array(IssueRichBlock)),
   bodyEditorHtml: Schema.optional(Schema.NullOr(Schema.String)),
+  bodyEditorRevision: Schema.optional(Schema.String),
   reactions: Schema.optional(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
@@ -458,8 +459,16 @@ const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
 export const ISSUE_BODY_MAX_LENGTH = 65_536;
+// HTML character references and formatting tags add to the editor's wire size.
+export const ISSUE_HTML_BODY_MAX_LENGTH = 8 * ISSUE_BODY_MAX_LENGTH;
 const IssueBody = Schema.String.check(Schema.isMaxLength(ISSUE_BODY_MAX_LENGTH));
-const CommentBody = IssueBody.check(Schema.isNonEmpty());
+const IssueTransportBody = Schema.String.check(Schema.isMaxLength(ISSUE_HTML_BODY_MAX_LENGTH));
+const withinBodyLimit = Schema.makeFilter(
+  (input: { readonly body?: string | undefined; readonly bodyFormat?: "html" | undefined }) =>
+    input.bodyFormat === "html" ||
+    (input.body?.length ?? 0) <= ISSUE_BODY_MAX_LENGTH ||
+    "The Markdown body exceeds the maximum length.",
+);
 
 export const IssueCreateInput = Schema.Struct({
   ...IssueScopeRef.fields,
@@ -480,11 +489,11 @@ export type IssueCreateResult = typeof IssueCreateResult.Type;
 
 export const IssueCommentInput = Schema.Struct({
   ...IssueRef.fields,
-  body: CommentBody,
+  body: IssueTransportBody.check(Schema.isNonEmpty()),
   bodyFormat: Schema.optional(Schema.Literal("html")),
   /** Internal unless public where the detail has `commentAudiences`; internal is refused elsewhere. */
   audience: Schema.optional(IssueCommentAudience),
-});
+}).check(withinBodyLimit);
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
 /**
@@ -495,11 +504,12 @@ export type IssueCommentInput = typeof IssueCommentInput.Type;
 export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
   title: Schema.optional(IssueTitle),
-  body: Schema.optional(IssueBody),
+  body: Schema.optional(IssueTransportBody),
   bodyFormat: Schema.optional(Schema.Literal("html")),
+  bodyRevision: Schema.optional(Schema.String.check(Schema.isPattern(/^[\da-f]{64}$/u))),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
-});
+}).check(withinBodyLimit);
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */

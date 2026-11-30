@@ -70,5 +70,6 @@ export function sanitizeIssueEditorHtml(html: string): string {
 export const ISSUE_EDITOR_TABLE =
   "<table><tbody><tr><th><br></th><th><br></th></tr><tr><td><br></td><td><br></td></tr></tbody></table><p><br></p>";
 
+// Chromium moves editable summary text out of details during insertHTML. Editors unlock it after insertion.
 export const issueEditorExpand = (title: string) =>
-  `<details open><summary>${title.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</summary><p><br></p></details><p><br></p>`;
+  `<details open><summary contenteditable="false">${title.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</summary><p><br></p></details><p><br></p>`;

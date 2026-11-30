@@ -832,6 +832,7 @@ const make = Effect.gen(function* () {
             title: input.title,
             body: input.body,
             ...(input.bodyFormat ? { bodyFormat: input.bodyFormat } : {}),
+            ...(input.bodyRevision ? { bodyRevision: input.bodyRevision } : {}),
             labels: input.labels,
             assignees: input.assignees,
           })

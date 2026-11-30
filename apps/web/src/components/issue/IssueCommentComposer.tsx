@@ -129,8 +129,8 @@ export function IssueCommentComposer({
                 compact
                 editorRef={richEditor}
                 onChange={(html, empty) => {
-                  setBody(html);
-                  setRichEmpty(empty);
+                  if (html !== null) setBody(html);
+                  setRichEmpty(html === null || empty);
                 }}
                 onSubmit={() => {
                   if (!submitDisabled) submitAfterDictation();
