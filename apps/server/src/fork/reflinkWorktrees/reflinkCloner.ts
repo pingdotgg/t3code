@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
+import { WorktreeDeduperCommand } from "./worktreeDeduper.ts";
 
 const MAX_STDERR_CHARS = 4096;
 
@@ -76,11 +77,14 @@ export const makeReflinkCloner = Effect.gen(function* () {
   });
 });
 
-/** Linux gets `cp --reflink`; every other platform keeps upstream's cloner. */
+/** Linux gets `cp --reflink` plus `git-worktree-add` lookup; other platforms keep upstream's cloner. */
 export const layer = Layer.unwrap(
   Effect.map(HostProcess.Platform, (platform) =>
     platform === "linux"
-      ? Layer.effect(CheckoutCloner.CheckoutCloner, makeReflinkCloner)
+      ? Layer.merge(
+          Layer.effect(CheckoutCloner.CheckoutCloner, makeReflinkCloner),
+          Layer.succeed(WorktreeDeduperCommand, "git-worktree-add"),
+        )
       : CheckoutCloner.layer,
   ),
 );

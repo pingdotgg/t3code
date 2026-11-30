@@ -52,6 +52,7 @@ import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEm
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutSites } from "../fork/reflinkWorktrees/worktreeCheckoutSites.ts";
+import { makeWorktreeDeduper } from "../fork/reflinkWorktrees/worktreeDeduper.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -1594,6 +1595,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   const checkoutSites = yield* makeWorktreeCheckoutSites({ execute });
+  const dedupeWorktree = yield* makeWorktreeDeduper();
 
   const executeGit = (
     operation: string,
@@ -6818,6 +6820,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             )
+          : Effect.void,
+      ),
+      Effect.andThen(
+        !fastCheckout && options?.fastCheckout === true
+          ? dedupeWorktree.schedule(worktreePath)
           : Effect.void,
       ),
       Effect.onError((cause) =>

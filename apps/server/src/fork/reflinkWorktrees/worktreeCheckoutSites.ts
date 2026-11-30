@@ -29,6 +29,7 @@ import {
   ownerOfCacheFolder,
 } from "./checkoutCacheSites.ts";
 import type { CheckoutCacheRetention } from "./fastCheckoutSetting.ts";
+import { resolveExternalWorktreeDeduper, WorktreeDeduperCommand } from "./worktreeDeduper.ts";
 
 type CheckoutCache = NonNullable<Effect.Success<ReturnType<typeof makeWorktreeCheckoutCache>>>;
 
@@ -51,6 +52,8 @@ interface Observed {
 
 type State =
   | { readonly _tag: "Off" }
+  // Linux `git-worktree-add` is on PATH, so the built-in checkout cache stays retired.
+  | { readonly _tag: "External"; readonly setting: string }
   // Probed at the next `select`, so settings changes and boot write nothing to the location.
   | {
       readonly _tag: "Pending";
@@ -73,7 +76,7 @@ const kept = (state: State): ReadonlySet<string> =>
     ? state.keep
     : state._tag === "Unusable"
       ? new Set(state.observed.usable.map(({ folder }) => folder))
-      : new Set(state._tag === "Off" ? [] : [state.site.folder]);
+      : new Set(state._tag === "Off" || state._tag === "External" ? [] : [state.site.folder]);
 
 const PROBE_BYTES = 64 * 1024;
 // Upstream's age for discarding an unused repository's cached checkouts.
@@ -103,6 +106,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
   const config = yield* ServerConfig.ServerConfig;
   const home = yield* HostProcess.HomeDirectory;
   const scope = yield* Effect.scope;
+  const deduperCommand = yield* WorktreeDeduperCommand;
   // Also carries the cloner and host references `makeWorktreeCheckoutCache` reads.
   const context = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig | Scope.Scope
@@ -371,9 +375,22 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     );
   });
 
+  const externalDeduperAvailable =
+    mode === "probed" && deduperCommand !== null
+      ? resolveExternalWorktreeDeduper(deduperCommand).pipe(
+          Effect.map((commandPath) => commandPath !== null),
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )
+      : Effect.succeed(false);
+
   const resolve = Effect.fn("WorktreeCheckoutSites.resolve")(function* (
     setting: string,
   ): Effect.fn.Return<State> {
+    if (yield* externalDeduperAvailable) {
+      return { _tag: "External", setting };
+    }
     const location = resolveWorktreesDirectory(setting, config.worktreesDir, path, home);
     // The probe creates the location anyway; resolving it after keeps its real path stable.
     if (mode === "probed" && location !== null) {
@@ -421,13 +438,19 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       : { _tag: "OnRoot", site: yield* siteFor(winner), observed };
   });
 
-  /** The setting to probe again: pending, or the location, a drive or a link differs from before. */
+  /** The setting to probe again: pending, external tool state changed, or the location differs. */
   const staleSetting = Effect.fn("WorktreeCheckoutSites.staleSetting")(function* (
     current: State,
     requested: string,
   ) {
+    if (current._tag === "Off" || current._tag === "AnyLocation") return undefined;
+    const external = yield* externalDeduperAvailable;
+    if (external) {
+      if (current._tag === "External") return undefined;
+      return current._tag === "Pending" ? (current.setting ?? requested) : current.observed.setting;
+    }
+    if (current._tag === "External") return current.setting;
     if (current._tag === "Pending") return current.setting ?? requested;
-    if (current._tag !== "OnRoot" && current._tag !== "Unusable") return undefined;
     const now = yield* observe(current.observed.setting);
     return now?.fingerprint === current.observed.fingerprint ? undefined : current.observed.setting;
   });
@@ -447,9 +470,12 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
 
   const apply = Effect.fn("WorktreeCheckoutSites.apply")(
     function* (retention: CheckoutCacheRetention) {
-      const observed = retention.enabled ? yield* observe(retention.current) : undefined;
-      const next: State =
-        observed === undefined
+      const external = retention.enabled && (yield* externalDeduperAvailable);
+      const observed =
+        retention.enabled && !external ? yield* observe(retention.current) : undefined;
+      const next: State = external
+        ? { _tag: "External", setting: retention.current }
+        : observed === undefined
           ? { _tag: "Off" }
           : {
               _tag: "Pending",
