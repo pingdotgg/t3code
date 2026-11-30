@@ -235,6 +235,7 @@ impl Composer {
             input.focus(window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
     }
 
     /// Send on the question panel while dictating: ends the dictation, then submits its text.

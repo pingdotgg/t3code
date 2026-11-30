@@ -63,6 +63,7 @@ impl Composer {
             input.set_cursor_position(end, window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
         true
     }
 
@@ -93,6 +94,7 @@ impl Composer {
             input.focus(window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
     }
 
     /// Exits queued-message edit mode, restoring the saved thread draft.
@@ -106,6 +108,7 @@ impl Composer {
             input.focus(window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
         cx.emit(ComposerEvent::CancelEditQueuedMessage);
         cx.notify();
     }

@@ -1,7 +1,7 @@
 //! Color conversions from `conn_theme::Rgba` to GPUI `Hsla` and theme-derived
 //! syntax highlight colors. No hex literals belong in chat views.
 
-use conn_theme::{Appearance, Rgba, Tokens, color_mix_srgb};
+use conn_theme::{Appearance, Rgba, Tokens, color_mix_srgb, parse_color};
 use gpui_kit::{Hsla, Rgba as GpuiRgba};
 
 /// Converts a `conn_theme::Rgba` into a GPUI `Hsla`.
@@ -96,6 +96,47 @@ pub(super) fn prose_foreground(tokens: &Tokens) -> Hsla {
 /// Muted work-log icon color matching Conn's `text-icon-muted opacity-70`.
 pub(super) fn muted_icon(tokens: &Tokens) -> Hsla {
     hsla_alpha(tokens.muted_foreground, 0.70)
+}
+
+/// Relative luminance in linear-ish sRGB (fast check for whether a surface is dark).
+fn is_dark_surface(color: Rgba) -> bool {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b < 0.35
+}
+
+/// Inline file-link chip accent matching Conn's `--context-chip-mention` (`oklch(0.62 0.11 215)`),
+/// contrast-adapted for dark and light surfaces.
+pub(super) fn file_chip_color(tokens: &Tokens) -> Hsla {
+    let spec = match tokens.appearance {
+        Appearance::Dark => "oklch(0.78 0.11 215)",
+        Appearance::Light => "oklch(0.47 0.11 215)",
+    };
+    parse_color(spec)
+        .map(hsla)
+        .unwrap_or_else(|_| hsla(tokens.info_foreground))
+}
+
+/// Inline thread-link chip accent matching Conn's `--context-chip-thread` (`oklch(0.62 0.12 190)`),
+/// contrast-adapted for dark and light surfaces.
+pub(super) fn thread_chip_color(tokens: &Tokens) -> Hsla {
+    let spec = match tokens.appearance {
+        Appearance::Dark => "oklch(0.78 0.12 190)",
+        Appearance::Light => "oklch(0.47 0.12 190)",
+    };
+    parse_color(spec)
+        .map(hsla)
+        .unwrap_or_else(|_| hsla(tokens.info_foreground))
+}
+
+/// Context-chip ink inside a user message bubble: matches `themePalette.ts` (`--context-chip-message`
+/// uses `messageForeground` when the bubble flips polarity from the canvas, else the chip's accent).
+pub(super) fn message_bubble_chip_color(tokens: &Tokens, accent: Hsla) -> Hsla {
+    let canvas_dark = tokens.appearance == Appearance::Dark;
+    let bubble_dark = is_dark_surface(composite_over(tokens.message_surface, chat_page(tokens)));
+    if canvas_dark == bubble_dark {
+        accent
+    } else {
+        hsla(tokens.message_foreground)
+    }
 }
 
 /// Semantic syntax-highlighting role mapped onto active theme tokens at paint time.

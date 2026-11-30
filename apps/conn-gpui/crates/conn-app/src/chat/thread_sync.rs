@@ -492,8 +492,12 @@ impl ChatView {
         if self.thread_directory.is_some() && self.thread_directory_fingerprint == fingerprint {
             return;
         }
-        self.thread_directory = Some(Rc::new(build()));
+        let directory = Rc::new(build());
+        self.thread_directory = Some(Rc::clone(&directory));
         self.thread_directory_fingerprint = fingerprint;
+        self.composer.update(cx, |composer, cx| {
+            composer.set_thread_directory(Some(directory), cx);
+        });
         // Cached rows measured their chips with the old titles.
         cx.notify();
     }

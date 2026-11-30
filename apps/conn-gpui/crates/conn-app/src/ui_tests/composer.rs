@@ -844,3 +844,144 @@ fn every_right_panel_surface_has_labelled_unique_ax_controls(cx: &mut TestAppCon
     }
     assert!(problems.is_empty(), "AX problems:\n{}", problems.join("\n"));
 }
+
+/// Mounts the app on a thread without pending requests, with the composer focused. A macro, as
+/// the composer's type is private to `chat`.
+macro_rules! mount_with_focused_composer {
+    ($cx:expr) => {{
+        let cx: &mut TestAppContext = $cx;
+        let (window, app) = mount_app(cx);
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                let mut thread = conn_state::ThreadState::new("thread-selected");
+                thread.synchronized = true;
+                app.set_shell(kitchen_sink_shell(), cx);
+                app.set_thread_for_test("thread-selected".to_owned(), thread, cx);
+            });
+        });
+        let chat = cx.read(|cx| app.read(cx).chat_for_test());
+        let composer = cx.read(|cx| chat.read(cx).composer_for_test());
+        let _ = cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+            window.render_frame(cx);
+        });
+        (window, composer)
+    }};
+}
+
+const PASTED_THREAD_LINK: &str = "conn://thread/env-1/thr-1";
+
+/// Runs one step in its own window update, so the textarea's events are handled before the next.
+fn step(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    f: impl FnOnce(&mut Window, &mut gpui_kit::App),
+) {
+    cx.update_window(window, |_, window, cx| f(window, cx))
+        .expect("mounted window");
+}
+
+/// Undo steps through a link that became a chip as it did before chips: the first Undo takes the
+/// chip off, the next one takes the paste back, and Redo still has both steps.
+#[gpui_kit::test]
+fn undo_steps_through_a_pasted_link_chip_without_re_chipping(cx: &mut TestAppContext) {
+    let (window, composer) = mount_with_focused_composer!(cx);
+    let pasted = format!("see {PASTED_THREAD_LINK}");
+    let state = |cx: &mut TestAppContext| {
+        composer.read_with(cx, |composer, cx| {
+            (
+                composer.draft_text_for_test(cx),
+                composer.inline_token_count_for_test(cx),
+            )
+        })
+    };
+
+    step(cx, window, |window, cx| window.input("see ", cx));
+    step(cx, window, |window, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            PASTED_THREAD_LINK.to_owned(),
+        ));
+        window.press("cmd-v", cx);
+    });
+    step(cx, window, |window, cx| window.render_frame(cx));
+    assert_eq!(state(cx), (pasted.clone(), 1), "the pasted link is a chip");
+
+    step(cx, window, |window, cx| window.press("cmd-z", cx));
+    for _ in 0..2 {
+        step(cx, window, |window, cx| window.render_frame(cx));
+    }
+    assert_eq!(
+        state(cx),
+        (pasted.clone(), 0),
+        "Undo takes the chip off and the link stays plain"
+    );
+
+    step(cx, window, |window, cx| window.press("cmd-z", cx));
+    assert_eq!(
+        state(cx),
+        ("see ".to_owned(), 0),
+        "the next Undo takes the paste back"
+    );
+
+    // Redo replays both steps, so Undo pushed no new step that cleared them.
+    step(cx, window, |window, cx| window.press("cmd-shift-z", cx));
+    assert_eq!(state(cx), (pasted.clone(), 0), "Redo puts the paste back");
+    step(cx, window, |window, cx| window.press("cmd-shift-z", cx));
+    assert_eq!(state(cx), (pasted, 1), "Redo puts the chip back");
+}
+
+/// A link left plain does not keep scheduling a conversion: a context change after the user
+/// edited is taken once and leaves the link (and its undo history) alone.
+#[gpui_kit::test]
+fn a_plain_link_does_not_reschedule_chip_conversion_on_every_render(cx: &mut TestAppContext) {
+    let (window, composer) = mount_with_focused_composer!(cx);
+    step(cx, window, |window, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            PASTED_THREAD_LINK.to_owned(),
+        ));
+        window.press("cmd-v", cx);
+    });
+    step(cx, window, |window, cx| window.press("cmd-z", cx));
+    assert_eq!(
+        composer.read_with(cx, |composer, cx| composer.inline_token_count_for_test(cx)),
+        0
+    );
+
+    composer.update(cx, |composer, cx| {
+        composer.set_thread_directory(
+            Some(std::rc::Rc::new(
+                crate::chat::thread_links::ThreadDirectory::new(
+                    vec!["env-1".to_owned()],
+                    [("thr-1", None, "Check for Stalled Orbit Tasks")],
+                ),
+            )),
+            cx,
+        );
+        // Read it before the update ends: in tests gpui draws dirty windows when effects flush,
+        // so the render takes the change as soon as this update returns.
+        assert!(
+            composer.token_context_dirty_for_test(),
+            "a thread-list change marks the token context dirty"
+        );
+    });
+    for _ in 0..3 {
+        step(cx, window, |window, cx| window.render_frame(cx));
+    }
+    composer.read_with(cx, |composer, cx| {
+        assert!(
+            !composer.token_context_dirty_for_test(),
+            "the render took the context change once and nothing marked it again"
+        );
+        assert_eq!(
+            composer.inline_token_count_for_test(cx),
+            0,
+            "an edited draft keeps its plain link and its undo history"
+        );
+    });
+    step(cx, window, |window, cx| window.press("cmd-z", cx));
+    assert_eq!(
+        composer.read_with(cx, |composer, cx| composer.draft_text_for_test(cx)),
+        ""
+    );
+}

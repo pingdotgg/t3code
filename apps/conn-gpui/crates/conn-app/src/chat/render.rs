@@ -513,10 +513,24 @@ impl ChatView {
                         0.0
                     },
             ),
-            // A settled fold ends on its divider; an open or live group on a work row.
-            VirtualItem::WorkGroup { id, has_active, .. } => {
-                if *has_active || self.expanded_ids.contains(id.as_str()) {
+            // A settled fold keeps the tight paragraph-matched divider gap before what follows:
+            // collapsed ends on text (`BODY_INK_BOTTOM_PX`), while an expanded log ends on its
+            // solid trailing hairline (`0.0` ink inset). A live group ends on a work row.
+            VirtualItem::WorkGroup {
+                id,
+                row_start,
+                row_end,
+                has_active,
+                ..
+            } => {
+                if *has_active {
                     Tail::block(WORK_ROW_INK_BOTTOM_PX)
+                } else if self.expanded_ids.contains(id) && row_start < row_end {
+                    Tail {
+                        role: Role::Block,
+                        bottom: 0.0,
+                        divider: true,
+                    }
                 } else {
                     Tail::divider()
                 }

@@ -8,7 +8,10 @@ breadcrumb menu, and the code-card and attachment labels (`crates/conn-app/src/f
 **Pierre Icons** for Zed, the "Complete" theme, dark and light
 (<https://github.com/pierrecomputer/vscode-icons>, `zed/`; MIT, see `LICENSE.md`).
 
-- The SVGs are copied unchanged from the design lab's `pierre-icons/` folder. Do not regenerate them.
+- The SVGs are copied from the design lab's `pierre-icons/` folder. Seven generic-shape pairs that
+  Zed's theme left monochrome grey (`bash-solid`, `braces`, `file-table-solid`, `file-zip-solid`,
+  `image-solid`, `lang-markdown`, `server-solid`, dark and light) carry the matching Pierre palette
+  fills from Web Conn's `apps/web/src/components/chat/PierreEntryIcon.tsx` (`@pierre/trees`).
 - Solid only: every duo icon is a single-tone solid SVG, and brand icons have no translucent layers.
   The one exception is Pierre's own Next.js mark, which fades a diagonal with a gradient stop.
 - Each icon has a dark file (`<name>.svg`) and a light file (`<name>-light.svg`). The app picks one

@@ -3,7 +3,9 @@
 use conn_contract::ChatAttachment;
 use conn_theme::Tokens;
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::{Enter, Escape, MoveDown, MoveUp, Paste, Textarea};
+use gpui_kit::component::input::{
+    Enter, Escape, InputToken, MoveDown, MoveUp, Paste, Redo, Textarea, Undo,
+};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -28,10 +30,11 @@ use super::footer::{
 use super::menus::render_command_menu;
 use super::model_picker::{self, ModelOption, ModelPickerView, render_model_picker};
 use super::stash::{render_stash_badge, render_stash_menu};
+use super::tokens;
 use super::uploads::{chip_upload, format_byte_size};
 use super::{
     AttachmentUploadStatus, COMPOSER_BOTTOM_SPACER_PX, COMPOSER_RADIUS_PX,
-    CONTEXT_STRIP_VERTICAL_MARGIN_PX, Composer, DictationState, ICON_ATTACH,
+    CONTEXT_STRIP_VERTICAL_MARGIN_PX, Composer, ComposerEvent, DictationState, ICON_ATTACH,
     MODEL_LABEL_MAX_WIDTH_PX, MODEL_PICKER_SHORTCUT_LABEL, chat_attachment_id,
     chat_attachment_name, composer_card_shadow, composer_surface_colors,
 };
@@ -688,10 +691,25 @@ impl Render for Composer {
             card = card.child(strip);
         }
 
+        // The thread directory or workspace root changed after a draft was restored: chip the
+        // links it now resolves, once, on the next tick. A draft the user already edited keeps
+        // its undo history, so its links become chips when the user edits next to them.
+        if self.take_token_context_change(cx) {
+            cx.defer_in(window, |composer, window, cx| {
+                composer.chip_links_without_history(window, cx);
+            });
+        }
+
         // `Textarea` with `Size::XSmall` applies 4px horizontal / 0px vertical internal
         // editor padding (versus 10px / 8px at the default `Size::Medium`), so wrapping
         // with `px(12) pt(14) pb(6)` yields Conn's exact `px-4 pt-3.5` (16px / 14px)
         // text inset aligned with the footer attach button below.
+        let token_dir = self.thread_directory.clone();
+        let token_root = self.workspace_root.clone();
+        let token_theme = tokens.clone();
+        let token_selection_bg = hsla_alpha(tokens.info_foreground, 0.20);
+        let click_entity = cx.entity().downgrade();
+        let click_root = self.workspace_root.clone();
         card = card
             .child(
                 div().px(px(12.0)).pt(px(14.0)).pb(px(6.0)).child(
@@ -702,7 +720,63 @@ impl Render for Composer {
                         .bordered(false)
                         .text_size(px(14.0))
                         .line_height(px(22.0))
-                        .text_color(fg),
+                        .text_color(fg)
+                        .token(move |ctx, _window, _cx| {
+                            if let Some(pres) = tokens::token_presentation(
+                                ctx.token(),
+                                token_dir.as_deref(),
+                                token_root.as_deref(),
+                                &token_theme,
+                            ) {
+                                let icon_el: AnyElement = match pres.icon {
+                                    tokens::TokenIcon::File(asset) => {
+                                        crate::file_icons::icon_img(asset, 14.0).into_any_element()
+                                    }
+                                    tokens::TokenIcon::Glyph { path, color } => {
+                                        icons::icon(path, 14.0, color).into_any_element()
+                                    }
+                                };
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "composer-inline-token-{}-{}",
+                                        ctx.range().start,
+                                        ctx.range().end
+                                    )))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .h(ctx.line_height())
+                                    .max_w(ctx.available_width())
+                                    .rounded(px(4.0))
+                                    .when(ctx.is_selected(), |el| el.bg(token_selection_bg))
+                                    .when(ctx.is_disabled(), |el| el.opacity(0.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(14.0))
+                                    .text_color(pres.color)
+                                    .cursor_pointer()
+                                    .child(icon_el)
+                                    .child(div().min_w_0().truncate().child(pres.label))
+                                    .into_any_element()
+                            } else {
+                                InputToken::new(ctx).into_any_element()
+                            }
+                        })
+                        .on_token_click(move |event, _window, cx| {
+                            let Some(action) =
+                                tokens::token_click_action(event.token(), click_root.as_deref())
+                            else {
+                                return;
+                            };
+                            let _ = click_entity.update(cx, |_composer, cx| match action {
+                                tokens::TokenAction::OpenThread(link) => {
+                                    cx.emit(ComposerEvent::OpenThreadLink(link));
+                                }
+                                tokens::TokenAction::OpenFile(location) => {
+                                    cx.emit(ComposerEvent::OpenFile(location));
+                                }
+                            });
+                        }),
                 ),
             )
             // `ComposerPromptLengthValidation`: `role="alert"`, `px-4 pb-2 text-xs`.
@@ -771,6 +845,12 @@ impl Render for Composer {
                     composer.insert_mention(&mention, window, cx);
                 },
             ))
+            .capture_action(cx.listener(|composer, _: &Undo, window, cx| {
+                composer.begin_history_replay(window, cx);
+            }))
+            .capture_action(cx.listener(|composer, _: &Redo, window, cx| {
+                composer.begin_history_replay(window, cx);
+            }))
             .capture_action(cx.listener(|composer, _: &Paste, window, cx| {
                 if composer.try_paste_attachments(window, cx) {
                     cx.stop_propagation();

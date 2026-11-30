@@ -10,9 +10,18 @@ use gpui_kit::{
 use super::color::hsla;
 use super::{
     BODY_FONT_PX, BODY_LINE_HEIGHT_PX, BUBBLE_GROUPED_RADIUS_PX, BUBBLE_RADIUS_PX, ChatView,
-    MONO_FONT_FAMILY, UI_FONT_PX, USER_ACTIONS_PAD_TOP_PX, attachment_thumb, cache, selection,
+    MONO_FONT_FAMILY, UI_FONT_PX, USER_ACTIONS_PAD_TOP_PX, attachment_thumb, cache, markdown,
+    selection,
 };
 use crate::a11y::ConnA11yExt as _;
+
+/// Fast check for whether user message text may contain an inline thread or file link.
+fn may_have_inline_links(text: &str) -> bool {
+    text.contains("conn://thread/")
+        || text.contains("t3-thread://")
+        || text.contains("file://")
+        || text.contains("](")
+}
 
 struct MessageBody<'a> {
     caption_key: &'a str,
@@ -40,6 +49,27 @@ pub(super) struct UserBubble<'a> {
 }
 
 impl ChatView {
+    /// Renders user message text: plain selectable text in the common case, or inline thread/file
+    /// link chips when the text contains `conn://thread/...`, `file://...`, or Markdown links.
+    fn render_user_text(
+        &self,
+        id: &str,
+        text: &str,
+        selection: Option<&selection::SelectionScope>,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        if may_have_inline_links(text) {
+            let mut options = self.markdown_options(cx);
+            options.prose = Some(markdown::ProseStyle {
+                color: hsla(self.tokens.message_foreground),
+                size: None,
+            });
+            options.selection = selection.cloned();
+            return markdown::render_plain_with_inline_links(id, text, &self.tokens, &options);
+        }
+        selection::selectable_message_text(id, text, selection)
+    }
+
     /// The bubble's 3px frame and the caption's 13px padding align its text with plain messages.
     fn render_bubble_caption(
         &self,
@@ -47,6 +77,7 @@ impl ChatView {
         text: &str,
         bottom_px: f32,
         selection: Option<&selection::SelectionScope>,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let caption = SharedString::from(text.to_owned());
         div()
@@ -60,13 +91,14 @@ impl ChatView {
                     .a11y(
                         gpui_kit::Role::Label,
                         SharedString::from(format!("chat.caption.{key}")),
-                        caption.clone(),
+                        caption,
                     )
                     .min_w_0()
-                    .child(selection::selectable_message_text(
+                    .child(self.render_user_text(
                         &format!("chat-caption-text-{key}"),
-                        &caption,
+                        text,
                         selection,
+                        cx,
                     )),
             )
             .into_any_element()
@@ -255,6 +287,7 @@ impl ChatView {
                     text,
                     if gallery_follows { 10.0 } else { 7.0 },
                     selection,
+                    cx,
                 ));
             }
             for (idx, comment) in review_comments.iter().enumerate() {
@@ -264,6 +297,7 @@ impl ChatView {
                         note,
                         7.0,
                         selection,
+                        cx,
                     ));
                 }
                 bubble = bubble.child(self.render_review_comment(attachment_key, idx, comment));
@@ -283,10 +317,11 @@ impl ChatView {
                 .pt(px(10.0))
                 .pb(px(12.0));
             if !text.is_empty() {
-                bubble = bubble.child(div().min_w_0().child(selection::selectable_message_text(
+                bubble = bubble.child(div().min_w_0().child(self.render_user_text(
                     &format!("chat-text-{caption_key}"),
                     text,
                     selection,
+                    cx,
                 )));
             }
         }

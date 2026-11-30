@@ -28,6 +28,7 @@ mod stash;
 mod submit;
 #[cfg(test)]
 mod test_hooks;
+mod tokens;
 mod uploads;
 
 pub(crate) use self::actions::{FollowUpBehavior, SendDispatch};
@@ -36,6 +37,7 @@ pub(crate) use self::context_meter::ContextWindowSnapshot;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use conn_client::Connection;
@@ -43,7 +45,9 @@ use conn_client::uploads::{LocalFile, Uploads};
 use conn_contract::ChatAttachment;
 use conn_state::providers::ServerConfigState;
 use conn_theme::{Appearance, Tokens};
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{
+    InputContent, InputEditsEvent, InputEvent, InputState, TextareaState,
+};
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Subscription, Window, px};
 
 use self::menus::{ComposerTrigger, FileMentionEntry};
@@ -204,6 +208,10 @@ pub(crate) enum ComposerEvent {
     SlashCommand(String),
     /// `Open provider setup` for an instance (the picker's notice, Conn's `onOpenProviderSetup`).
     OpenProviderSetup(String),
+    /// User clicked an inline thread-link chip inside the composer.
+    OpenThreadLink(super::thread_links::ThreadLink),
+    /// User clicked an inline file-link chip inside the composer.
+    OpenFile(conn_contract::source::SourceLocation),
 }
 
 /// What the pending question's panel reads from the composer.
@@ -319,6 +327,23 @@ pub(crate) struct Composer {
     next_dictation_seq: u64,
     /// Send was pressed while dictating: submit once the transcript lands.
     submit_after_dictation: bool,
+    /// Shared thread directory so inline thread-link tokens inside the composer resolve titles.
+    thread_directory: Option<Rc<super::thread_links::ThreadDirectory>>,
+    /// Re-entrancy guard while converting raw pasted/restored links into atomic inline tokens.
+    syncing_tokens: bool,
+    /// The byte range the textarea's latest edit touched, from its `InputEditsEvent`. The
+    /// `Change` that follows converts only links that touch it.
+    token_edit: Option<std::ops::Range<usize>>,
+    /// The text when links were last turned into chips. A conversion keeps the text, so a
+    /// `Change` with this exact text is the conversion (or its undo), not typing.
+    token_change_text: Option<String>,
+    /// Set from an Undo/Redo until its `Change` was handled: replayed history never re-chips.
+    replaying_history: bool,
+    /// The user edited since the last `set_value`, so the textarea may hold undo history that a
+    /// history-free (`set_value`) chip conversion would clear.
+    edited_since_reset: bool,
+    /// The thread directory or workspace root changed: the next render may chip links once.
+    token_context_dirty: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -373,18 +398,21 @@ impl Composer {
                         this.submit_with_dispatch(Some(*secondary), window, cx);
                     }
                 }
-                InputEvent::Change => {
-                    // Typing a question's answer is not prompt typing (`onPromptChange`).
-                    if this.pending_request.question.is_none() {
-                        cx.emit(ComposerEvent::TypingGuard(TypingGuardInput::Typed));
-                    }
-                    this.on_draft_changed(cx);
-                }
+                InputEvent::Change => this.on_textarea_changed(window, cx),
                 InputEvent::Focus => cx.emit(ComposerEvent::TypingGuard(TypingGuardInput::Focus)),
                 InputEvent::Blur => cx.emit(ComposerEvent::TypingGuard(TypingGuardInput::Blur)),
                 InputEvent::PressEnter { .. } => {}
             },
         );
+
+        let edits_sub = cx.subscribe(&textarea, |this, _, event: &InputEditsEvent, _| {
+            this.token_edit = tokens::edited_range(
+                event
+                    .edits()
+                    .iter()
+                    .map(|(edit, _)| (edit.start_byte, edit.old_end_byte, edit.new_end_byte)),
+            );
+        });
 
         let search_sub =
             cx.subscribe(
@@ -472,8 +500,187 @@ impl Composer {
             dictation_error: None,
             next_dictation_seq: 1,
             submit_after_dictation: false,
-            _subscriptions: vec![textarea_sub, search_sub],
+            thread_directory: None,
+            syncing_tokens: false,
+            token_edit: None,
+            token_change_text: None,
+            replaying_history: false,
+            edited_since_reset: false,
+            token_context_dirty: false,
+            _subscriptions: vec![textarea_sub, edits_sub, search_sub],
         }
+    }
+
+    /// Updates the thread directory used to resolve titles for inline `conn://thread/...` tokens.
+    pub(crate) fn set_thread_directory(
+        &mut self,
+        directory: Option<Rc<super::thread_links::ThreadDirectory>>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.thread_directory = directory;
+        self.token_context_dirty = true;
+        cx.notify();
+    }
+
+    /// Handles a textarea `Change`: typing, paste, IME commit, Undo/Redo, or a chip conversion.
+    fn on_textarea_changed(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let edit = self.token_edit.take();
+        let text = self.textarea.read(cx).value().to_string();
+        if self.token_change_text.as_deref() == Some(text.as_str()) {
+            // Only tokens changed (a chip conversion or its undo). That is not typing, and the
+            // draft text is the same.
+            return;
+        }
+        self.token_change_text = None;
+        self.edited_since_reset = true;
+        // Typing a question's answer is not prompt typing (`onPromptChange`).
+        if self.pending_request.question.is_none() {
+            cx.emit(ComposerEvent::TypingGuard(TypingGuardInput::Typed));
+        }
+        self.on_draft_changed(cx);
+        // Undo/Redo replays history as it was recorded. Re-chipping here would push a new undo
+        // step and trap the user at the link.
+        if !self.replaying_history
+            && let Some(edit) = edit
+        {
+            self.chip_links_near(edit, window, cx);
+        }
+    }
+
+    /// Called from the capture phase of Undo/Redo, before the textarea replays its history.
+    pub(super) fn begin_history_replay(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.replaying_history = true;
+        // The replay's `Change` is queued behind this first deferral, so the second one clears
+        // the flag only after that `Change` was handled (also when there was nothing to undo).
+        cx.defer_in(window, |_, window, cx| {
+            cx.defer_in(window, |composer, _, _| composer.replaying_history = false);
+        });
+    }
+
+    /// Links in the textarea that are not yet inline tokens.
+    fn untokenized_links(&self, cx: &gpui_kit::App) -> Vec<tokens::DetectedToken> {
+        let input = self.textarea.read(cx);
+        let active_trigger = self
+            .active_trigger
+            .as_ref()
+            .map(|t| t.start_byte..t.end_byte);
+        let detected = tokens::detect_inline_tokens(
+            input.value().as_ref(),
+            self.workspace_root.as_deref(),
+            self.thread_directory.as_deref(),
+            active_trigger,
+        );
+        let existing = input.tokens();
+        detected
+            .into_iter()
+            .filter(|cand| {
+                !existing
+                    .iter()
+                    .any(|span| span.range() == cand.range && span.token().id() == cand.token.id())
+            })
+            .collect()
+    }
+
+    /// Whether the textarea currently holds any thread or file link that has not yet been
+    /// converted into an atomic inline token.
+    pub(super) fn has_untokenized_links(&self, cx: &gpui_kit::App) -> bool {
+        !self.untokenized_links(cx).is_empty()
+    }
+
+    /// Render-time catch-up after the thread directory or workspace root changed. It runs once
+    /// per change, and only while the textarea has no undo history to lose.
+    pub(super) fn take_token_context_change(&mut self, cx: &gpui_kit::App) -> bool {
+        std::mem::take(&mut self.token_context_dirty)
+            && !self.edited_since_reset
+            && !self.syncing_tokens
+            && self.has_untokenized_links(cx)
+    }
+
+    /// Converts the links a user edit touched into chips. This is its own undo step: undoing it
+    /// leaves the plain link, which stays plain until the user edits next to it again.
+    fn chip_links_near(
+        &mut self,
+        edit: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.syncing_tokens {
+            return;
+        }
+        let pending: Vec<_> = self
+            .untokenized_links(cx)
+            .into_iter()
+            .filter(|cand| cand.range.start <= edit.end && edit.start <= cand.range.end)
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        self.syncing_tokens = true;
+        self.token_change_text = Some(self.textarea.read(cx).value().to_string());
+        self.textarea.update(cx, |input, cx| {
+            // A conversion never changes the text, so the selection stays valid as it is.
+            let selection = input.selected_range();
+            for cand in pending {
+                let _ = input.replace_range_with_token(cand.range, cand.token, window, cx);
+            }
+            input.set_selected_range(selection, cx);
+        });
+        self.syncing_tokens = false;
+    }
+
+    /// Converts every raw thread link, `file://` URL, Markdown file/thread link, and completed
+    /// `@path` mention into an atomic inline token. Call it right after a programmatic
+    /// `set_value` (draft restore, thread switch, dictation, recall): that cleared the undo
+    /// history, and this conversion adds no undo step and no `Change` either.
+    pub(super) fn sync_inline_tokens(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.edited_since_reset = false;
+        self.token_edit = None;
+        self.token_change_text = None;
+        self.chip_links_without_history(window, cx);
+    }
+
+    /// Installs chips for every untokenized link through `set_value`, which records no undo
+    /// step. Only valid while the textarea has no undo history (`!edited_since_reset`).
+    pub(super) fn chip_links_without_history(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.syncing_tokens || self.edited_since_reset {
+            return;
+        }
+        let pending = self.untokenized_links(cx);
+        if pending.is_empty() {
+            return;
+        }
+        self.syncing_tokens = true;
+        self.textarea.update(cx, |input, cx| {
+            let mut content = InputContent::new(input.value());
+            let mut spans: Vec<_> = input
+                .tokens()
+                .iter()
+                .map(|span| (span.range(), span.token().clone()))
+                .collect();
+            for cand in pending {
+                // `replace_range_with_token` widens a candidate over the tokens it overlaps; here
+                // the newer reading of the text wins the same way.
+                spans.retain(|(range, _)| {
+                    !(range.start < cand.range.end && cand.range.start < range.end)
+                });
+                spans.push((cand.range, cand.token));
+            }
+            spans.sort_by_key(|(range, _)| range.start);
+            for (range, token) in spans {
+                // A span the text cannot hold stays plain text; nothing retries it.
+                if let Ok(next) = content.clone().with_token(range, token) {
+                    content = next;
+                }
+            }
+            let selection = input.selected_range();
+            input.set_value(content, window, cx);
+            input.set_selected_range(selection, cx);
+        });
+        self.syncing_tokens = false;
     }
 
     /// Replaces active theme tokens.
@@ -533,6 +740,7 @@ impl Composer {
             return;
         }
         self.workspace_root = root;
+        self.token_context_dirty = true;
         self.file_mentions.clear();
         cx.notify();
     }
@@ -727,6 +935,7 @@ impl Composer {
             input.focus(window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
     }
 
     /// Adds a file mention (`[name](path)`) at the end of the draft, with a space around it, and
@@ -791,6 +1000,7 @@ impl Composer {
             input.set_value(next.text, window, cx);
         });
         self.on_draft_changed(cx);
+        self.sync_inline_tokens(window, cx);
     }
 
     /// Replaces the thread's recallable sent prompts.

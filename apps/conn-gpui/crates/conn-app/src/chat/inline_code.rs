@@ -11,13 +11,16 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, ShapedLine, SharedString, TextAlign, TextLayout, TextRun,
-    Window, fill, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, TextAlign,
+    TextLayout, TextRun, Window, fill, point, px, size,
 };
 
 /// `font-size: 0.85em`.
 pub(super) const CODE_EM: f32 = 0.85;
+/// Gap between an inline chip's leading icon and its label, matching web's `gap-[0.2em]` (rounded
+/// cleanly at 14px).
+pub(super) const ICON_GAP_EM: f32 = 0.25;
 /// `padding: 0.1em 0.35em`, in em of the code's own size.
 const PAD_Y_EM: f32 = 0.1;
 const PAD_X_EM: f32 = 0.35;
@@ -31,6 +34,11 @@ const NBSP: char = '\u{a0}';
 /// Horizontal room a chip adds on each side of its text (`0.35em` padding + 1px border).
 pub(super) fn chip_pad_x(code_px: f32) -> f32 {
     PAD_X_EM * code_px + BORDER_PX
+}
+
+/// Horizontal room a leading `1em` icon plus its gap reserves inside an inline context chip.
+pub(super) fn icon_lead_px(font_px: f32) -> f32 {
+    font_px + font_px * ICON_GAP_EM
 }
 
 /// Vertical room a chip adds above and below the code's font box (`0.1em` padding + border).
@@ -59,6 +67,24 @@ pub(super) fn code_line_height(
     body_line_height + body_ascent - body_descent - code_ascent + code_descent
 }
 
+/// Leading icon painted inside an inline context chip (file link or thread link).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ChipIcon {
+    /// Colored Pierre file icon drawn via `file_icons::icon_img` (preserves SVG colors).
+    File(&'static str),
+    /// Monochrome superheroicon glyph tinted with `color`.
+    Glyph { path: &'static str, color: Hsla },
+}
+
+/// How a chip's backdrop and outer box padding are painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChipBackground {
+    /// Default inline-code pill fill (`InlineCodeText.background`) with horizontal/vertical pad.
+    Code,
+    /// No pill fill or box padding: clean inline context chip (file link, thread link).
+    None,
+}
+
 /// Where a chip goes in a paragraph, planned while the text is built.
 pub(super) struct ChipPlan {
     /// Byte range of the reserved no-break spaces in the paragraph text.
@@ -66,14 +92,17 @@ pub(super) struct ChipPlan {
     /// How many reserved spaces, and the width of one.
     pub(super) nbsp: usize,
     pub(super) space_px: f32,
-    /// The code, shaped at `0.85em` in the mono font.
+    /// The label, shaped at `code_px` in `font_family` / `font_weight`.
     pub(super) shaped: ShapedLine,
     pub(super) color: Hsla,
     pub(super) code_px: f32,
     /// The font the text is shaped in, to shape it again when the chip wraps across lines.
     pub(super) font_family: &'static str,
-    /// The chip's own background; the paragraph's inline code background when `None`.
-    pub(super) background: Option<Hsla>,
+    pub(super) font_weight: FontWeight,
+    /// Whether to draw the inline-code pill backdrop behind the chip.
+    pub(super) background: ChipBackground,
+    /// Optional leading icon painted flush before the chip label.
+    pub(super) icon: Option<ChipIcon>,
 }
 
 /// What [`InlineCodeText`] paints: the paragraph element, its text layout and its chips.
@@ -192,7 +221,57 @@ pub(super) mod painted_chips {
 }
 
 impl InlineCodeText {
-    /// Paints each chip's rounded background and its code over the reserved spaces.
+    /// Prepaints every chip's leading icon at its exact wrapped pixel position once `built.layout`
+    /// has been laid out by `built.inner.prepaint`.
+    fn prepaint_icons(built: &Built, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let line_height = f32::from(built.layout.line_height());
+        let mut icons = Vec::new();
+        for chip in &built.chips {
+            let Some(icon) = chip.icon else {
+                continue;
+            };
+            let fragments = chip_fragments(chip.range.start, chip.nbsp, chip.space_px, |index| {
+                built.layout.position_for_index(index)
+            });
+            let Some(&(x, y, count)) = fragments.first() else {
+                continue;
+            };
+            let width = count as f32 * chip.space_px;
+            let icon_px = chip.code_px;
+            let pad = match chip.background {
+                ChipBackground::Code => chip_pad_x(chip.code_px),
+                ChipBackground::None => 0.0,
+            };
+            let icon_x = if fragments.len() == 1 {
+                let content_width = icon_lead_px(icon_px) + f32::from(chip.shaped.width());
+                x + px(((width - content_width) / 2.0).max(pad))
+            } else {
+                x + px(pad)
+            };
+            let icon_y = y + px((line_height - icon_px) / 2.0);
+            let mut el: AnyElement = match icon {
+                ChipIcon::File(asset) => {
+                    crate::file_icons::icon_img(asset, icon_px).into_any_element()
+                }
+                ChipIcon::Glyph { path, color } => {
+                    super::icons::icon(path, icon_px, color).into_any_element()
+                }
+            };
+            el.prepaint_as_root(
+                point(icon_x, icon_y),
+                size(
+                    AvailableSpace::Definite(px(icon_px)),
+                    AvailableSpace::Definite(px(icon_px)),
+                ),
+                window,
+                cx,
+            );
+            icons.push(el);
+        }
+        icons
+    }
+
+    /// Paints each chip's optional pill background and its label over the reserved spaces.
     fn paint_chips(&self, built: &Built, window: &mut Window, cx: &mut App) {
         let style = window.text_style();
         let body_px = style.font_size.to_pixels(window.rem_size());
@@ -218,7 +297,15 @@ impl InlineCodeText {
                 f32::from(chip.shaped.ascent),
                 f32::from(chip.shaped.descent),
             );
-            let pad = chip_pad_x(chip.code_px);
+            let pad = match chip.background {
+                ChipBackground::Code => chip_pad_x(chip.code_px),
+                ChipBackground::None => 0.0,
+            };
+            let icon_lead = if chip.icon.is_some() {
+                icon_lead_px(chip.code_px)
+            } else {
+                0.0
+            };
             let box_height = ascent + descent + 2.0 * chip_pad_y(chip.code_px);
             let text_line_height = px(code_line_height(
                 f32::from(line_height),
@@ -227,7 +314,7 @@ impl InlineCodeText {
                 ascent,
                 descent,
             ));
-            // The code's baseline is the body's: `(line height + ascent - descent) / 2` down.
+            // The chip's baseline is the body's: `(line height + ascent - descent) / 2` down.
             let baseline = (f32::from(line_height) + body_ascent - body_descent) / 2.0;
 
             // One fragment per line the reserved spaces wrap onto (usually one).
@@ -240,20 +327,27 @@ impl InlineCodeText {
                 let width = count as f32 * chip.space_px;
                 #[cfg(test)]
                 painted_chips::record(x, y, px(width));
-                window.paint_quad(
-                    fill(
-                        Bounds {
-                            origin: point(x, y + px(baseline - ascent - chip_pad_y(chip.code_px))),
-                            size: size(px(width), px(box_height)),
-                        },
-                        chip.background.unwrap_or(self.background),
-                    )
-                    .corner_radii(px(RADIUS_PX)),
-                );
+                if chip.background == ChipBackground::Code {
+                    window.paint_quad(
+                        fill(
+                            Bounds {
+                                origin: point(
+                                    x,
+                                    y + px(baseline - ascent - chip_pad_y(chip.code_px)),
+                                ),
+                                size: size(px(width), px(box_height)),
+                            },
+                            self.background,
+                        )
+                        .corner_radii(px(RADIUS_PX)),
+                    );
+                }
 
                 let code_len = chip.shaped.text.len();
                 if fragments.len() == 1 {
-                    let text_x = x + px((width - f32::from(chip.shaped.width())) / 2.0);
+                    let content_width = icon_lead + f32::from(chip.shaped.width());
+                    let start_x = x + px(((width - content_width) / 2.0).max(pad));
+                    let text_x = start_x + px(icon_lead);
                     if let Err(err) = chip.shaped.paint(
                         point(text_x, y),
                         text_line_height,
@@ -288,7 +382,7 @@ impl InlineCodeText {
                                         family: chip.font_family.into(),
                                         features: gpui_kit::FontFeatures::default(),
                                         fallbacks: None,
-                                        weight: gpui_kit::FontWeight::NORMAL,
+                                        weight: chip.font_weight,
                                         style: gpui_kit::FontStyle::Normal,
                                     },
                                     px(chip.code_px),
@@ -308,10 +402,10 @@ impl InlineCodeText {
                         );
                     }
                 } else if cursor < code_len {
-                    // A chip wider than the line: the code continues on each fragment.
-                    let room = width
-                        - if index == 0 { pad } else { 0.0 }
-                        - if index == last { pad } else { 0.0 };
+                    // A chip wider than the line: the label continues on each fragment.
+                    let lead = if index == 0 { pad + icon_lead } else { 0.0 };
+                    let trail = if index == last { pad } else { 0.0 };
+                    let room = (width - lead - trail).max(1.0);
                     let end = if index == last {
                         code_len
                     } else {
@@ -325,13 +419,13 @@ impl InlineCodeText {
                             family: chip.font_family.into(),
                             features: gpui_kit::FontFeatures::default(),
                             fallbacks: None,
-                            weight: gpui_kit::FontWeight::NORMAL,
+                            weight: chip.font_weight,
                             style: gpui_kit::FontStyle::Normal,
                         },
                         px(chip.code_px),
                         chip.color,
                     );
-                    let text_x = x + px(if index == 0 { pad } else { 0.0 });
+                    let text_x = x + px(lead);
                     if let Err(err) = line.paint(
                         point(text_x, y),
                         text_line_height,
@@ -351,7 +445,7 @@ impl InlineCodeText {
 
 impl Element for InlineCodeText {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Vec<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -396,7 +490,9 @@ impl Element for InlineCodeText {
     ) -> Self::PrepaintState {
         if let Some(built) = self.built.as_mut() {
             built.inner.prepaint(window, cx);
+            return Self::prepaint_icons(built, window, cx);
         }
+        Vec::new()
     }
 
     fn paint(
@@ -405,7 +501,7 @@ impl Element for InlineCodeText {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _state: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -413,6 +509,9 @@ impl Element for InlineCodeText {
             return;
         };
         self.paint_chips(&built, window, cx);
+        for icon in prepaint.iter_mut() {
+            icon.paint(window, cx);
+        }
         built.inner.paint(window, cx);
         self.built = Some(built);
     }

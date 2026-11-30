@@ -27,8 +27,8 @@ use gpui_kit::{
 use super::cache::VirtualItem;
 use super::card_shots::settle;
 use super::timeline_spacing::{
-    BLOCK_GAP_PX, BODY_INK_BOTTOM_PX, DIVIDER_GAP_PX, GROUPED_USER_GAP_PX,
-    PLAIN_LIGHT_CARD_INK_TOP_PX, ROW_GAP_PX, USER_GAP_PX,
+    BLOCK_GAP_PX, BODY_INK_TOP_PX, DIVIDER_GAP_PX, GROUPED_USER_GAP_PX, ROW_GAP_PX, USER_GAP_PX,
+    WORK_ROW_INK_BOTTOM_PX, WORK_ROW_INK_TOP_PX,
 };
 use crate::app::{ConnApp, register_keybindings};
 
@@ -359,21 +359,15 @@ fn block_name(items: &[VirtualItem], index: usize, chat: &super::ChatView) -> St
     }
 }
 
-/// Whether a block ends on its divider: a closed fold, and the "Working" row over a live group.
+/// Whether a block uses the tighter paragraph-matched gap before what follows: a settled fold
+/// (collapsed or expanded), and the "Working" row over a live group.
 fn ends_on_divider(name: &str) -> bool {
-    matches!(name, "fold" | "working")
+    matches!(name, "fold" | "fold (open)" | "working")
 }
 
 /// The visible gap the spacing system wants between two blocks.
-fn rule(first: &str, second: &str, light: bool) -> (f32, &'static str) {
+fn rule(first: &str, second: &str) -> (f32, &'static str) {
     match (first, second) {
-        // The one pair whose insets add up to more than the block gap: the reserved hover row
-        // over a plain card, whose frame is the page colour in light. A gap never shrinks the
-        // hover row (Nick, 2026-11-27).
-        ("paragraph + actions row", "plan card") if light => (
-            BODY_INK_BOTTOM_PX + super::ASSISTANT_META_HEIGHT_PX + PLAIN_LIGHT_CARD_INK_TOP_PX,
-            "hover floor",
-        ),
         ("user message", "user message") => (GROUPED_USER_GAP_PX, "grouped"),
         ("user message", _) | (_, "user message") => (USER_GAP_PX, "user"),
         ("warning", "warning") => (ROW_GAP_PX, "row"),
@@ -466,7 +460,8 @@ struct Ink {
     scale: f32,
     /// The share of the lane's width that differs from the page, per physical row.
     coverage: Vec<f32>,
-    /// Whether the lane's first 10px hold ink, per physical row: the first glyph of a label.
+    /// Whether the lane's leading 24px hold ink, per physical row: a work row's 16px icon, or the
+    /// opening letters (`Wo`) of a "Worked"/"Working" label (before any `g` descender).
     lead: Vec<bool>,
 }
 
@@ -477,7 +472,7 @@ impl Ink {
         let scale = image.width() as f32 / WIDTH_PX;
         let x0 = (f32::from(lane.left()) * scale).round() as u32;
         let x1 = (f32::from(lane.right()) * scale).round() as u32;
-        let lead_x1 = x0 + (10.0 * scale) as u32;
+        let lead_x1 = x0 + (24.0 * scale) as u32;
         let bg = image
             .get_pixel(x0 - (8.0 * scale) as u32, (60.0 * scale) as u32)
             .0;
@@ -559,10 +554,22 @@ struct Gap {
     gap: f32,
 }
 
-/// One measured divider: its label's baseline to the line, and the line to what follows.
+/// Vertical padding around each row inside an expanded settled work group (`work_rows.rs`).
+const EXPANDED_WORK_ROW_PAD_PX: f32 = 6.0;
+
+/// Position of a hairline inside an expanded settled work group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DividerPos {
+    Leading,
+    BetweenRows,
+    Trailing,
+}
+
+/// One measured divider: what sits above it to the line, and the line to what follows.
 struct DividerGap {
     block: String,
     next: String,
+    pos: DividerPos,
     above: f32,
     below: f32,
 }
@@ -597,9 +604,16 @@ fn measure(ctx: &mut HeadlessAppContext, window: &Window) -> (Vec<Gap>, Vec<Divi
         if let Some((next_name, next)) = blocks.get(n + 1) {
             let next_top = ink.row(f32::from(next.top()));
             let next_bottom = ink.row(f32::from(next.bottom()));
-            let (Some(last), Some(first)) =
-                (ink.last(top, next_top), ink.first(next_top, next_bottom))
-            else {
+            // `"Working..."` has a `g` descender; measure its baseline from its leading glyph (`W`)
+            // so the visible gap matches baseline-to-cap text spacing.
+            let last = if name == "working" {
+                (top..next_top.min(ink.lead.len()))
+                    .rev()
+                    .find(|y| ink.lead[*y])
+            } else {
+                ink.last(top, next_top)
+            };
+            let (Some(last), Some(first)) = (last, ink.first(next_top, next_bottom)) else {
                 continue;
             };
             gaps.push(Gap {
@@ -608,8 +622,17 @@ fn measure(ctx: &mut HeadlessAppContext, window: &Window) -> (Vec<Gap>, Vec<Divi
                 gap: ink.y(first) - ink.y(last + 1),
             });
         }
-        for (line_top, line_bottom) in ink.hairlines(top, bottom) {
-            // The label over the line: its first glyph, which has no descender.
+        let hairlines = ink.hairlines(top, bottom);
+        let last_hairline = hairlines.len().saturating_sub(1);
+        for (idx, &(line_top, line_bottom)) in hairlines.iter().enumerate() {
+            let pos = if idx == 0 {
+                DividerPos::Leading
+            } else if idx == last_hairline {
+                DividerPos::Trailing
+            } else {
+                DividerPos::BetweenRows
+            };
+            // The label or row icon over the line, measured in the leading column (no descenders).
             let Some(label) = (top..line_top).rev().find(|y| ink.lead[*y]) else {
                 continue;
             };
@@ -625,6 +648,7 @@ fn measure(ctx: &mut HeadlessAppContext, window: &Window) -> (Vec<Gap>, Vec<Divi
             dividers.push(DividerGap {
                 block: name.clone(),
                 next,
+                pos,
                 above: ink.y(line_top) - ink.y(label + 1),
                 below: ink.y(below) - ink.y(line_bottom),
             });
@@ -639,7 +663,6 @@ fn audit() -> (String, Vec<String>) {
     let mut failures = Vec::new();
     // (first, second) → per theme
     let mut pairs: BTreeMap<(String, String), Vec<f32>> = BTreeMap::new();
-    let mut light_wants: BTreeMap<(String, String), f32> = BTreeMap::new();
     let mut divider_rows: BTreeMap<(String, String), Vec<(f32, f32)>> = BTreeMap::new();
     for theme in THEMES {
         let window = open(&mut ctx, theme);
@@ -647,15 +670,12 @@ fn audit() -> (String, Vec<String>) {
             show(&mut ctx, &window, &scene);
             let (gaps, dividers) = measure(&mut ctx, &window);
             for gap in gaps {
-                let (want, _) = rule(&gap.first, &gap.second, theme == LIGHT);
+                let (want, _) = rule(&gap.first, &gap.second);
                 if (gap.gap - want).abs() > 1.0 {
                     failures.push(format!(
                         "{theme}: {} → {}: {:.1}px, want {want:.1}px",
                         gap.first, gap.second, gap.gap
                     ));
-                }
-                if theme == LIGHT {
-                    light_wants.insert((gap.first.clone(), gap.second.clone()), want);
                 }
                 pairs
                     .entry((gap.first, gap.second))
@@ -663,24 +683,37 @@ fn audit() -> (String, Vec<String>) {
                     .push(gap.gap);
             }
             for divider in dividers {
-                let below_want = if divider.next == "user message" {
-                    USER_GAP_PX
-                } else {
-                    DIVIDER_GAP_PX
+                let above_want = match divider.pos {
+                    DividerPos::Leading => DIVIDER_GAP_PX - BODY_INK_TOP_PX,
+                    DividerPos::BetweenRows | DividerPos::Trailing => {
+                        WORK_ROW_INK_BOTTOM_PX + EXPANDED_WORK_ROW_PAD_PX
+                    }
                 };
-                if (divider.above - DIVIDER_GAP_PX).abs() > 1.0
-                    || (divider.below - below_want).abs() > 1.0
-                {
+                let below_want = match divider.pos {
+                    DividerPos::Leading | DividerPos::BetweenRows => {
+                        Some(EXPANDED_WORK_ROW_PAD_PX + WORK_ROW_INK_TOP_PX)
+                    }
+                    DividerPos::Trailing if divider.next == "?" => None,
+                    DividerPos::Trailing if divider.next == "user message" => Some(USER_GAP_PX),
+                    DividerPos::Trailing => Some(DIVIDER_GAP_PX),
+                };
+                let above_bad = (divider.above - above_want).abs() > 1.0;
+                let below_bad = below_want.is_some_and(|want| (divider.below - want).abs() > 1.0);
+                if above_bad || below_bad {
+                    let want_below =
+                        below_want.map_or_else(|| "-".to_owned(), |want| format!("{want:.1}"));
                     failures.push(format!(
-                        "{theme}: {} divider → {}: {:.1}px above, {:.1}px below, want \
-                         {DIVIDER_GAP_PX:.1} and {below_want:.1}",
-                        divider.block, divider.next, divider.above, divider.below
+                        "{theme}: {} {:?} divider → {}: {:.1}px above, {:.1}px below, want \
+                         {above_want:.1} and {want_below}",
+                        divider.block, divider.pos, divider.next, divider.above, divider.below
                     ));
                 }
-                divider_rows
-                    .entry((divider.block, divider.next))
-                    .or_default()
-                    .push((divider.above, divider.below));
+                if below_want.is_some() {
+                    divider_rows
+                        .entry((divider.block, divider.next))
+                        .or_default()
+                        .push((divider.above, divider.below));
+                }
             }
         }
     }
@@ -698,13 +731,9 @@ fn audit() -> (String, Vec<String>) {
     let mut table =
         String::from("| above | below | gap (px) | rule | want (px) |\n|---|---|---:|---|---:|\n");
     for ((first, second), values) in &pairs {
-        let (want, name) = rule(first, second, false);
-        let light = light_wants
-            .get(&(first.clone(), second.clone()))
-            .filter(|light| (**light - want).abs() > 0.5)
-            .map_or(String::new(), |light| format!(" (light {light:.1})"));
+        let (want, name) = rule(first, second);
         table.push_str(&format!(
-            "| {first} | {second} | {} | {name} | {want:.1}{light} |\n",
+            "| {first} | {second} | {} | {name} | {want:.1} |\n",
             spread(values)
         ));
     }

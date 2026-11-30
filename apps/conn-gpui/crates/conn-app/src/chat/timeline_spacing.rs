@@ -25,15 +25,15 @@ use super::card_face::{CARD_HEADER_HEIGHT_PX, CARD_ICON_PX, CARD_INSET_PX};
 
 /// The visible gap between two top-level blocks. It fits the hover actions row under a turn's
 /// last paragraph, so that row never pushes the next block further away.
-pub(super) const BLOCK_GAP_PX: f32 = 40.0;
-/// The visible gap on each side of a "Worked for" or "Working for" divider: from the label's
-/// baseline down to the line, and from the line down to what follows (Nick's "Working for",
-/// divider, tool row reference).
-pub(super) const DIVIDER_GAP_PX: f32 = 8.0 + BODY_INK_BOTTOM_PX;
+pub(super) const BLOCK_GAP_PX: f32 = 62.5;
+/// The visible gap under a "Worked for" or "Working for" header: matches the spacing between
+/// two paragraphs in an assistant message (`0.65rem` ≈ `10.5px` on the 2x Retina grid between
+/// body line boxes, giving an exact `22.0px` visible gap).
+pub(super) const DIVIDER_GAP_PX: f32 = BODY_INK_BOTTOM_PX + 10.5 + BODY_INK_TOP_PX;
 /// The visible gap above and below a user message (#449).
-pub(super) const USER_GAP_PX: f32 = 48.0;
-/// The gap between messages the user sent in a row, which read as one group.
-pub(super) const GROUPED_USER_GAP_PX: f32 = 4.0;
+pub(super) const USER_GAP_PX: f32 = 75.0;
+/// The gap between messages the user sent in a row: matches the regular user message gap.
+pub(super) const GROUPED_USER_GAP_PX: f32 = USER_GAP_PX;
 /// The visible gap between stacked warnings, which list as 24px work rows with no space between.
 pub(super) const ROW_GAP_PX: f32 = 2.0 * ALERT_ROW_INK_PX;
 /// From the bottom of the last block's layout to the composer card (#448). A message's actions
@@ -98,7 +98,7 @@ impl Tail {
     pub(super) const fn divider() -> Self {
         Self {
             role: Role::Block,
-            bottom: 0.0,
+            bottom: BODY_INK_BOTTOM_PX,
             divider: true,
         }
     }

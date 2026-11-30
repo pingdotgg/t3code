@@ -607,6 +607,12 @@ impl ChatView {
                 ComposerEvent::OpenProviderSetup(instance_id) => {
                     cx.emit(ChatEvent::OpenProviderSetup(instance_id.clone()));
                 }
+                ComposerEvent::OpenThreadLink(link) => {
+                    cx.emit(ChatEvent::OpenThreadLink(link.clone()));
+                }
+                ComposerEvent::OpenFile(location) => {
+                    cx.emit(ChatEvent::OpenFile(location.clone()));
+                }
             },
         );
 

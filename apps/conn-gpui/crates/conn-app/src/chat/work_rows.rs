@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::cache::CachedRow;
-use super::color::{hsla, muted_icon, prose_foreground};
+use super::color::{hsla, hsla_alpha, muted_icon, prose_foreground};
 use super::spinner::shimmer_text;
 use super::{
     BODY_FONT_PX, BODY_LINE_HEIGHT_PX, ChatView, MONO_FONT_FAMILY, THINKING_ROW_PAD_PX,
@@ -166,38 +166,46 @@ impl ChatView {
             container = container.child(div().flex().flex_row().items_center().child(collapse_btn));
         }
 
-        if manually_expanded {
-            // Under a settled header's divider, the first row paints the divider gap below it.
-            // The live group has no divider: its rows keep their `pt-1` under the toggle.
-            let list_pad = if has_active {
-                4.0
+        if manually_expanded && !rows.is_empty() {
+            if has_active {
+                let mut list = div().flex().flex_col().w_full().min_w_0().pt(px(4.0));
+                for row in rows {
+                    list = list.child(self.render_work_entry(row, true, cx));
+                }
+                container = container.child(list);
             } else {
-                timeline_spacing::DIVIDER_GAP_PX - timeline_spacing::WORK_ROW_INK_TOP_PX
-            };
-            let mut list = div().flex().flex_col().w_full().min_w_0().pt(px(list_pad));
-            for row in rows {
-                list = list.child(self.render_work_entry(row, has_active, cx));
+                // Settled expanded log: leading divider, subtle per-step dividers, and trailing
+                // divider (matching mobile's `WorkGroupCard`), spaced cleanly from the header.
+                let divider = hsla_alpha(self.tokens.shell_divider, 0.7);
+                let top_gap = timeline_spacing::DIVIDER_GAP_PX
+                    - timeline_spacing::BODY_INK_BOTTOM_PX
+                    - timeline_spacing::BODY_INK_TOP_PX;
+                let mut list = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(top_gap))
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(divider);
+                for (idx, row) in rows.iter().enumerate() {
+                    let mut item = div().w_full().min_w_0().py(px(6.0));
+                    if idx > 0 {
+                        item = item.border_t_1().border_color(divider);
+                    }
+                    list = list.child(item.child(self.render_work_entry(row, false, cx)));
+                }
+                container = container.child(list);
             }
-            container = container.child(list);
         }
 
         container.into_any_element()
     }
 
-    /// A "Worked for" or "Working for" header: its label over a full-width divider, with the
-    /// divider gap from the label's baseline to the line (see `timeline_spacing`). What follows
-    /// the line keeps the same gap.
+    /// A "Worked for" or "Working for" header label (see `timeline_spacing`).
     pub(super) fn divider_header(&self, id: SharedString, label: impl IntoElement) -> AnyElement {
-        let header = div()
-            .id(id)
-            .w_full()
-            .min_w_0()
-            .pb(px(
-                timeline_spacing::DIVIDER_GAP_PX - timeline_spacing::BODY_INK_BOTTOM_PX
-            ))
-            .border_b_1()
-            .border_color(hsla(self.tokens.shell_divider))
-            .child(label);
+        let header = div().id(id).w_full().min_w_0().child(label);
         #[cfg(test)]
         let header = gpui_kit::TestSupportExt::test_support(header);
         header.into_any_element()
@@ -762,9 +770,11 @@ impl ChatView {
                 .w_full()
                 .min_w_0()
                 .min_h(px(WORK_ROW_MIN_HEIGHT_PX))
-                // The divider gap under the "Working for" line, as above it.
+                // Match the paragraph gap under the "Working for" label.
                 .pt(px(
-                    timeline_spacing::DIVIDER_GAP_PX - timeline_spacing::WORK_ROW_INK_TOP_PX
+                    timeline_spacing::DIVIDER_GAP_PX
+                        - timeline_spacing::BODY_INK_BOTTOM_PX
+                        - timeline_spacing::WORK_ROW_INK_TOP_PX
                 ))
                 .pb(px(THINKING_ROW_PAD_PX))
                 .px(px(TIMELINE_INSET_PX))

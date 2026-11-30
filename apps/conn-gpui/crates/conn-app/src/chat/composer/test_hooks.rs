@@ -14,6 +14,18 @@ impl Composer {
         self.textarea.read(cx).value().to_string()
     }
 
+    /// How many inline tokens (chips) the composer textarea holds.
+    #[must_use]
+    pub(crate) fn inline_token_count_for_test(&self, cx: &App) -> usize {
+        self.textarea.read(cx).tokens().len()
+    }
+
+    /// Whether a render would still schedule a token catch-up for a context change.
+    #[must_use]
+    pub(crate) fn token_context_dirty_for_test(&self) -> bool {
+        self.token_context_dirty
+    }
+
     pub(crate) fn parked_text_for_test(&self, key: &str) -> Option<String> {
         self.drafts.parked_draft(key).map(|d| d.text.clone())
     }

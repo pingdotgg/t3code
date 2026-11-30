@@ -374,6 +374,7 @@ impl Composer {
                 input.set_selected_range(caret..caret, cx);
                 input.focus(window, cx);
             });
+            self.sync_inline_tokens(window, cx);
         }
         self.dismissed_trigger_text = None;
     }

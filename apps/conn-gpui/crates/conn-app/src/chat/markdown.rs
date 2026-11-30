@@ -24,9 +24,12 @@ use super::card_face::{
     CARD_META_LINE_PX, CARD_TEXT_PX, CardFace, card_colors, card_header, card_shell,
     fence_display_name,
 };
-use super::color::{SyntaxRole, hsla, hsla_alpha, prose_foreground};
+use super::color::{
+    SyntaxRole, file_chip_color, hsla, hsla_alpha, message_bubble_chip_color, prose_foreground,
+    thread_chip_color,
+};
 use super::icons;
-use super::inline_code::{self, Built, ChipPlan, InlineCodeText};
+use super::inline_code::{self, Built, ChipBackground, ChipIcon, ChipPlan, InlineCodeText};
 use super::link_glint;
 use super::link_preview::{LinkHoverEvent, Rect, is_previewable, link_anchor};
 use super::selection::{FlowInfo, FlowProbe, PressSlot, SelectableFlow, SelectionScope};
@@ -49,8 +52,6 @@ const CODE_FONT_PX: f32 = 13.0;
 const CODE_LINE_HEIGHT_PX: f32 = 13.0 * 1.625;
 const MONO_FONT_FAMILY: &str = crate::theme::MONO_FONT;
 const SANS_FONT_FAMILY: &str = ".SystemUIFont";
-/// A thread link chip's text size in em of the body's: a little under the body, as the code chip is.
-const THREAD_CHIP_EM: f32 = 0.92;
 
 mod files;
 #[cfg(all(test, target_os = "macos"))]
@@ -1399,9 +1400,122 @@ enum ClickTarget {
     Thread(ThreadLink),
 }
 
+/// Renders plain multi-line user text while turning embedded thread links (`conn://thread/...`,
+/// `t3-thread://...`), `file://...` URLs, and Markdown file/thread links into inline chips.
+pub(super) fn render_plain_with_inline_links(
+    id: &str,
+    text: &str,
+    tokens: &Tokens,
+    options: &MarkdownOptions<'_>,
+) -> AnyElement {
+    let mut col = div().flex().flex_col().w_full().min_w_0();
+    for (line_idx, line) in text.split('\n').enumerate() {
+        if line.is_empty() {
+            col = col.child(div().h(px(BODY_LINE_HEIGHT_PX)));
+            continue;
+        }
+        let spans = parse_plain_inline_spans(line, options.workspace_root);
+        let line_id = format!("{id}-l{line_idx}");
+        col = col.child(render_inline_spans_with_look(
+            &line_id,
+            &spans,
+            tokens,
+            options,
+            false,
+            InlineLook {
+                files: options.is_files(),
+                base_weight: None,
+                bubble_chips: true,
+            },
+        ));
+    }
+    col.into_any_element()
+}
+
+/// Parses one line of plain user text into inline spans, recognizing Markdown thread/file links,
+/// bare `file://` URLs, and bare `conn://thread/...` / `t3-thread://...` links without invoking
+/// full Markdown block syntax.
+fn parse_plain_inline_spans(line: &str, workspace_root: Option<&str>) -> Vec<InlineSpan> {
+    let mut out = Vec::new();
+    let mut plain_start = 0;
+    let mut cursor = 0;
+
+    let flush_plain = |out: &mut Vec<InlineSpan>, slice: &str| {
+        if !slice.is_empty() {
+            push_text(out, slice, InlineStyle::default(), None);
+        }
+    };
+
+    while cursor < line.len() {
+        let rest = &line[cursor..];
+        if rest.starts_with('[')
+            && let Some((end_rel, label, target)) = parse_plain_markdown_link(rest, workspace_root)
+        {
+            flush_plain(&mut out, &line[plain_start..cursor]);
+            push_span(&mut out, label, InlineStyle::default(), Some(target));
+            cursor += end_rel;
+            plain_start = cursor;
+            continue;
+        }
+        if rest.starts_with("file://") {
+            let after_word = line[..cursor]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !(ch.is_alphanumeric() || matches!(ch, '/' | '-' | '_')));
+            if after_word {
+                let rel_end = rest
+                    .find(|ch: char| {
+                        ch.is_whitespace() || matches!(ch, ')' | ']' | '>' | '"' | '\'')
+                    })
+                    .unwrap_or(rest.len());
+                let candidate = rest[..rel_end].trim_end_matches(['.', ',', ';', '!', '?']);
+                if resolve_markdown_file_link(candidate, workspace_root).is_some() {
+                    flush_plain(&mut out, &line[plain_start..cursor]);
+                    push_span(&mut out, candidate, InlineStyle::default(), Some(candidate));
+                    cursor += candidate.len();
+                    plain_start = cursor;
+                    continue;
+                }
+            }
+        }
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        cursor += ch.len_utf8();
+    }
+    flush_plain(&mut out, &line[plain_start..]);
+    out
+}
+
+fn parse_plain_markdown_link<'a>(
+    slice: &'a str,
+    workspace_root: Option<&str>,
+) -> Option<(usize, &'a str, &'a str)> {
+    let close_bracket = slice.get(1..)?.find(']')? + 1;
+    let label = &slice[1..close_bracket];
+    if label.is_empty() || label.contains('[') {
+        return None;
+    }
+    let after = slice.get(close_bracket + 1..)?;
+    if !after.starts_with('(') {
+        return None;
+    }
+    let close_paren = after.get(1..)?.find(')')? + 1;
+    let target = after[1..close_paren].trim();
+    if target.is_empty() {
+        return None;
+    }
+    let is_supported = parse_thread_link(target).is_some()
+        || resolve_markdown_file_link(target, workspace_root).is_some();
+    if !is_supported {
+        return None;
+    }
+    Some((close_bracket + 1 + close_paren + 1, label, target))
+}
+
 /// Renders inline spans as a single continuously flowing `StyledText` (or `InteractiveText` when
-/// clickable URLs or workspace file paths are present). Paragraphs with inline code draw each
-/// code span as Conn's chip (see `inline_code`).
+/// clickable URLs or workspace file paths are present). Paragraphs with inline code, thread links,
+/// or file links draw each chip via `inline_code`.
 ///
 /// With a selection scope the paragraph takes part in the window's text selection. `tight` is
 /// for text in a list item or a table cell: the copy that follows it starts on the next line.
@@ -1425,9 +1539,30 @@ fn render_inline_spans_weighted(
     tight: bool,
     base_weight: Option<FontWeight>,
 ) -> AnyElement {
+    render_inline_spans_with_look(
+        span_id,
+        spans,
+        tokens,
+        options,
+        tight,
+        InlineLook {
+            files: options.is_files(),
+            base_weight,
+            bubble_chips: false,
+        },
+    )
+}
+
+fn render_inline_spans_with_look(
+    span_id: &str,
+    spans: &[InlineSpan],
+    tokens: &Tokens,
+    options: &MarkdownOptions<'_>,
+    tight: bool,
+    look: InlineLook,
+) -> AnyElement {
     let prose = options.prose.map(|prose| prose.color);
-    let files = options.is_files();
-    let look = InlineLook { files, base_weight };
+    let files = look.files;
     let workspace_root = options.workspace_root.map(str::to_owned);
     let on_open_file = options.on_open_file.clone();
     let directory = options.thread_directory.clone();
@@ -1446,10 +1581,18 @@ fn render_inline_spans_weighted(
     });
     let probe = FlowProbe::default();
     let press = PressSlot::default();
-    let inner = if spans
-        .iter()
-        .any(|span| span.style.code || is_thread_span(span))
-    {
+    let needs_chips = spans.iter().any(|span| {
+        span.style.code
+            || is_thread_span(span)
+            || (!files
+                && on_open_file.is_some()
+                && span
+                    .link
+                    .as_deref()
+                    .and_then(|url| resolve_markdown_file_link(url, options.workspace_root))
+                    .is_some())
+    });
+    let inner = if needs_chips {
         let spans = spans.to_vec();
         let owned_tokens = tokens.clone();
         let owned_id = span_id.to_owned();
@@ -1867,6 +2010,62 @@ fn link_at(links: &[(Range<usize>, LinkMenuTarget)], index: usize) -> Option<&Li
 struct InlineLook {
     files: bool,
     base_weight: Option<FontWeight>,
+    bubble_chips: bool,
+}
+
+/// Formats a workspace file location the way Conn's `fileLinkLabel` (`fileLinks.ts`) does:
+/// `<basename>` or `<basename> · L<start>` or `<basename> · L<start>–<end>`.
+pub(super) fn format_file_chip_label(location: &conn_contract::source::SourceLocation) -> String {
+    let raw = location.path.as_str();
+    let trimmed = raw.trim_end_matches('/');
+    let base = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    let basename = if raw.ends_with('/') && !base.is_empty() {
+        format!("{base}/")
+    } else {
+        base.to_owned()
+    };
+    match &location.lines {
+        Some(lines) if lines.end_line > lines.start_line => format!(
+            "{basename} \u{00b7} L{}\u{2013}{}",
+            lines.start_line, lines.end_line
+        ),
+        Some(lines) => format!("{basename} \u{00b7} L{}", lines.start_line),
+        None => basename,
+    }
+}
+
+/// Returns the Pierre file/folder icon asset path for `path` in `appearance`.
+pub(super) fn file_chip_icon_asset(path: &str, appearance: Appearance) -> &'static str {
+    if path.ends_with('/') {
+        crate::file_icons::folder_icon(false, appearance).asset
+    } else {
+        crate::file_icons::file_icon(path, appearance).asset
+    }
+}
+
+/// Whether `written` just repeats the linked file's name/path (mirroring
+/// `isMarkdownFileLinkLabel` in `packages/shared/src/markdownLinks.ts`), so the chip replaces it
+/// instead of appending a second chip after descriptive prose.
+fn is_file_link_label(written: &str, location: &conn_contract::source::SourceLocation) -> bool {
+    let trimmed = written.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let without_scheme = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    let without_hash = without_scheme.split('#').next().unwrap_or(without_scheme);
+    let stripped = strip_line_col_suffix(without_hash);
+    let normalize = |s: &str| {
+        s.replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let label_path = normalize(stripped);
+    if label_path.is_empty() {
+        return true;
+    }
+    let target_path = normalize(&location.path);
+    target_path == label_path || target_path.ends_with(&format!("/{label_path}"))
 }
 
 /// Builds the paragraph text and runs. With a `chip_window`, an inline code span becomes a run
@@ -1971,17 +2170,60 @@ fn build_styled_text_with_targets(
         } else {
             prose_override.unwrap_or_else(|| hsla(tokens.foreground))
         };
+        let chip_font = || gpui_kit::Font {
+            family: SANS_FONT_FAMILY.into(),
+            features: gpui_kit::FontFeatures::default(),
+            fallbacks: None,
+            weight: FontWeight::MEDIUM,
+            style: FontStyle::Normal,
+        };
+        let chip_ink = |accent: Hsla| {
+            if look.bubble_chips {
+                message_bubble_chip_color(tokens, accent)
+            } else {
+                accent
+            }
+        };
+
+        // Custom descriptive link text (`[see the spacing rules](file:///.../timeline_spacing.rs#L32-L36)`):
+        // keep the prose first and follow it with the file chip, matching `ChatMarkdown.tsx:1513-1519`.
+        let file_chip_location = if !look.files
+            && let Some(ClickTarget::WorkspaceFile(location)) = &target
+        {
+            Some(location.clone())
+        } else {
+            None
+        };
+        if let Some(location) = &file_chip_location
+            && span.link.is_some()
+            && !is_file_link_label(&span.text, location)
+        {
+            let prose_start = text.len();
+            text.push_str(&span.text);
+            text.push(' ');
+            let prose_len = text.len() - prose_start;
+            if prose_len > 0 {
+                runs.push(gpui_kit::TextRun {
+                    len: prose_len,
+                    font: sans(span.style.bold, span.style.italic),
+                    color: prose,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                });
+            }
+        }
 
         let start = text.len();
         let mut is_chip = false;
+        let mut is_plain_file_chip = false;
         if let Some(label) = &thread_label {
+            let color = chip_ink(thread_chip_color(tokens));
             if let (Some(window), Some((body_px, space_px))) = (chip_window, body) {
                 is_chip = true;
-                let chip_px = f32::from(body_px) * THREAD_CHIP_EM;
-                let color = hsla(tokens.info_foreground);
-                let shaped =
-                    inline_code::shape(window, label, sans(false, false), px(chip_px), color);
-                let room = f32::from(shaped.width()) + 2.0 * inline_code::chip_pad_x(chip_px);
+                let chip_px = f32::from(body_px);
+                let shaped = inline_code::shape(window, label, chip_font(), px(chip_px), color);
+                let room = inline_code::icon_lead_px(chip_px) + f32::from(shaped.width());
                 let nbsp = inline_code::nbsp_count(room, space_px);
                 text.push_str(&"\u{a0}".repeat(nbsp));
                 chips.push(ChipPlan {
@@ -1992,10 +2234,44 @@ fn build_styled_text_with_targets(
                     color,
                     code_px: chip_px,
                     font_family: SANS_FONT_FAMILY,
-                    background: Some(hsla(tokens.info_foreground.with_alpha(0.14))),
+                    font_weight: FontWeight::MEDIUM,
+                    background: ChipBackground::None,
+                    icon: Some(ChipIcon::Glyph {
+                        path: icons::THREADS,
+                        color,
+                    }),
                 });
             } else {
                 text.push_str(label);
+            }
+        } else if let Some(location) = &file_chip_location {
+            let label = format_file_chip_label(location);
+            let color = chip_ink(file_chip_color(tokens));
+            if let (Some(window), Some((body_px, space_px))) = (chip_window, body) {
+                is_chip = true;
+                let chip_px = f32::from(body_px);
+                let shaped = inline_code::shape(window, &label, chip_font(), px(chip_px), color);
+                let room = inline_code::icon_lead_px(chip_px) + f32::from(shaped.width());
+                let nbsp = inline_code::nbsp_count(room, space_px);
+                text.push_str(&"\u{a0}".repeat(nbsp));
+                chips.push(ChipPlan {
+                    range: start..text.len(),
+                    nbsp,
+                    space_px,
+                    shaped,
+                    color,
+                    code_px: chip_px,
+                    font_family: SANS_FONT_FAMILY,
+                    font_weight: FontWeight::MEDIUM,
+                    background: ChipBackground::None,
+                    icon: Some(ChipIcon::File(file_chip_icon_asset(
+                        &location.path,
+                        tokens.appearance,
+                    ))),
+                });
+            } else {
+                is_plain_file_chip = true;
+                text.push_str(&label);
             }
         } else if span.style.code {
             if let (Some(window), Some((body_px, space_px))) = (chip_window, body) {
@@ -2025,7 +2301,9 @@ fn build_styled_text_with_targets(
                     color: code_color,
                     code_px,
                     font_family: MONO_FONT_FAMILY,
-                    background: None,
+                    font_weight: FontWeight::NORMAL,
+                    background: ChipBackground::Code,
+                    icon: None,
                 });
             } else {
                 // Thin padding inside the inline-code chip background.
@@ -2049,6 +2327,8 @@ fn build_styled_text_with_targets(
         let (font, color, background_color, underline) = if is_chip {
             // The chip's room: invisible. `InlineCodeText` paints the chip over it.
             (sans(false, false), Hsla::default(), None, None)
+        } else if is_plain_file_chip {
+            (chip_font(), chip_ink(file_chip_color(tokens)), None, None)
         } else if span.style.code {
             (
                 gpui_kit::Font {
@@ -2155,7 +2435,7 @@ struct StyledFlow {
 
 /// Resolves a `file://` URL or inline-code token (e.g. `src/main.rs:42`, `Cargo.toml`, or
 /// `/abs/workspace/src/lib.rs#L10-L20`) to a workspace-relative path when it looks like a file.
-fn resolve_clickable_file_path(
+pub(super) fn resolve_clickable_file_path(
     raw: &str,
     workspace_root: Option<&str>,
 ) -> Option<conn_contract::source::SourceLocation> {
@@ -2177,7 +2457,17 @@ fn resolve_clickable_file_path(
     }
 
     let lines = if let Some((_, anchor)) = without_scheme.split_once("#L") {
-        let (start, end) = anchor.split_once("-L").unwrap_or((anchor, anchor));
+        let (start, end) = anchor
+            .split_once('-')
+            .map(|(a, b)| {
+                (
+                    a,
+                    b.strip_prefix('L')
+                        .or_else(|| b.strip_prefix('l'))
+                        .unwrap_or(b),
+                )
+            })
+            .unwrap_or((anchor, anchor));
         line_span(start, end)
     } else {
         suffix_lines(&without_frag[candidate.len()..])
@@ -2371,7 +2661,7 @@ fn looks_like_link_path(path: &str, has_position: bool) -> bool {
 /// fragment. A file in the workspace comes back workspace-relative; any other file keeps its host
 /// path, which the server reads on the thread's own machine. A folder ends in `/`. A web link
 /// (any other scheme) is `None`.
-fn resolve_markdown_file_link(
+pub(super) fn resolve_markdown_file_link(
     href: &str,
     workspace_root: Option<&str>,
 ) -> Option<conn_contract::source::SourceLocation> {
@@ -2410,15 +2700,28 @@ fn resolve_markdown_file_link(
 
     let file = strip_line_col_suffix(&path);
     let from_suffix = suffix_lines(&path[file.len()..]);
-    let from_hash = hash.strip_prefix('L').and_then(|anchor| {
-        let line_of = |s: &str| {
-            s.chars()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>()
-        };
-        let (start, end) = anchor.split_once("-L").unwrap_or((anchor, anchor));
-        line_span(&line_of(start), &line_of(end))
-    });
+    let from_hash = hash
+        .strip_prefix('L')
+        .or_else(|| hash.strip_prefix('l'))
+        .and_then(|anchor| {
+            let line_of = |s: &str| {
+                s.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+            };
+            let (start, end) = anchor
+                .split_once('-')
+                .map(|(a, b)| {
+                    (
+                        a,
+                        b.strip_prefix('L')
+                            .or_else(|| b.strip_prefix('l'))
+                            .unwrap_or(b),
+                    )
+                })
+                .unwrap_or((anchor, anchor));
+            line_span(&line_of(start), &line_of(end))
+        });
     let lines = from_suffix.or(from_hash);
     if file.is_empty() || !looks_like_link_path(file, lines.is_some()) {
         return None;
@@ -3282,7 +3585,63 @@ mod tests {
                     vec!["Fix the build", "Port the parser", "Thread 01234567"]
                 );
                 assert_eq!(targets.len(), 3);
-                assert!(chips.iter().all(|chip| chip.background.is_some()));
+                assert!(chips.iter().all(|chip| {
+                    chip.background == ChipBackground::None && chip.icon.is_some()
+                }));
+                let _ = styled;
+                gpui_kit::div()
+            }
+        }
+
+        let (_, vcx) = cx.add_window_view(|_, _| Probe);
+        vcx.update(|window, cx| window.render_frame(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_file_link_is_planned_as_an_icon_chip_with_line_range(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{Context, IntoElement, Render};
+
+        struct Probe;
+        impl Render for Probe {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                _cx: &mut Context<'_, Self>,
+            ) -> impl IntoElement {
+                let tokens = Tokens::derive(&conn_theme::theme_by_id("dark-ocean").unwrap());
+                let spans = paragraph_spans(
+                    "Updated in [`timeline_spacing.rs`](file:///repo/src/timeline_spacing.rs#L32-L36) and [tests](file:///repo/src/timeline_spacing_tests.rs).",
+                );
+                let StyledFlow {
+                    styled,
+                    targets,
+                    chips,
+                    ..
+                } = build_styled_text_with_targets(
+                    &spans,
+                    &tokens,
+                    None,
+                    Some("/repo"),
+                    true,
+                    None,
+                    Some(window),
+                    InlineLook::default(),
+                );
+                let labels: Vec<&str> =
+                    chips.iter().map(|chip| chip.shaped.text.as_ref()).collect();
+                assert_eq!(
+                    labels,
+                    vec![
+                        "timeline_spacing.rs \u{00b7} L32\u{2013}36",
+                        "timeline_spacing_tests.rs"
+                    ]
+                );
+                assert_eq!(targets.len(), 2);
+                assert!(chips.iter().all(|chip| {
+                    chip.background == ChipBackground::None
+                        && matches!(chip.icon, Some(ChipIcon::File(asset)) if asset.contains("rust"))
+                }));
                 let _ = styled;
                 gpui_kit::div()
             }

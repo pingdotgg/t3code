@@ -951,8 +951,11 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_plain_click_on_a_link_still_opens_it_and_selects_nothing(cx: &mut TestAppContext) {
-        let (window, _, opened) =
-            open(cx, "See [main](file:///ws/src/main.rs) now", Body::Markdown);
+        let (window, _, opened) = open(
+            cx,
+            "See [main.rs](file:///ws/src/main.rs) now",
+            Body::Markdown,
+        );
         let on_link = x_after(cx, window, "See ") + 4.0;
         act(cx, window, |window, cx| {
             window.click_with_options(
@@ -965,8 +968,8 @@ mod tests {
         assert!(!has_selection(cx, window), "a click is not a selection");
     }
 
-    /// A left press on a link, or on an inline-code file link, glints it; a press on plain text,
-    /// a right press, and any press with Reduce Motion on do not.
+    /// A left press on a link, a file chip or an inline-code file link glints it; a press on plain
+    /// text, a right press, and any press with Reduce Motion on do not.
     #[gpui_kit::test]
     fn a_press_on_a_link_glints_it_unless_motion_is_reduced(cx: &mut TestAppContext) {
         let glinted = |cx: &mut TestAppContext| {
@@ -978,7 +981,7 @@ mod tests {
                 window.pointer_up(point(px(x), px(LINE_MID)), button, cx);
             });
         };
-        let (window, _, _) = open(cx, "See [main](file:///ws/src/main.rs) now", Body::Markdown);
+        let (window, _, _) = open(cx, "See [main](https://example.com/) now", Body::Markdown);
         let on_link = x_after(cx, window, "See ") + 4.0;
         press(cx, window, 1.0, gpui_kit::MouseButton::Left);
         assert_eq!(glinted(cx), None, "plain text does not glint");
@@ -986,6 +989,20 @@ mod tests {
         assert_eq!(glinted(cx), None, "a right press opens the menu, no glint");
         press(cx, window, on_link, gpui_kit::MouseButton::Left);
         assert_eq!(glinted(cx), Some(4..8), "the link's own words glint");
+
+        // A file link renders as a file chip; a press glints the chip.
+        let (window, _, _) = open(
+            cx,
+            "See [main.rs](file:///ws/src/main.rs) now",
+            Body::Markdown,
+        );
+        let on_link = x_after(cx, window, "See ") + 4.0;
+        press(cx, window, on_link, gpui_kit::MouseButton::Left);
+        assert!(
+            glinted(cx).is_some_and(|range| range.start == 4 && range.len() > 4),
+            "a file link glints its chip: {:?}",
+            glinted(cx)
+        );
 
         let (window, _, _) = open(cx, "See `src/main.rs` now", Body::Markdown);
         let on_chip = x_after(cx, window, "See ") + 6.0;
@@ -1000,7 +1017,11 @@ mod tests {
             cx.remove_global::<super::super::link_glint::LinkGlint>();
             cx.set_reduce_motion(true);
         });
-        let (window, _, _) = open(cx, "See [main](file:///ws/src/main.rs) now", Body::Markdown);
+        let (window, _, _) = open(
+            cx,
+            "See [main.rs](file:///ws/src/main.rs) now",
+            Body::Markdown,
+        );
         press(cx, window, on_link, gpui_kit::MouseButton::Left);
         assert_eq!(glinted(cx), None, "Reduce Motion plays nothing");
     }
@@ -1014,7 +1035,8 @@ mod tests {
             "See [plan](/Users/me/notes/plan.md:42) now",
             Body::Markdown,
         );
-        let on_link = x_after(cx, window, "See ") + 4.0;
+        // Descriptive link text renders prose first, followed by the clickable file chip.
+        let on_link = x_after(cx, window, "See plan ") + 4.0;
         act(cx, window, |window, cx| {
             window.click_with_options(
                 "probe",
