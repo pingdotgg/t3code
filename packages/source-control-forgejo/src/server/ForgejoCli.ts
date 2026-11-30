@@ -677,6 +677,8 @@ export const make = Effect.gen(function* () {
       referenceRemote ??
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
+    // The checkout's one SSH server on the requested hostname, for a login fj aliases to it.
+    let aliasRemote: ReturnType<typeof parseForgejoRemote> = null;
     if (!remote && (!input.repository || input.host)) {
       const result = yield* process
         .run({
@@ -711,6 +713,15 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ];
+        // An identity never refined to its web server names its SSH alias's bare hostname.
+        const sshRemotes = result.stdout.split("\n").flatMap((line) => {
+          const url = /^\S+\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line.trim())?.[1];
+          const parsed = url ? parseForgejoRemote(url) : null;
+          const host = input.host?.toLowerCase();
+          return parsed?.ssh && (parsed.host === host || parsed.hostname === host) ? [parsed] : [];
+        });
+        if (new Set(sshRemotes.map((ssh) => ssh.host)).size === 1)
+          aliasRemote = sshRemotes[0] ?? null;
         const origins = [...new Set(matchingUrls.map((url) => new URL(url).origin))];
         remoteUrl =
           matchingUrls.length === 1
@@ -750,22 +761,21 @@ export const make = Effect.gen(function* () {
     });
     const requestedHost = input.host ?? input.context?.requestedHost;
     const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
+    const matchRemote = (
+      logins: ReturnType<typeof parseForgejoLogins>,
+      target: NonNullable<typeof remote>,
+    ) =>
+      matchForgejoLogin(logins, target, target.ssh ? requestedHost : undefined, matchHostOnly) ??
+      (aliasRemote ? matchForgejoLogin(logins, aliasRemote) : undefined);
     const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
       remote
-        ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
+        ? matchRemote(logins, remote)
         : new Set(logins.map((item) => item.url)).size === 1
           ? (logins.find((item) => item.default === "true") ?? logins[0])
           : undefined;
     let login = selectLogin(fjLogins);
     let command: "fj" | "gt" = "fj";
-    if (
-      !login &&
-      fjLogins.some(
-        (item) =>
-          !remote ||
-          matchForgejoLogin([item], remote, remote.ssh ? requestedHost : undefined, matchHostOnly),
-      )
-    ) {
+    if (!login && fjLogins.some((item) => !remote || matchRemote([item], remote))) {
       const available = yield* execute({ command: "fj", cwd: input.cwd, args: ["version"] }).pipe(
         Effect.result,
       );

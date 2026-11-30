@@ -2507,6 +2507,83 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   );
 });
 
+it.effect("finds the fj login for a project whose identity still names its SSH alias host", () => {
+  const commands: string[] = [];
+  const requests: string[] = [];
+  return Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    // An identity resolved before fj had a login keys issues by the alias hostname, without
+    // the port that fj's alias carries.
+    const result = yield* cli
+      .api({
+        cwd: "/repo",
+        repository: "owner/repo",
+        host: "alias.example",
+        path: "repos/owner/repo/issues",
+      })
+      .pipe(Effect.exit);
+    assert.deepStrictEqual(commands, ["git", "fj"]);
+    assert.isTrue(Exit.isSuccess(result));
+    assert.deepStrictEqual(requests, ["https://forge.example.com/api/v1/repos/owner/repo/issues"]);
+  }).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        exists: () => Effect.succeed(true),
+        readFileString: () =>
+          Effect.succeed(
+            encodeJson({
+              hosts: { "forge.example.com": { type: "Application", token: "test-token" } },
+              aliases: { "alias.example:2222": "forge.example.com" },
+            }),
+          ),
+      }),
+    ),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        requests.push(request.url);
+        assert.strictEqual(request.headers.authorization, "token test-token");
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("[]")));
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            commands.push(input.command);
+            if (input.command === "git") {
+              assert.deepStrictEqual(input.args, ["remote", "-v"]);
+              return Effect.succeed(
+                processOutput(
+                  "origin\tssh://git@alias.example:2222/owner/repo.git (fetch)\norigin\tssh://git@alias.example:2222/owner/repo.git (push)",
+                ),
+              );
+            }
+            if (input.command === "fj") {
+              assert.deepStrictEqual(input.args, ["--host", "https://forge.example.com", "whoami"]);
+              return Effect.succeed(processOutput(""));
+            }
+            return Effect.fail(
+              new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                  pathOrDescriptor: input.command,
+                }),
+              }),
+            );
+          },
+        },
+      }),
+    ),
+  );
+});
+
 it.effect("loads later fj review pages when the server caps pages below the requested size", () => {
   const pages: number[] = [];
   let issueCommentRequests = 0;
