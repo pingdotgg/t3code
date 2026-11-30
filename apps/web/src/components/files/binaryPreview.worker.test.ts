@@ -229,3 +229,112 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it("reads GNU base-256 TAR entry sizes", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048);
+  bytes.set(encode("hello.txt"), 0);
+  bytes.set(Uint8Array.of(0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("0"), 156);
+  bytes.set(Uint8Array.of(0x68, 0x69, 0x0a), 512);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "sample.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [
+        { path: "hello.txt", size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" },
+      ],
+    });
+    const result = await request({ type: "entry", path: "hello.txt" });
+    if (result.type !== "entry") throw new Error(`Expected entry, got ${result.type}`);
+    expect([...result.bytes]).toEqual([0x68, 0x69, 0x0a]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps TAR member names that differ only by a leading U+FEFF distinct", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const entries = [
+    { type: "0", path: "\uFEFFreport.txt", contents: "ONE" },
+    { type: "0", path: "report.txt", contents: "TWO" },
+    { type: "L", path: "././@LongLink", contents: "\uFEFFnotes.txt\0" },
+    { type: "0", path: "notes.txt", contents: "THREE" },
+  ];
+  const bytes = new Uint8Array(entries.length * 1024 + 1024);
+  entries.forEach((entry, index) => {
+    const offset = index * 1024;
+    const contents = encode(entry.contents);
+    bytes.set(encode(entry.path), offset);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode(entry.type), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(contents, offset + 512);
+  });
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "test.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "\uFEFFreport.txt",
+      "report.txt",
+      "\uFEFFnotes.txt",
+    ]);
+    const decoded = [];
+    for (const { path } of result.entries) {
+      const entry = await request({ type: "entry", path });
+      decoded.push(entry.type === "entry" ? new TextDecoder().decode(entry.bytes) : entry.type);
+    }
+    expect(decoded).toEqual(["ONE", "TWO", "THREE"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a plain TAR whose first member name starts with 0x1F", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const path = "\x1fhello.txt";
+  const contents = encode("hi\n");
+  const bytes = new Uint8Array(512 * 2 + 1024);
+  bytes.set(encode(path), 0);
+  bytes.set(encode("000644 \0"), 100);
+  bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("0"), 156);
+  bytes.set(encode("ustar\x0000"), 257);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+  bytes.set(contents, 512);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "sample.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path, size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" }],
+    });
+    const entry = await request({ type: "entry", path });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect([...entry.bytes]).toEqual([0x68, 0x69, 0x0a]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

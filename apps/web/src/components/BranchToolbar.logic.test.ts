@@ -443,6 +443,9 @@ describe("sanitizeNewRefName", () => {
   it("preserves whitespace that git accepts", () => {
     expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
     expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
+    expect(sanitizeNewRefName("\u00a0topic\u3000")).toBe("\u00a0topic\u3000");
+    expect(sanitizeNewRefName(" \t\u3000topic\u00a0\n ")).toBe("\u3000topic\u00a0");
+    expect(sanitizeNewRefName("\u3000")).toBe("\u3000");
   });
 
   it("does not collapse dashes the user typed", () => {
