@@ -2,6 +2,9 @@ import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout"
 
 export * from "@t3tools/client-runtime/thread-row-layout";
 
+const hasItem = (tokens: ReadonlyArray<SidebarRowToken>) =>
+  tokens.some((token) => token.id !== "spacer");
+
 /**
  * Joins lines into one after `keep` drops items. A spacer that pushed against a dropped item goes
  * with it; one that already began or ended its line stays, so a leading spacer still right-aligns.
@@ -15,8 +18,6 @@ export function joinSidebarRowLines(
     const kept = line.filter(keep);
     kept.forEach((token, index) => {
       if (token.id === "spacer") {
-        const hasItem = (tokens: ReadonlyArray<SidebarRowToken>) =>
-          tokens.some((other) => other.id !== "spacer");
         const original = line.indexOf(token);
         if (
           hasItem(line.slice(0, original)) !== hasItem(kept.slice(0, index)) ||
