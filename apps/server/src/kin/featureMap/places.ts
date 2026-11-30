@@ -2729,7 +2729,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "",
+    "note": "On the phone a used or expired link says so and offers \"I have a new link\", back to the paste field. Chats then opens with one banner, \"Joined as {name}\", with Change name.",
     "form": false
   },
   {

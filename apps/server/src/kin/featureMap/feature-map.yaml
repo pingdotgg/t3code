@@ -1961,6 +1961,9 @@ features:
     web: [invite]
     phone: [KinJoin]
     roles: { owner: none, co_owner: both, lead: both, member: both }
+    note: >-
+      On the phone a used or expired link says so and offers "I have a new link", back to the
+      paste field. Chats then opens with one banner, "Joined as {name}", with Change name.
     proof:
       - apps/server/src/kin/people/http.test.ts
       - packages/client-runtime/src/kin/kinJoin.test.ts
