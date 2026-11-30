@@ -15971,17 +15971,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               live.pendingSelection = undefined;
               return;
             }
-            if (live.selection.apiModelId !== selection.apiModelId) {
-              if (live.openedPermissionMode !== live.queryPolicy.permissionMode) {
-                live.pendingSelection = undefined;
-                return;
-              }
-              // Keep an active turn on one model. An idle query can wake on its own.
-              if (Ref.getUnsafe(activeTurn) !== null) {
-                live.pendingSelection = selection;
-              } else {
-                yield* applySelectionBeforeWake(live, selection);
-              }
+            const modelChanged = live.selection.apiModelId !== selection.apiModelId;
+            if (modelChanged && live.openedPermissionMode !== live.queryPolicy.permissionMode) {
+              live.pendingSelection = undefined;
+              return;
+            }
+            // Keep an active turn on one model. An idle query can wake on its own.
+            if (Ref.getUnsafe(activeTurn) === null) {
+              yield* applySelectionBeforeWake(live, selection);
+              return;
+            }
+            if (modelChanged) {
+              live.pendingSelection = selection;
               return;
             }
             // A failed update clears the live identity, so the next turn applies the selection again.
