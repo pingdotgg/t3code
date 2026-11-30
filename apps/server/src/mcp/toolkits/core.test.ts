@@ -1484,6 +1484,7 @@ it.effect(
 it.effect.each([
   ["default", "idle", true, "provider.switch full-access/default"],
   ["default", "usage-limited", true, "message.dispatch run:limited full-access/default"],
+  ["default", "archived-usage-limited", true, "provider.switch full-access/default"],
   ["default", "idle", false, "runtime_mode_escalation_denied"],
   ["plan", "idle", true, "interaction_mode_escalation_denied"],
 ] as const)(
@@ -1496,7 +1497,7 @@ it.effect.each([
     });
     const child = {
       ...McpToolAccessTestkit.liveThreadShell(childId),
-      ...(childState === "usage-limited"
+      ...(childState !== "idle"
         ? {
             status: "failed" as const,
             activeRunId: null,
@@ -1504,6 +1505,7 @@ it.effect.each([
             lastErrorClass: "usage_limit" as const,
           }
         : {}),
+      ...(childState === "archived-usage-limited" ? { archivedAt: parent.updatedAt } : {}),
       lineage: {
         rootThreadId: threadId,
         parentThreadId: threadId,

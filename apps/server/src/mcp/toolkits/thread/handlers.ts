@@ -265,6 +265,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const commandId = yield* newCommandId();
         // A thread a usage limit stopped resumes on the instance it moves to, as the clients' Resume does.
         const limitedRunId =
+          shell.archivedAt === null &&
           shell.status === "failed" &&
           shell.lastErrorClass === "usage_limit" &&
           modelSelection.instanceId !== shell.providerInstanceId
