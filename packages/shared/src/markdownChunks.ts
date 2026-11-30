@@ -776,8 +776,12 @@ function splitMarkdownBlocks(
             }
             const nestedMarkers = NESTED_LIST_MARKERS.exec(itemContent)?.[0] ?? "";
             itemContent = itemContent.slice(nestedMarkers.length);
-            if (!startsIndentedCode)
+            if (!startsIndentedCode) {
               itemFenceIndent = indentationColumn(nestedMarkers, paddedColumn);
+              if (nestedMarkers && !BLANK_LINE.test(itemContent)) {
+                nestedListIndents.push(itemFenceIndent);
+              }
+            }
           } else if (
             dedented &&
             !blank &&

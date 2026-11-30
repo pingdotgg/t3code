@@ -445,16 +445,24 @@ describe("splitMarkdown", () => {
   });
 
   it.each([
-    ["an ordered list", "1. Item", "   ", "```"],
-    ["a tab-padded list", "-\tItem", "\t", "~~~"],
-    ["a bullet list with extra fence indentation", "- Item", "     ", "```"],
-  ])("shares a dedented definition after a continuation fence in %s", (_, item, indent, fence) => {
-    const definition = "[real]: /right";
-    const text = [item, `${indent}${fence}md`, "", `${indent}[fake]: /wrong`, definition].join(
-      "\n",
-    );
-    expect(splitMarkdown(text).definitions).toBe(definition);
-  });
+    ["an ordered list", "1. Item", "   ", "```", ""],
+    ["a tab-padded list", "-\tItem", "\t", "~~~", ""],
+    ["a bullet list with extra fence indentation", "- Item", "     ", "```", ""],
+    ["a nested list with markers on the same line", "- - Item", "    ", "```", "  "],
+  ])(
+    "shares a dedented definition after a continuation fence in %s",
+    (_, item, indent, fence, outdent) => {
+      const definition = "[real]: /right";
+      const text = [
+        item,
+        `${indent}${fence}md`,
+        "",
+        `${indent}[fake]: /wrong`,
+        outdent + definition,
+      ].join("\n");
+      expect(splitMarkdown(text).definitions).toBe(definition);
+    },
+  );
 
   it.each([
     ["nested markers on one line", "- - ```\n    code\n    ```"],
