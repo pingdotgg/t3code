@@ -1,3 +1,4 @@
+import { expect } from "vite-plus/test";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -2070,6 +2071,63 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
         assert.isFalse(shell.threads[0]?.latestRunStopRequested);
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+it.effect.each(["departing", "departed"] as const)("keeps setup stopped when %s", (state) =>
+  Effect.gen(function* () {
+    const fetchEntered = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      fetchWorktreeBaseCommit: () =>
+        Deferred.succeed(fetchEntered, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId, projection } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:moved-setup",
+          thread: "thread:launch:moved-setup",
+          message: "First message",
+          workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+        }),
+      );
+      const runId = projection.runs[0]!.id;
+      yield* Deferred.await(fetchEntered);
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:moved-setup:stop"),
+        threadId,
+      });
+      yield* threads.dispatch({
+        type: "thread.handoff.update",
+        threadId,
+        commandId: CommandId.make("command:moved-setup:handoff"),
+        expected: null,
+        handoff: {
+          handoffId: "test-move",
+          environmentId: EnvironmentId.make("box"),
+          label: "Box",
+          ...(state === "departed"
+            ? { state, threadId: ThreadId.make("thread:destination") }
+            : { state, projectId }),
+        },
+      });
+
+      const result = yield* launches
+        .retryPreparation({
+          commandId: CommandId.make("command:moved-setup:retry"),
+          threadId,
+          runId,
+        })
+        .pipe(Effect.result);
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      expect(runs[0]?.status).toBe("interrupted");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "OrchestratorThreadMovedError", state, label: "Box" },
+      });
+    }).pipe(Effect.provide(harness.layer));
+  }),
 );
 
 it.effect("returns from prepareRun without retrying a scheduling failure", () =>
