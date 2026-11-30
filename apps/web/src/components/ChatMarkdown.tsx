@@ -1084,6 +1084,12 @@ function useChatMarkdownState(
         onOpenInPanel={() => undefined}
         resolveDragPath={async () => path}
         resolveCopyPaths={async () => ({ fullPath: targetPath, relativePath: targetPath })}
+        // Downloads read through the thread's machine, so only a copy on that machine offers one.
+        onDownload={
+          downloadFile && cwd && viewingId === environmentId
+            ? () => downloadFile(cwd, path)
+            : undefined
+        }
         openInEditorMenuLabel={openInEditorMenuLabel(viewingPreferredEditor, messages)}
         directoryOpenLabel={
           canUseFileManager

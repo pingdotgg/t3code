@@ -209,6 +209,7 @@ export function ProjectCheckoutLinks({
             }}
           >
             <Select
+              disabled={isLinking}
               value={selectedMachine?.environmentId ?? null}
               onValueChange={(value) => setMachine(value as EnvironmentId | null)}
             >
@@ -230,6 +231,7 @@ export function ProjectCheckoutLinks({
               </SelectPopup>
             </Select>
             <Input
+              disabled={isLinking}
               size="sm"
               className="min-w-0 flex-1"
               value={path}

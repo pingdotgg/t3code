@@ -555,6 +555,22 @@ describe("buildProjectGroups", () => {
     expect(roots.map((entry) => entry.root)).toEqual(["/repo", "/local/repo"]);
   });
 
+  it("keeps a clone nested inside another clone as its own copy", () => {
+    const outer = makeProject("outer", "/repo", {
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo" },
+    });
+    const nestedClone = makeProject("nested", "/repo/copy", {
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo/copy" },
+    });
+    const roots = projectPathOwnershipRoots({
+      project: outer,
+      projects: [outer, nestedClone],
+      settings: settings("repository"),
+      worktreePath: null,
+    });
+    expect(roots.find((entry) => entry.root === "/repo/copy")?.isCheckout).toBe(true);
+  });
+
   it("maps a repository subfolder's paths through the outer checkout", () => {
     const linux = EnvironmentId.make("linux");
     const root = makeProject("root", "/repo", {
