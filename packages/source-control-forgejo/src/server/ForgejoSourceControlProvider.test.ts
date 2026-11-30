@@ -2279,6 +2279,22 @@ it.effect("uses the configured web origin for issues in an SSH checkout", () => 
         .pipe(Effect.flip);
       assert.strictEqual(missing.reason, "authentication");
     }
+    // A rehydrated issue binding keeps its web base: another scheme or mount must not stand in.
+    for (const [webBaseUrl, other] of [
+      [baseUrl, baseUrl.replace("http:", "https:")],
+      [`${baseUrl}/forgejo`, baseUrl],
+    ] as const) {
+      accounts = [{ host: other, user: "backup", active: true }];
+      const unbound = yield* cli
+        .resolveRepository({
+          cwd: "/repo",
+          host: "forge-ssh",
+          repository: "acme/project",
+          webBaseUrl,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(unbound.reason, "authentication");
+    }
     accounts = [
       ...existingAccounts,
       { host: "http://192.0.2.10:4000", user: "maria", active: true },

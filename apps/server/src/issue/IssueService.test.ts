@@ -2,20 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { driver as forgejo } from "@t3tools/source-control-forgejo/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
-  OrchestrationProjectShell,
+  type OrchestrationProjectShell,
   type ProjectId,
 } from "@t3tools/contracts";
 import {
@@ -228,7 +221,8 @@ describe("IssueService", () => {
             remoteUrl: "ssh://git@forge-ssh:2222/acme/web.git",
           },
         };
-        const webUrl = "http://192.0.2.10:3000/acme/web";
+        const webBaseUrl = "http://192.0.2.10:3000/forgejo";
+        const webUrl = `${webBaseUrl}/acme/web`;
         const url = `${webUrl}/issues/39`;
         const service = yield* makeService({
           projects: [{ ...shell, repositoryIdentity: identity }],
@@ -241,7 +235,7 @@ describe("IssueService", () => {
             fakeTracker({
               kind: IssueTrackerKind.make("forgejo"),
               getIssue: (target) => {
-                expect(target.host).toBe("192.0.2.10:3000");
+                expect(target).toMatchObject({ host: "192.0.2.10:3000", webBaseUrl });
                 return Effect.succeed({ ...issue(target.key), url });
               },
             }),
@@ -259,119 +253,6 @@ describe("IssueService", () => {
         const scope = yield* service.projectScope(shell.id, { key: "39" });
         expect(yield* service.linkMetadata({ ...scope, key: "39" })).toMatchObject({ url });
       }),
-  );
-
-  it.effect.each(["", "/forgejo"])(
-    "keeps the Forgejo web base %j after rehydration and profile removal",
-    (mount) => {
-      const webOrigin = "http://192.0.2.10:3000";
-      const baseUrl = webOrigin + mount;
-      const remoteUrl = "ssh://git@forge-ssh:2222/acme/web.git";
-      let gtConfigured = true;
-      const credentialUses: string[] = [];
-      return Effect.gen(function* () {
-        const instance = yield* forgejo.make;
-        const shell = project({
-          id: "forge",
-          repository: "acme/web",
-          provider: "forgejo",
-          host: "forge-ssh",
-        });
-        const saved = yield* instance.sourceControl.refineRepositoryIdentity!({
-          identity: {
-            ...shell.repositoryIdentity!,
-            rootPath: shell.workspaceRoot,
-            locator: { ...shell.repositoryIdentity!.locator, remoteUrl },
-          },
-          resolveContext: (input) => {
-            const discovery = instance.discovery;
-            if (discovery.type !== "managed-cli") return Effect.die("Expected CLI discovery");
-            return discovery.refineUnknownRemote!(input).pipe(
-              Effect.map((provider) => provider && { ...input.context, provider }),
-              Effect.orDie,
-            );
-          },
-        });
-        expect(saved.webUrl).toBe(`${baseUrl}/acme/web`);
-        const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationProjectShell));
-        const rehydrated = yield* decode(JSON.stringify({ ...shell, repositoryIdentity: saved }));
-        gtConfigured = false;
-        const reopened = yield* forgejo.make;
-        const service = yield* makeService({
-          projects: [rehydrated],
-          trackers: [reopened.issues!],
-        });
-        const url = `${baseUrl}/acme/web/issues/39`;
-        const scope = yield* service.projectScope(shell.id, { key: "39" });
-        const byUrl = yield* service.resolveUrl(url);
-        for (const ref of [{ ...scope, key: "39" }, byUrl]) {
-          const failure = yield* service.linkMetadata(ref).pipe(Effect.flip);
-          expect(credentialUses).toEqual([]);
-          expect(failure).toMatchObject({ reason: "unauthenticated" });
-        }
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(NodeCrypto.layer, SourceControlRateLimit.layer, FeatureFlags.layerTest()),
-        ),
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.makeNoop({
-            exists: () => Effect.succeed(true),
-            readFileString: () =>
-              Effect.succeed(
-                JSON.stringify({
-                  hosts: { "192.0.2.10:3000": { type: "Application", token: "fixture-token" } },
-                  aliases: { "forge-ssh": "192.0.2.10:3000" },
-                }),
-              ),
-          }),
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make(() => {
-            credentialUses.push("fj HTTP");
-            return Effect.die("Unexpected authenticated request");
-          }),
-        ),
-        Effect.provide(
-          TestSourceControlHost.layer({
-            process: {
-              run: (input) => {
-                const output = TestSourceControlHost.processOutput;
-                if (input.command === "git")
-                  return Effect.succeed(output(`origin\t${remoteUrl} (fetch)\n`));
-                if (input.command === "fj") {
-                  credentialUses.push("fj whoami");
-                  return Effect.succeed(output(""));
-                }
-                if (input.args[0] === "config") return Effect.succeed(output("forge-ssh\n"));
-                if (input.args[0] === "auth")
-                  return Effect.succeed(
-                    output(
-                      JSON.stringify(
-                        gtConfigured
-                          ? [{ host: baseUrl, user: "maria", active: true }]
-                          : [
-                              {
-                                host: mount
-                                  ? `${webOrigin}/other`
-                                  : webOrigin.replace("http:", "https:"),
-                                user: "backup",
-                                active: true,
-                              },
-                            ],
-                      ),
-                    ),
-                  );
-                credentialUses.push("gt API");
-                return Effect.die("Unexpected CLI request");
-              },
-            },
-          }),
-        ),
-      );
-    },
   );
 
   it.effect("places a project where its host keeps its issues", () =>
