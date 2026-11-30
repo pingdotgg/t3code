@@ -81,7 +81,9 @@ const make = Effect.gen(function* () {
           "This environment's worktree location is not usable. Fix it in Settings → Storage.",
       });
     }
-    const name = (input.bundle.branch ?? `handoff-${input.handoffId}`).replace(/\//g, "-");
+    // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch keeps.
+    const name =
+      (input.bundle.branch ?? "").replace(/\//g, "-").trim() || `handoff-${input.handoffId}`;
     const preferred = path.join(parent, path.basename(input.repoRoot), name);
     // An earlier move of the same branch may still have its checkout there.
     const worktreePath = (yield* fileSystem
