@@ -18,11 +18,21 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestActivity,
   PullRequestDetail,
+  PullRequestListEntry,
   PullRequestReviewGuideStop,
   PullRequestStack,
+  PullRequestSummary,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
@@ -39,12 +49,13 @@ import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
+  findCachedPullRequestSummary,
   forgeEnvironmentsAtom,
   formatQueryError,
   pullRequests,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { Icon } from "../../ui/Icon.tsx";
+import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -70,6 +81,7 @@ import {
   type OverviewContextValue,
   PullRequestDescription,
   PullRequestHeader,
+  type PullRequestHeaderIdentity,
   PullRequestLabels,
   PullRequestOverviewLoading,
   PullRequestStackCard,
@@ -100,24 +112,25 @@ import {
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
-  loading: Record<string, never>;
+  loading: { readonly summary: PullRequestListEntry | PullRequestSummary | null };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
-  header: { readonly pr: PullRequestDetail; readonly section: Section; readonly nowMs: number };
+  header: {
+    readonly pr: PullRequestHeaderIdentity;
+    readonly section: Section;
+    readonly nowMs: number;
+  };
   status: {
     readonly pr: PullRequestDetail;
     readonly activity: PullRequestActivity | null;
-    readonly expanded: ReadonlySet<string>;
   };
   labels: { readonly pr: PullRequestDetail };
   agent: { readonly pr: PullRequestDetail };
-  /** The stack and whether it is open, so the row re-lays out when either changes. */
   stack: {
-    readonly pr: PullRequestDetail;
+    readonly number: number;
     readonly stack: PullRequestStack;
-    readonly open: boolean;
     readonly fresh: boolean;
   };
-  description: { readonly pr: PullRequestDetail; readonly expanded: boolean };
+  description: { readonly pr: PullRequestDetail };
   workflowRuns: { readonly pr: PullRequestDetail };
   filesHeading: { readonly summary: string };
   file: { readonly file: ReviewRenderableFile; readonly viewed: boolean };
@@ -189,7 +202,7 @@ function FileRow(props: Rows["file"]) {
           paddingBottom: 12,
         }}
       >
-        <Icon name="doc.text" size={20} color={theme.iconMuted} />
+        <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
         <View layout={{ flex: 1, gap: 2 }}>
           <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
             {file.path.split("/").at(-1) ?? file.path}
@@ -327,13 +340,13 @@ function GuideStart(props: Rows["guideStart"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  loading: () => <PullRequestOverviewLoading />,
+  loading: ({ item }) => <PullRequestOverviewLoading summary={item.data.summary} />,
   message: ({ item }) => <ListMessage {...item.data} />,
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
   agent: ({ item }) => <AgentRow pr={item.data.pr} />,
-  stack: ({ item }) => <PullRequestStackCard pr={item.data.pr} />,
+  stack: ({ item }) => <PullRequestStackCard number={item.data.number} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
   workflowRuns: ({ item }) => <WorkflowRunsRow pr={item.data.pr} />,
   filesHeading: ({ item }) => <FilesHeading summary={item.data.summary} />,
@@ -481,6 +494,26 @@ export function PullRequestScreen() {
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
+  const summary = useMemo(
+    () =>
+      params.initialSummary ??
+      findCachedPullRequestSummary(appAtomRegistry, {
+        environmentId: params.environmentId,
+        projectId: params.projectId,
+        repository: params.repository,
+        number: params.number,
+        ...(params.host ? { host: params.host } : {}),
+      }),
+    [
+      params.environmentId,
+      params.host,
+      params.initialSummary,
+      params.number,
+      params.projectId,
+      params.repository,
+    ],
+  );
+  const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const activity = AsyncResult.getOrElse(activityResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const connected = permissions.connected;
@@ -520,7 +553,7 @@ export function PullRequestScreen() {
     activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
       : null;
-  const term = changeRequestTerm(pr?.provider);
+  const term = changeRequestTerm(identity?.provider);
 
   const { data: guideData, canWrite: canWriteGuide, running: guideRunning } = guide;
   const { startError: guideStartError, error: guideError } = guide;
@@ -539,57 +572,65 @@ export function PullRequestScreen() {
     [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() =>
+    createListDataSource<Rows>({
+      isContentEqualByType: {
+        loading: (left, right) => left.data.summary === right.data.summary,
+        message: (left, right) =>
+          left.data.icon === right.data.icon &&
+          left.data.title === right.data.title &&
+          left.data.detail === right.data.detail,
+        header: (left, right) =>
+          left.data.pr === right.data.pr &&
+          left.data.section === right.data.section &&
+          left.data.nowMs === right.data.nowMs,
+        status: (left, right) =>
+          left.data.pr === right.data.pr && left.data.activity === right.data.activity,
+        labels: (left, right) => left.data.pr === right.data.pr,
+        agent: (left, right) => left.data.pr === right.data.pr,
+        stack: (left, right) =>
+          left.data.number === right.data.number &&
+          left.data.stack === right.data.stack &&
+          left.data.fresh === right.data.fresh,
+        description: (left, right) => left.data.pr === right.data.pr,
+        workflowRuns: (left, right) => left.data.pr === right.data.pr,
+        filesHeading: (left, right) => left.data.summary === right.data.summary,
+        file: (left, right) =>
+          left.data.file === right.data.file && left.data.viewed === right.data.viewed,
+        filesMore: (left, right) => left.data.busy === right.data.busy,
+        filters: (left, right) =>
+          left.data.filter === right.data.filter &&
+          left.data.hiddenCount === right.data.hiddenCount,
+        event: (left, right) =>
+          left.data.event.key === right.data.event.key &&
+          left.data.pr === right.data.pr &&
+          left.data.nowMs === right.data.nowMs,
+        note: (left, right) => left.data.message === right.data.message,
+        guideNotice: (left, right) =>
+          left.data.notice.kind === right.data.notice.kind &&
+          left.data.compact === right.data.compact &&
+          left.data.canWrite === right.data.canWrite &&
+          left.data.startedAt === right.data.startedAt,
+        guideOutline: (left, right) =>
+          left.data.stopCount === right.data.stopCount &&
+          left.data.fileCount === right.data.fileCount &&
+          left.data.summary === right.data.summary,
+        guideStop: (left, right) =>
+          left.data.stop === right.data.stop &&
+          left.data.position === right.data.position &&
+          left.data.last === right.data.last,
+        guideStart: (left, right) => left.data.canRewrite === right.data.canRewrite,
+      },
+    }),
+  );
+
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
-    if (pr === null) {
-      rows.replaceData([
-        detailError
-          ? {
-              type: "message",
-              key: "message",
-              data: {
-                icon: "exclamationmark.triangle",
-                title: m(
-                  msg(
-                    "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
-                    { term: changeRequestTermKind(term) },
-                  ),
-                ),
-                detail: detailError,
-              },
-            }
-          : { type: "loading", key: "loading", data: {} },
-      ]);
-      return;
-    }
-    const items: Array<ListItem<Rows>> = [
-      { type: "header", key: "header", data: { pr, section, nowMs } },
-    ];
-    if (section === "overview") {
-      if (stackState.stack !== null)
-        items.push({
-          type: "stack",
-          key: "stack",
-          data: {
-            pr,
-            stack: stackState.stack,
-            open: expanded.has("stack"),
-            fresh: stackState.isFresh,
-          },
-        });
-      items.push(
-        { type: "status", key: "status", data: { pr, activity, expanded } },
-        { type: "labels", key: "labels", data: { pr } },
-        { type: "agent", key: "agent", data: { pr } },
-        {
-          type: "description",
-          key: "description",
-          data: { pr, expanded: expanded.has("description") },
-        },
-        { type: "workflowRuns", key: "workflow-runs", data: { pr } },
-      );
+    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
+    const appendChangedFiles = (
+      items: Array<ListItem<Rows>>,
+      changedFilesCount: number | undefined,
+    ) => {
       const parsed = diff.parsed;
       if (parsed.kind === "files") {
         const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
@@ -631,15 +672,97 @@ export function PullRequestScreen() {
             summary: diff.error
               ? diff.error
               : diff.pending
-                ? `${m(
-                    msg("{count, plural, one {{count} file} other {{count} files}}", {
-                      count: pr.changedFiles,
-                    }),
-                  )} · ${m(msg("Loading…"))}`
+                ? changedFilesCount !== undefined
+                  ? `${m(
+                      msg("{count, plural, one {{count} file} other {{count} files}}", {
+                        count: changedFilesCount,
+                      }),
+                    )} · ${m(msg("Loading…"))}`
+                  : m(msg("Loading…"))
                 : m(msg("No text changes available.")),
           },
         });
       }
+    };
+
+    if (pr === null) {
+      if (identity === null) {
+        rows.replaceData([
+          detailError
+            ? {
+                type: "message",
+                key: "message",
+                data: {
+                  icon: "exclamationmark.triangle",
+                  title: m(
+                    msg(
+                      "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
+                      { term: changeRequestTermKind(term) },
+                    ),
+                  ),
+                  detail: detailError,
+                },
+              }
+            : { type: "loading", key: "loading", data: { summary: null } },
+        ]);
+        return;
+      }
+      const items: Array<ListItem<Rows>> = [
+        { type: "header", key: "header", data: { pr: identity, section, nowMs: nowMinuteMs } },
+      ];
+      if (detailError) {
+        items.push({
+          type: "message",
+          key: "message",
+          data: {
+            icon: "exclamationmark.triangle",
+            title: m(
+              msg(
+                "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
+                { term: changeRequestTermKind(term) },
+              ),
+            ),
+            detail: detailError,
+          },
+        });
+      } else if (section === "overview") {
+        items.push({ type: "loading", key: "loading", data: { summary: identity } });
+        appendChangedFiles(items, "changedFiles" in identity ? identity.changedFiles : undefined);
+      } else if (section === "guide") {
+        items.push(...guideRows);
+      } else {
+        items.push({
+          type: "note",
+          key: "activity-state",
+          data: { message: activityError ?? m(msg("Loading activity…")) },
+        });
+      }
+      rows.replaceData(items);
+      return;
+    }
+
+    const items: Array<ListItem<Rows>> = [
+      { type: "header", key: "header", data: { pr, section, nowMs: nowMinuteMs } },
+    ];
+    if (section === "overview") {
+      if (stackState.stack !== null)
+        items.push({
+          type: "stack",
+          key: "stack",
+          data: {
+            number: pr.number,
+            stack: stackState.stack,
+            fresh: stackState.isFresh,
+          },
+        });
+      items.push(
+        { type: "status", key: "status", data: { pr, activity } },
+        { type: "labels", key: "labels", data: { pr } },
+        { type: "agent", key: "agent", data: { pr } },
+        { type: "description", key: "description", data: { pr } },
+        { type: "workflowRuns", key: "workflow-runs", data: { pr } },
+      );
+      appendChangedFiles(items, pr.changedFiles);
     } else if (section === "guide") {
       items.push(...guideRows);
     } else if (activity === null) {
@@ -657,7 +780,7 @@ export function PullRequestScreen() {
       });
       const events = pullRequestActivityEvents(filtered.activity, filter.newestFirst);
       for (const event of events)
-        items.push({ type: "event", key: event.key, data: { event, pr, nowMs } });
+        items.push({ type: "event", key: event.key, data: { event, pr, nowMs: nowMinuteMs } });
       if (events.length === 0)
         items.push({
           type: "note",
@@ -680,9 +803,9 @@ export function PullRequestScreen() {
     diff.nextCursor,
     diff.parsed,
     diff.pending,
-    expanded,
     filter,
     guideRows,
+    identity,
     m,
     pr,
     rows,
@@ -714,7 +837,7 @@ export function PullRequestScreen() {
       ? ("reopen" as const)
       : null;
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
-  const definition = sourceControlClients.get(pr?.provider);
+  const definition = sourceControlClients.get(identity?.provider);
   const menuItems: MenuItem[] = [
     ...(permissions.verdicts.length > 0
       ? [
@@ -770,25 +893,25 @@ export function PullRequestScreen() {
           },
         ]
       : []),
-    ...(pr
+    ...(identity
       ? [
           {
             id: "open-on-provider",
             title: m(msg("Open on {provider}", { provider: definition.label })),
             icon: "arrow.up.right",
-            onPress: () => openUrl(pr.url),
+            onPress: () => openUrl(identity.url),
           },
           {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyText(pr.url),
+            onPress: () => copyText(identity.url),
           },
           {
             id: "share",
             title: m(msg("Share…")),
             icon: "square.and.arrow.up",
-            onPress: () => shareUrl(pr.url),
+            onPress: () => shareUrl(identity.url),
           },
         ]
       : []),
@@ -836,48 +959,69 @@ export function PullRequestScreen() {
       : []),
   ];
 
-  const overview: OverviewContextValue = {
-    params,
-    pr,
-    activity,
-    permissions,
-    action,
-    section,
-    selectSection: setSection,
-    guidesEnabled,
-    stack: stackState,
-    expanded,
-    toggleExpanded: (key) =>
+  const toggleExpanded = useCallback(
+    (key: string) =>
       setExpanded((current) => {
         const next = new Set(current);
         if (!next.delete(key)) next.add(key);
         return next;
       }),
-  };
-  const actions: ScreenActions = {
-    setFilter: (next) => {
-      if (next.bots !== filter.bots || next.resolved !== filter.resolved)
-        appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
-      setView({ kind: next.kind, newestFirst: next.newestFirst });
-    },
-    openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
-    loadMoreFiles: diff.loadMore,
-    guideNoticeAction: () => {
-      if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
-      else void guide.write();
-    },
-    openGuideStop: (position) => {
-      const written = guide.data?.guide;
-      if (written)
-        navigation.push("PullRequestGuideStop", {
-          ...params,
-          position,
-          guideHeadSha: written.headSha,
-          guideGeneratedAt: written.generatedAt,
-        });
-    },
-    rewriteGuide: () => void guide.write(),
-  };
+    [],
+  );
+  const overview: OverviewContextValue = useMemo(
+    () => ({
+      params,
+      pr,
+      activity,
+      permissions,
+      action,
+      section,
+      selectSection: setSection,
+      guidesEnabled,
+      stack: stackState,
+      expanded,
+      toggleExpanded,
+    }),
+    [
+      action,
+      activity,
+      expanded,
+      guidesEnabled,
+      params,
+      permissions,
+      pr,
+      section,
+      stackState,
+      toggleExpanded,
+    ],
+  );
+  const actions: ScreenActions = useMemo(
+    () => ({
+      setFilter: (next) => {
+        if (next.bots !== filter.bots || next.resolved !== filter.resolved)
+          appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
+        setView({ kind: next.kind, newestFirst: next.newestFirst });
+      },
+      openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+      loadMoreFiles: diff.loadMore,
+      guideNoticeAction: () => {
+        if (guideNoticeState(guide, m).kind === "unavailable") guide.refresh();
+        else void guide.write();
+      },
+      openGuideStop: (position) => {
+        const written = guide.data?.guide;
+        if (written)
+          navigation.push("PullRequestGuideStop", {
+            ...params,
+            position,
+            guideHeadSha: written.headSha,
+            guideGeneratedAt: written.generatedAt,
+          });
+      },
+      rewriteGuide: () => void guide.write(),
+    }),
+    [diff.loadMore, filter.bots, filter.resolved, guide, m, navigation, params],
+  );
 
   return (
     <OverviewContext.Provider value={overview}>

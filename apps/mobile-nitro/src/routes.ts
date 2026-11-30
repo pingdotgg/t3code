@@ -5,7 +5,9 @@ import type {
   EnvironmentId,
   ProjectId,
   PullRequestActor,
+  PullRequestListEntry,
   PullRequestReviewPosition,
+  PullRequestSummary,
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
@@ -61,6 +63,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly repository: string;
     readonly number: number;
     readonly title: string;
+    readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];

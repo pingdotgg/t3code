@@ -311,6 +311,7 @@ export function PullRequestListFilters(props: {
     <ChipRow>
       {props.savedViewsMenu}
       <FilterMenuChip
+        key="filters"
         label={count ? String(count) : m(msg("Filters"))}
         icon
         active={count > 0}
@@ -329,6 +330,7 @@ export function PullRequestListFilters(props: {
       />
       {filters.environmentLabel !== null ? (
         <FilterMenuChip
+          key="environment"
           label={filters.environmentLabel}
           accessibilityTitle={m(msg("Choose pull request environment"))}
           items={filters.environmentItems}
@@ -336,6 +338,7 @@ export function PullRequestListFilters(props: {
         />
       ) : null}
       <FilterMenuChip
+        key="state"
         label={m(STATES[filters.state])}
         active={filters.state !== "open"}
         accessibilityTitle={m(msg("Filter by state"))}
@@ -343,6 +346,7 @@ export function PullRequestListFilters(props: {
         onSelect={select}
       />
       <FilterMenuChip
+        key="involvement"
         label={m(INVOLVEMENT[filters.involvement])}
         active={filters.involvement !== "all"}
         accessibilityTitle={m(msg("Filter by involvement"))}
@@ -350,6 +354,7 @@ export function PullRequestListFilters(props: {
         onSelect={select}
       />
       <FilterMenuChip
+        key="labels"
         label={
           selectedLabelCount
             ? m(msg("Labels {count}", { count: selectedLabelCount }))
@@ -361,6 +366,7 @@ export function PullRequestListFilters(props: {
         onSelect={select}
       />
       <FilterMenuChip
+        key="author"
         label={
           author === "me"
             ? m(msg("By you"))

@@ -29,6 +29,7 @@ function entryParams(entry: EnvironmentPullRequestListEntry): DetailRoutes["Pull
     repository: entry.repository,
     number: entry.number,
     title: `#${entry.number}`,
+    initialSummary: entry,
   };
 }
 

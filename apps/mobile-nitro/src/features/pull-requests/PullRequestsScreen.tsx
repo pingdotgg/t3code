@@ -13,29 +13,18 @@ import {
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestListResult } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "react-nitro-navigation";
 import { createListDataSource, List, type ListRenderers, View } from "react-nitro-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import {
-  type ForgeEnvironment,
-  forgeEnvironmentsAtom,
-  formatQueryError,
-  type PullRequestListTarget,
-  pullRequestListsAtom,
-  pullRequestStatsAtom,
-  pullRequests,
-} from "../../state/forge.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
@@ -48,9 +37,6 @@ import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import {
   type EnvironmentPullRequestListEntry,
-  mergePullRequestLists,
-  nextPullRequestListLimit,
-  PR_LIST_PAGE_SIZE,
   pullRequestListInput,
   pullRequestListKey,
 } from "./pullRequestList.ts";
@@ -61,17 +47,23 @@ import {
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
+import { usePullRequestList } from "./usePullRequestList.ts";
 import { usePullRequestListControls } from "./usePullRequestListControls.ts";
-import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
-  filters: { readonly node: ReactNode };
+  filters: Record<string, never>;
   pullRequest: { readonly entry: EnvironmentPullRequestListEntry; readonly nowMs: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
   skeleton: { readonly index: number };
   more: { readonly loading: boolean; readonly error: string | null };
 };
+
+const FiltersBarContext = createContext<ReactNode>(null);
+
+function FiltersRow() {
+  return <>{useContext(FiltersBarContext)}</>;
+}
 
 function PullRequestRow(props: Rows["pullRequest"]) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -110,7 +102,7 @@ function MoreRow(props: Rows["more"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  filters: ({ item }) => item.data.node,
+  filters: () => <FiltersRow />,
   pullRequest: ({ item }) => <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -119,46 +111,6 @@ const renderers: ListRenderers<Rows> = {
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   more: ({ item }) => <MoreRow loading={item.data.loading} error={item.data.error} />,
 };
-
-type ListReads = ReadonlyArray<{
-  readonly target: PullRequestListTarget;
-  readonly result: AsyncResult.AsyncResult<PullRequestListResult, unknown>;
-}>;
-
-type Listing = ReturnType<typeof mergePullRequestLists>;
-
-/** The reads the list has, merged, with the failures that stopped any of them. */
-function readModel(
-  lists: ListReads,
-  environments: ReadonlyArray<ForgeEnvironment>,
-  limit: number,
-  resolve: MessageResolver,
-) {
-  const answers = lists.flatMap(({ target, result }) =>
-    AsyncResult.isSuccess(result)
-      ? [{ environmentId: target.environmentId, result: result.value }]
-      : [],
-  );
-  const failures = lists.flatMap(({ target, result }) =>
-    result._tag === "Failure"
-      ? [
-          resolve(
-            msg("{environment}: {error}", {
-              environment:
-                environments.find((e) => e.environmentId === target.environmentId)?.label ??
-                resolve(msg("Environment")),
-              error: formatQueryError(result.cause),
-            }),
-          ),
-        ]
-      : [],
-  );
-  return {
-    listing: answers.length > 0 ? mergePullRequestLists(answers, limit) : null,
-    failures,
-    waiting: lists.some(({ result }) => result.waiting),
-  };
-}
 
 export function PullRequestsScreen() {
   const theme = useTheme();
@@ -169,8 +121,6 @@ export function PullRequestsScreen() {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PR_LIST_PAGE_SIZE);
-  const [refreshing, setRefreshing] = useState(false);
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -178,79 +128,48 @@ export function PullRequestsScreen() {
     ? listControls.environmentId
     : null;
   const controls = withoutScratchProjectScope(listControls.controlsFor(environmentId), allProjects);
-  const serving = environments.filter(
-    (environment) =>
-      environment.pullRequests &&
-      (environmentId === null || environment.environmentId === environmentId) &&
-      (!controls.projectEnvironmentId ||
-        environment.environmentId === controls.projectEnvironmentId),
+  const serving = useMemo(
+    () =>
+      environments.filter(
+        (environment) =>
+          environment.pullRequests &&
+          (environmentId === null || environment.environmentId === environmentId) &&
+          (!controls.projectEnvironmentId ||
+            environment.environmentId === controls.projectEnvironmentId),
+      ),
+    [controls.projectEnvironmentId, environmentId, environments],
   );
-  const connectedIds = new Set(
-    serving.filter((environment) => environment.connected).map((e) => e.environmentId),
+  const connectedIds = useMemo(
+    () =>
+      new Set(serving.filter((environment) => environment.connected).map((e) => e.environmentId)),
+    [serving],
   );
-  const input = pullRequestListInput(controls, query, limit);
-  const targetsKey = JSON.stringify(
-    serving.map((environment) => ({ environmentId: environment.environmentId, input })),
+  const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
+  const targets = useMemo(
+    () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
+    [input, serving],
   );
-  // The scope without its page size: a longer head of the same list keeps the rows shown so far.
-  const scopeKey = JSON.stringify([serving.map((e) => e.environmentId), { ...input, limit: 0 }]);
-  const lists = useAtomValue(pullRequestListsAtom(targetsKey));
-  const read = readModel(lists, environments, limit, m);
-  // The last answered listing of this scope, keyed by the reads it came from so it is rebuilt
-  // only when they change.
-  const [held, setHeld] = useState<{ scopeKey: string; lists: unknown; listing: Listing } | null>(
-    null,
-  );
-  if (read.listing !== null && (held?.scopeKey !== scopeKey || held.lists !== lists))
-    setHeld({ scopeKey, lists, listing: read.listing });
-  const listing = held?.scopeKey === scopeKey ? held.listing : null;
-  // A longer head that failed keeps the rows shown and offers a retry in the footer.
-  const loadMoreError =
-    limit > PR_LIST_PAGE_SIZE && listing !== null && read.failures.length > 0
-      ? read.failures.join("\n")
-      : null;
+  const list = usePullRequestList(targets, environments);
+  const listing = list.listing;
 
-  const filtered =
-    listing === null
-      ? []
-      : filterPullRequestList(
-          listing.entries,
-          controls,
-          listing.viewers,
-          query,
-          listing.localSearchHosts,
-          connectedIds,
-        );
-
-  // Stats for loaded rows the list answer left at zero, like apps/mobile's visible-row backfill.
-  const statsKey = JSON.stringify(
-    serving.flatMap(({ environmentId: id }) => {
-      const refs = filtered
-        .filter((entry) => entry.environmentId === id && entry.additions + entry.deletions === 0)
-        .slice(0, 100)
-        .map(({ projectId, host, repository, number }) => ({
-          projectId,
-          host,
-          repository,
-          number,
-        }));
-      return refs.length > 0 ? [{ environmentId: id, input: { refs } }] : [];
-    }),
+  const entries = useMemo(
+    () =>
+      listing === null
+        ? []
+        : filterPullRequestList(
+            listing.entries,
+            controls,
+            listing.viewers,
+            query,
+            listing.localSearchHosts,
+            connectedIds,
+          ),
+    [connectedIds, controls, listing, query],
   );
-  const stats = useAtomValue(pullRequestStatsAtom(statsKey));
-  const statsByKey = new Map(
-    stats.map(({ environmentId: id, stat }) => [`${id}:${stat.repository}#${stat.number}`, stat]),
-  );
-  const entries = filtered.map((entry) => {
-    const stat = statsByKey.get(`${entry.environmentId}:${entry.repository}#${entry.number}`);
-    return stat && entry.additions + entry.deletions === 0
-      ? { ...entry, additions: stat.additions, deletions: stat.deletions }
-      : entry;
-  });
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
   // them filter away, like apps/mobile's known facets.
-  const facets = pullRequestListFacets(listing?.entries ?? []);
+  const facets = useMemo(() => pullRequestListFacets(listing?.entries ?? []), [listing]);
   const [known, setKnown] = useState({ environmentId, source: listing, ...facets });
   if (known.environmentId !== environmentId || known.source !== listing) {
     const same = known.environmentId === environmentId;
@@ -271,7 +190,6 @@ export function PullRequestsScreen() {
     servesPullRequests: (id) =>
       environments.find((environment) => environment.environmentId === id)?.pullRequests === true,
   });
-  const resetPaging = () => setLimit(PR_LIST_PAGE_SIZE);
   const filters = usePullRequestListFilters({
     environments: environments
       .filter((environment) => environment.pullRequests)
@@ -279,7 +197,6 @@ export function PullRequestsScreen() {
     environmentId,
     onEnvironmentChange: (next) => {
       void listControls.setEnvironmentId(next);
-      resetPaging();
     },
     value: {
       ...controls,
@@ -290,7 +207,6 @@ export function PullRequestsScreen() {
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
       // The native search field keeps its text; the list follows the rewritten query.
       if (update.query !== query) setQuery(update.query);
-      resetPaging();
     },
     authors: shownFacets.authors,
     labels: shownFacets.labels,
@@ -309,6 +225,7 @@ export function PullRequestsScreen() {
       filters={filters}
       savedViewsMenu={
         <SavedViewsChip
+          key="saved-views"
           list="pullRequest"
           matches={pullRequestViewMatches}
           scope={{ environmentId, controls, query }}
@@ -318,63 +235,86 @@ export function PullRequestsScreen() {
           onApply={(view) => {
             void listControls.applyView(view);
             setQuery(view.query.trim());
-            resetPaging();
           }}
         />
       }
     />
   );
 
-  const emptyMessage =
-    environments.length === 0
-      ? {
-          icon: "arrow.triangle.pull",
-          title: m(msg("Connect an environment")),
-          detail: m(msg("Add an environment in Settings to browse its pull requests.")),
-        }
-      : serving.length === 0 || connectedIds.size === 0
+  // Show cached entries immediately even before an environment finishes reconnecting; only show
+  // offline or skeleton states when there are no cached entries to display.
+  const emptyMessage = useMemo(
+    () =>
+      environments.length === 0
         ? {
-            icon: "wifi.slash",
-            title: m(msg("Environment offline")),
-            detail: m(msg("Reconnect to load pull requests that aren't saved on this device.")),
+            icon: "arrow.triangle.pull",
+            title: m(msg("Connect an environment")),
+            detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : read.waiting && listing === null
+        : list.waiting && listing === null
           ? null
-          : listing === null && read.failures.length > 0
+          : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
-                icon: "exclamationmark.triangle",
-                title: m(msg("Couldn't load pull requests")),
-                detail: read.failures.join("\n"),
+                icon: "wifi.slash",
+                title: m(msg("Environment offline")),
+                detail: m(msg("Reconnect to load pull requests that aren't saved on this device.")),
               }
-            : {
-                icon: "arrow.triangle.pull",
-                title: query ? m(msg("No results")) : m(msg("No matching pull requests")),
-                detail: m(
-                  msg("Pull requests from the selected environments' projects appear here."),
-                ),
-              };
-  const notices = [
-    ...(loadMoreError === null && listing !== null ? read.failures : []),
-    ...(listing?.errors.map((error) => error.message) ?? []),
-  ];
-  const hasMore = listing?.hasMore === true;
-  const loadingMore = read.waiting && read.listing === null && listing !== null;
+            : listing === null && list.failures.length > 0
+              ? {
+                  icon: "exclamationmark.triangle",
+                  title: m(msg("Couldn't load pull requests")),
+                  detail: list.failures.join("\n"),
+                }
+              : {
+                  icon: "arrow.triangle.pull",
+                  title: query ? m(msg("No results")) : m(msg("No matching pull requests")),
+                  detail: m(
+                    msg("Pull requests from the selected environments' projects appear here."),
+                  ),
+                },
+    [
+      connectedIds.size,
+      environments.length,
+      list.failures,
+      list.waiting,
+      listing,
+      m,
+      query,
+      serving.length,
+    ],
+  );
+  const notices = useMemo(
+    () => [
+      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
+      ...(listing?.errors.map((error) => error.message) ?? []),
+    ],
+    [list.failures, list.loadMoreError, listing],
+  );
 
   const [rows] = useState(() =>
     createListDataSource<Rows>({
       isContentEqualByType: {
+        filters: () => true,
         pullRequest: (left, right) =>
           pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
           Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+        notice: (left, right) => left.data.message === right.data.message,
+        message: (left, right) =>
+          left.data.icon === right.data.icon &&
+          left.data.title === right.data.title &&
+          left.data.detail === right.data.detail,
+        skeleton: (left, right) => left.data.index === right.data.index,
+        more: (left, right) =>
+          left.data.loading === right.data.loading && left.data.error === right.data.error,
       },
     }),
   );
 
-  // The native List owns its rows outside React.
+  // The native List owns its rows outside React; keep deps explicit so renders don't churn cells.
   useEffect(() => {
-    const nowMs = Date.now();
+    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     rows.replaceData([
-      { type: "filters" as const, key: "filters", data: { node: filtersNode } },
+      { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
         type: "notice" as const,
         key: `notice:${message}`,
@@ -387,75 +327,59 @@ export function PullRequestsScreen() {
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
-            data: { entry, nowMs },
+            data: { entry, nowMs: nowMinuteMs },
           }))),
-      ...((hasMore || loadMoreError !== null) && entries.length > 0
+      ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
         ? [
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${limit}:${loadMoreError === null ? "" : "error"}`,
-              data: { loading: loadingMore, error: loadMoreError },
+              key: `more:${entries.length}:${list.loadMoreError === null ? "" : "error"}`,
+              data: { loading: list.loadingMore, error: list.loadMoreError },
             },
           ]
         : []),
     ]);
-  });
+  }, [emptyMessage, entries, list.hasMore, list.loadMoreError, list.loadingMore, notices, rows]);
 
-  const refresh = () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    void Promise.all(
-      serving.map(async ({ environmentId: id }) => {
-        await runAtomCommand(
-          appAtomRegistry,
-          pullRequests.invalidate,
-          { environmentId: id, input: {} },
-          { reportFailure: false },
-        );
-        appAtomRegistry.refresh(pullRequests.list({ environmentId: id, input }));
-      }),
-    ).finally(() => setRefreshing(false));
-  };
-
-  const loadMore = () => {
-    if (!hasMore || read.waiting) return;
-    setLimit(nextPullRequestListLimit);
-  };
-  const retry = () => {
-    for (const { target, result } of lists)
-      if (result._tag === "Failure") appAtomRegistry.refresh(pullRequests.list(target));
-  };
+  const { loadMore } = list;
+  const loadMoreContext = useMemo(
+    () => ({
+      loadMore: () => loadMore(false),
+      retry: () => loadMore(true),
+    }),
+    [loadMore],
+  );
 
   const forgeTitle = useForgeListTitle("pulls");
   return (
-    <LoadMoreContext.Provider value={{ loadMore, retry }}>
-      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-        <NavigationBar
-          title={forgeTitle}
-          search={{
-            debounceMs: 180,
-            placeholder: m(msg("Search, or {example}", { example: "author:me label:bug" })),
-            onChange: (text) => {
-              setQuery(text.trim());
-              resetPaging();
-            },
-          }}
-        />
-        <List
-          dataSource={rows}
-          renderers={renderers}
-          estimatedItemSize={86}
-          contentPadding={{
-            left: insets.left,
-            right: insets.right,
-            top: 8,
-            bottom: 16,
-          }}
-          refreshControl={{ refreshing, onRefresh: refresh }}
-          layout={{ flex: 1 }}
-        />
-      </View>
-    </LoadMoreContext.Provider>
+    <FiltersBarContext.Provider value={filtersNode}>
+      <LoadMoreContext.Provider value={loadMoreContext}>
+        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+          <NavigationBar
+            title={forgeTitle}
+            search={{
+              debounceMs: 180,
+              placeholder: m(msg("Search, or {example}", { example: "author:me label:bug" })),
+              onChange: (text) => {
+                setQuery(text.trim());
+              },
+            }}
+          />
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={86}
+            contentPadding={{
+              left: insets.left,
+              right: insets.right,
+              bottom: 24,
+            }}
+            refreshControl={{ refreshing: list.refreshing, onRefresh: list.onRefresh }}
+            layout={{ flex: 1 }}
+          />
+        </View>
+      </LoadMoreContext.Provider>
+    </FiltersBarContext.Provider>
   );
 }

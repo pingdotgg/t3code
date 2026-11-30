@@ -3,7 +3,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -64,22 +64,27 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
-  return {
-    parsed,
-    /** Each loaded page's raw patch, for code excerpts. */
-    pages,
-    pending,
-    error,
-    nextCursor,
-    loadMore: () => {
-      if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
-      setState({ key, cursor: nextCursor, pages });
-    },
-    refresh: () => {
-      setState({ key, cursor: null, pages: NO_PAGES });
-      appAtomRegistry.refresh(pullRequests.diff(target));
-    },
-  };
+  const loadMore = useCallback(() => {
+    if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
+    setState({ key, cursor: nextCursor, pages });
+  }, [cursor, error, key, nextCursor, pages, pending]);
+  const refresh = useCallback(() => {
+    setState({ key, cursor: null, pages: NO_PAGES });
+    appAtomRegistry.refresh(pullRequests.diff(target));
+  }, [key, target]);
+  return useMemo(
+    () => ({
+      parsed,
+      /** Each loaded page's raw patch, for code excerpts. */
+      pages,
+      pending,
+      error,
+      nextCursor,
+      loadMore,
+      refresh,
+    }),
+    [error, loadMore, nextCursor, pages, parsed, pending, refresh],
+  );
 }
 
 /** The host's viewed marks, with this screen's presses shown until the next read has them. */
@@ -91,31 +96,40 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const server = supported ? AsyncResult.getOrElse(result, () => null) : null;
   const [presses, setPresses] = useState<Readonly<Record<string, boolean>>>({});
   const [error, setError] = useState<string | null>(null);
-  const isViewed = (path: string) =>
-    presses[path] ??
-    server?.files.some((file) => file.path === path && file.state === "viewed") ??
-    false;
-  const toggle = async (path: string) => {
-    if (!supported || !allowed || server === null) return;
-    const viewed = !isViewed(path);
-    setPresses((current) => ({ ...current, [path]: viewed }));
-    setError(null);
-    const response = await runAtomCommand(
-      appAtomRegistry,
-      pullRequests.setFilesViewed,
-      { ...target, input: { ...target.input, files: [{ path, viewed }] } },
-      { reportFailure: false },
-    );
-    const failure = commandError(response);
-    if (failure !== null) {
-      setPresses((current) => {
-        const { [path]: _, ...rest } = current;
-        return rest;
-      });
-      setError(failure);
-    }
-  };
-  return { supported: supported && allowed, isViewed, toggle, error };
+  const isViewed = useCallback(
+    (path: string) =>
+      presses[path] ??
+      server?.files.some((file) => file.path === path && file.state === "viewed") ??
+      false,
+    [presses, server],
+  );
+  const toggle = useCallback(
+    async (path: string) => {
+      if (!supported || !allowed || server === null) return;
+      const viewed = !isViewed(path);
+      setPresses((current) => ({ ...current, [path]: viewed }));
+      setError(null);
+      const response = await runAtomCommand(
+        appAtomRegistry,
+        pullRequests.setFilesViewed,
+        { ...target, input: { ...target.input, files: [{ path, viewed }] } },
+        { reportFailure: false },
+      );
+      const failure = commandError(response);
+      if (failure !== null) {
+        setPresses((current) => {
+          const { [path]: _, ...rest } = current;
+          return rest;
+        });
+        setError(failure);
+      }
+    },
+    [allowed, isViewed, server, supported, target],
+  );
+  return useMemo(
+    () => ({ supported: supported && allowed, isViewed, toggle, error }),
+    [allowed, error, isViewed, supported, toggle],
+  );
 }
 
 export function withoutTestFiles(parsed: ReviewParsedDiff, hide: boolean): ReviewParsedDiff {

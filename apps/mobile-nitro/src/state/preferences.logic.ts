@@ -8,6 +8,7 @@ import {
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -76,6 +77,7 @@ const Preferences = Schema.Struct({
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
   pullRequestListFilters: PullRequestListPreferences,
+  pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   workingShelfEnabled: Schema.Boolean,
@@ -100,6 +102,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
   pullRequestListFilters: { environmentId: null, controls: {} },
+  pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
   workingShelfEnabled: true,
@@ -152,6 +155,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       PullRequestListPreferences,
       record.pullRequestListFilters,
       DEFAULT_PREFERENCES.pullRequestListFilters,
+    ),
+    pullRequestMergeMethod: fieldOr(
+      Schema.NullOr(PullRequestMergeMethod),
+      record.pullRequestMergeMethod,
+      DEFAULT_PREFERENCES.pullRequestMergeMethod,
     ),
     // One unreadable view drops only itself, as apps/mobile's decoder does.
     pullRequestSavedViews: Array.isArray(record.pullRequestSavedViews)

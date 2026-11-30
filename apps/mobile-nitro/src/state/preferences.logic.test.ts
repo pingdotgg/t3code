@@ -40,6 +40,7 @@ describe("decodePreferences", () => {
         environmentId: null,
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
       },
+      pullRequestMergeMethod: "rebase",
       pullRequestSavedViews: [
         {
           id: "view-1",

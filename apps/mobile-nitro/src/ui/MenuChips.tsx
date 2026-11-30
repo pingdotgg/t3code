@@ -1,6 +1,16 @@
 import type { NavigationFilter } from "app-t3uikit";
-import type { ReactNode } from "react";
-import { ScrollView, ScrollViewContent, Text, View } from "react-nitro-renderer";
+import {
+  Children,
+  cloneElement,
+  createContext,
+  Fragment,
+  isValidElement,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { createListDataSource, List, type ListRenderers, Text, View } from "react-nitro-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
@@ -113,19 +123,81 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
   );
 }
 
-/** A sideways-scrolling row of chips, inset from the screen edges. */
+type ChipRows = {
+  chip: { readonly chipKey: string; readonly gap: number };
+};
+
+const ChipNodesContext = createContext<ReadonlyMap<string, ReactNode>>(new Map());
+
+function ChipCell(props: ChipRows["chip"]) {
+  const nodes = useContext(ChipNodesContext);
+  const node = nodes.get(props.chipKey);
+  if (node === undefined) return null;
+  return <View layout={{ paddingRight: props.gap, justifyContent: "center" }}>{node}</View>;
+}
+
+const chipRenderers: ListRenderers<ChipRows> = {
+  chip: ({ item }) => <ChipCell chipKey={item.data.chipKey} gap={item.data.gap} />,
+};
+
+function flattenChipChildren(children: ReactNode, prefix = ""): ReactNode[] {
+  return Children.toArray(children).flatMap((child) =>
+    isValidElement<{ readonly children?: ReactNode }>(child) && child.type === Fragment
+      ? flattenChipChildren(child.props.children, `${prefix}${String(child.key)}/`)
+      : isValidElement(child) && prefix !== ""
+        ? [cloneElement(child, { key: `${prefix}${String(child.key)}` })]
+        : [child],
+  );
+}
+
+/**
+ * A sideways-scrolling row of chips, inset from the screen edges. Uses a horizontal native List
+ * because Starlight alpha.17 constrains ScrollViewContent to the viewport width.
+ */
 export function ChipRow(props: { readonly children: ReactNode; readonly inset?: number }) {
   const inset = props.inset ?? 16;
+  const items = flattenChipChildren(props.children);
+  const entries = items.map((node, index) => ({
+    key: isValidElement(node) && node.key !== null ? String(node.key) : String(index),
+    node,
+  }));
+  const nodes = new Map(entries.map(({ key, node }) => [key, node]));
+  const keysSignature = entries.map(({ key }) => key).join("\0");
+
+  const [rows] = useState(() =>
+    createListDataSource<ChipRows>({
+      isContentEqualByType: {
+        chip: (left, right) =>
+          left.data.chipKey === right.data.chipKey && left.data.gap === right.data.gap,
+      },
+    }),
+  );
+
+  // Only replace list items when chip keys/order change; content updates flow via context so
+  // native horizontal scroll position is preserved across filter changes.
+  useEffect(() => {
+    const keys = keysSignature === "" ? [] : keysSignature.split("\0");
+    rows.replaceData(
+      keys.map((chipKey, index) => ({
+        type: "chip",
+        key: chipKey,
+        data: { chipKey, gap: index === keys.length - 1 ? 0 : 8 },
+      })),
+    );
+  }, [keysSignature, rows]);
+
   return (
-    <ScrollView
-      layout={{ flex: undefined, flexDirection: "row", height: 34, marginTop: 2, marginBottom: 8 }}
-    >
-      <ScrollViewContent
-        layout={{ flexDirection: "row", gap: 8, paddingLeft: inset, paddingRight: inset }}
-      >
-        {props.children}
-      </ScrollViewContent>
-    </ScrollView>
+    <ChipNodesContext.Provider value={nodes}>
+      <List
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        dataSource={rows}
+        renderers={chipRenderers}
+        estimatedItemSize={96}
+        contentPadding={{ left: inset, right: inset }}
+        layout={{ flex: undefined, height: 34, marginTop: 2, marginBottom: 8 }}
+      />
+    </ChipNodesContext.Provider>
   );
 }
 

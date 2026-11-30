@@ -18,7 +18,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { Icon } from "../../ui/Icon.tsx";
+import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -256,7 +256,13 @@ function TimelineComment(props: {
           layout={{ padding: 12, gap: 8, overflow: "hidden" }}
           style={{ background: theme.groupedCard, cornerRadius: 16 }}
         >
-          <View layout={long && !expanded ? { maxHeight: 240, overflow: "hidden" } : {}}>
+          <View
+            layout={
+              long && !expanded
+                ? { maxHeight: 240, overflow: "hidden" }
+                : { maxHeight: undefined, overflow: "visible" }
+            }
+          >
             <ForgeMarkdown
               text={long && !expanded ? collapsedMarkdown(comment.body) : comment.body}
             />
@@ -325,7 +331,7 @@ function TimelineDiscussion(props: {
             </Text>
           ) : (
             <>
-              <Icon name="doc.text" size={14} color={theme.iconMuted} />
+              <Icon name={fileIconName(thread.path)} size={14} color={theme.iconMuted} />
               <Text
                 fontSize={12}
 

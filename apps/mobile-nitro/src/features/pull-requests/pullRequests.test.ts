@@ -10,7 +10,17 @@ import {
 } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
 
-import { mergePullRequestLists, pullRequestListInput } from "./pullRequestList.ts";
+import {
+  appendPullRequestListPage,
+  EMPTY_PULL_REQUEST_STATS_CACHE,
+  mergeEnvironmentPullRequestPages,
+  nextPullRequestListInput,
+  pullRequestListHead,
+  pullRequestListInput,
+  pullRequestStatKey,
+  withAnsweredPullRequestStats,
+  withListedPullRequests,
+} from "./pullRequestList.ts";
 import {
   canPerformPullRequestAction,
   pullRequestReviewSummary,
@@ -60,12 +70,11 @@ function listResult(
 }
 
 describe("pullRequestListInput", () => {
-  it("moves search qualifiers into filters and keeps the free text", () => {
+  it("moves search qualifiers into filters and keeps a stable head limit", () => {
     expect(
       pullRequestListInput(
         { state: "open", involvement: "all", filters: {}, sort: "updated" },
         "author:octo flaky test",
-        30,
       ),
     ).toEqual({
       state: "open",
@@ -77,36 +86,74 @@ describe("pullRequestListInput", () => {
   });
 });
 
-describe("mergePullRequestLists", () => {
+describe("pull request list pagination and stats cache", () => {
   const first = EnvironmentId.make("env-a");
   const second = EnvironmentId.make("env-b");
 
-  it("lists a pull request two environments share once, newest first", () => {
-    const merged = mergePullRequestLists(
-      [
-        { environmentId: first, result: listResult([entry(1, "2026-11-01T00:00:00Z")]) },
-        {
-          environmentId: second,
-          result: listResult([entry(1, "2026-11-01T00:00:00Z"), entry(2, "2026-11-02T00:00:00Z")]),
-        },
-      ],
-      30,
-    );
+  it("merges environment pages once per PR, newest first", () => {
+    const merged = mergeEnvironmentPullRequestPages([
+      {
+        environmentId: first,
+        pages: pullRequestListHead(null, listResult([entry(1, "2026-11-01T00:00:00Z")])),
+      },
+      {
+        environmentId: second,
+        pages: pullRequestListHead(
+          null,
+          listResult([entry(1, "2026-11-01T00:00:00Z"), entry(2, "2026-11-02T00:00:00Z")]),
+        ),
+      },
+    ]);
     expect(merged.entries.map((row) => [row.number, row.environmentId])).toEqual([
       [2, second],
       [1, first],
     ]);
-    expect(merged.hasMore).toBe(false);
   });
 
-  it("offers more while any host is truncated or has cursors, up to the cap", () => {
-    const truncated = [{ environmentId: first, result: listResult([], { truncated: true }) }];
-    const cursored = [
-      { environmentId: first, result: listResult([], { nextCursors: { a: "1" } }) },
-    ];
-    expect(mergePullRequestLists(truncated, 30).hasMore).toBe(true);
-    expect(mergePullRequestLists(cursored, 30).hasMore).toBe(true);
-    expect(mergePullRequestLists(truncated, 500).hasMore).toBe(false);
+  it("advances via cursors first, then truncated limit up to the cap", () => {
+    const baseInput = pullRequestListInput(
+      { state: "open", involvement: "all", filters: {}, sort: "updated" },
+      "",
+    );
+    const cursored = pullRequestListHead(null, listResult([], { nextCursors: { a: "cursor-1" } }));
+    expect(nextPullRequestListInput(cursored, baseInput)).toEqual({
+      ...baseInput,
+      limit: 30,
+      cursors: { a: "cursor-1" },
+    });
+
+    const appended = appendPullRequestListPage(
+      cursored,
+      listResult([entry(2, "2026-11-02T00:00:00Z")], { truncated: true }),
+      { ...baseInput, limit: 30, cursors: { a: "cursor-1" } },
+    );
+    expect(appended.continued).toBe(true);
+    expect(nextPullRequestListInput(appended, baseInput)).toEqual({ ...baseInput, limit: 60 });
+    expect(nextPullRequestListInput({ ...appended, limit: 500 }, baseInput)).toBeNull();
+  });
+
+  it("caches diff stats and invalidates only rows whose updatedAt moved", () => {
+    const pr1 = entry(1, "2026-11-01T00:00:00Z");
+    const pr2 = entry(2, "2026-11-01T00:00:00Z");
+    const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [pr1, pr2]);
+    const statsInput = {
+      refs: [{ projectId, host: "github.com", repository: "t3/code", number: 1 }],
+    };
+    const cached = withAnsweredPullRequestStats(listed.cache, statsInput, [
+      {
+        projectId,
+        host: "github.com",
+        repository: "t3/code",
+        number: 1,
+        additions: 12,
+        deletions: 4,
+      },
+    ]);
+    expect(cached.stats.get(pullRequestStatKey(pr1))?.additions).toBe(12);
+
+    const moved = withListedPullRequests(cached, [entry(1, "2026-11-02T00:00:00Z"), pr2]);
+    expect(moved.cache.stats.has(pullRequestStatKey(pr1))).toBe(false);
+    expect(moved.refresh).toEqual([statsInput]);
   });
 });
 
@@ -196,9 +243,11 @@ describe("pull request actions", () => {
     expect(canPerformPullRequestAction(actionDetail({ state: "merged" }), "close")).toBe(false);
   });
 
-  it("falls back from a disallowed merge method to one the repository allows", () => {
+  it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
     const detail = actionDetail();
-    expect(resolveMergeMethod(detail, "rebase")).toBe("rebase");
-    expect(resolveMergeMethod(detail, null)).toBe("merge");
+    expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, "rebase", "merge")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, "squash", "rebase")).toBe("rebase");
+    expect(resolveMergeMethod(detail, null, null, null)).toBe("merge");
   });
 });

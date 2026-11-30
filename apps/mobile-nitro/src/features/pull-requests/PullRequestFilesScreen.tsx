@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
 import {
   createListDataSource,
@@ -15,7 +15,7 @@ import {
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
-import { Icon } from "../../ui/Icon.tsx";
+import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -73,7 +73,7 @@ function FileRow(props: Rows["file"]) {
         paddingBottom: 8,
       }}
     >
-      <Icon name="doc.text" size={17} color={theme.secondary} />
+      <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {file.path.split("/").at(-1) ?? file.path}
@@ -168,17 +168,36 @@ export function PullRequestFilesScreen() {
   const [hideTests, setHideTests] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const parsed = withoutTestFiles(diff.parsed, hideTests);
-  const [rows] = useState(() => createListDataSource<Rows>());
-  const actions: Actions = {
-    openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
-    toggleDirectory: (directory) =>
-      setCollapsed((current) => {
-        const next = new Set(current);
-        if (!next.delete(directory)) next.add(directory);
-        return next;
-      }),
-    loadMore: diff.loadMore,
-  };
+  const [rows] = useState(() =>
+    createListDataSource<Rows>({
+      isContentEqualByType: {
+        summary: (left, right) => left.data.text === right.data.text,
+        directory: (left, right) =>
+          left.data.directory === right.data.directory &&
+          left.data.collapsed === right.data.collapsed,
+        file: (left, right) =>
+          left.data.file === right.data.file && left.data.viewed === right.data.viewed,
+        more: (left, right) => left.data.busy === right.data.busy,
+        message: (left, right) =>
+          left.data.icon === right.data.icon &&
+          left.data.title === right.data.title &&
+          left.data.detail === right.data.detail,
+      },
+    }),
+  );
+  const actions: Actions = useMemo(
+    () => ({
+      openFile: (path) => navigation.push("PullRequestDiff", { ...params, path }),
+      toggleDirectory: (directory) =>
+        setCollapsed((current) => {
+          const next = new Set(current);
+          if (!next.delete(directory)) next.add(directory);
+          return next;
+        }),
+      loadMore: diff.loadMore,
+    }),
+    [diff.loadMore, navigation, params],
+  );
 
   // The native List owns its rows outside React.
   useEffect(() => {

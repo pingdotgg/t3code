@@ -10,6 +10,7 @@
 #import "ENRMSpoilerTapUtils.h"
 #import "ENRMTextInteractionUtils.h"
 #import "ENRMTextRenderer.h"
+#import "ENRMVisibleArea.h"
 #import "EditMenuUtils.h"
 #import "EnrichedMarkdownInternalText.h"
 #import "LinkTapUtils.h"
@@ -291,10 +292,29 @@ static NSArray<LinkVariantConfig *> *T3LinkVariants(id value)
   CGFloat _segmentLayoutHeight;
   UIContentSizeCategory _segmentLayoutContentSize;
   std::vector<CGRect> _segmentFrames;
-  NSArray<CALayer *> *_positionLayers;
+  ENRMVisibleArea *_visibleArea;
+  NSArray<CALayer *> *_observedLayers;
+  CGFloat _lastLaidOutHeight;
 }
 
-static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
+static void *kT3MarkdownGeometryContext = &kT3MarkdownGeometryContext;
+
+static void T3UpdateNestedTextViewports(UIView *view, ENRMVisibleArea *area, BOOL refresh)
+{
+  for (UIView *subview in view.subviews) {
+    if ([subview isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)subview;
+      text.visibleArea = area;
+      if (refresh) {
+        [text refreshAfterWindowAttach];
+      } else {
+        [text updateViewport];
+      }
+    } else if (![subview isKindOfClass:[UITextView class]]) {
+      T3UpdateNestedTextViewports(subview, area, refresh);
+    }
+  }
+}
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
@@ -313,6 +333,7 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
     _linkMenus.onPress = ^(NSString *url, NSString *pattern, NSString *itemText) {
       [weakSelf linkMenuItem:itemText pressedForURL:url];
     };
+    _visibleArea = [[ENRMVisibleArea alloc] initWithView:self onChange:^{ [weakSelf updateDrawnSegments]; }];
     _segmentViews = [NSMutableArray array];
     _segmentSignatures = [NSMutableArray array];
     _layoutDirection = UIApplication.sharedApplication.userInterfaceLayoutDirection ==
@@ -338,6 +359,7 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
                             T3NitroMarkdownView *strongSelf = weakSelf;
                             EnrichedMarkdownInternalText *view =
                                 [[EnrichedMarkdownInternalText alloc] initWithConfig:strongSelf->_config];
+                            view.visibleArea = strongSelf->_visibleArea;
                             ENRMTapRecognizer *tap = [[ENRMTapRecognizer alloc] initWithTarget:strongSelf
                                                                                         action:@selector(textTapped:)];
                             [view.textView addGestureRecognizer:tap];
@@ -801,6 +823,8 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
 {
   [super layoutSubviews];
   [self renderIfNeeded];
+  CGFloat previousHeight = _lastLaidOutHeight;
+  _lastLaidOutHeight = self.bounds.size.height;
   if (self.bounds.size.width > 0 && _segmentViews.count > 0) {
     [self measureSegmentsForWidth:self.bounds.size.width];
     for (NSUInteger index = 0; index < _segmentViews.count; index++) {
@@ -811,13 +835,12 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
       }
     }
     // Text draws only its on-screen part and starts following scrolling when it first works that
-    // out while in a window. Segments built or resized here after window attach (a list cell
-    // filled once already on screen) would otherwise stay blank until something scrolls.
+    // out while in a window. Expanding a clipped container also reveals previously hidden tiles.
     if (self.window != nil) {
-      for (UIView *segment in _segmentViews) {
-        if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-          [(EnrichedMarkdownInternalText *)segment updateViewport];
-        }
+      if (self.bounds.size.height > previousHeight + 0.5 && previousHeight > 0) {
+        [self refreshTextSegments];
+      } else {
+        [self updateDrawnSegments];
       }
     }
   }
@@ -826,7 +849,7 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
-  [self observePositions];
+  [self observeGeometry];
   if (self.window == nil) {
     return;
   }
@@ -835,17 +858,20 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
 
 - (void)dealloc
 {
-  for (CALayer *layer in _positionLayers) {
-    [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownPositionContext];
+  for (CALayer *layer in _observedLayers) {
+    [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
+    [layer removeObserver:self forKeyPath:@"bounds" context:kT3MarkdownGeometryContext];
   }
 }
 
-/// Text follows its scroll view's bounds, but a list also moves cells (and a cell its rows) without
-/// scrolling, such as when self-sizing settles. Positions up to the scroll view cover those moves.
-- (void)observePositions
+/// Text follows its scroll view's bounds, but a list also moves or resizes cells (e.g. expanding a
+/// collapsed description) without scrolling. Observing position and bounds up to the scroll view
+/// keeps the drawn tiles synced across layout changes.
+- (void)observeGeometry
 {
-  for (CALayer *layer in _positionLayers) {
-    [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownPositionContext];
+  for (CALayer *layer in _observedLayers) {
+    [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
+    [layer removeObserver:self forKeyPath:@"bounds" context:kT3MarkdownGeometryContext];
   }
   NSMutableArray<CALayer *> *layers = [NSMutableArray array];
   if (self.window != nil) {
@@ -853,9 +879,10 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
       [layers addObject:view.layer];
     }
   }
-  _positionLayers = layers;
+  _observedLayers = layers;
   for (CALayer *layer in layers) {
-    [layer addObserver:self forKeyPath:@"position" options:0 context:kT3MarkdownPositionContext];
+    [layer addObserver:self forKeyPath:@"position" options:0 context:kT3MarkdownGeometryContext];
+    [layer addObserver:self forKeyPath:@"bounds" options:0 context:kT3MarkdownGeometryContext];
   }
 }
 
@@ -864,13 +891,22 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change
                        context:(void *)context
 {
-  if (context != kT3MarkdownPositionContext) {
+  if (context != kT3MarkdownGeometryContext) {
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
     return;
   }
+  [self updateDrawnSegments];
+}
+
+- (void)updateDrawnSegments
+{
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      [(EnrichedMarkdownInternalText *)segment updateViewport];
+      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
+      text.visibleArea = _visibleArea;
+      [text updateViewport];
+    } else {
+      T3UpdateNestedTextViewports(segment, _visibleArea, NO);
     }
   }
 }
@@ -879,7 +915,11 @@ static void *kT3MarkdownPositionContext = &kT3MarkdownPositionContext;
 {
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
-      [(EnrichedMarkdownInternalText *)segment refreshAfterWindowAttach];
+      EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)segment;
+      text.visibleArea = _visibleArea;
+      [text refreshAfterWindowAttach];
+    } else {
+      T3UpdateNestedTextViewports(segment, _visibleArea, YES);
     }
   }
 }

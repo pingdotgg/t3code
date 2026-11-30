@@ -333,12 +333,18 @@ export function allowedMergeMethods(pr: ActionDetail) {
   return pr.capabilities.mergeMethods.filter((method) => pr.mergeCapabilities[method]);
 }
 
-/** The chosen method if the host still allows it, else squash, else the first it allows. */
-export function resolveMergeMethod(pr: ActionDetail, selected: PullRequestMergeMethod | null) {
+/** The chosen method, project default, saved preference, squash, or first allowed method. */
+export function resolveMergeMethod(
+  pr: ActionDetail,
+  selected: PullRequestMergeMethod | null,
+  projectDefault?: PullRequestMergeMethod | null,
+  savedPreference?: PullRequestMergeMethod | null,
+) {
   const methods = allowedMergeMethods(pr);
   return (
-    [selected, "squash" as const].find((method) => method != null && methods.includes(method)) ??
-    methods[0]
+    [selected, projectDefault, savedPreference, "squash" as const].find(
+      (method) => method != null && methods.includes(method),
+    ) ?? methods[0]
   );
 }
 
@@ -429,12 +435,29 @@ export function pullRequestListReview(
   entry: Pick<PullRequestListEntry, "reviewDecision" | "viewerReviewRequested">,
 ) {
   if (entry.reviewDecision === "changes-requested")
-    return { icon: "person.fill.xmark", tone: "danger" } as const;
+    return {
+      icon: "person.fill.xmark",
+      tone: "danger",
+      label: msg("Changes requested"),
+    } as const;
   if (entry.reviewDecision === "approved")
-    return { icon: "person.fill.checkmark", tone: "success" } as const;
-  if (entry.viewerReviewRequested) return { icon: "person.badge.clock", tone: "warning" } as const;
+    return {
+      icon: "person.fill.checkmark",
+      tone: "success",
+      label: msg("Reviews approved"),
+    } as const;
+  if (entry.viewerReviewRequested)
+    return {
+      icon: "person.badge.clock",
+      tone: "warning",
+      label: msg("Your review requested"),
+    } as const;
   if (entry.reviewDecision === "review-required")
-    return { icon: "person.badge.clock", tone: "muted" } as const;
+    return {
+      icon: "person.badge.clock",
+      tone: "muted",
+      label: msg("Review required"),
+    } as const;
   return null;
 }
 

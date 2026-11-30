@@ -8,6 +8,7 @@ import {
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
+import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
   isListScrolling()
@@ -90,6 +92,14 @@ const paths = {
   thread: (environmentId: EnvironmentId, threadId: string) =>
     `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
 };
+
+const sharedQueryStore = createEnvironmentQueryStore({
+  readFile: (path) => t3Platform().readCacheFile(path),
+  writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
+  waitUntilIdle: waitUntilScrollIdle,
+});
+
+export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
 
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
@@ -223,8 +233,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
-    clear: Effect.fn("NitroCache.clear")((environmentId) =>
-      remove(paths.environment(environmentId), "clear-environment"),
-    ),
+    clear: Effect.fn("NitroCache.clear")((environmentId) => {
+      sharedQueryStore.clearEnvironment(environmentId);
+      return remove(paths.environment(environmentId), "clear-environment");
+    }),
   });
 });
