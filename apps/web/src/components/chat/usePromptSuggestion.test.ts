@@ -77,6 +77,7 @@ describe("promptSuggestionToShow", () => {
   const base = {
     environmentId,
     predicted: null,
+    running: false,
     latestRunId,
     quickPrompt: "$bro where we at",
     dismissed: new Set<string>(),
@@ -101,5 +102,13 @@ describe("promptSuggestionToShow", () => {
     expect(
       promptSuggestionToShow({ ...base, predicted, dismissed: new Set([first!.key, second!.key]) }),
     ).toBeNull();
+  });
+
+  it("offers only the quick prompt while the chat is working", () => {
+    const predicted = { runId: latestRunId, text: "Run the tests" };
+    expect(promptSuggestionToShow({ ...base, predicted, running: true })?.text).toBe(
+      "$bro where we at",
+    );
+    expect(promptSuggestionToShow({ ...base, running: true, quickPrompt: "" })).toBeNull();
   });
 });

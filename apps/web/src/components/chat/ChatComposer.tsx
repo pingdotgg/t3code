@@ -2638,12 +2638,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread,
     activeThreadRuns,
     settings.quickPrompt,
+    phase === "running",
   );
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
   const offeredPromptSuggestion =
-    phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
     !speechInput.freezesEditor &&
