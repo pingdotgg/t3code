@@ -557,6 +557,11 @@ export const make = Effect.gen(function* () {
     }
 
     yield* closeServiceScope(target.environmentId);
+    yield* Ref.update(removedEnvironmentIds, (current) => {
+      const next = new Set(current);
+      next.delete(target.environmentId);
+      return next;
+    });
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.set(target.environmentId, entry);
