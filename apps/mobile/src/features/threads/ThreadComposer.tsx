@@ -504,9 +504,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const suggestion = offeredPromptSuggestion;
     if (suggestion === null) return;
     // The tap can commit a pending autocorrection; text it leaves in the draft wins. Write the
-    // draft checked here: a queued edit can become the active draft during the flush.
+    // draft checked here: a queued edit can become the active draft during the flush, and /clear
+    // can arm a fresh session that can't see what the suggestion refers to.
     await inputRef.current?.flushPendingInput();
-    if (getComposerDraftSnapshot(composerDraftKey).text !== "") return;
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    if (draft.text !== "" || draft.freshContext === true) return;
     setComposerDraftText(composerDraftKey, suggestion);
     composerMenu.onSelectionChange({ start: suggestion.length, end: suggestion.length });
   };
