@@ -164,10 +164,7 @@ interface PromptStashStoreState {
     /** False for failed writes or in-memory fallback; the entry will not survive reload. */
     durable: boolean;
   };
-  settleQueuedMove: (
-    entryId: string,
-    outcome?: "publish" | "discard",
-  ) => { entry: PromptStashEntry | null; written: boolean };
+  settleQueuedMove: (entryId: string, outcome?: "publish" | "discard") => { written: boolean };
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
@@ -208,7 +205,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const entries = latestEntries(get().entries);
     const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
     const move = entry?.queuedMove;
-    if (!move?.pending) return { entry, written: entry !== null };
+    if (!move?.pending) return { written: entry !== null };
     const nextEntries =
       outcome === "discard"
         ? entries.filter((candidate) => candidate.id !== entryId)
@@ -220,7 +217,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 
     const { written } = persistEntries(nextEntries);
     if (written) set({ entries: nextEntries });
-    return { entry, written };
+    return { written };
   },
   takeEntry: (entryId) => {
     const entries = latestEntries(get().entries);
