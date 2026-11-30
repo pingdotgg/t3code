@@ -10852,6 +10852,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : latestLifecycle?.subtype === "task_notification"
                   ? latestLifecycle
                   : undefined;
+            const result =
+              held !== undefined && completion === held
+                ? subagent.lastAssistantText
+                : completion?.summary;
             yield* updateClaudeSubagentNode({
               context: input.context,
               taskId,
@@ -10860,15 +10864,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : input.interrupted
                   ? "cancelled"
                   : "failed",
-              ...(completion === undefined
-                ? {}
-                : {
-                    workflowFrame: completion,
-                    result:
-                      held === completion
-                        ? (subagent.lastAssistantText ?? undefined)
-                        : completion.summary,
-                  }),
+              ...(completion === undefined ? {} : { workflowFrame: completion }),
+              ...(result == null ? {} : { result }),
               processExited: true,
               onlyIfRunningInRun: subagent.task.runId,
             });
