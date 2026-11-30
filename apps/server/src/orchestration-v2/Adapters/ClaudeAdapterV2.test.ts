@@ -20098,11 +20098,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     { scenario: "a local rename", expectedStatus: "failed" },
     { scenario: "a successful reply held for a discarded steer", expectedStatus: "completed" },
     { scenario: "a successful user turn followed by an API failure", expectedStatus: "completed" },
+    { scenario: "an API failure on a replacement query", expectedStatus: "completed" },
+    { scenario: "a newer wake starting with an assistant frame", expectedStatus: "completed" },
+    { scenario: "a newer wake starting with an init frame", expectedStatus: "completed" },
   ] as const)(
     "replays a buffered wake limit after $scenario as $expectedStatus",
     ({ scenario, expectedStatus }) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
         const startTurn = (ordinal: number, text: string, continuation = false) =>
           Effect.gen(function* () {
             const input = makeClaudeTestTurnInput({
@@ -20113,6 +20116,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               providerTurnOrdinal: ordinal,
               text,
               attachments: [],
+              ...(scenario === "an API failure on a replacement query" && ordinal === 3
+                ? { runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "auto" } }
+                : {}),
               ...(continuation
                 ? { messageCreatedBy: "agent", messageCreationSource: "provider" }
                 : {}),
@@ -20121,9 +20127,24 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             return input;
           });
 
+        const modelUsage = (inputTokens: number, outputTokens: number) => ({
+          [CLAUDE_TEST_MODEL_SELECTION.model]: {
+            inputTokens,
+            outputTokens,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            webSearchRequests: 0,
+            costUSD: 0,
+            contextWindow: 200_000,
+            maxOutputTokens: 32_000,
+          },
+        });
         yield* startTurn(1, "Run the build in the background.");
         yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
-        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({ ...turnOneResult, modelUsage: modelUsage(1, 1) }),
+        );
         yield* harness.awaitTerminal(1);
 
         yield* harness.offerAndWait(wakeNotification);
@@ -20163,6 +20184,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               cache_creation_input_tokens: 0,
               cache_read_input_tokens: 0,
             },
+            modelUsage: modelUsage(11, 7),
           }),
         );
         yield* harness.awaitContinuation(1);
@@ -20173,6 +20195,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const rootResult = makeResultFrame({
           uuid: "00000000-0000-4000-8000-000000000638",
           result: "The build passed.",
+          modelUsage: modelUsage(12, 8),
         });
         if (rename) {
           yield* harness.offerAndWait(
@@ -20224,16 +20247,45 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.equal(harness.terminalEvents()[1]?.status, "completed");
 
         let continuationOrdinal = 3;
-        if (scenario === "a successful user turn followed by an API failure") {
+        const replacesQuery = scenario === "an API failure on a replacement query";
+        if (scenario === "a successful user turn followed by an API failure" || replacesQuery) {
           yield* startTurn(3, "Show me the test output.");
+          assert.lengthOf(harness.processQueues, replacesQuery ? 2 : 1);
           yield* harness.offerAndWait(liveProcessFailedResult);
           yield* harness.awaitTerminal(3);
           assert.equal(harness.terminalEvents()[2]?.status, "failed");
           continuationOrdinal = 4;
         }
 
+        const startsWithAssistant = scenario === "a newer wake starting with an assistant frame";
+        const startsWithInit = scenario === "a newer wake starting with an init frame";
+        const newerWake = startsWithAssistant || startsWithInit;
+        if (startsWithAssistant) {
+          yield* harness.offerAndWait(
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-000000000642",
+              text: "The second build passed.",
+            }),
+          );
+        } else if (startsWithInit) {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({ ...wakeTurnInit, uuid: "00000000-0000-4000-8000-000000000643" }),
+          );
+        }
+
         const promptCount = harness.offeredMessages.length;
         yield* startTurn(continuationOrdinal, "Background task completed.", true);
+        if (newerWake) {
+          assert.lengthOf(harness.terminalEvents(), continuationOrdinal - 1);
+          yield* harness.offerAndWait(
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-000000000644",
+              result: "The second build passed.",
+              origin: { kind: "task-notification" },
+              modelUsage: modelUsage(15, 11),
+            }),
+          );
+        }
         yield* harness.awaitTerminal(continuationOrdinal);
         const terminal = harness.terminalEvents().at(-1);
         assert.equal(terminal?.status, expectedStatus);
@@ -20247,9 +20299,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         assert.equal(settledWake?.type, "provider_turn.updated");
         if (settledWake?.type === "provider_turn.updated") {
-          assert.include(settledWake.providerTurn.turnTokenUsage, {
-            inputTokens: 7,
-            outputTokens: 3,
+          assert.deepInclude(settledWake.providerTurn.turnTokenUsage, {
+            inputTokens: newerWake ? 8 : 7,
+            outputTokens: newerWake ? 4 : 3,
+            otherUsage: newerWake
+              ? { inputTokens: 5, outputTokens: 5 }
+              : { inputTokens: 3, outputTokens: 3 },
           });
         }
         assert.lengthOf(harness.offeredMessages, promptCount);

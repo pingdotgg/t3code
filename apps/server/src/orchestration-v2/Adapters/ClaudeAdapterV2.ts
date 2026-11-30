@@ -14641,7 +14641,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedWithApiModelId: compiledSelection.apiModelId,
             closed,
             lastTurn: null,
-            lastSuccessfulRootResult: undefined,
+            lastSuccessfulRootResult:
+              existing?.nativeThreadId === nativeThreadId
+                ? existing.lastSuccessfulRootResult
+                : undefined,
             promptEchoMode: "unknown",
             requestedPermissionMode: queryOptions.permissionMode,
             openedPermissionMode: queryOptions.permissionMode,
@@ -15251,9 +15254,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
-                const wakeLimitRecovered =
-                  supersededRateLimit &&
-                  !drained.slice(resultIndex + 1).some(isClaudeTurnStartMessage);
+                // An earlier root frame belongs to the rejected wake. Only frames after
+                // its result can show that a newer wake is still running.
+                const newerWakeStarted =
+                  supersededRateLimit && drained.slice(resultIndex + 1).some(isClaudeRootTurnFrame);
+                if (newerWakeStarted) {
+                  context.steeredSegmentUsage.push(lastResult.usage);
+                  context.steeredLedgerUsage = addClaudeLedgerUsage(
+                    context.steeredLedgerUsage,
+                    resultLedgerUsage.get(lastResult),
+                  );
+                }
+                const wakeLimitRecovered = supersededRateLimit && !newerWakeStarted;
                 if (
                   wakeAbsorbed ||
                   wakeLimitRecovered ||
