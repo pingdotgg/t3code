@@ -1959,8 +1959,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       snapshot: { directory: string; cursor: number; output: string },
       settled = false,
     ) {
-      let { cursor, output } = snapshot;
-      let jumpedToTail = false;
       const readPage = (cursor: number, limit: number) =>
         client.shell.output({
           id: Shell.ID.make(id),
@@ -1968,52 +1966,67 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           cursor,
           limit,
         });
-      // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
-      for (let page = 0; page < (settled ? 5 : 4); page++) {
-        const { data } = yield* readPage(cursor, 65536);
-        let pageOutput = data.output;
-        if (jumpedToTail && pageOutput.startsWith("\uFFFD")) {
-          // Include enough preceding bytes to decode any character crossing the jump.
-          // Decoding the same prefix alone tells us where to cut the overlapping text.
-          const contextStart = Math.max(0, cursor - 3);
-          const context = yield* Effect.all([
-            readPage(contextStart, cursor - contextStart),
-            readPage(contextStart, data.cursor - contextStart),
-          ]).pipe(Effect.option);
-          if (Option.isSome(context)) {
-            const [{ data: prefix }, { data: overlap }] = context.value;
-            const cut = prefix.output.length;
-            const aligned = overlap.output.slice(
-              splitsSurrogatePair(overlap.output, cut) ? cut + 1 : cut,
-            );
-            const removed = pageOutput.length - aligned.length;
-            if (
-              prefix.cursor === cursor &&
-              overlap.cursor === data.cursor &&
-              removed > 0 &&
-              removed <= 3 &&
-              pageOutput.startsWith("\uFFFD".repeat(removed)) &&
-              pageOutput.slice(removed) === aligned
-            ) {
-              pageOutput = aligned;
-            }
+      const { cursor, output, boundary } = yield* Effect.gen(function* () {
+        let { cursor, output } = snapshot;
+        let jumpedToTail = false;
+        let boundary:
+          | { start: number; end: number; pageOutput: string; trimmed: number }
+          | undefined;
+        // Bound each read and retained UI text; the native byte cursor must never use JS string lengths.
+        for (let page = 0; page < (settled ? 5 : 4); page++) {
+          const { data } = yield* readPage(cursor, 65536);
+          if (jumpedToTail && data.output.startsWith("\uFFFD")) {
+            boundary = { start: cursor, end: data.cursor, pageOutput: data.output, trimmed: 0 };
+          }
+          jumpedToTail = false;
+          output += data.output;
+          const start = Math.max(0, output.length - 262144);
+          const cut = splitsSurrogatePair(output, start) ? start + 1 : start;
+          output = output.slice(cut);
+          if (boundary !== undefined) boundary.trimmed += cut;
+          const previous = cursor;
+          cursor = data.cursor;
+          if (data.cursor >= data.size || data.cursor <= previous) break;
+          if (settled && data.size - data.cursor > 262144) {
+            cursor = data.size - 262144;
+            output = "";
+            jumpedToTail = true;
+            boundary = undefined;
           }
         }
-        jumpedToTail = false;
-        output += pageOutput;
-        const start = Math.max(0, output.length - 262144);
-        output = output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
-        const previous = cursor;
-        cursor = data.cursor;
-        if (data.cursor >= data.size || data.cursor <= previous) break;
-        if (settled && data.size - data.cursor > 262144) {
-          cursor = data.size - 262144;
-          output = "";
-          jumpedToTail = true;
-        }
-      }
-      return { cursor, output };
-    }, Effect.timeout(INVENTORY_TIMEOUT));
+        return { cursor, output, boundary };
+      }).pipe(Effect.timeout(INVENTORY_TIMEOUT));
+
+      if (boundary === undefined || boundary.trimmed >= 3) return { cursor, output };
+      const { start, end, pageOutput, trimmed } = boundary;
+      // Repair is optional once the full tail is available. Its deadline cannot discard the refresh.
+      const contextStart = Math.max(0, start - 3);
+      const context = yield* Effect.all([
+        readPage(contextStart, start - contextStart),
+        readPage(contextStart, end - contextStart),
+      ]).pipe(Effect.timeout("1 second"), Effect.option);
+      if (Option.isNone(context)) return { cursor, output };
+
+      // Decode the same prefix alone to locate the cut in the overlapping text.
+      const [{ data: prefix }, { data: overlap }] = context.value;
+      const cut = prefix.output.length;
+      const aligned = overlap.output.slice(
+        splitsSurrogatePair(overlap.output, cut) ? cut + 1 : cut,
+      );
+      const removed = pageOutput.length - aligned.length;
+      return {
+        cursor,
+        output:
+          prefix.cursor === start &&
+          overlap.cursor === end &&
+          removed > trimmed &&
+          removed <= 3 &&
+          pageOutput.startsWith("\uFFFD".repeat(removed)) &&
+          pageOutput.slice(removed) === aligned
+            ? output.slice(removed - trimmed)
+            : output,
+      };
+    });
 
     const readShellOutput = Effect.fn("OpenCode2Adapter.readShellOutput")(function* (
       id: string,
