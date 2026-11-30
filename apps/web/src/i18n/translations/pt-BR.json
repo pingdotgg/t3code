@@ -512,7 +512,7 @@
   "f5bf314f4bd18441": "Este dispositivo está aguardando aprovação no host.",
   "94c2caab0a9d17a6": "O ambiente não conseguiu autorizar a conexão.",
   "d084f7f88e5bf041": "{host} travou por {seconds}s",
-  "ca97b6934f016952": "A CPU está sobrecarregada (carga {load} em {cpuCount} núcleos).",
+  "08b9f06856f3c309": "A CPU está sobrecarregada (carga {load} em {cpuCount, plural, one {{cpuCount} núcleo} other {{cpuCount} núcleos}}).",
   "93e37fedae7eaa5b": "O T3 Code em {host} estava ocupado demais para responder.",
   "5c5941732d5dfac6": "Os detalhes de pareamento são inválidos.",
   "b8ca23ad7dda376e": "Esse endereço leva a {host}, outra máquina. Adicione-a como um ambiente próprio.",
