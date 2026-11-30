@@ -111,7 +111,30 @@ const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
 
 const SUBAGENTS_STILL_WORK =
-  "Background subagents are still working in this thread. Move it once they finish, or stop them.";
+  "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
+
+const MAX_SUBAGENTS_CARRIED = 500;
+const MAX_SUBAGENT_REPORT_CHARS = 8_000;
+const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
+/** Below what one imported message carries, so the end of the list is never cut off. */
+const MAX_SUBAGENT_LISTING_CHARS = 190_000;
+
+/** Where the work from a subagent's own checkout went: a branch there, or why it stayed. */
+interface SubagentWork {
+  readonly branch?: string;
+  readonly commit?: string;
+  readonly uncommitted: boolean;
+  readonly left?: string;
+}
+
+/** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
+const movedBranch = (handoffId: string, index: number, from: string | null) => {
+  const slug = (from ?? "")
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
+};
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
@@ -261,35 +284,145 @@ const make = Effect.gen(function* () {
   });
 
   /** The conversation as the thread there will see it. */
-  const conversation = (threadId: ThreadId) =>
+  /** The thread's subagents, newest last, each with the thread it ran in. */
+  const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
+    const { subagents } = yield* threads
+      .getThreadRecords(threadId, ["subagents"])
+      .pipe(Effect.orElseSucceed(() => ({ subagents: [] })));
+    const listed = yield* Effect.forEach(
+      subagents.slice(-MAX_SUBAGENTS_CARRIED),
+      (subagent) =>
+        (subagent.childThreadId === null
+          ? Effect.undefined
+          : threads.getThreadRecords(subagent.childThreadId, []).pipe(
+              Effect.map((records) => records.thread),
+              Effect.orElseSucceed(() => undefined),
+            )
+        ).pipe(Effect.map((child) => ({ subagent, child }))),
+      { concurrency: 8 },
+    );
+    return { listed, unlisted: subagents.length - listed.length };
+  });
+
+  /**
+   * What the thread's subagents were asked and last reported, and where the work from their
+   * own checkouts is now. They stay here, and the agent that continues there cannot ask this
+   * machine for them.
+   */
+  const subagentReports = Effect.fn("ThreadHandoff.subagentReports")(function* (
+    { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
+    work: ReadonlyMap<string, SubagentWork>,
+  ) {
+    if (listed.length === 0) return undefined;
+    let budget = MAX_SUBAGENT_REPORTS_CHARS;
+    let listing = 0;
+    let unfit = 0;
+    const sections: Array<string> = [];
+    // Newest first: when there are too many to carry in full, the older ones keep one line.
+    for (const { subagent, child } of listed.toReversed()) {
+      const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
+      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${subagent.status})`;
+      const where =
+        moved === undefined
+          ? undefined
+          : moved.branch !== undefined
+            ? `The work from its own checkout is here as the branch ${moved.branch}${
+                moved.uncommitted
+                  ? ", whose last commit holds what was uncommitted when the thread moved."
+                  : "."
+              }`
+            : moved.left === undefined
+              ? undefined
+              : `The work in its own checkout stayed on that machine. ${moved.left}`;
+      if (budget <= 0) {
+        const line = `- ${heading}${where === undefined ? "" : ` ${where}`}`;
+        if (listing + line.length > MAX_SUBAGENT_LISTING_CHARS) {
+          unfit += 1;
+          continue;
+        }
+        listing += line.length + 2;
+        sections.push(line);
+        continue;
+      }
+      const last =
+        subagent.result?.trim() || subagent.childThreadId === null
+          ? undefined
+          : yield* threads
+              .getThreadRecords(subagent.childThreadId, ["messages"], {
+                messageRoles: ["assistant"],
+                recentMessageLimit: 1,
+              })
+              .pipe(
+                Effect.map((records) => records.messages.at(-1)?.text),
+                Effect.orElseSucceed(() => undefined),
+              );
+      const said =
+        [subagent.result, last, subagent.progress].find(
+          (text) => text != null && text.trim() !== "",
+        ) ?? "It reported nothing.";
+      const section = [
+        `## ${heading}`,
+        `Task: ${subagent.prompt.trim().slice(0, 2_000)}`,
+        ...(where === undefined ? [] : [where]),
+        said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
+      ].join("\n\n");
+      budget -= section.length;
+      listing += section.length + 2;
+      sections.push(section);
+    }
+    return [
+      "Subagents this thread started before it moved. They stayed on the machine it came from and cannot be reached from here. This is the task each one had and what it last reported, newest first.",
+      ...sections,
+      ...(unlisted + unfit > 0 ? [`${unlisted + unfit} earlier subagents are not listed.`] : []),
+    ].join("\n\n");
+  });
+
+  const conversation = (threadId: ThreadId, reports: string | undefined) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
-        Effect.map((records) => {
-          const messages: Array<OrchestratorMcpImportedMessage> = [];
-          let bytes = 0;
-          for (const message of records.messages.toReversed()) {
-            if (
-              message.streaming ||
-              message.notification !== undefined ||
-              message.delegatedCompletion !== undefined ||
-              message.text.trim() === ""
-            )
-              continue;
-            const imported = {
-              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-              text: message.text.slice(0, 200_000),
-              createdAt: DateTime.formatIso(message.createdAt),
-            };
-            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-            if (bytes > 4 * 1024 * 1024) break;
-            messages.push(imported);
-          }
-          return messages.reverse();
-        }),
+        Effect.flatMap((records) =>
+          DateTime.now.pipe(
+            Effect.map((now) => {
+              const messages: Array<OrchestratorMcpImportedMessage> =
+                reports === undefined
+                  ? []
+                  : [
+                      {
+                        role: "assistant",
+                        text: reports.slice(0, 200_000),
+                        createdAt: DateTime.formatIso(now),
+                      },
+                    ];
+              let bytes = messages.reduce(
+                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+                0,
+              );
+              for (const message of records.messages.toReversed()) {
+                if (messages.length === 2_000) break;
+                if (
+                  message.streaming ||
+                  message.notification !== undefined ||
+                  message.delegatedCompletion !== undefined ||
+                  message.text.trim() === ""
+                )
+                  continue;
+                const imported = {
+                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+                  text: message.text.slice(0, 200_000),
+                  createdAt: DateTime.formatIso(message.createdAt),
+                };
+                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+                if (bytes > 4 * 1024 * 1024) break;
+                messages.push(imported);
+              }
+              return messages.reverse();
+            }),
+          ),
+        ),
         Effect.mapError(
           () =>
             new ThreadHandoffError({
@@ -393,18 +526,48 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const subagents = yield* subagentsOf(threadId);
+      const checkouts = new Map<string, string | null>();
+      for (const { child } of subagents.listed) {
+        if (child?.worktreePath != null && child.worktreePath !== cwd) {
+          checkouts.set(child.worktreePath, child.branch);
+        }
+      }
       const packed =
         cwd === undefined
           ? undefined
-          : yield* git.pack({ cwd, handoffId: handoff.handoffId, outDir: tempDir }).pipe(
-              Effect.catchTags({
-                // A thread outside git moves with its conversation only.
-                HandoffNotARepositoryError: () => Effect.undefined,
+          : yield* git
+              .pack({
+                cwd,
+                handoffId: handoff.handoffId,
+                outDir: tempDir,
+                extras: [...checkouts.keys()],
+              })
+              .pipe(
+                Effect.catchTags({
+                  // A thread outside git moves with its conversation only.
+                  HandoffNotARepositoryError: () => Effect.undefined,
+                }),
+                Effect.mapError(
+                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+                ),
+              );
+      const work = new Map<string, SubagentWork>();
+      for (const [index, extra] of (packed?.extras ?? []).entries()) {
+        work.set(extra.cwd, {
+          uncommitted: extra.uncommitted,
+          ...(extra.left === undefined ? {} : { left: extra.left }),
+          ...(extra.commit === null
+            ? {}
+            : {
+                commit: extra.commit,
+                branch: movedBranch(handoff.handoffId, index, checkouts.get(extra.cwd) ?? null),
               }),
-              Effect.mapError(
-                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-              ),
-            );
+        });
+      }
+      const extras = [...work.values()].flatMap(({ branch, commit }) =>
+        branch === undefined || commit === undefined ? [] : [{ branch, commit }],
+      );
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importThere = forwarding.call(
@@ -422,7 +585,7 @@ const make = Effect.gen(function* () {
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
+          messages: yield* conversation(threadId, yield* subagentReports(subagents, work)),
           continuationPrompt:
             handoff.continuationPrompt ??
             (packed === undefined
@@ -436,6 +599,7 @@ const make = Effect.gen(function* () {
                   branch: packed.branch,
                   tip: packed.tip,
                   snapshot: packed.snapshot,
+                  ...(extras.length === 0 ? {} : { extras }),
                 },
               }),
         },

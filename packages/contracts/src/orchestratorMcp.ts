@@ -716,6 +716,15 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       branch: Schema.NullOr(TrimmedNonEmptyString),
       tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
       snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      /** Work from its subagents' own checkouts, each landing as a new branch. */
+      extras: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            branch: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+            commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+          }),
+        ).check(Schema.isMaxLength(500)),
+      ),
     }),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),

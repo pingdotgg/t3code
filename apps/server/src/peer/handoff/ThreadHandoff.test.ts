@@ -530,7 +530,6 @@ it.live.each([0, 2])(
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
-
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
         yield* fileSystem.writeFileString(
@@ -605,6 +604,90 @@ it.live.each([0, 2])(
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose subagents were stopped moves with their task and their work", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      yield* linkTo(a.links, b, "full-access");
+      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      const asked = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      )).runs.at(-1)!;
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("command:delegate:laptop-login"),
+        parentThreadId: threadId,
+        parentRunId: asked.id,
+        parentNodeId: asked.rootNodeId!,
+        task: "SUBAGENT_TASK: bisect the flake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      // The thread's own turn ends; its subagent is still at work.
+      yield* Queue.offer(releases, undefined);
+      yield* Fiber.join(seeding);
+      const refused = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("subagents are still working");
+
+      yield* a.threads.stopDelegatedTasks({
+        threadId,
+        commandId: CommandId.make("command:delegate:laptop-login:stop"),
+      });
+      // The subagent worked in a checkout of its own, and left a file there.
+      const child = (yield* a.orchestrator.getThreadProjection(threadId)).subagents[0]!
+        .childThreadId!;
+      const own = path.join(root, "laptop-subagent");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "sub/bisect", own]);
+      yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:delegate:laptop-login:checkout"),
+        threadId: child,
+        branch: "sub/bisect",
+        worktreePath: own,
+      });
+      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
+        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+      )).subagents;
+      // Nothing here delivers the stop note to the thread, which is what clears the task.
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.completion-delivery.dispose",
+        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
+        parentThreadId: threadId,
+        taskId: stopped!.id,
+      });
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      const reports = there.messages.find((message) =>
+        message.text.startsWith("Subagents this thread started before it moved."),
+      );
+      expect(reports?.role).toBe("assistant");
+      expect(reports?.text).toContain("(interrupted)");
+      expect(reports?.text).toContain("Task: SUBAGENT_TASK: bisect the flake");
+      // The agent there is told the branch, and the branch holds the file.
+      const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
+      expect(reports?.text).toContain(`here as the branch ${branch}, whose last commit holds`);
+      expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
+        "# first bad commit",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move offers every checkout there that has the thread's repository", () =>

@@ -33,6 +33,9 @@ export class HandoffImport extends Context.Service<
         readonly branch: string | null;
         readonly tip: string;
         readonly snapshot: string;
+        readonly extras?:
+          | ReadonlyArray<{ readonly branch: string; readonly commit: string }>
+          | undefined;
       };
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
@@ -98,6 +101,7 @@ const make = Effect.gen(function* () {
         branch: input.bundle.branch,
         tip: input.bundle.tip,
         snapshot: input.bundle.snapshot,
+        ...(input.bundle.extras === undefined ? {} : { extras: input.bundle.extras }),
       })
       .pipe(
         Effect.mapError(

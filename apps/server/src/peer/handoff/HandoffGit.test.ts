@@ -172,21 +172,166 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses an LFS pointer added to the workspace", () =>
+  it.effect("moves a repository whose LFS files the remote has, and refuses one it lacks", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        const pointer = (digit: string) =>
+          `version https://git-lfs.github.com/spec/v1\noid sha256:${digit.repeat(64)}\nsize 123\n`;
+        yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("a"));
+        yield* sh(laptop, ["add", "asset.bin"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "an asset in LFS"]);
+        yield* sh(laptop, ["push", "--quiet", "origin", "main"]);
+
+        // Uncommitted work on a pushed commit: the remote has every file that commit names.
+        yield* fileSystem.writeFileString(path.join(laptop, "note.md"), "draft\n");
+        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-on-pushed-tip", outDir });
+        yield* fileSystem.remove(path.join(laptop, "note.md"));
+        yield* workOnLaptop(laptop);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-pushed", outDir });
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "lfs-pushed",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "asset.bin")),
+          pointer("a"),
+        );
+
+        // Only this machine holds the file a new or changed pointer stands for.
+        yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("b"));
+        const changed = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-changed", outDir }),
+        );
+        assert.match(changed.message, /changed Git LFS files/);
+        yield* sh(laptop, ["checkout", "--quiet", "--", "asset.bin"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "more.bin"), pointer("c"));
+        const added = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-added", outDir }),
+        );
+        assert.match(added.message, /changed Git LFS files/);
+        // The check covers the whole repository when the thread works below its top.
+        yield* fileSystem.makeDirectory(path.join(laptop, "nested"));
+        const below = yield* Effect.flip(
+          handoff.pack({ cwd: path.join(laptop, "nested"), handoffId: "lfs-below", outDir }),
+        );
+        assert.match(below.message, /changed Git LFS files/);
+        // Under another name it is still the file the remote has.
+        yield* fileSystem.remove(path.join(laptop, "more.bin"));
+        yield* sh(laptop, ["mv", "asset.bin", " renamed.bin"]);
+        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-renamed", outDir });
+        yield* fileSystem.writeFileString(path.join(laptop, " renamed.bin"), pointer("d"));
+        const spaced = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-spaced", outDir }),
+        );
+        assert.match(spaced.message, /changed Git LFS files/);
+      }),
+    ),
+  );
+
+  it.effect("carries an edit to a file git was told to assume unchanged", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["update-index", "--assume-unchanged", "app.ts"]);
         yield* fileSystem.writeFileString(
-          path.join(laptop, "asset.bin"),
-          `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
+          path.join(laptop, "app.ts"),
+          "export const version = 3;\n",
         );
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "assumed", outDir });
+        assert.equal(
+          yield* sh(laptop, ["show", `${packed.snapshot}:app.ts`]),
+          "export const version = 3;",
+        );
+      }),
+    ),
+  );
+
+  it.effect("brings the work in a subagent's own checkout as a branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root } = yield* repos;
+        yield* workOnLaptop(laptop);
+        // One subagent committed and left an edit; another's checkout has nothing new.
+        const busy = path.join(root, "laptop-subagent");
+        const idle = path.join(root, "laptop-idle");
+        yield* sh(laptop, ["worktree", "add", "--quiet", "-b", "sub/bisect", busy, "main"]);
+        yield* sh(laptop, ["worktree", "add", "--quiet", "--detach", idle, "main"]);
+        yield* fileSystem.writeFileString(path.join(busy, "bisect.md"), "# first bad commit\n");
+        yield* sh(busy, ["add", "bisect.md"]);
+        yield* sh(busy, ["commit", "--quiet", "-m", "subagent: bisect notes"]);
+        yield* fileSystem.writeFileString(path.join(busy, "scratch.txt"), "half done\n");
+
+        const packed = yield* handoff.pack({
+          cwd: laptop,
+          handoffId: "h-sub",
+          outDir,
+          extras: [busy, idle],
+        });
+        const [carried, nothing] = packed.extras;
+        assert.isTrue(carried?.uncommitted);
+        assert.isNull(nothing?.commit);
+        assert.equal(yield* sh(laptop, ["for-each-ref", "refs/t3code"]), "");
+        assert.deepEqual(yield* status(busy), ["?? scratch.txt"]);
+
+        const worktree = path.join(root, "box-worktree");
+        const branch = "t3code/moved/hsub/1-sub-bisect";
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h-sub",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+          extras: [{ branch, commit: carried!.commit! }],
+        });
+        // Its commit and its uncommitted file are on the branch; no checkout was made for it.
+        assert.equal(
+          yield* sh(box, ["log", "-1", "--format=%s", `${branch}~1`]),
+          "subagent: bisect notes",
+        );
+        assert.equal(yield* sh(box, ["show", `${branch}:scratch.txt`]), "half done");
+        assert.equal(yield* sh(box, ["show", `${branch}:bisect.md`]), "# first bad commit");
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
+        assert.equal(
+          (yield* sh(box, ["worktree", "list", "--porcelain"])).split("worktree ").length,
+          3,
+        );
+
+        // A name outside the move's own prefix is refused, and undo takes the branch back out.
         const refused = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "lfs-pointer", outDir }),
+          handoff.apply({
+            repoRoot: box,
+            worktreePath: path.join(root, "box-other"),
+            handoffId: "h-sub",
+            bundlePath: packed.bundlePath,
+            branch: null,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+            extras: [{ branch: "main", commit: carried!.commit! }],
+          }),
         );
-        assert.match(refused.message, /Git LFS files/);
+        assert.match(refused.message, /subagent work/);
+        yield* applied.undo;
+        assert.equal(yield* sh(box, ["branch", "--list", "t3code/moved/*"]), "");
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
       }),
     ),
   );
