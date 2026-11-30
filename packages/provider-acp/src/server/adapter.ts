@@ -7835,7 +7835,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         )(
           function* (
             generation: number,
-            request: Effect.Effect<AcpAdapterV2UserInputRequest>,
+            request: Effect.Effect<AcpAdapterV2UserInputRequest, EffectAcpErrors.AcpTransportError>,
             transportRequestId: string,
           ) {
             if (!(yield* awaitRequestTurn(generation))) {
@@ -8870,11 +8870,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const userInput = yield* requestUserInputWithAdmission(
                 handlerGeneration,
                 Effect.gen(function* () {
+                  const context = yield* activeContext;
                   const ordinal = yield* Ref.getAndUpdate(
                     nextElicitationOrdinal,
                     (current) => current + 1,
                   );
-                  const nativeRequestId = `${elicitationScopeId}:elicitation:${ordinal}`;
+                  // The ordinal restarts with the runtime; the persisted turn ordinal keeps ids
+                  // from a resumed session apart from questions asked before a server restart.
+                  const nativeRequestId = `${elicitationScopeId}:turn:${context.input.providerTurnOrdinal}:elicitation:${ordinal}`;
                   return {
                     nativeItemId: nativeRequestId,
                     nativeRequestId,
