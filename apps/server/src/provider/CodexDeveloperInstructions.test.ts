@@ -31,6 +31,32 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
+describe("Codex Bot context", () => {
+  it("gives a Bot the Bot guidance in place of a coding thread's, each entry within the cap", () => {
+    const context = buildCodexAdditionalContext(
+      { model: "gpt-6.2-sol" },
+      { browser: true, device: true },
+      true,
+    );
+    const text = Object.values(context)
+      .map((entry) => entry.value)
+      .join("\n");
+    NodeAssert.match(text, /## T3 Bot/);
+    for (const coding of [
+      "## T3 Code orchestration",
+      "<pull_request_linking>",
+      "## T3 Code devices",
+    ]) {
+      NodeAssert.ok(!text.includes(coding), coding);
+    }
+    for (const entry of Object.values(context)) {
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+      );
+    }
+  });
+});
+
 describe("Codex runtime context", () => {
   it("flattens multiline metadata into single-line runtime info", () => {
     const instructions = runtimeInstructions({

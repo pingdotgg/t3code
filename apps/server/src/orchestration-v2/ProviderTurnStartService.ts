@@ -74,7 +74,7 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
-import { withBotInstructions } from "../bots/botInstructions.ts";
+import { withBotInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1414,8 +1414,12 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined || plainCommand
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      // Claude and Codex give a Bot its guidance as per-turn system text; the rest carry it here.
       const userText =
-        projection.thread.botConfig != null && !plainCommand
+        projection.thread.botConfig != null &&
+        !plainCommand &&
+        session.driver !== "claudeAgent" &&
+        session.driver !== "codex"
           ? withBotInstructions(promptText)
           : promptText;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.

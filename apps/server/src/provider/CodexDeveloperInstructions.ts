@@ -3,6 +3,7 @@ import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  T3_BOT_SECTIONS,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
@@ -38,11 +39,33 @@ export interface CodexRuntimeInfo {
   readonly reasoningEffort?: string | undefined;
 }
 
-/** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
+/**
+ * Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions.
+ * A Bot gets the Bot guidance in place of a coding thread's orchestration, tool and PR text.
+ */
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
+  bot = false,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  if (bot) {
+    return {
+      ...Object.fromEntries(
+        T3_BOT_SECTIONS.map((section, index) => [
+          `t3_code_bot_${String(index + 1).padStart(2, "0")}`,
+          { kind: "application" as const, value: section },
+        ]),
+      ),
+      t3_code_runtime: {
+        kind: "application",
+        value: buildRuntimeInstructions({
+          harness: "Codex",
+          ...runtime,
+          pullRequestLinking: false,
+        }),
+      },
+    };
+  }
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.

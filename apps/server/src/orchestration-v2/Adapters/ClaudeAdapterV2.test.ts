@@ -1034,6 +1034,33 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.notInclude(JSON.stringify(logged), "secret-claude-token");
   });
 
+  it("gives a Bot the Bot guidance in place of a coding thread's", () => {
+    const append = (bot: boolean) => {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-thread-claude-bot",
+        resume: false,
+        cwd: "/workspace",
+        mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1:43123/mcp" } },
+        deviceToolsAvailable: true,
+        ...(bot ? { bot: true } : {}),
+        environment: {},
+      });
+      return (options.systemPrompt as { readonly append?: string }).append ?? "";
+    };
+    const bot = append(true);
+    assert.include(bot, "## T3 Bot");
+    assert.include(bot, "send_to_user");
+    for (const coding of [
+      "## T3 Code orchestration",
+      "<pull_request_linking>",
+      "## T3 Code devices",
+    ]) {
+      assert.notInclude(bot, coding);
+      assert.include(append(false), coding);
+    }
+  });
+
   it("logs --settings key names without their values", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

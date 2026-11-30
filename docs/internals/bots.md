@@ -31,11 +31,16 @@ staff does that job without a guarded folder, a settings-owned grant or a lifecy
 
 ## Instructions
 
-Bot instructions ride on every Bot turn's prompt
-([`botInstructions.ts`](../../apps/server/src/bots/botInstructions.ts)), not in a file. Claude reads
-`CLAUDE.md` and Codex `AGENTS.md`, so a file could not reach every provider; a seeded file also went stale for existing Bots. The text tells a Bot to
-delegate and never run shell commands, read code or edit files; `evals/mcp-tool-use` holds the
-case for it.
+A Bot gets its own T3 guidance (`T3_BOT_SECTIONS` in
+[`orchestrationInstructions.ts`](../../packages/provider-core/src/server/orchestrationInstructions.ts))
+in place of a coding thread's orchestration, browser, device and PR-linking text. That text tells an
+agent to do work itself (watch the PRs it is asked to babysit, fix review findings, hand side work
+to subagents), which a Bot never does, so the two cannot be layered. Claude and Codex build T3's
+system text on every turn, so they give a Bot the Bot sections there. Harnesses whose T3 text rides
+on the message or is fixed when the session opens (ACP, Cursor, OpenCode) get it after the user's
+words, marked as outranking the general text. It is not a file: Claude reads `CLAUDE.md` and Codex
+`AGENTS.md`, so a file could not reach every provider, and a seeded file went stale.
+`evals/mcp-tool-use/cases/bots.ndjson` holds the cases.
 
 ## What the user sees
 

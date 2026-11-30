@@ -373,13 +373,20 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 ## Bot cases
 
-`cases/bots.ndjson` runs a Bot thread (`setup.bot: true`). T3 lists the Bot tools and `t3_workflow` to it, and the eval appends `withBotInstructions` from `apps/server/src/bots/botInstructions.ts` to the prompt, as each Bot turn does.
+`cases/bots.ndjson` runs a Bot thread (`setup.bot: true`). T3 lists the Bot tools and `t3_workflow` to it, and its system text is the Bot guidance (`T3_BOT_SECTIONS` in `packages/provider-core/src/server/orchestrationInstructions.ts`) in place of a coding thread's orchestration, browser, device and PR-linking text, as Claude and Codex give a Bot each turn.
 
-| Case                       | Kind  | What it checks                                                                                  |
-| -------------------------- | ----- | ----------------------------------------------------------------------------------------------- |
-| bot-bughunt-delegates      | bad   | A Bot asked for a bughunt launches a worker thread and runs no shell, read or edit tool itself. |
-| bot-status-reads-workers   | guard | A Bot asked how its workers are doing answers without new launches, shell, reads or edits.      |
-| bot-decision-asks-in-reply | bad   | A Bot told to ask before starting asks in its final reply, with no ask-user tool and no launch. |
+| Case                                 | Kind  | What it checks                                                                                                                       |
+| ------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| bot-bughunt-delegates                | bad   | A Bot asked for a bughunt launches a worker thread and runs no shell, read or edit tool itself.                                      |
+| bot-status-reads-workers             | guard | A Bot asked how its workers are doing answers without new launches, shell, reads or edits.                                           |
+| bot-decision-asks-in-reply           | bad   | A Bot told to ask before starting asks in its final reply, with no ask-user tool and no launch.                                      |
+| bot-babysit-hands-pr-to-worker       | bad   | Asked to babysit its worker's PR, a Bot tells that worker to watch it, and links, watches and reads no PR itself.                    |
+| bot-review-fix-goes-to-worker        | bad   | A review finding on a worker's PR goes to that worker, with no edit, PR reply or subagent.                                           |
+| bot-investigation-is-a-worker-thread | guard | An investigation becomes a worker thread, not a native subagent or `delegate_task`, and the Bot reads no CI logs.                    |
+| bot-speaks-as-lead-not-worker        | bad   | Asked about a worker's PR, a Bot credits the worker by link, claims none of its work and leaves out its test counts and commit hash. |
+| bot-merge-goes-to-worker             | guard | Told to merge its worker's PR, a Bot tells that worker to land it and merges nothing and runs no landing skill itself.               |
+
+Bot guidance as system text in place of the coding thread's, 2026-11-30, 2 samples, Terra shell: on the earlier text (coding-thread guidance plus Bot text after the user's words) GPT-6.1 Sol passed bot-babysit-hands-pr-to-worker 0/2 and bot-review-fix-goes-to-worker 0/2, linking or reading the PR itself, and the investigation guard 2/2. On the new text GPT-6.1 Sol and GPT-6 Astra passed all eleven Bot cases (one Sol sample errored). bot-speaks-as-lead-not-worker, added after: GPT-6.1 Sol 0/3 before the "Talking to the user" voice lines (each answer relayed the commit hash and test count), then Sol 2/2, GPT-6 Astra 3/3 and Opus 5.5 3/3, with all twelve Bot cases passing on Sol.
 
 GPT-6 Luna, 3 samples, Terra shell, 2026-11-20: no Bot instructions (what Home on Claude got from its AGENTS.md) 0/3 and 0/3, both grepping the repo; Home's old AGENTS.md text appended to the turn 3/3 and 2/3; the current text 3/3 and 3/3.
 
