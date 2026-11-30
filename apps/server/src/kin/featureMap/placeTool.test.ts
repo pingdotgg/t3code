@@ -66,7 +66,7 @@ describe("kin_place", () => {
       "connection-service-add",
       "Settings › Connections › Other services › Add service",
     ],
-    ["add bills", "bills-add", "Money › Add › Bills"],
+    ["add bills", "bills-add", "Money › Add › Scan bills"],
     [
       "change who can see a list",
       "list-settings",

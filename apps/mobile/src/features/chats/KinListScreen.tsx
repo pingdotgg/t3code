@@ -55,7 +55,12 @@ import {
   type KinListFilter,
   type KinListRowView,
 } from "@t3tools/client-runtime/kin/kinLists";
-import { KIN_MONEY, kinListSettingsOnPhone } from "@t3tools/client-runtime/kin/kinMoney";
+import { kinWorkDayOf } from "@t3tools/client-runtime/kin/kinWork";
+import {
+  KIN_MONEY,
+  kinListSettingsOnPhone,
+  kinMoneyListChips,
+} from "@t3tools/client-runtime/kin/kinMoney";
 import { KIN_MONEY_FORMS } from "@t3tools/client-runtime/kin/kinMoneyForms";
 import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
 import { KIN_WORK_HOME } from "@t3tools/client-runtime/kin/kinWorkHome";
@@ -351,6 +356,8 @@ function kinListFilterMenu(props: {
   readonly table: boolean;
   readonly onTable: (table: boolean) => void;
   readonly onChange: (filter: KinListFilter) => void;
+  /** This month, `YYYY-MM`, for Expenses' month tab. */
+  readonly month: string;
 }): AppBarMenu {
   const { def, filter, onChange } = props;
   return {
@@ -361,12 +368,14 @@ function kinListFilterMenu(props: {
         id: "show",
         title: KIN_WORK_HOME.show,
         inline: true,
-        items: kinListChips(def, filter).map((chip) => ({
-          id: `show:${chip.id}`,
-          title: chip.label,
-          selected: chip.selected,
-          onPress: () => onChange(chip.filter),
-        })),
+        items: (kinMoneyListChips(def, filter, props.month) ?? kinListChips(def, filter)).map(
+          (chip) => ({
+            id: `show:${chip.id}`,
+            title: chip.label,
+            selected: chip.selected,
+            onPress: () => onChange(chip.filter),
+          }),
+        ),
       },
       ...(def.categories.length === 0
         ? []
@@ -444,6 +453,7 @@ function KinListEntries(
 ) {
   const navigation = useNavigation();
   const tab = useKinTab();
+  const nowMs = useNowMinuteMs();
   const { def, environmentId, orgId } = props;
   const context = useKinListContext(props, props.directory);
   const watches = kinListWatches(def);
@@ -551,6 +561,7 @@ function KinListEntries(
             table,
             onTable: setTable,
             onChange: entries.setFilter,
+            month: kinWorkDayOf(new Date(nowMs)).slice(0, 7),
           }),
         ]}
         {...(actions.length === 0 ? {} : { actions })}

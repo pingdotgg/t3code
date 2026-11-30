@@ -488,7 +488,7 @@ describe("adding bills", () => {
       problem: "The connection dropped.",
     });
     // The one left is the button's; with a file that didn't go in, the dialog stays open.
-    expect(kinBillsButton(held.state())).toMatchObject({ count: 1, label: "Add 1 bill" });
+    expect(kinBillsButton(held.state())).toMatchObject({ count: 1, label: "Scan 1 bill" });
     expect(kinBillsOutcome(held.state())).toMatchObject({ review: "b-1", close: false });
   });
 
@@ -819,7 +819,7 @@ describe("a batch", () => {
     const older = summary("b-0", "2025-03-02T09:00:00", { read: 1, unreadable: 3 });
     expect(kinBillsEntry([one, older], now)).toEqual({
       batchId: null,
-      label: "Bills added",
+      label: "Scanned bills",
       detail: expect.stringMatching(/^Newest on (24 Nov|Nov 24) · 3 to keep$/),
     });
   });

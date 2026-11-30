@@ -31,6 +31,7 @@ import {
   type KinRecordKey,
 } from "@t3tools/contracts";
 import { ChevronRightIcon, FileIcon, UploadIcon, XIcon } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { memo, useRef, useState } from "react";
 
 import { useAssetUrls } from "../assets/assetUrls";
@@ -43,6 +44,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../compose
 import { AttachmentImage } from "../components/media/AttachmentImage";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 import {
   Dialog,
   DialogDescription,
@@ -61,6 +63,7 @@ import {
 } from "../lib/attachmentUploadQueue";
 import { prepareImageForBill } from "../lib/imageCompression";
 import { cn, randomUUID } from "../lib/utils";
+import { kinClient } from "./kinClient";
 import { KinBillFixDialog, KinNewExpenseDialog } from "./KinMoneyForms";
 import { KinLoadFailed, KinWorkNotice, KinWorkRowSkeletons } from "./KinWorkParts";
 import {
@@ -68,8 +71,10 @@ import {
   useKinBillBatch,
   useKinBillBatches,
   useKinBillBatchesList,
+  useKinBillReader,
   useKinBillsAdd,
 } from "./useKinBills";
+import { useKinOpenBillsChat } from "./useKinOpenChat";
 import { useNowMinuteMs } from "./useKinClock";
 import { kinListsOf, useKinHomeCurrency, useKinLists } from "./useKinMoney";
 import type { KinWorkTarget } from "./useKinWork";
@@ -412,7 +417,8 @@ function KinBillBatches(
     return (
       <KinLoadFailed what={KIN_BILLS.loadFailed} cause={state.failed} onRetry={list.refresh} />
     );
-  if (state.records.length === 0) return <KinWorkNotice {...KIN_BILLS.none} />;
+  if (state.records.length === 0)
+    return <KinWorkNotice {...KIN_BILLS.none} action={<ScanBills {...props} />} />;
   return (
     <div className="flex flex-col gap-3">
       <ul className="flex flex-col">
@@ -450,6 +456,25 @@ function KinBillBatches(
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The empty page's way in: the same chat Money's Add › Scan bills opens, for who may add bills. */
+function ScanBills(props: KinWorkTarget) {
+  const reader = useKinBillReader(props);
+  const openBills = useKinOpenBillsChat();
+  const canBills = useAtomValue(kinClient.billsAdd.permissionAtom(props.environmentId));
+  if (!canBills || reader == null) return null;
+  return (
+    <Button
+      onClick={() =>
+        void openBills(props.environmentId, props.orgId, reader.agentId).then((problem) => {
+          if (problem !== null) toastManager.add({ type: "error", title: problem });
+        })
+      }
+    >
+      {KIN_BILLS.add}
+    </Button>
   );
 }
 
@@ -530,7 +555,7 @@ function KinBillBatchReview(
     <>
       <section className="flex flex-col gap-2">
         <h2 className="text-base font-medium text-foreground">
-          {batch === null ? KIN_BILLS.added : KIN_BILLS.batchTitle(batch.addedAt, now)}
+          {batch === null ? KIN_BILLS.scanned : KIN_BILLS.batchTitle(batch.addedAt, now)}
         </h2>
         <p className="text-sm text-muted-foreground">
           {kinBillBatchSentence(counts, batch?.bills ?? rows.length)}
@@ -571,7 +596,7 @@ function KinBillBatchReview(
         ) : null}
       </section>
       {views.length === 0 ? <KinWorkNotice {...KIN_BILLS.allDismissed} /> : null}
-      <ul aria-label={KIN_BILLS.added} className="flex flex-col divide-y divide-border">
+      <ul aria-label={KIN_BILLS.scanned} className="flex flex-col divide-y divide-border">
         {views.map((view, index) => (
           <BillRow
             key={view.key}

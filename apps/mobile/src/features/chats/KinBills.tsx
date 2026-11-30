@@ -1,4 +1,5 @@
 import { LegendList } from "@legendapp/list/react-native";
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   KIN_CHECK_CONNECTION,
@@ -45,6 +46,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { ListRow } from "../../components/ui/ListRow";
@@ -73,6 +75,7 @@ import {
   useKinBillReader,
 } from "./state/useKinBills";
 import { useKinOpenBillsChat } from "./state/useKinOpenChat";
+import { kinClient } from "./state/kinClient";
 import type { KinWorkTarget } from "./state/useKinWork";
 
 export type KinBillsAddParams = {
@@ -191,7 +194,7 @@ export function KinBillsScreen({ route }: StaticScreenProps<KinBillsParams>) {
   const target = targetOf(route.params);
   if (target === null)
     return (
-      <Frame title={KIN_BILLS.added} onBack={() => navigation.goBack()}>
+      <Frame title={KIN_BILLS.scanned} onBack={() => navigation.goBack()}>
         <EmptyState variant="plain" {...KIN_BILLS.gone} />
       </Frame>
     );
@@ -243,6 +246,25 @@ function Failed(props: { readonly cause: unknown; readonly onRetry: () => void }
   );
 }
 
+/** The empty page's way in: the same chat Money's Add › Scan bills opens, for who may add bills. */
+function ScanBills(props: KinWorkTarget) {
+  const reader = useKinBillReader(props);
+  const openBills = useKinOpenBillsChat();
+  const canBills = useAtomValue(kinClient.billsAdd.permissionAtom(props.environmentId));
+  if (!canBills || reader == null) return null;
+  return (
+    <Button
+      tone="primary"
+      label={KIN_BILLS.add}
+      onPress={() =>
+        void openBills(props.environmentId, props.orgId, reader.agentId).then((problem) => {
+          if (problem !== null) Dialog.alert(problem);
+        })
+      }
+    />
+  );
+}
+
 function Batches(props: KinWorkTarget) {
   const navigation = useNavigation();
   const { allowed, state, list } = useKinBillBatchesList(props);
@@ -257,7 +279,7 @@ function Batches(props: KinWorkTarget) {
       }),
     );
   return (
-    <Frame title={KIN_BILLS.added} onBack={back} onRefresh={list.refresh}>
+    <Frame title={KIN_BILLS.scanned} onBack={back} onRefresh={list.refresh}>
       {!allowed || (state.failed !== null && kinWorkRefused(state.failed)) ? (
         <UnderBar>
           <EmptyState variant="plain" {...KIN_BILLS.onlyOwner} />
@@ -272,7 +294,7 @@ function Batches(props: KinWorkTarget) {
         </UnderBar>
       ) : state.records.length === 0 ? (
         <UnderBar>
-          <EmptyState variant="plain" {...KIN_BILLS.none} />
+          <EmptyState variant="plain" {...KIN_BILLS.none} action={<ScanBills {...props} />} />
         </UnderBar>
       ) : (
         <NativeScrollView
@@ -361,7 +383,7 @@ function Review(props: KinWorkTarget & { readonly batchId: string }) {
         );
     }
   };
-  const title = batch === null ? KIN_BILLS.added : KIN_BILLS.batchTitle(batch.addedAt, now);
+  const title = batch === null ? KIN_BILLS.scanned : KIN_BILLS.batchTitle(batch.addedAt, now);
   const back = () => navigation.goBack();
   if (state._tag !== "ready")
     return (

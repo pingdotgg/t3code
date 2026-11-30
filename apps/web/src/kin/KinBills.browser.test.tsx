@@ -73,6 +73,7 @@ vi.mock(import("./useKinBills"), () => ({
     readUnreadAgain: state.readUnreadAgain,
   })) as never,
   useKinBillFix: (() => ({ busy: false, problem: null, save: state.fix })) as never,
+  useKinBillReader: (() => null) as never,
   // The dialog's own steps, as the shared hook keeps them; nothing is sent.
   useKinBillsAdd: ((
     _target: unknown,
@@ -182,7 +183,7 @@ describe("bills added in bulk", () => {
       <KinAddBillsDialog {...target} onReview={() => {}} onOpenKey={() => {}} onClose={() => {}} />,
     );
     await userEvent.upload(screen.getByLabelText("Photos or PDFs of bills"), original);
-    await userEvent.click(screen.getByRole("button", { name: "Add 1 bill" }));
+    await userEvent.click(screen.getByRole("button", { name: "Scan 1 bill" }));
     await vi.waitFor(() => expect(state.uploaded).toHaveBeenCalledOnce());
     expect(state.uploaded.mock.calls[0]![0].size).toBe(original.size);
     expect(new Uint8Array(await state.uploaded.mock.calls[0]![0].arrayBuffer())).toEqual(
@@ -226,7 +227,7 @@ describe("bills added in bulk", () => {
         />,
       );
       await userEvent.upload(screen.getByLabelText("Photos or PDFs of bills"), original);
-      await userEvent.click(screen.getByRole("button", { name: "Add 1 bill" }));
+      await userEvent.click(screen.getByRole("button", { name: "Scan 1 bill" }));
       await vi.waitFor(() => expect(state.uploaded).toHaveBeenCalledOnce());
       const sent = state.uploaded.mock.calls[0]![0];
       expect(sent.size).toBeLessThanOrEqual(10 * 1024 * 1024);
@@ -252,7 +253,7 @@ describe("bills added in bulk", () => {
     await expect.element(chosen.getByText("sample-cloud.jpg")).toBeVisible();
     await expect.element(chosen.getByText("tidewater.pdf")).toBeVisible();
     await expect.element(chosen.getByText("Only photos and PDFs are read as bills.")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Add 2 bills" })).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Scan 2 bills" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Remove notes.txt" }));
     await expect.element(chosen.getByText("notes.txt")).not.toBeInTheDocument();
   });

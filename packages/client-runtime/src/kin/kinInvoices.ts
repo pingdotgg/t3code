@@ -23,7 +23,10 @@ import { kinWorkDayOfTime, kinWorkDueLabel, type KinWorkNames } from "./kinWork.
 import {
   kinDraftShowsNoBalance,
   kinInvoiceBankText,
+  kinMoneyDraft,
   kinMoneyText,
+  kinPaymentCheck,
+  type KinPaymentDraft,
   kinParseMoney,
   kinPaymentSourceText,
   kinRecordName,
@@ -736,6 +739,135 @@ export function kinInvoiceFileDoc(
 ) {
   if (invoice === null || field.key !== "file" || field.files.length > 0) return null;
   return invoice.documents[0] ?? null;
+}
+
+/** The words of an invoice's own page: one main button, the rest under More. */
+export const KIN_INVOICE_PAGE = {
+  due: "due",
+  dueLine: (due: string, late: boolean) => (late ? `Overdue · was due ${due}` : `Due ${due}`),
+  receivedOf: (received: string, total: string) => `${received} received of ${total}`,
+  more: "More",
+  recordPayment: "Record payment",
+  issue: "Issue invoice",
+  issueLine: (prefix: string | null) =>
+    prefix === null
+      ? "Issuing gives it the next number in its series and makes it owed. Nothing is sent."
+      : `Issuing gives it the next ${prefix} number and makes it owed. Nothing is sent.`,
+  details: "Details",
+  detailsLine: "Dates, client, files and who can see it",
+  earlierPayments: (count: number) => `Earlier payments · ${count.toLocaleString()}`,
+  hideEarlier: "Hide earlier payments",
+  earlierHistory: (count: number) => `Earlier · ${count.toLocaleString()}`,
+  hideHistory: "Hide earlier",
+  recordReceived: (amount: string) => `Record ${amount} received`,
+  payNoteFull: "The full balance. Change it for a part payment.",
+  tdsNone: "None",
+} as const;
+
+/** Payments an invoice shows before "Earlier payments": the newest, which the host sends first. */
+const KIN_INVOICE_PAYMENTS_SHOWN = 3;
+
+/**
+ * An invoice's page head: named by what it is for, with its number in one quiet line beside the
+ * client, so the number never stands in for the title.
+ */
+export function kinInvoiceHead(
+  invoice: Pick<KinInvoiceView, "heading" | "description" | "number">,
+  client: string | null,
+): { readonly title: string; readonly quiet: string | null } {
+  const named = invoice.number !== null && invoice.description !== null;
+  const parts = [named ? invoice.number : null, client].filter(
+    (part): part is string => part !== null && part !== "",
+  );
+  return {
+    title: named ? invoice.description! : invoice.heading,
+    quiet: parts.length === 0 ? null : parts.join(" · "),
+  };
+}
+
+/**
+ * The figure an issued invoice leads with: what is still due, as the host sends it, with what came
+ * in of the total beneath. Null on a draft, a void or a settled invoice, which lead with the total.
+ */
+export function kinInvoiceDue(
+  item: Pick<KinRecordDetail, "received" | "amount" | "balance">,
+  invoice: Pick<KinInvoiceView, "number" | "void" | "balance" | "settled" | "received" | "total">,
+): { readonly figure: string; readonly line: string | null } | null {
+  if (invoice.number === null || invoice.void || invoice.settled || invoice.balance === null)
+    return null;
+  const came =
+    item.received !== undefined
+      ? item.received.minor > 0
+      : item.amount !== undefined &&
+        item.balance !== undefined &&
+        item.amount.minor > item.balance.minor;
+  return {
+    figure: invoice.balance,
+    line:
+      came && invoice.received !== null && invoice.total !== null
+        ? KIN_INVOICE_PAGE.receivedOf(invoice.received, invoice.total)
+        : null,
+  };
+}
+
+const newestFold = <P>(
+  items: ReadonlyArray<P>,
+  open: boolean,
+  words: { readonly earlier: (count: number) => string; readonly hide: string },
+) => {
+  const folds = items.length > KIN_INVOICE_PAYMENTS_SHOWN;
+  return {
+    shown: folds && !open ? items.slice(0, KIN_INVOICE_PAYMENTS_SHOWN) : items,
+    earlier: folds && !open ? words.earlier(items.length - KIN_INVOICE_PAYMENTS_SHOWN) : null,
+    hide: folds && open ? words.hide : null,
+  };
+};
+
+/**
+ * Which payments the page draws: the newest three, then one "Earlier payments · N" row that
+ * opens the rest in place and closes from "Hide earlier payments".
+ */
+export const kinInvoicePaymentsFold = <P>(
+  payments: ReadonlyArray<P>,
+  open: boolean,
+): {
+  readonly shown: ReadonlyArray<P>;
+  readonly earlier: string | null;
+  readonly hide: string | null;
+} =>
+  newestFold(payments, open, {
+    earlier: KIN_INVOICE_PAGE.earlierPayments,
+    hide: KIN_INVOICE_PAGE.hideEarlier,
+  });
+
+/** An invoice's history, newest first, folds the same way: three, then "Earlier · N". */
+export const kinInvoiceHistoryFold = <L>(
+  lines: ReadonlyArray<L>,
+  open: boolean,
+): {
+  readonly shown: ReadonlyArray<L>;
+  readonly earlier: string | null;
+  readonly hide: string | null;
+} =>
+  newestFold(lines, open, {
+    earlier: KIN_INVOICE_PAGE.earlierHistory,
+    hide: KIN_INVOICE_PAGE.hideHistory,
+  });
+
+/** Record payment starts at what is still owed; a part payment is typed over it. */
+export const kinPaymentStart = (left: KinMoney, today: string): KinPaymentDraft => ({
+  amount: kinMoneyDraft(left, left.currency),
+  paidOn: today,
+  note: "",
+  tds: "",
+});
+
+/** Record payment's button names the amount typed ("Record ₹27,200.00 received") once it reads. */
+export function kinPaymentSaveLabel(draft: KinPaymentDraft, left: KinMoney): string {
+  const checked = kinPaymentCheck(draft, left);
+  return checked.ok && checked.amount.minor > 0
+    ? KIN_INVOICE_PAGE.recordReceived(kinMoneyText(checked.amount, true))
+    : KIN_INVOICE_PAGE.recordPayment;
 }
 
 /** The templates that make documents for `list`. */
