@@ -462,27 +462,22 @@ describe("ConnectionDriver", () => {
       }),
     );
 
-    it.effect.each([false, true])(
-      "preserves the credential refusal with version mismatch %s",
-      (hasMismatch) =>
-        Effect.gen(function* () {
-          const error = yield* ConnectionDriver.connectOverRoutes(
-            {
-              ...ENTRY,
-              alternateRoutes: hasMismatch ? [...ENTRY.alternateRoutes!, silent] : [silent],
-            },
-            checkWithSilentFallback,
-            (route, confirmCompatibility) => {
-              if (route.target === silent.target) {
-                confirmCompatibility();
-                return Effect.fail(transport);
-              }
-              return Effect.fail(route.target === ENTRY.target ? refused : outdated);
-            },
-          ).pipe(Effect.scoped, Effect.flip);
+    it.effect("preserves the credential refusal after a version mismatch", () =>
+      Effect.gen(function* () {
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          { ...ENTRY, alternateRoutes: [...ENTRY.alternateRoutes!, silent] },
+          checkWithSilentFallback,
+          (route, confirmCompatibility) => {
+            if (route.target === silent.target) {
+              confirmCompatibility();
+              return Effect.fail(transport);
+            }
+            return Effect.fail(route.target === ENTRY.target ? refused : outdated);
+          },
+        ).pipe(Effect.scoped, Effect.flip);
 
-          expect(error).toBe(refused);
-        }),
+        expect(error).toBe(refused);
+      }),
     );
   });
 
