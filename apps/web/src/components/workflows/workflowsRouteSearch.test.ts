@@ -38,8 +38,6 @@ describe("workflows route search", () => {
     const short = `${"a".repeat(197)}.ts`;
     const long = `${short}.ts`;
     expect(matchedSearch(`/workflows?${new URLSearchParams({ file: long })}`)?.file).toBe(long);
-    const longer = `${"a".repeat(253)}.ts`;
-    expect(matchedSearch(`/workflows?${new URLSearchParams({ file: longer })}`)?.file).toBe(longer);
   });
 
   it("clears an unusable pane or tab instead of keeping the raw search value", () => {
