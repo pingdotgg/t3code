@@ -611,6 +611,7 @@ export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
 export const CreatePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
+  headBranch: Schema.String,
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
@@ -684,9 +685,14 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push this thread's branch, then open its PR and link it, or return its open PR.",
+  description:
+    "Push this thread's branch, or `head`, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    head: Schema.optional(TrimmedNonEmptyString).annotate({
+      description:
+        "Branch checked out in another worktree. Required when you work outside this thread's checkout.",
+    }),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),

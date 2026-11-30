@@ -1298,6 +1298,35 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("opens a PR from the head branch it is given and names that branch", () =>
+    Effect.gen(function* () {
+      const heads: Array<string | undefined> = [];
+      const harness = yield* makeHarness({
+        thread: { ...makeThread([]), worktreePath: "/workspace/worktree" },
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => heads.push(input.headBranch)).pipe(
+              Effect.as({
+                status: "opened_existing" as const,
+                url: "https://github.com/t3tools/t3code/pull/43",
+                number: 43,
+                baseBranch: "main",
+                headBranch: input.headBranch ?? "tools",
+                title: "Earlier title",
+              }),
+            ),
+        },
+      });
+      const result = yield* harness.call("pull_request_create", {
+        head: "sibling",
+        title: "Add tools",
+        body: "Adds tools.",
+      });
+      expect(result).toMatchObject({ number: 43, headBranch: "sibling", created: false });
+      expect(heads).toEqual(["sibling"]);
+    }),
+  );
+
   it.effect("links the PR it opened and says when its labels were not added", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

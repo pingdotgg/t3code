@@ -229,6 +229,11 @@ export class GitManager extends Context.Service<
     /** Pushes the checkout's branch when needed, then opens its PR or returns the one already open. */
     readonly createPullRequest: (input: {
       readonly cwd: string;
+      /**
+       * Opens the PR from this branch's worktree of `cwd`'s repository instead of from `cwd`.
+       * Fails when no worktree has the branch checked out.
+       */
+      readonly headBranch?: string | undefined;
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
@@ -3239,9 +3244,37 @@ export const make = Effect.gen(function* () {
     return result;
   });
 
+  const worktreeOfBranch = Effect.fn("GitManager.worktreeOfBranch")(function* (
+    cwd: string,
+    branch: string,
+  ) {
+    const refName = `refs/heads/${branch}`;
+    const listed = yield* gitCore.execute({
+      operation: "GitManager.worktreeOfBranch",
+      cwd,
+      args: ["for-each-ref", "--format=%(refname) %(worktreepath)", refName],
+    });
+    // The pattern also matches refs under `<branch>/`.
+    const line = listed.stdout.split("\n").find((entry) => entry.startsWith(`${refName} `));
+    const worktree = line?.slice(refName.length + 1) ?? "";
+    if (worktree !== "") return worktree;
+    return yield* new GitManagerError({
+      operation: "createPullRequest",
+      cwd,
+      detail:
+        line === undefined
+          ? `This repository has no local branch ${branch}. Nothing was pushed.`
+          : `${branch} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`,
+    });
+  });
+
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
-  )(function* (input) {
+  )(function* (request) {
+    const input =
+      request.headBranch === undefined
+        ? request
+        : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
     const opening =
       input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
     const result = yield* input.pushHooks === undefined
