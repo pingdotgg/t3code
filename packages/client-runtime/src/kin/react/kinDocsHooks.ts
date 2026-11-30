@@ -324,13 +324,14 @@ export function makeKinDocsHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinDocsUse
       createKinSearch({
         onChange: setState,
         schedule: kinSchedule,
-        read: ({ text, closed }) =>
+        read: ({ text, closed, limit }) =>
           runKinCommand(registry, kinClient.search, {
             environmentId,
             input: {
               orgId,
               text,
               closed,
+              limit,
               ...(kinds === null ? { everything: true } : { kinds }),
               ...(deals ? { deals: true } : {}),
             },

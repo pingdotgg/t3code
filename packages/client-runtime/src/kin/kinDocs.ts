@@ -237,6 +237,7 @@ export const KIN_SEARCH = {
   },
   failed: "Couldn't search",
   includeClosed: "Include closed and archived",
+  narrow: (count: number) => `These are the best ${count}. Add a word to narrow.`,
 } as const;
 
 /** What search looks through, as the company's sections have it: "tasks, patients, docs". */
@@ -1548,6 +1549,14 @@ export const KIN_SEARCH_INITIAL: KinSearchState = {
 };
 
 const KIN_SEARCH_TYPING_MS = 250;
+/** Hits a search asks for: the host's own default, said so the box knows when it was cut. */
+export const KIN_SEARCH_LIMIT = 20;
+
+/** The last line under hits that filled the ask; null when every match came. */
+export const kinSearchFull = (state: KinSearchState): string | null =>
+  state.hits !== null && state.hits.length >= KIN_SEARCH_LIMIT
+    ? KIN_SEARCH.narrow(KIN_SEARCH_LIMIT)
+    : null;
 const KIN_SEARCH_MAX = 200;
 
 export const kinSearchNothing = (text: string, scope: KinViewerScope = KIN_SCOPE_ALL) => ({
@@ -1563,6 +1572,7 @@ export function createKinSearch(options: {
   readonly read: (input: {
     readonly text: string;
     readonly closed: boolean;
+    readonly limit: number;
   }) => Promise<AtomCommandResult<KinSearchResult, unknown>>;
   readonly onChange: (state: KinSearchState) => void;
   /** Runs `run` after `ms`; returns its cancel. */
@@ -1578,7 +1588,7 @@ export function createKinSearch(options: {
   const ask = async () => {
     const mine = ++generation;
     const text = state.text.trim().slice(0, KIN_SEARCH_MAX);
-    const result = await options.read({ text, closed: state.closed });
+    const result = await options.read({ text, closed: state.closed, limit: KIN_SEARCH_LIMIT });
     if (mine !== generation) return;
     if (AsyncResult.isSuccess(result))
       set({ hits: result.value.hits, answered: text, loading: false, failed: null });

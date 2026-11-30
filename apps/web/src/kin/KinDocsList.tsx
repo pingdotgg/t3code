@@ -18,6 +18,7 @@ import {
   kinDocsFooter,
   kinDocsSameShow,
   kinSearchHit,
+  kinSearchFull,
   kinSearchNothing,
   kinWhatWeSellShown,
   kinWhatWeSellWays,
@@ -291,6 +292,11 @@ export function KinSearchHits(props: {
           </button>
         </li>
       ))}
+      {kinSearchFull(state) === null ? null : (
+        <li>
+          <p className="px-2 py-2 text-xs text-muted-foreground">{kinSearchFull(state)}</p>
+        </li>
+      )}
     </ul>
   );
 }

@@ -19,6 +19,10 @@ import { describe, expect, it } from "vite-plus/test";
 import type { AtomCommandResult } from "../state/runtime.ts";
 import {
   createKinSearch,
+  KIN_SEARCH,
+  KIN_SEARCH_INITIAL,
+  KIN_SEARCH_LIMIT,
+  kinSearchFull,
   KIN_DOCS,
   kinDocChangeItem,
   kinDocChangeLine,
@@ -921,5 +925,55 @@ describe("createKinSearch", () => {
     expect(states.at(-1)?.hits?.map((held) => held.key)).toEqual(["D-2"]);
     search.setText("  ");
     expect(states.at(-1)).toMatchObject({ hits: null, loading: false });
+  });
+
+  it("asks for a set number of hits and, when the answer fills it, says to narrow", async () => {
+    const asked: Array<{ readonly limit: number }> = [];
+    let count = KIN_SEARCH_LIMIT;
+    let state = KIN_SEARCH_INITIAL;
+    const hit = (n: number) => ({
+      recordId: KinRecordId.make(`D-${n}`),
+      key: `D-${n}`,
+      kind: "docs" as const,
+      title: `D-${n}`,
+      snippet: "",
+      sensitive: false,
+      closed: false,
+      updatedAt: version().at,
+    });
+    const answers: Array<Promise<unknown>> = [];
+    const search = createKinSearch({
+      read: (input) => {
+        asked.push(input);
+        const answer = Promise.resolve(
+          AsyncResult.success({
+            hits: Array.from({ length: count }, (_, n) => hit(n)),
+            indexed: true,
+            asOf: version().at,
+          }),
+        );
+        answers.push(answer);
+        return answer;
+      },
+      onChange: (next) => {
+        state = next;
+      },
+      schedule: (run) => {
+        run();
+        return () => {};
+      },
+    });
+    search.setText("invoice");
+    await answers.at(-1);
+    await Promise.resolve();
+    expect(state.hits).toHaveLength(KIN_SEARCH_LIMIT);
+    expect(asked.at(-1)).toMatchObject({ limit: KIN_SEARCH_LIMIT });
+    expect(kinSearchFull(state)).toBe(KIN_SEARCH.narrow(KIN_SEARCH_LIMIT));
+    count = KIN_SEARCH_LIMIT - 1;
+    search.retry();
+    await answers.at(-1);
+    await Promise.resolve();
+    expect(state.hits).toHaveLength(KIN_SEARCH_LIMIT - 1);
+    expect(kinSearchFull(state)).toBeNull();
   });
 });

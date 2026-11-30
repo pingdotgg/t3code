@@ -23,6 +23,7 @@ import {
   kinDocsFooter,
   kinDocsSameShow,
   kinSearchHit,
+  kinSearchFull,
   kinSearchNothing,
   kinWhatWeSellShown,
   kinWhatWeSellWays,
@@ -402,6 +403,11 @@ export function KinSearchHits(props: {
           <View className="ml-5 h-px bg-border-subtle" />
         </View>
       ))}
+      {kinSearchFull(state) === null ? null : (
+        <Text textRole="footnote" className="px-5 py-3 text-foreground-muted">
+          {kinSearchFull(state)}
+        </Text>
+      )}
     </View>
   );
 }
