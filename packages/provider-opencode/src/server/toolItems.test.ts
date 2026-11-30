@@ -91,4 +91,72 @@ describe("openCodeToolTurnItem", () => {
     );
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
+
+  it("splits grep output into one result per matched line", () => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("grep-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "grep",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: "grep",
+        input: { pattern: "export const \\w+", path: "/repo/src" },
+        // Captured from OpenCode 2.4.1.
+        output:
+          'Found 2 matches\n/repo/src/one.ts:\n  Line 1: export const heading = "intro";\n\n\n/repo/src/two.ts:\n  Line 1: export const second = 2;',
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({
+      type: "file_search",
+      pattern: "export const \\w+",
+      results: [
+        { fileName: "/repo/src/one.ts", line: 1, preview: 'export const heading = "intro";' },
+        { fileName: "/repo/src/two.ts", line: 1, preview: "export const second = 2;" },
+      ],
+    });
+  });
+
+  it.each([
+    { toolName: "grep", field: "preview" },
+    { toolName: "websearch", field: "snippet" },
+  ])("keeps the $toolName preview clip on a whole character", ({ toolName, field }) => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("search-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: toolName,
+        input: { query: "example" },
+        output: `${"a".repeat(7_999)}😀a`,
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({ results: [{ [field]: "a".repeat(7_999) }] });
+  });
 });

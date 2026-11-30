@@ -135,6 +135,23 @@ interface SourceControlTextGenerationSettings {
   readonly style: SourceControlWritingStyleSettings;
 }
 
+/** A push would run hooks nobody approved as they are now. Nothing was pushed. */
+export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooksUnapprovedError>()(
+  "GitPushHooksUnapprovedError",
+  {
+    branch: Schema.String,
+    files: Schema.Array(Schema.String),
+    commands: Schema.Array(Schema.Struct({ name: Schema.String, command: Schema.String })),
+    digest: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Pushing ${this.branch} would run repository hooks that were not approved.`;
+  }
+}
+
+const isPushHooksUnapproved = Schema.is(GitVcsDriver.PushHooksUnapprovedError);
+
 export interface GitCreatePullRequestResult {
   readonly status: "created" | "opened_existing";
   /** Absent when the host accepted the PR but did not list it back yet. */
@@ -143,6 +160,8 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  /** False when labels were asked for and could not be added; the pull request is open anyway. */
+  readonly labelsAdded?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -211,7 +230,17 @@ export class GitManager extends Context.Service<
        * without private pull requests.
        */
       readonly private?: boolean | undefined;
-    }) => Effect.Effect<GitCreatePullRequestResult, GitManagerServiceError>;
+      readonly labels?: ReadonlyArray<string> | undefined;
+      /**
+       * For a caller whose own commands wait for a person: the push runs the repository's hooks
+       * only when `approvedDigest` is the digest of what it would run, and otherwise fails with
+       * `GitPushHooksUnapprovedError` before pushing. "off", or no hook to run, pushes with none.
+       */
+      readonly pushHooks?: { readonly approvedDigest: string | null } | "off" | undefined;
+    }) => Effect.Effect<
+      GitCreatePullRequestResult,
+      GitManagerServiceError | GitPushHooksUnapprovedError
+    >;
     readonly subscribePullRequestStateChanges: Effect.Effect<
       Stream.Stream<ThreadPullRequestKey>,
       never,
@@ -472,9 +501,12 @@ export function matchesBranchHeadContext(
 
   const expectedHead = resolveExpectedHeadIdentity(headContext);
   const pullRequestHead = resolvePullRequestHeadIdentity(pr);
+  // A same-repo PR's head is the repository the host listed it from; the remote URL may
+  // still carry that repository's name from before a rename.
+  const isSameRepository = !headContext.isCrossRepository && pr.isCrossRepository === false;
 
   if (expectedHead.repositoryNameWithOwner) {
-    if (pullRequestHead.repositoryNameWithOwner) {
+    if (pullRequestHead.repositoryNameWithOwner && !isSameRepository) {
       if (expectedHead.repositoryNameWithOwner !== pullRequestHead.repositoryNameWithOwner) {
         return false;
       }
@@ -552,12 +584,19 @@ function limitContext(value: string, maxChars: number): string {
 function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (item.type !== "command_execution" || item.output === undefined) return item;
   if (item.output.length <= PR_THREAD_COMMAND_OUTPUT_CHARS) return item;
-  return { ...item, output: `[truncated]\n${item.output.slice(-PR_THREAD_COMMAND_OUTPUT_CHARS)}` };
+  const tail = item.output.slice(-PR_THREAD_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
 }
 
 function shortenSha(sha: string | undefined): string | null {
   if (!sha) return null;
   return sha.slice(0, SHORT_SHA_LENGTH);
+}
+
+// Never cut a combining mark off its letter, or leave the first half of an emoji.
+function cutText(value: string, end: number): string {
+  while (end > 0 && /\p{M}/u.test(value.charAt(end))) end -= 1;
+  return value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
 function truncateText(
@@ -567,7 +606,7 @@ function truncateText(
   if (!value) return undefined;
   if (value.length <= maxLength) return value;
   if (maxLength <= 3) return "...".slice(0, maxLength);
-  return `${value.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
+  return `${cutText(value, Math.max(0, maxLength - 3)).trimEnd()}...`;
 }
 
 function withDescription(title: string, description: string | undefined) {
@@ -631,7 +670,11 @@ function sanitizeCommitMessage(
         (_, prefix: string, word: string) => prefix + word.toLowerCase(),
       )
     : trimmedSubject;
-  const safeSubject = subject.length > 0 ? subject.slice(0, 72).trimEnd() : "Update project files";
+  const safeSubject =
+    subject
+      .slice(0, 72)
+      .replace(/[\uD800-\uDBFF]$/u, "")
+      .trimEnd() || "Update project files";
   return {
     subject: safeSubject,
     body: generated.body.trim(),
@@ -647,7 +690,7 @@ function sanitizeProgressText(value: string): string | null {
   if (trimmed.length <= MAX_PROGRESS_TEXT_LENGTH) {
     return trimmed;
   }
-  return trimmed.slice(0, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
+  return cutText(trimmed, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
 }
 
 interface CommitAndBranchSuggestion {
@@ -931,6 +974,41 @@ export const make = Effect.gen(function* () {
     }
     return result;
   });
+  /**
+   * Before a push's first side effect: a caller that needs approval learns which hooks to ask
+   * about. The driver reads them again as it starts the push, so this is only the early answer.
+   */
+  const requireApprovedPushHooks = Effect.fn("GitManager.requireApprovedPushHooks")(function* (
+    cwd: string,
+    branch: string,
+  ) {
+    const policy = yield* GitVcsDriver.RepositoryHooks;
+    if (policy._tag !== "approved-push") return;
+    const hooks = yield* gitCore.pushHooks(cwd).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitManagerError({
+            operation: "createPullRequest",
+            cwd,
+            detail: "Could not read the repository's push hooks. Nothing was pushed.",
+            cause,
+          }),
+      ),
+    );
+    if (hooks !== null && hooks.digest !== policy.digest) {
+      return yield* new GitPushHooksUnapprovedError({ branch, ...hooks });
+    }
+  });
+  /** The driver's refusal to start a push whose hooks changed, as the caller's cue to ask again. */
+  const pushHooksUnapproved = (branch: string, cause: GitCommandError) =>
+    isPushHooksUnapproved(cause.cause)
+      ? new GitPushHooksUnapprovedError({
+          branch,
+          files: cause.cause.files,
+          commands: cause.cause.commands,
+          digest: cause.cause.digest,
+        })
+      : undefined;
   const createPrNeedsPush = Effect.fn("GitManager.createPrNeedsPush")(function* (
     cwd: string,
     status: {
@@ -1905,10 +1983,12 @@ export const make = Effect.gen(function* () {
 
     const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
+    // A URL path the generic parser can't settle (a mount, or percent escapes) is the host's to read.
     if (
       remoteUrl !== null &&
       /^https?:\/\//iu.test(remoteUrl) &&
-      (repositoryNameWithOwner?.split("/").length ?? 0) > 2
+      ((repositoryNameWithOwner?.split("/").length ?? 0) > 2 ||
+        repositoryNameWithOwner?.includes("%"))
     ) {
       const kind = sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
       const provider =
@@ -2967,6 +3047,7 @@ export const make = Effect.gen(function* () {
         `${branch} is the base branch. Check out a feature branch to create ${terms.shortLabelWithArticle}.`,
       );
     }
+    yield* requireApprovedPushHooks(cwd, branch);
     const companion = yield* provider.privateChangeRequestRemote({ cwd });
     const remoteName = yield* gitCore.ensureRemote({
       cwd,
@@ -2975,21 +3056,40 @@ export const make = Effect.gen(function* () {
     });
     // Recorded before the push, so a later push of this branch, by T3 or by plain `git push`,
     // goes to the companion too and never publishes the branch.
-    yield* gitCore.writeConfigValue({
-      cwd,
-      key: `branch.${branch}.pushRemote`,
-      value: remoteName,
-    });
+    const pushRemoteKey = `branch.${branch}.pushRemote`;
+    const readPushRemote = gitCore
+      .readConfigValue(cwd, pushRemoteKey)
+      .pipe(Effect.orElseSucceed(() => null));
+    const previousPushRemote = yield* readPushRemote;
+    yield* gitCore.writeConfigValue({ cwd, key: pushRemoteKey, value: remoteName });
+    // A push refused for its hooks never started, so the branch goes back to pushing where it
+    // did, unless something else has set that since.
+    const restorePushRemote = Effect.gen(function* () {
+      if (previousPushRemote === remoteName || (yield* readPushRemote) !== remoteName) return;
+      yield* previousPushRemote === null
+        ? gitCore.execute({
+            operation: "GitManager.openPrivatePullRequest.restorePushRemote",
+            cwd,
+            args: ["config", "--unset", pushRemoteKey],
+          })
+        : gitCore.writeConfigValue({ cwd, key: pushRemoteKey, value: previousPushRemote });
+    }).pipe(Effect.ignore);
     yield* gitCore
       .execute({
         operation: "GitManager.openPrivatePullRequest.push",
         cwd,
         args: ["push", "--", remoteName, `refs/heads/${branch}:refs/heads/${branch}`],
         timeoutMs: null,
+        pushes: true,
       })
       .pipe(
-        Effect.mapError((cause) =>
-          fail(`Could not push ${branch} to ${companion.repository}: ${cause.detail}`, cause),
+        Effect.mapError(
+          (cause) =>
+            pushHooksUnapproved(branch, cause) ??
+            fail(`Could not push ${branch} to ${companion.repository}: ${cause.detail}`, cause),
+        ),
+        Effect.tapError((error) =>
+          error._tag === "GitPushHooksUnapprovedError" ? restorePushRemote : Effect.void,
         ),
         Effect.tapError(() => invalidateStatus(cwd)),
       );
@@ -3066,11 +3166,13 @@ export const make = Effect.gen(function* () {
         { ...status, branch: status.branch },
         (yield* changeRequestTermsFor(input.cwd)).shortLabelWithArticle,
       );
+      yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
       ? yield* pushCurrentBranch(input.cwd, status.branch).pipe(
           Effect.mapError(
             (cause) =>
+              pushHooksUnapproved(status.branch ?? "HEAD", cause) ??
               new GitManagerError({
                 operation: "createPullRequest",
                 cwd: input.cwd,
@@ -3115,10 +3217,18 @@ export const make = Effect.gen(function* () {
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
   )(function* (input) {
-    const result =
-      input.private === true
-        ? yield* openPrivatePullRequest(input)
-        : yield* pushAndOpenPullRequest(input);
+    const opening =
+      input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
+    const result = yield* input.pushHooks === undefined
+      ? opening
+      : opening.pipe(
+          Effect.provideService(
+            GitVcsDriver.RepositoryHooks,
+            input.pushHooks === "off"
+              ? { _tag: "none" }
+              : { _tag: "approved-push", digest: input.pushHooks.approvedDigest },
+          ),
+        );
     const openedAsDraft =
       result.status === "created" &&
       (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true;
@@ -3130,7 +3240,25 @@ export const make = Effect.gen(function* () {
         detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
       });
     }
-    return result;
+    if (input.labels === undefined) return result;
+    const project = yield* projects.getShell(input.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
+    const labelsAdded =
+      key !== null &&
+      (yield* pullRequests
+        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("GitManager.createPullRequest labels failed", {
+              errorTag: cause._tag,
+            }).pipe(Effect.as(false)),
+          ),
+        ));
+    return { ...result, labelsAdded };
   });
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
@@ -4060,6 +4188,7 @@ export const make = Effect.gen(function* () {
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     branch: string | null,
+    recordCheckout: (branch: string) => Effect.Effect<void>,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
@@ -4084,7 +4213,18 @@ export const make = Effect.gen(function* () {
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
     yield* gitCore.createRef({ cwd, refName: resolvedBranch });
-    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
+    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+      Effect.tap(() => recordCheckout(resolvedBranch)),
+      // A failing post-checkout hook can leave HEAD on the new branch.
+      Effect.tapError(() =>
+        gitCore.readCurrentBranch(cwd).pipe(
+          Effect.flatMap((branch) =>
+            branch === resolvedBranch ? recordCheckout(resolvedBranch) : Effect.void,
+          ),
+          Effect.ignore,
+        ),
+      ),
+    );
 
     return {
       branchStep: { status: "created" as const, name: resolvedBranch },
@@ -4097,6 +4237,7 @@ export const make = Effect.gen(function* () {
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
+      const createdBranch = yield* Ref.make<string | undefined>(undefined);
 
       const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
         GitRunStackedActionResult,
@@ -4192,6 +4333,7 @@ export const make = Effect.gen(function* () {
             textGenerationSettings,
             input.cwd,
             initialStatus.branch,
+            (branch) => Ref.set(createdBranch, branch),
             input.commitMessage,
             input.filePaths,
           );
@@ -4296,13 +4438,16 @@ export const make = Effect.gen(function* () {
       return yield* runAction().pipe(
         Effect.ensuring(invalidateStatus(input.cwd)),
         Effect.tapError((error) =>
-          Effect.flatMap(Ref.get(currentPhase), (phase) =>
-            progress.emit({
+          Effect.gen(function* () {
+            const phase = yield* Ref.get(currentPhase);
+            const branch = yield* Ref.get(createdBranch);
+            yield* progress.emit({
               kind: "action_failed",
               phase: Option.getOrNull(phase),
               message: error.message,
-            }),
-          ),
+              ...(branch !== undefined ? { createdBranch: branch } : {}),
+            });
+          }),
         ),
       );
     },
