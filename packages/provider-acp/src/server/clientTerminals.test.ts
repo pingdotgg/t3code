@@ -496,8 +496,47 @@ describe("AcpClientTerminals", () => {
         expect(results.every(Result.isFailure)).toBe(true);
         expect(terminals.readOutputSnapshot("foreign-session", created.terminalId)).toBeUndefined();
         expect(terminals.readOutputSnapshot("owner-session", created.terminalId)).toBeDefined();
+        expect(terminals.readCommandLine("foreign-session", created.terminalId)).toBeUndefined();
+        expect(terminals.readCommandArgv?.("foreign-session", created.terminalId)).toBeUndefined();
+        expect(terminals.readCommandLine("owner-session", created.terminalId)).toContain(
+          process.execPath,
+        );
+        expect(terminals.readCommandArgv?.("owner-session", created.terminalId)).toEqual([
+          process.execPath,
+          "-e",
+          "process.stdout.write('owned');",
+        ]);
       }),
     ),
+  );
+
+  it.live("stores commandArgv for direct spawns even when shellCommands is enabled", () =>
+    Effect.gen(function* () {
+      const terminals = yield* makeAcpClientTerminals({
+        defaultCwd: process.cwd(),
+        shellCommands: true,
+      });
+      yield* Effect.addFinalizer(() => terminals.disposeAll);
+
+      const direct = yield* terminals.create({
+        sessionId: "devin",
+        command: process.execPath,
+        args: ["-e", "process.stdout.write('direct');"],
+      });
+      const shell = yield* terminals.create({
+        sessionId: "devin",
+        command: "printf shell",
+      });
+      yield* terminals.waitForExit({ sessionId: "devin", terminalId: direct.terminalId });
+      yield* terminals.waitForExit({ sessionId: "devin", terminalId: shell.terminalId });
+
+      expect(terminals.readCommandArgv?.("devin", direct.terminalId)).toEqual([
+        process.execPath,
+        "-e",
+        "process.stdout.write('direct');",
+      ]);
+      expect(terminals.readCommandArgv?.("devin", shell.terminalId)).toBeUndefined();
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

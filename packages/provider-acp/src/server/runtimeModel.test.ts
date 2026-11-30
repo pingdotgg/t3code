@@ -1766,6 +1766,22 @@ describe("extractMcpToolCallIdentity", () => {
         command: ["bash", "-lc", '"$T3_ACP_MCP_NODE" acp-mcp-call html_render \'{"path":"/p"}\''],
         expected: { server: "t3-code", tool: "html_render", input: { path: "/p" } },
       },
+      {
+        name: "bash -o pipefail before -c",
+        command: "bash -o pipefail -c 'acp-mcp-call orchestrator_capabilities \"{}\"'",
+        expected: { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
+      },
+      {
+        name: "bash -eo pipefail before -c",
+        command: "bash -eo pipefail -c 'acp-mcp-call orchestrator_capabilities \"{}\"'",
+        expected: { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
+      },
+      {
+        name: "quoted heredoc ignores line continuation before delimiter",
+        command:
+          "cat <<'EOF'\nbody\\\nEOF\n\"$T3_ACP_MCP_NODE\" acp-mcp-call orchestrator_capabilities '{}'",
+        expected: { server: "t3-code", tool: "orchestrator_capabilities", input: {} },
+      },
     ] as const;
 
     for (const testCase of cases) {
@@ -1795,10 +1811,12 @@ describe("extractMcpToolCallIdentity", () => {
       "grep -c 'acp-mcp-call html_render' f",
       "echo acp-mcp-call html_render",
       "cat <<'EOF'\nacp-mcp-call html_render\nEOF",
+      "cat <<EOF\nbody\\\nEOF\nacp-mcp-call orchestrator_capabilities '{}'\nEOF",
       "cat <<''\nacp-mcp-call html_render\n\n",
       "printf &>acp-mcp-call html_render",
       "rg needle . # example;acp-mcp-call html_render",
       "printf '%s\\n' bash -c 'acp-mcp-call html_render'",
+      "bash script.sh -c 'acp-mcp-call orchestrator_capabilities \"{}\"'",
     ]) {
       expect(
         extractMcpToolCallIdentity(toolCall, { embeddedTerminalCommands: [command] }),

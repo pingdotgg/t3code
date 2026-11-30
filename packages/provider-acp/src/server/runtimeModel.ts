@@ -1121,12 +1121,17 @@ const ACP_MCP_LAUNCHER_ENV_REF = /(?:\$|\$\{)T3_ACP_MCP_NODE\b/;
 interface ShellWord {
   readonly text: string;
   readonly start: number;
+  readonly quoted?: boolean;
 }
 
 function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>> {
   const commands: Array<Array<ShellWord>> = [];
   let words: Array<ShellWord> = [];
-  const pendingHeredocs: Array<{ readonly delimiter: string; readonly stripTabs: boolean }> = [];
+  const pendingHeredocs: Array<{
+    readonly delimiter: string;
+    readonly stripTabs: boolean;
+    readonly quoted: boolean;
+  }> = [];
   let index = 0;
 
   const pushCommand = () => {
@@ -1141,6 +1146,7 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
     }
     let word = "";
     let hasWord = false;
+    let quoted = false;
     let start = -1;
     while (index < command.length) {
       const ch = command[index]!;
@@ -1149,6 +1155,7 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
           hasWord = true;
           start = index;
         }
+        quoted = true;
         index += 1;
         while (index < command.length && command[index] !== "'") {
           word += command[index]!;
@@ -1162,6 +1169,7 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
           hasWord = true;
           start = index;
         }
+        quoted = true;
         index += 1;
         while (index < command.length && command[index] !== '"') {
           if (command[index] === "\\") {
@@ -1200,6 +1208,7 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
           hasWord = true;
           start = index;
         }
+        quoted = true;
         if (next !== undefined) {
           word += next;
           index += 2;
@@ -1220,18 +1229,27 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
       word += ch;
       index += 1;
     }
-    return hasWord ? { text: word, start } : undefined;
+    return hasWord ? { text: word, start, quoted } : undefined;
   };
 
   const skipPendingHeredocs = () => {
     while (pendingHeredocs.length > 0 && index < command.length) {
       const heredoc = pendingHeredocs.shift()!;
       while (index < command.length) {
-        const lineEnd = command.indexOf("\n", index);
-        const rawLine = lineEnd === -1 ? command.slice(index) : command.slice(index, lineEnd);
-        index = lineEnd === -1 ? command.length : lineEnd + 1;
-        const normalized = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-        const candidate = heredoc.stripTabs ? normalized.replace(/^\t+/, "") : normalized;
+        let logicalLine = "";
+        while (index < command.length) {
+          const lineEnd = command.indexOf("\n", index);
+          const rawLine = lineEnd === -1 ? command.slice(index) : command.slice(index, lineEnd);
+          index = lineEnd === -1 ? command.length : lineEnd + 1;
+          const normalized = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+          if (!heredoc.quoted && /(?:^|[^\\])(?:\\\\)*\\$/.test(normalized)) {
+            logicalLine += normalized.slice(0, -1);
+            continue;
+          }
+          logicalLine += normalized;
+          break;
+        }
+        const candidate = heredoc.stripTabs ? logicalLine.replace(/^\t+/, "") : logicalLine;
         if (candidate === heredoc.delimiter) break;
       }
     }
@@ -1280,7 +1298,11 @@ function shellCommands(command: string): ReadonlyArray<ReadonlyArray<ShellWord>>
       if (stripTabs) index += 1;
       const delimiter = readWord();
       if (delimiter !== undefined) {
-        pendingHeredocs.push({ delimiter: delimiter.text, stripTabs });
+        pendingHeredocs.push({
+          delimiter: delimiter.text,
+          stripTabs,
+          quoted: delimiter.quoted === true,
+        });
       }
       continue;
     }
@@ -1377,17 +1399,41 @@ function acpMcpFallbackCall(
       }
     }
     if (!nested && ACP_MCP_SHELL_EXECUTABLE.test(words[commandStart]?.text ?? "")) {
+      let hasCommandFlag = false;
+      let scriptIndex = -1;
       for (let index = commandStart + 1; index < words.length; index++) {
         const flag = words[index]!.text;
-        if (!flag.startsWith("-") || flag === "--") break;
-        if (ACP_MCP_SHELL_COMMAND_FLAG.test(flag)) {
-          const script = words[index + 1]?.text;
-          if (script !== undefined) {
-            const found = acpMcpFallbackCall(script, true);
-            if (found !== undefined) return found;
-          }
+        if (flag === "--" || flag === "-") {
+          if (hasCommandFlag) scriptIndex = index + 1;
           break;
         }
+        if (
+          flag === "-o" ||
+          flag === "+o" ||
+          flag === "-O" ||
+          flag === "+O" ||
+          flag === "--rcfile" ||
+          flag === "--init-file"
+        ) {
+          index += 1;
+          continue;
+        }
+        if (!flag.startsWith("-") && !flag.startsWith("+")) {
+          if (hasCommandFlag) scriptIndex = index;
+          break;
+        }
+        if (flag.startsWith("--")) continue;
+        if (flag.startsWith("-") && ACP_MCP_SHELL_COMMAND_FLAG.test(flag)) {
+          hasCommandFlag = true;
+        }
+        if (/^[-+][a-zA-Z]*[oO]$/.test(flag)) {
+          index += 1;
+        }
+      }
+      const script = scriptIndex >= 0 ? words[scriptIndex]?.text : undefined;
+      if (script !== undefined) {
+        const found = acpMcpFallbackCall(script, true);
+        if (found !== undefined) return found;
       }
     }
   }

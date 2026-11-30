@@ -1470,9 +1470,44 @@ function isTerminalHtmlRenderMcpResult(record: Record<string, unknown>): boolean
   );
 }
 
-function terminalMcpResult(rawOutput: unknown): Record<string, unknown> | undefined {
-  const text = textFromUnknown(rawOutput);
-  if (text === undefined) return undefined;
+function terminalOutputTexts(value: unknown): ReadonlyArray<string> {
+  if (typeof value === "string") {
+    return value.length > 0 ? [value] : [];
+  }
+  const fromBytes = decodeByteText(value);
+  if (fromBytes !== undefined) {
+    return fromBytes.length > 0 ? [fromBytes] : [];
+  }
+  if (Array.isArray(value)) {
+    const parts = value.flatMap((entry) => terminalOutputTexts(entry));
+    return parts.length > 1 ? [...parts, parts.join("\n")] : parts;
+  }
+  const record = unknownRecord(value);
+  if (record === undefined) {
+    return [];
+  }
+  const texts: Array<string> = [];
+  for (const key of [
+    "stdout",
+    "output",
+    "combinedOutput",
+    "combined_output",
+    "output_for_prompt",
+    "content",
+    "text",
+    "stderr",
+    "message",
+  ]) {
+    texts.push(...terminalOutputTexts(record[key]));
+  }
+  const result = unknownRecord(record.Result) ?? unknownRecord(record.result);
+  if (result !== undefined) {
+    texts.push(...terminalOutputTexts(result));
+  }
+  return texts;
+}
+
+function terminalMcpResultFromText(text: string): Record<string, unknown> | undefined {
   const trimmed = text.trim();
   if (trimmed.length === 0) return undefined;
   if (trimmed.startsWith("{")) {
@@ -1493,6 +1528,14 @@ function terminalMcpResult(rawOutput: unknown): Record<string, unknown> | undefi
     } catch {
       // Skip non-JSON lines starting with `{` so an earlier MCP result line still matches.
     }
+  }
+  return undefined;
+}
+
+function terminalMcpResult(rawOutput: unknown): Record<string, unknown> | undefined {
+  for (const text of terminalOutputTexts(rawOutput)) {
+    const parsed = terminalMcpResultFromText(text);
+    if (parsed !== undefined) return parsed;
   }
   return undefined;
 }
@@ -2761,8 +2804,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ?.terminalIds ?? []
           ).flatMap((terminalId) => {
             const command =
-              clientTerminals?.readCommandArgv?.(terminalId) ??
-              clientTerminals?.readCommandLine(terminalId) ??
+              clientTerminals?.readCommandArgv?.(sessionId, terminalId) ??
+              clientTerminals?.readCommandLine(sessionId, terminalId) ??
               agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.command;
             return command === undefined ? [] : [command];
           });
@@ -5868,9 +5911,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           } as const;
           const rawInput = toolCall.data.rawInput;
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
-          // Agents may put command stdout in ACP content blocks and only metadata in rawOutput.
-          const terminalOutput =
-            textFromUnknown(toolCall.data.rawOutput) ?? textFromUnknown(toolCall.data.content);
+          // Agents may put command stdout in ACP content blocks or alongside a prompt summary.
+          const terminalOutputSources = [toolCall.data.rawOutput, toolCall.data.content];
           const changes = structuredFileChanges(toolCall);
           const path = changes[0]?.path ?? pathFromToolCall(toolCall);
           const diffText =
@@ -5906,7 +5948,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return HTML_RENDER_IDENTITY;
             }
             if (callStatus !== "completed") return undefined;
-            if (!textFromUnknown(callRawOutput)?.includes('"htmlRender"')) return undefined;
+            if (!terminalOutputTexts(callRawOutput).some((text) => text.includes('"htmlRender"'))) {
+              return undefined;
+            }
             const reported = htmlRenderFromToolItem({
               toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
               output: terminalMcpResult(callRawOutput),
@@ -5935,8 +5979,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             extractedIdentity.tool === "tool_call";
           const mcpIdentity =
             extractedIdentity === undefined || isUnresolvedT3Proxy
-              ? ((yield* terminalHtmlRenderIdentity(context, toolCall, status, terminalOutput)) ??
-                extractedIdentity)
+              ? ((yield* terminalHtmlRenderIdentity(
+                  context,
+                  toolCall,
+                  status,
+                  terminalOutputSources,
+                )) ?? extractedIdentity)
               : extractedIdentity;
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
@@ -5975,7 +6023,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const isHtmlRender = resolvedT3Tool === HTML_RENDER_TOOL_NAME;
             let output =
               (isHtmlRender && toolCall.kind === "execute"
-                ? terminalMcpResult(terminalOutput)
+                ? terminalMcpResult(terminalOutputSources)
                 : undefined) ??
               (rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput));
             const isError =
@@ -6044,14 +6092,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
+            let downgradeToStandardTool = false;
             if (status === "completed" && isHtmlRender && !isError) {
               const reportedPage = htmlRenderFromToolItem({ toolName, output });
               // Antigravity replaces MCP results with summaries, including on repeated completions.
               const previousPage =
-                htmlRenderFromToolItem({
-                  toolName,
-                  output: acpMcpToolCallOutput(previous?.data.rawOutput ?? previous?.data.content),
-                }) ?? context.claimedHtmlRenders.get(toolCall.toolCallId);
+                toolCall.kind === "execute"
+                  ? context.claimedHtmlRenders.get(toolCall.toolCallId)
+                  : (htmlRenderFromToolItem({
+                      toolName,
+                      output: acpMcpToolCallOutput(
+                        previous?.data.rawOutput ?? previous?.data.content,
+                      ),
+                    }) ?? context.claimedHtmlRenders.get(toolCall.toolCallId));
               const claimedReportedPage =
                 reportedPage === undefined
                   ? undefined
@@ -6064,10 +6117,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     previousPage?.attachmentId === reportedPage.attachmentId
                       ? reportedPage
                       : undefined));
+              const rejectedExecuteReport =
+                toolCall.kind === "execute" &&
+                reportedPage !== undefined &&
+                verifiedReportedPage === undefined;
               const page =
                 verifiedReportedPage ??
                 previousPage ??
-                (yield* mcpSessions.takeHtmlRender(context.input.threadId, input));
+                (rejectedExecuteReport
+                  ? undefined
+                  : yield* mcpSessions.takeHtmlRender(context.input.threadId, input));
               if (page !== undefined) {
                 context.claimedHtmlRenders.set(toolCall.toolCallId, page);
                 if (verifiedReportedPage === undefined) {
@@ -6077,8 +6136,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ...toolCall,
                   data: { ...toolCall.data, rawOutput: { htmlRender: page } },
                 });
-              } else if (reportedPage !== undefined && toolCall.kind === "execute") {
-                output = rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput);
+              } else if (toolCall.kind === "execute") {
+                downgradeToStandardTool = true;
               }
             }
             if (
@@ -6130,24 +6189,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
-            turnItem = {
-              ...base,
-              title: null,
-              ...mcpToolPresentation({
-                serverName: mcpIdentity.server,
-                toolName: mcpIdentity.tool,
-                source: unknownRecord(
-                  (unknownRecord(rawOutputRecord?.result) ?? rawOutputRecord)?._meta,
-                )?.source,
-              }),
-              type: "dynamic_tool",
-              toolName,
-              input,
-              ...(output === undefined ? {} : { output }),
-            };
-            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
-            yield* rearmDeferredFinalize(context);
-            return;
+            if (!downgradeToStandardTool) {
+              turnItem = {
+                ...base,
+                title: null,
+                ...mcpToolPresentation({
+                  serverName: mcpIdentity.server,
+                  toolName: mcpIdentity.tool,
+                  source: unknownRecord(
+                    (unknownRecord(rawOutputRecord?.result) ?? rawOutputRecord)?._meta,
+                  )?.source,
+                }),
+                type: "dynamic_tool",
+                toolName,
+                input,
+                ...(output === undefined ? {} : { output }),
+              };
+              yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+              yield* rearmDeferredFinalize(context);
+              return;
+            }
+            turnItem = buildAcpStandardToolTurnItem({
+              base,
+              toolCall,
+              status,
+              title,
+              rawInput,
+              rawInputRecord,
+              rawOutput,
+              changes,
+              path,
+              diffText,
+              monitorCommand,
+              projectAsCommandExecution,
+              inputVariant,
+            });
           } else {
             turnItem = buildAcpStandardToolTurnItem({
               base,
