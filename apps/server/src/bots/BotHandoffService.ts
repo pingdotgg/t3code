@@ -253,17 +253,25 @@ const make = Effect.gen(function* () {
             ),
           );
           if (Result.isFailure(launchedResult)) {
-            const failNowIso = DateTime.formatIso(yield* DateTime.now);
-            const failedStatus = transitionBotHandoff(workingHandoff.status, { type: "fail" });
-            const failedHandoff: BotHandoff = {
-              ...workingHandoff,
-              status: Result.isSuccess(failedStatus) ? failedStatus.success : "failed",
-              targetThreadId: null,
-              summary: redactBotSummaryText(launchedResult.failure.message).slice(0, 400),
-              updatedAt: failNowIso,
-              completedAt: failNowIso,
-            };
-            yield* store.upsertHandoff(failedHandoff).pipe(Effect.mapError(mapStoreError));
+            // If either bot was concurrently deleted while launchThread ran, CASCADE already
+            // removed the handoff row; skip re-inserting a failed row that would fail FK checks.
+            const [fromStillExists, toStillExists] = yield* Effect.all([
+              store.getBot(fromBot.id).pipe(Effect.orElseSucceed(() => null)),
+              store.getBot(toBot.id).pipe(Effect.orElseSucceed(() => null)),
+            ]);
+            if (fromStillExists !== null && toStillExists !== null) {
+              const failNowIso = DateTime.formatIso(yield* DateTime.now);
+              const failedStatus = transitionBotHandoff(workingHandoff.status, { type: "fail" });
+              const failedHandoff: BotHandoff = {
+                ...workingHandoff,
+                status: Result.isSuccess(failedStatus) ? failedStatus.success : "failed",
+                targetThreadId: null,
+                summary: redactBotSummaryText(launchedResult.failure.message).slice(0, 400),
+                updatedAt: failNowIso,
+                completedAt: failNowIso,
+              };
+              yield* store.upsertHandoff(failedHandoff).pipe(Effect.mapError(mapStoreError));
+            }
             return yield* launchedResult.failure;
           }
 
