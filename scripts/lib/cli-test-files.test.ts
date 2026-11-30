@@ -13,6 +13,9 @@ describe("cliTestFiles", () => {
       files("run", "--passWithNoTests", thisFile, "-t", "a name", "--project", "root"),
     ).toEqual([thisFile]);
     expect(files("run", `${thisFile}:12`, "--reporter=dot")).toEqual([thisFile]);
+    expect(
+      files("run", "--exclude", "apps/web/src/lib/assistantCitationNavigation.test.ts", thisFile),
+    ).toEqual([thisFile]);
   });
 
   it("keeps every project unless each filter is an existing test file", () => {

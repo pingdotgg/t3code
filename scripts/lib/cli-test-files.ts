@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-// Flags whose value is the next token. A bare token after any other flag stops narrowing.
+// Flags whose value is the next token; that value must not be read as a test file filter.
 const VALUE_FLAGS = new Set([
   "-t",
   "--testNamePattern",
@@ -20,6 +20,7 @@ const VALUE_FLAGS = new Set([
   "--retry",
   "--environment",
   "--dir",
+  "--exclude",
   "-c",
   "--config",
   "--mode",
