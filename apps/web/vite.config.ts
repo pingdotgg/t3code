@@ -244,6 +244,48 @@ function chunkCycleGuardPlugin(): Plugin {
   };
 }
 
+// Vite emits every `new URL("x.wasm", import.meta.url)` it sees before tree-shaking, so engines we
+// never call (Office "lean" and preflight WASM) still ship in every server archive. A hashed name can
+// only be loaded by output that spells it; unhashed ones (PDF.js decoders) are looked up by name.
+function dropUnreferencedAssetsPlugin(): Plugin {
+  return {
+    name: "t3code:drop-unreferenced-assets",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      const text = (file: (typeof bundle)[string]) =>
+        file.type === "chunk"
+          ? file.code
+          : typeof file.source === "string"
+            ? file.source
+            : /\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
+              ? new TextDecoder().decode(file.source)
+              : "";
+      let removed = true;
+      while (removed) {
+        removed = false;
+        const candidates = Object.values(bundle).filter(
+          (file) =>
+            file.type === "asset" &&
+            /\.(?:wasm|m?js)$/.test(file.fileName) &&
+            !file.names.some((name) => file.fileName.endsWith(`/${name}`)),
+        );
+        const texts = Object.values(bundle).map((file) => [file.fileName, text(file)] as const);
+        for (const candidate of candidates) {
+          const name = candidate.fileName.slice(candidate.fileName.lastIndexOf("/") + 1);
+          const referenced = texts.some(
+            ([fileName, source]) => fileName !== candidate.fileName && source.includes(name),
+          );
+          if (referenced) continue;
+          delete bundle[candidate.fileName];
+          delete bundle[`${candidate.fileName}.map`];
+          removed = true;
+        }
+      }
+    },
+  };
+}
+
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -310,6 +352,7 @@ export default defineConfig(({ command }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
+      dropUnreferencedAssetsPlugin(),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
