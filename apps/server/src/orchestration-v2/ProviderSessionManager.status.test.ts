@@ -10,6 +10,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
@@ -25,7 +27,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-it.effect("a release remains the final status when attachment persistence is pending", () =>
+it.effect.each(["publication", "persistence"] as const)("release during attachment %s", (pauseAt) =>
   Effect.gen(function* () {
     const attaching = yield* Deferred.make<void>();
     const persistAttachment = yield* Deferred.make<void>();
@@ -161,16 +163,52 @@ it.effect("a release remains the final status when attachment persistence is pen
           },
         ],
       });
-      const open = yield* manager
-        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(attaching);
+      const openSession = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const openSteps = yield* Queue.unbounded<() => void>();
+      let stepping = true;
+      const continueOpen = Effect.gen(function* () {
+        stepping = false;
+        for (const step of yield* Queue.clear(openSteps)) step();
+      });
+      const stepScheduler = new Scheduler.MixedScheduler("async", (task) => {
+        if (stepping) {
+          Queue.offerUnsafe(openSteps, task);
+          return () => {};
+        }
+        const handle = setImmediate(task);
+        return () => clearImmediate(handle);
+      });
+      const open = yield* (
+        pauseAt === "publication"
+          ? openSession.pipe(
+              Effect.provideService(Scheduler.Scheduler, stepScheduler),
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+            )
+          : openSession
+      ).pipe(Effect.forkScoped);
+      yield* Effect.addFinalizer(() => continueOpen);
+      if (pauseAt === "publication") {
+        // Stop stepping at the first yield after release can see the runtime.
+        while (!(yield* manager.isLive(providerSessionId))) {
+          const step = yield* Queue.take(openSteps);
+          yield* Effect.sync(step);
+        }
+        stepping = false;
+      } else {
+        yield* Deferred.await(attaching);
+      }
       const release = yield* manager
         .release({ providerSessionId, reason: "manual_shutdown" })
         .pipe(Effect.forkScoped);
       yield* Deferred.await(closed);
       yield* TestClock.adjust(0);
       yield* Deferred.succeed(persistAttachment, undefined);
+      yield* continueOpen;
       yield* Fiber.join(open);
       yield* Fiber.join(release);
 
