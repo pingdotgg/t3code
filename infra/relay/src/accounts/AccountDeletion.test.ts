@@ -268,11 +268,13 @@ describe("AccountDeletion", () => {
       },
       update: (table: Table) => ({
         set: (values: Record<string, unknown>) => ({
-          where: (condition: SQL | undefined) =>
-            Effect.sync(() => {
+          where: (condition: SQL | undefined) => {
+            const done = Effect.sync(() => {
               const action = "completedAt" in values ? "complete" : "retry";
               calls.push(`${action} ${getTableName(table)} ${params(condition).join(",")}`);
-            }),
+            });
+            return Object.assign(done, { returning: () => Effect.succeed([]) });
+          },
         }),
       }),
       delete: (table: Table) => ({
@@ -310,11 +312,6 @@ describe("AccountDeletion", () => {
         completedAt: "2026-11-24T11:30:00.000Z",
         notifyEmail: "bounce@example.com",
       },
-      {
-        userId: "user_old",
-        completedAt: "2026-11-22T11:00:00.000Z",
-        notifyEmail: "bounce-old@example.com",
-      },
     ];
     // processPending selects the pending deletions, then the notices to send.
     const selected = [[], notices];
@@ -331,11 +328,18 @@ describe("AccountDeletion", () => {
         };
       },
       update: () => ({
-        set: (values: Record<string, unknown>) => ({
+        set: () => ({
           where: (condition: SQL | undefined) =>
-            Effect.sync(() => {
-              if (values.notifyEmail === null) calls.push(`clear ${params(condition).join(",")}`);
-            }),
+            Object.assign(
+              Effect.sync(() => void calls.push(`clear ${params(condition).join(",")}`)),
+              {
+                returning: () =>
+                  Effect.sync(() => {
+                    calls.push(`give up before ${params(condition).join(",")}`);
+                    return [{ userId: "user_old" }];
+                  }),
+              },
+            ),
         }),
       }),
     } as unknown as RelayDb.RelayDb["Service"];
@@ -344,7 +348,11 @@ describe("AccountDeletion", () => {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
       const accounts = yield* AccountDeletion.AccountDeletion;
       yield* accounts.processPending;
-      expect(calls).toEqual(["notice done@example.com", "clear user_done", "clear user_old"]);
+      expect(calls).toEqual([
+        "give up before 2026-11-23T12:00:00.000Z",
+        "notice done@example.com",
+        "clear user_done",
+      ]);
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
   });
 });
