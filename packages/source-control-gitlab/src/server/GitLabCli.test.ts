@@ -49,7 +49,7 @@ layer("GitLabCli.layer", (it) => {
                 iid: 42,
                 title: "Add MR thread creation",
                 web_url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
-                target_branch: "main",
+                target_branch: "main\u00a0",
                 source_branch: "feature/mr-threads",
                 sha: "a".repeat(40),
                 state: "closed",
@@ -81,7 +81,7 @@ layer("GitLabCli.layer", (it) => {
           number: 42,
           title: "Add MR thread creation",
           url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
-          baseRefName: "main",
+          baseRefName: "main\u00a0",
           headRefName: "feature/mr-threads",
           headSha: "a".repeat(40),
           state: "closed",
@@ -126,6 +126,16 @@ layer("GitLabCli.layer", (it) => {
           "authentication",
         );
       }),
+  );
+
+  it.effect("keeps a nonbreaking space at the end of the default branch", () =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValueOnce(
+        Effect.succeed(processOutput(JSON.stringify({ default_branch: "main\u00a0" }))),
+      );
+      const glab = yield* GitLabCli.GitLabCli;
+      assert.strictEqual(yield* glab.getDefaultBranch({ cwd: "/repo" }), "main\u00a0");
+    }),
   );
 
   // A strictly confined glab (Snap) has a private /tmp, so it cannot open the server's body file.
