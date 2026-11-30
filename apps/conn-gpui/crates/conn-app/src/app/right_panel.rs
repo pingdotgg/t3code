@@ -253,6 +253,7 @@ impl ConnApp {
         let switched = self.thread_panels.switch(owner, &mut panel);
         if switched {
             self.right_panel_add_menu_open = false;
+            self.panel_route_menu_open = false;
             self.seam_drag = None;
             self.layout.right_panel_tab = panel
                 .tabs
@@ -359,20 +360,125 @@ impl ConnApp {
     }
 
     /// Re-scans installed web-panel add-ons on disk, merges dynamic Orbit-discovered panels
-    /// (plus any `CONN_ORBIT_PANEL_URL` override), and updates both the app and right panel.
+    /// (plus any `CONN_ORBIT_PANEL_URL` override and runtime route overrides), and updates both
+    /// the app and right panel.
     pub(crate) fn reload_panel_addons(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) -> std::sync::Arc<[crate::panels::addons::PanelAddon]> {
-        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> = std::sync::Arc::from(
-            crate::panels::addons::load_addons_with_orbit(&self.orbit.panels),
-        );
+        let effective = self.orbit.effective_orbit_panels();
+        let shared: std::sync::Arc<[crate::panels::addons::PanelAddon]> =
+            std::sync::Arc::from(crate::panels::addons::load_addons_with_orbit_and_overrides(
+                &effective,
+                &self.panel_route_overrides,
+            ));
         self.panel_addons = std::sync::Arc::clone(&shared);
         self.right_panel.update(cx, |panel, cx| {
             panel.set_addons(std::sync::Arc::clone(&shared), cx)
         });
         cx.notify();
         shared
+    }
+
+    /// Switches the active route powering external web-panel add-on `panel_id`, or resets it to
+    /// its canonical default route when `next_url` is `None`.
+    ///
+    /// Applies immediately in `RightPanel` (recreating/navigating any mounted `WebPanelHost`), and
+    /// persists `previewUrl` back to the bound Orbit profile when the panel is profile-synced.
+    pub(crate) fn set_panel_route(
+        &mut self,
+        panel_id: &str,
+        next_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<serde_json::Value, String> {
+        let id = panel_id.trim();
+        let mut addon = self
+            .panel_addons
+            .iter()
+            .find(|a| a.manifest.id == id)
+            .cloned();
+        if addon.is_none() {
+            let reloaded = self.reload_panel_addons(cx);
+            addon = reloaded.iter().find(|a| a.manifest.id == id).cloned();
+        }
+        let Some(addon) = addon else {
+            return Err(format!("Add-on panel '{id}' is not installed."));
+        };
+
+        let normalized = match next_url {
+            None => None,
+            Some(raw) => {
+                let trimmed = raw.trim().to_owned();
+                if trimmed.is_empty() {
+                    None
+                } else if !crate::panels::addons::is_valid_panel_url(&trimmed) {
+                    return Err(format!(
+                        "Panel route '{trimmed}' must be an https:// or loopback http:// URL without embedded credentials."
+                    ));
+                } else {
+                    Some(trimmed)
+                }
+            }
+        };
+
+        let default_url = addon.default_url();
+        let effective_preview =
+            normalized.filter(|candidate| default_url.as_deref() != Some(candidate.as_str()));
+
+        self.panel_route_overrides
+            .insert(id.to_owned(), effective_preview.clone());
+        self.panel_route_menu_open = false;
+
+        let mut synced_to_profile = false;
+        // A local panel that shadows a profile panel's id keeps its route on this device.
+        if addon.synced
+            && let Some(profile_panel) = self
+                .orbit
+                .profile_panels
+                .iter_mut()
+                .find(|panel| panel.id == id)
+        {
+            profile_panel.preview_url = effective_preview.clone();
+            if let Some(snap_panel) = self
+                .orbit
+                .snapshot
+                .panels
+                .iter_mut()
+                .find(|panel| panel.id == id)
+            {
+                snap_panel.preview_url = effective_preview.clone();
+            }
+            if let Some(profile_id) = self.orbit.active_profile_id() {
+                synced_to_profile = true;
+                self.push_orbit_panel_preview_url(
+                    profile_id,
+                    id.to_owned(),
+                    effective_preview.clone(),
+                    cx,
+                );
+            }
+        }
+
+        let reloaded = self.reload_panel_addons(cx);
+        let updated = reloaded.iter().find(|a| a.manifest.id == id);
+        let active_url = updated
+            .and_then(crate::panels::addons::PanelAddon::external_url)
+            .or(effective_preview)
+            .or_else(|| default_url.clone());
+        let orbit_project = updated
+            .and_then(crate::panels::addons::PanelAddon::orbit_project)
+            .map(str::to_owned);
+        let preview_url = updated
+            .and_then(crate::panels::addons::PanelAddon::preview_url)
+            .map(str::to_owned);
+
+        Ok(serde_json::json!({
+            "url": active_url,
+            "defaultUrl": default_url,
+            "previewUrl": preview_url,
+            "orbitProject": orbit_project,
+            "syncedToProfile": synced_to_profile,
+        }))
     }
 
     /// Shows the browser tab whose record on `environment` is `record`, for an agent's

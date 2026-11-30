@@ -46,6 +46,26 @@ impl ConnApp {
         .detach();
     }
 
+    /// Renews the 15-minute `profile_channel` key every 5 minutes via `sync_orbit_profile`
+    /// (matching `ConnProfileEvents::RenewalMinutes` and `profileLive.ts`) so `conn.profile.updated`
+    /// pushes keep arriving over long sessions without manual reloads.
+    pub(super) fn start_orbit_profile_channel_renewal(cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(5 * 60))
+                    .await;
+                let alive = this.update(cx, |app, cx| {
+                    app.sync_orbit_profile(false, cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Background refresh of the Orbit Nodes & Instances fleet triggered by Reverb notices.
     pub(super) fn refresh_orbit_fleet(&mut self, cx: &mut Context<'_, Self>) {
         self.refresh_orbit_panels(cx);
@@ -91,6 +111,85 @@ impl ConnApp {
         }
         self.orbit.panels = panels;
         self.reload_panel_addons(cx);
+    }
+
+    /// Persists a panel's active `previewUrl` (or clears it with `None`) to the bound Orbit
+    /// profile's `panels` section so all devices stay in sync.
+    pub(super) fn push_orbit_panel_preview_url(
+        &mut self,
+        profile_id: i64,
+        panel_id: String,
+        preview_url: Option<String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !crate::orbit_sync::orbit_sync_enabled_by_env() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let task = crate::live::RT.spawn(crate::orbit_sync::push_panel_preview_url(
+                profile_id,
+                panel_id.clone(),
+                preview_url,
+            ));
+            if let Ok(Ok(Some(saved))) = task.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.orbit.snapshot.profile_version = saved.version;
+                    if let Some(meta) = saved
+                        .sections
+                        .as_ref()
+                        .and_then(|s| s.get(conn_desktop::orbit::PANELS_SECTION))
+                        .cloned()
+                    {
+                        app.orbit.snapshot.panels_version = meta.version;
+                        app.orbit.snapshot.panels_meta = Some(meta);
+                    }
+                    if let Some(raw) = conn_desktop::orbit::extract_section(
+                        &saved,
+                        conn_desktop::orbit::PANELS_SECTION,
+                    ) {
+                        app.orbit.snapshot.panels_base = Some(raw.clone());
+                        if let Some(parsed) = conn_desktop::orbit::parse_profile_panels(
+                            &serde_json::Value::Object(raw),
+                        ) {
+                            app.orbit.profile_panels = parsed.items.clone();
+                            app.orbit.snapshot.panels = parsed.items;
+                        }
+                    }
+                    app.panel_route_overrides.remove(&panel_id);
+                    app.orbit.persist_snapshot();
+                    app.reload_panel_addons(cx);
+                    app.refresh_settings_orbit_info(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Refreshes the cached list of active routed Orbit Instances for `project_slug`.
+    pub(super) fn refresh_orbit_project_instances(
+        &mut self,
+        project_slug: &str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if !crate::orbit_sync::orbit_sync_enabled_by_env() {
+            return;
+        }
+        let slug = project_slug.trim().to_owned();
+        if slug.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let task = crate::live::RT.spawn(crate::orbit_sync::fetch_orbit_project_instances(
+                slug.clone(),
+            ));
+            if let Ok(Ok(instances)) = task.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.orbit_project_instances.insert(slug, instances);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Syncs workspaces, appearance, and desktop settings from Orbit Gateway on `live::RT`.
@@ -145,10 +244,28 @@ impl ConnApp {
     ) {
         match outcome {
             Ok(result) => {
+                let profile_channel = result.node.profile_channel.clone();
                 let effects =
                     self.orbit
                         .apply_fetch(result, self.tokens.appearance, allow_theme_adopt);
+                self.right_panel
+                    .read(cx)
+                    .set_orbit_profile_channel(profile_channel, cx);
                 self.sync_linked_environments(cx);
+                if effects.panels_changed {
+                    // The profile now holds synced panels' routes; a local panel keeps its own.
+                    for panel in &self.orbit.profile_panels {
+                        let synced = self
+                            .panel_addons
+                            .iter()
+                            .find(|addon| addon.manifest.id == panel.id)
+                            .is_none_or(|addon| addon.synced);
+                        if synced {
+                            self.panel_route_overrides.remove(&panel.id);
+                        }
+                    }
+                    self.reload_panel_addons(cx);
+                }
                 if let Some(reduce) = effects.reduce_transparency {
                     self.apply_reduce_transparency_choice(reduce, false, cx);
                 }

@@ -138,6 +138,7 @@ fn header(tokens: &Tokens) -> gpui_kit::AnyElement {
             addons: &[],
             has_project: true,
             terminal_machine: None,
+            route_switcher: None,
             tokens,
         },
         callbacks,

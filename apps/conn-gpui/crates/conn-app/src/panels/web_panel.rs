@@ -125,7 +125,8 @@ impl WebPanelConfig {
             label: addon.manifest.name.clone(),
             external_url: addon.external_url(),
             static_root,
-            capabilities: addon.manifest.capabilities.clone(),
+            // Only at the panel's configured origin; a route elsewhere gets no bridge.
+            capabilities: addon.bridge_capabilities(),
         }
     }
 
@@ -604,6 +605,12 @@ impl WebPanelHost {
             .update(cx, |surface, cx| surface.set_visible(visible, cx));
     }
 
+    /// Reloads the web panel's current page and re-pushes theme/context once it finishes loading.
+    pub(crate) fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        self.page_loaded = false;
+        self.surface.read(cx).reload_page();
+    }
+
     /// Invokes `window.__connPanel.handleToolCall(tool, args)` via CDP `Runtime.evaluate`
     /// (`awaitPromise: true, returnByValue: true`) with a bounded timeout.
     ///
@@ -863,12 +870,15 @@ mod tests {
                 needs_project: false,
                 entry: None,
                 url: Some("https://orbit.test".to_owned()),
+                preview_url: None,
+                orbit_project: None,
                 dev_url: None,
                 capabilities: Vec::new(),
                 tools: Vec::new(),
             },
             root_dir: None,
             entry_rel_path: None,
+            synced: false,
         };
         let config = WebPanelConfig::for_addon(&orbit_addon);
         assert!(
@@ -907,12 +917,15 @@ mod tests {
                 needs_project: false,
                 entry: None,
                 url: Some("https://orbit-panel.test".to_owned()),
+                preview_url: None,
+                orbit_project: Some("orbit-panel".to_owned()),
                 dev_url: None,
                 capabilities: vec![CAPABILITY_ORBIT_GATEWAY.to_owned(), "api.send".to_owned()],
                 tools: Vec::new(),
             },
             root_dir: None,
             entry_rel_path: None,
+            synced: false,
         };
         let config = WebPanelConfig::for_addon(&orbit_addon);
         assert!(config.needs_bridge());
@@ -1037,12 +1050,15 @@ mod tests {
                 needs_project: false,
                 entry: Some("dist/index.html".to_owned()),
                 url: None,
+                preview_url: None,
+                orbit_project: None,
                 dev_url: None,
                 capabilities: vec!["api.send".to_owned()],
                 tools: Vec::new(),
             },
             root_dir: Some(std::path::PathBuf::from("/tmp/api-addon")),
             entry_rel_path: Some("dist/index.html".to_owned()),
+            synced: false,
         };
         let static_cfg = WebPanelConfig::for_addon(&local_static);
         assert!(static_cfg.needs_bridge());

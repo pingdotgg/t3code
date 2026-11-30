@@ -291,6 +291,14 @@ impl TasksPanel {
         self._follower.as_ref().map(|f| f.subscribe_events())
     }
 
+    /// Updates the private Conn profile channel (`private-conn-profile.<key>`) followed on the
+    /// shared Reverb WebSocket so `conn.profile.updated` broadcasts arrive live.
+    pub(crate) fn set_orbit_profile_channel(&self, channel: Option<String>) {
+        if let Some(follower) = &self._follower {
+            follower.set_profile_channel(channel);
+        }
+    }
+
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {
         self.tokens = tokens;
         cx.notify();

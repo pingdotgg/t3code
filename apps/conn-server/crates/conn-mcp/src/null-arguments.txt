@@ -5,3 +5,4 @@ conn_project_update faviconPath
 conn_project_update defaultThreadEnvMode
 conn_queue beforeRunId
 conn_environment_preferences_update defaultThreadEnvMode
+panel_set_route url

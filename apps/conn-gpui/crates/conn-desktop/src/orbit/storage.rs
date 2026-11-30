@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use conn_orbit::{OrbitSyncPrefs, OrbitWorkspace, SectionMeta};
+use conn_orbit::{OrbitPanelDescriptor, OrbitSyncPrefs, OrbitWorkspace, SectionMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -172,6 +172,15 @@ pub struct OrbitSyncSnapshot {
     pub desktop_base: Option<Map<String, Value>>,
     #[serde(default)]
     pub desktop_meta: Option<SectionMeta>,
+    /// Synced profile `panels` section cached locally so Orbit panels appear before network answers.
+    #[serde(default)]
+    pub panels_version: i64,
+    #[serde(default)]
+    pub panels_base: Option<Map<String, Value>>,
+    #[serde(default)]
+    pub panels_meta: Option<SectionMeta>,
+    #[serde(default)]
+    pub panels: Vec<OrbitPanelDescriptor>,
     /// Local backup taken right before "Use the profile" replaces device settings.
     #[serde(default)]
     pub appearance_backup: Option<Map<String, Value>>,

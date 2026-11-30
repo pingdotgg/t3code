@@ -45,6 +45,14 @@ impl ConnApp {
         self.apply_orbit_panels(panels, cx);
     }
 
+    pub(crate) fn apply_orbit_profile_fetch_for_test(
+        &mut self,
+        result: crate::orbit_sync::OrbitFetchResult,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.finish_orbit_fetch(Ok(result), false, cx);
+    }
+
     /// One batch of server events, applied as the connection's batch loop applies it.
     pub(crate) fn apply_batch_for_test(
         &mut self,

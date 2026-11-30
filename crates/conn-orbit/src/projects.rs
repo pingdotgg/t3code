@@ -13,6 +13,26 @@ use serde_json::Value;
 use super::gateway::{GatewayError, GatewayRequest, GatewayTransport, OrbitGateway};
 use super::profile::{ProfileError, ProfileResult};
 
+/// One active Orbit Instance route belonging to an Orbit Project (`GET /api/v1/instances`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrbitInstanceRoute {
+    pub id: i64,
+    pub name: String,
+    pub project_slug: String,
+    pub status: String,
+    #[serde(default)]
+    pub domain: Option<String>,
+    pub url: String,
+}
+
+impl OrbitInstanceRoute {
+    /// True when this is the project's canonical `default` instance.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.name.eq_ignore_ascii_case("default")
+    }
+}
+
 /// A first-party Orbit Project returned by Orbit Gateway (`GET /api/v1/projects`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrbitProject {
@@ -167,6 +187,119 @@ impl OrbitProjectsClient {
         let projects = self.list_projects().await?;
         Ok(find_project(&projects, slug_or_name).cloned())
     }
+
+    /// Lists active routed Orbit Instances belonging to `project_slug` (`GET /api/v1/instances`),
+    /// sorted with `default` first followed alphabetically by instance name.
+    ///
+    /// # Errors
+    /// Returns [`ProfileError::Unreachable`], [`ProfileError::Gateway`], or
+    /// [`ProfileError::InvalidResponse`] on transport, HTTP, or envelope errors.
+    pub async fn list_project_instances(
+        &self,
+        project_slug: &str,
+    ) -> ProfileResult<Vec<OrbitInstanceRoute>> {
+        let request = GatewayRequest::get("/instances").at_root();
+        let path = request.path.clone();
+        let response = self
+            .transport
+            .send(request)
+            .await
+            .map_err(|err| ProfileError::Unreachable(err.to_string()))?;
+
+        let parsed: Option<Value> = serde_json::from_str(&response.body).ok();
+        if !(200..300).contains(&response.status) {
+            let err_obj = parsed
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|o| o.get("error"))
+                .and_then(Value::as_object);
+            let code = err_obj
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_str)
+                .unwrap_or("gateway.request_failed")
+                .to_owned();
+            let message = err_obj
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .map_or_else(
+                    || format!("The Orbit Gateway answered {}.", response.status),
+                    ToOwned::to_owned,
+                );
+            return Err(ProfileError::Gateway {
+                code,
+                message,
+                status: response.status,
+            });
+        }
+
+        let json = parsed.ok_or_else(|| ProfileError::InvalidResponse { path: path.clone() })?;
+        decode_instance_routes(&json, project_slug).ok_or(ProfileError::InvalidResponse { path })
+    }
+}
+
+/// Leniently decodes routed Orbit Instances for `project_slug` from a `GET /api/v1/instances`
+/// response envelope.
+///
+/// Only active instances with a non-empty `url` (or `route.domain`) are included, sorted with
+/// `default` first and then alphabetically by instance name.
+#[must_use]
+pub fn decode_instance_routes(json: &Value, project_slug: &str) -> Option<Vec<OrbitInstanceRoute>> {
+    let needle = project_slug.trim();
+    let rows = json
+        .get("data")
+        .and_then(|data| {
+            data.as_array()
+                .or_else(|| data.get("instances").and_then(Value::as_array))
+        })
+        .or_else(|| json.get("instances").and_then(Value::as_array))
+        .or_else(|| json.as_array())?;
+
+    if needle.is_empty() {
+        return Some(Vec::new());
+    }
+
+    let mut routes: Vec<OrbitInstanceRoute> = rows
+        .iter()
+        .filter_map(|row| decode_instance_route(row, needle))
+        .collect();
+    routes.sort_by(|a, b| {
+        b.is_default().cmp(&a.is_default()).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+    Some(routes)
+}
+
+fn decode_instance_route(value: &Value, target_project_slug: &str) -> Option<OrbitInstanceRoute> {
+    let obj = value.as_object()?;
+    let id = obj.get("id").and_then(Value::as_i64)?;
+    let name = optional_text(obj.get("name"))?;
+    let slug = optional_text(
+        obj.get("project")
+            .and_then(|project| project.get("slug"))
+            .or_else(|| obj.get("project_slug")),
+    )?;
+    if !slug.eq_ignore_ascii_case(target_project_slug) {
+        return None;
+    }
+    let status = optional_text(obj.get("status")).unwrap_or_else(|| "active".to_owned());
+    if !status.eq_ignore_ascii_case("active") {
+        return None;
+    }
+    let domain = optional_text(obj.get("domain"))
+        .or_else(|| optional_text(obj.get("route").and_then(|route| route.get("domain"))));
+    let url = optional_text(obj.get("url"))
+        .or_else(|| domain.as_deref().map(|host| format!("https://{host}")))?;
+    Some(OrbitInstanceRoute {
+        id,
+        name,
+        project_slug: slug,
+        status,
+        domain,
+        url,
+    })
 }
 
 /// Leniently decodes a Gateway projects response envelope.
@@ -504,5 +637,81 @@ mod tests {
             .await
             .expect_err("expected unreachable");
         assert!(matches!(err, ProfileError::Unreachable(_)));
+    }
+
+    #[tokio::test]
+    async fn lists_active_routed_instances_for_project_with_default_first() {
+        let body = json!({
+            "data": [
+                {
+                    "id": 102,
+                    "name": "zeta-feature",
+                    "status": "active",
+                    "domain": "zeta-feature.orbit-panel.test",
+                    "url": "https://zeta-feature.orbit-panel.test",
+                    "project": { "id": 90, "slug": "orbit-panel" }
+                },
+                {
+                    "id": 100,
+                    "name": "default",
+                    "status": "active",
+                    "domain": "orbit-panel.orbit",
+                    "url": "https://orbit-panel.orbit",
+                    "project": { "id": 90, "slug": "orbit-panel" }
+                },
+                {
+                    "id": 101,
+                    "name": "alpha-fix",
+                    "status": "active",
+                    "route": { "domain": "alpha-fix.orbit-panel.test" },
+                    "project": { "id": 90, "slug": "orbit-panel" }
+                },
+                {
+                    "id": 103,
+                    "name": "removing-one",
+                    "status": "removing",
+                    "url": "https://removing.orbit-panel.test",
+                    "project": { "id": 90, "slug": "orbit-panel" }
+                },
+                {
+                    "id": 104,
+                    "name": "no-route",
+                    "status": "active",
+                    "project": { "id": 90, "slug": "orbit-panel" }
+                },
+                {
+                    "id": 200,
+                    "name": "default",
+                    "status": "active",
+                    "url": "https://other.test",
+                    "project": { "id": 91, "slug": "other" }
+                }
+            ]
+        })
+        .to_string();
+
+        let transport = MockGateway::new(move |req| {
+            assert_eq!(req.method, GatewayMethod::Get);
+            assert!(req.root);
+            assert_eq!(req.path, "/instances");
+            Ok(GatewayResponse {
+                status: 200,
+                body: body.clone(),
+            })
+        });
+
+        let client = OrbitProjectsClient::new(transport);
+        let instances = client
+            .list_project_instances("orbit-panel")
+            .await
+            .expect("list_project_instances");
+        assert_eq!(instances.len(), 3);
+        assert_eq!(instances[0].name, "default");
+        assert_eq!(instances[0].url, "https://orbit-panel.orbit");
+        assert!(instances[0].is_default());
+        assert_eq!(instances[1].name, "alpha-fix");
+        assert_eq!(instances[1].url, "https://alpha-fix.orbit-panel.test");
+        assert_eq!(instances[2].name, "zeta-feature");
+        assert_eq!(instances[2].url, "https://zeta-feature.orbit-panel.test");
     }
 }

@@ -1091,12 +1091,15 @@ fn lazy_right_panels_start_unmounted_and_mount_individually_on_tab_open(cx: &mut
             needs_project: false,
             entry: Some("dist/index.html".to_owned()),
             url: None,
+            preview_url: None,
+            orbit_project: None,
             dev_url: None,
             capabilities: vec!["api.send".to_owned()],
             tools: Vec::new(),
         },
         root_dir: Some(std::fs::canonicalize(addon_dir.path()).expect("canonical addon root")),
         entry_rel_path: Some("dist/index.html".to_owned()),
+        synced: false,
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| {
@@ -1643,7 +1646,11 @@ fn orbit_discovered_panels_appear_in_surface_menu_and_panel_list_tools(cx: &mut 
         name: "Orbit".to_owned(),
         icon: Some("orbit".to_owned()),
         url: "https://orbit.test".to_owned(),
+        preview_url: None,
+        orbit_project: Some("orbit-panel".to_owned()),
         needs_project: false,
+        platforms: Vec::new(),
+        capabilities: Vec::new(),
         tools: vec![conn_desktop::orbit::OrbitPanelTool {
             name: "orbit_navigate".to_owned(),
             description: "Navigate Orbit to a route".to_owned(),
@@ -1944,4 +1951,445 @@ fn declarative_browser_routes_panel_open_and_preview_host_without_hidden_browser
         saw_bol_state,
         "agent navigation must emit PanelInbound::BrowserState to keep declarative child in sync"
     );
+}
+
+#[gpui_kit::test]
+fn profile_synced_panels_appear_live_and_filter_mobile_only(cx: &mut gpui_kit::TestAppContext) {
+    let _env_guard = crate::panels::addons::set_test_orbit_panel_url(None);
+    let temp = tempfile::TempDir::new().expect("tempdir");
+    let _panels_dir_guard = crate::panels::addons::set_test_panels_dir(temp.path().to_path_buf());
+
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    let mut document = serde_json::Map::new();
+    document.insert(
+        "panels".to_owned(),
+        json!({
+            "schema": 1,
+            "items": [
+                {
+                    "id": "billing",
+                    "name": "Billing",
+                    "icon": "chart",
+                    "url": "https://billing.orbit",
+                    "needsProject": false,
+                    "platforms": ["desktop", "mobile"],
+                    "tools": [
+                        {
+                            "name": "billing_summary",
+                            "description": "Show billing summary",
+                            "inputSchema": { "type": "object", "properties": {} }
+                        }
+                    ]
+                },
+                {
+                    "id": "phone-only",
+                    "name": "Phone Only",
+                    "icon": "phone",
+                    "url": "https://phone.orbit",
+                    "platforms": ["mobile"]
+                }
+            ]
+        }),
+    );
+    let mut sections = std::collections::BTreeMap::new();
+    sections.insert(
+        "panels".to_owned(),
+        conn_desktop::orbit::SectionMeta {
+            version: 1,
+            updated_at: Some("2026-11-29T19:00:00Z".to_owned()),
+            updated_by: Some("beast".to_owned()),
+        },
+    );
+
+    let fetch = crate::orbit_sync::OrbitFetchResult {
+        node: conn_desktop::orbit::OrbitNode {
+            id: 8,
+            name: "nick".to_owned(),
+            wireguard_ip: "10.44.0.6".to_owned(),
+            profile: Some(conn_desktop::orbit::OrbitProfile {
+                id: 1,
+                name: "Nick".to_owned(),
+                settings_version: 2,
+                updated_at: "2026-11-29T19:00:00Z".to_owned(),
+            }),
+            profile_channel: Some("private-conn-profile.abc123".to_owned()),
+        },
+        profiles: Vec::new(),
+        settings: Some(conn_desktop::orbit::OrbitProfileSettings {
+            profile_id: 1,
+            version: 2,
+            workspaces: Vec::new(),
+            updated_at: "2026-11-29T19:00:00Z".to_owned(),
+            document,
+            sections: Some(sections),
+        }),
+        fleet: conn_desktop::orbit::OrbitFleet::default(),
+    };
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_profile_fetch_for_test(fetch, cx);
+        });
+    });
+    render_frames(cx, window);
+
+    cx.read(|cx| {
+        let app_ref = app.read(cx);
+        let (offered, _) = app_ref.offered_and_visible_tabs_for_test();
+        assert!(
+            offered.contains(&conn_state::RightPanelTab::Addon("billing".to_owned())),
+            "synced profile panel must appear in offered tabs: {offered:?}"
+        );
+        assert!(
+            !offered.contains(&conn_state::RightPanelTab::Addon("phone-only".to_owned())),
+            "mobile-only profile panel must not appear on desktop: {offered:?}"
+        );
+        let addons = app_ref.right_panel_for_test().read(cx).addons_arc();
+        let billing = addons
+            .iter()
+            .find(|a| a.manifest.id == "billing")
+            .expect("billing panel loaded");
+        assert_eq!(
+            billing.external_url().as_deref(),
+            Some("https://billing.orbit")
+        );
+        assert_eq!(billing.manifest.tools.len(), 1);
+        assert_eq!(billing.manifest.tools[0].name, "billing_summary");
+    });
+
+    // Clearing the `panels` section in a subsequent profile sync removes the panel live.
+    let cleared = crate::orbit_sync::OrbitFetchResult {
+        node: conn_desktop::orbit::OrbitNode {
+            id: 8,
+            name: "nick".to_owned(),
+            wireguard_ip: "10.44.0.6".to_owned(),
+            profile: Some(conn_desktop::orbit::OrbitProfile {
+                id: 1,
+                name: "Nick".to_owned(),
+                settings_version: 3,
+                updated_at: "2026-11-29T19:01:00Z".to_owned(),
+            }),
+            profile_channel: Some("private-conn-profile.abc123".to_owned()),
+        },
+        profiles: Vec::new(),
+        settings: Some(conn_desktop::orbit::OrbitProfileSettings {
+            profile_id: 1,
+            version: 3,
+            workspaces: Vec::new(),
+            updated_at: "2026-11-29T19:01:00Z".to_owned(),
+            document: serde_json::Map::new(),
+            sections: Some(std::collections::BTreeMap::new()),
+        }),
+        fleet: conn_desktop::orbit::OrbitFleet::default(),
+    };
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_profile_fetch_for_test(cleared, cx);
+        });
+    });
+    render_frames(cx, window);
+
+    cx.read(|cx| {
+        let (offered, _) = app.read(cx).offered_and_visible_tabs_for_test();
+        assert!(
+            !offered.contains(&conn_state::RightPanelTab::Addon("billing".to_owned())),
+            "removed profile panel must disappear after profile sync"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn external_panel_route_switching_and_orbit_project_metadata(cx: &mut TestAppContext) {
+    let temp = tempfile::TempDir::new().expect("tempdir for panels");
+    let _panels_guard = crate::panels::addons::set_test_panels_dir(temp.path().to_path_buf());
+    let _orbit_url_guard = crate::panels::addons::set_test_orbit_panel_url(None);
+    #[cfg(feature = "panel-api")]
+    let _api_guard = crate::panels::web_panel::set_test_api_panel_url(None);
+
+    let (window, app) = mount_two_thread_app(cx);
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.learn_primary_environment_for_test("nick", cx);
+            app.select_thread("thread-selected", cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 1. Sync an Orbit-backed panel with `orbitProject: "orbit-panel"` and canonical `url`.
+    let make_fetch = |version: i64, preview_url: Option<&str>| {
+        let mut item = json!({
+            "id": "orbit",
+            "name": "Orbit",
+            "icon": "orbit",
+            "url": "https://orbit-panel.orbit",
+            "orbitProject": "orbit-panel",
+            "needsProject": false,
+        });
+        if let Some(preview) = preview_url {
+            item["previewUrl"] = json!(preview);
+        }
+        let mut document = serde_json::Map::new();
+        document.insert("panels".to_owned(), json!({ "schema": 1, "items": [item] }));
+        let mut sections = std::collections::BTreeMap::new();
+        sections.insert(
+            "panels".to_owned(),
+            conn_desktop::orbit::SectionMeta {
+                version,
+                updated_at: Some("2026-11-29T20:00:00Z".to_owned()),
+                updated_by: Some("beast".to_owned()),
+            },
+        );
+        crate::orbit_sync::OrbitFetchResult {
+            node: conn_desktop::orbit::OrbitNode {
+                id: 8,
+                name: "nick".to_owned(),
+                wireguard_ip: "10.44.0.6".to_owned(),
+                profile: Some(conn_desktop::orbit::OrbitProfile {
+                    id: 1,
+                    name: "Nick".to_owned(),
+                    settings_version: version + 1,
+                    updated_at: "2026-11-29T20:00:00Z".to_owned(),
+                }),
+                profile_channel: Some("private-conn-profile.abc123".to_owned()),
+            },
+            profiles: Vec::new(),
+            settings: Some(conn_desktop::orbit::OrbitProfileSettings {
+                profile_id: 1,
+                version: version + 1,
+                workspaces: Vec::new(),
+                updated_at: "2026-11-29T20:00:00Z".to_owned(),
+                document,
+                sections: Some(sections),
+            }),
+            fleet: conn_desktop::orbit::OrbitFleet::default(),
+        }
+    };
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_profile_fetch_for_test(make_fetch(1, None), cx);
+        });
+    });
+    render_frames(cx, window);
+
+    // 2. `panel_list_tools` exposes `orbitProject`, `url`, and `defaultUrl` so agents know which
+    // Orbit project owns the panel before creating a feature instance.
+    let mut list_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "route-list-1",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "list_tools",
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let list_resp = list_rx.try_recv().expect("list_tools answered").panel;
+    assert!(list_resp.ok);
+    let orbit_meta = &list_resp.addon_result.as_ref().unwrap()["panels"][0];
+    assert_eq!(orbit_meta["url"], "https://orbit-panel.orbit");
+    assert_eq!(orbit_meta["defaultUrl"], "https://orbit-panel.orbit");
+    assert_eq!(orbit_meta["orbitProject"], "orbit-panel");
+    assert!(orbit_meta.get("previewUrl").is_none());
+
+    // 3. `panel_set_route` switches to a feature-instance route while preserving `defaultUrl`.
+    let mut switch_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "route-switch-1",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "set_route",
+                    "addonArgs": { "url": "https://feat-metrics.orbit-panel.test" },
+                    "focusWindow": true,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let switch_resp = switch_rx.try_recv().expect("set_route answered").panel;
+    assert!(
+        switch_resp.ok,
+        "set_route should succeed: {:?}",
+        switch_resp.error
+    );
+    let switched = switch_resp.addon_result.as_ref().unwrap();
+    assert_eq!(switched["url"], "https://feat-metrics.orbit-panel.test");
+    assert_eq!(switched["defaultUrl"], "https://orbit-panel.orbit");
+    assert_eq!(
+        switched["previewUrl"],
+        "https://feat-metrics.orbit-panel.test"
+    );
+    assert_eq!(switched["orbitProject"], "orbit-panel");
+    assert_eq!(switched["syncedToProfile"], true);
+
+    cx.read(|cx| {
+        let right = app.read(cx).right_panel_for_test().read(cx);
+        let addons = right.addons_arc();
+        let orbit = addons
+            .iter()
+            .find(|a| a.manifest.id == "orbit")
+            .expect("orbit addon");
+        assert_eq!(
+            orbit.external_url().as_deref(),
+            Some("https://feat-metrics.orbit-panel.test")
+        );
+        assert_eq!(
+            orbit.default_url().as_deref(),
+            Some("https://orbit-panel.orbit")
+        );
+        assert_eq!(
+            orbit.preview_url(),
+            Some("https://feat-metrics.orbit-panel.test")
+        );
+        assert!(right.addon_mounted_for_test("orbit"));
+    });
+
+    // 4. Unsafe route URLs are refused without altering the active route.
+    let mut bad_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "route-bad-1",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "set_route",
+                    "addonArgs": { "url": "javascript:alert(1)" },
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let bad_resp = bad_rx.try_recv().expect("bad set_route answered").panel;
+    assert!(!bad_resp.ok);
+
+    // 5. Resetting with `url: null` restores canonical `defaultUrl` cleanly.
+    let mut reset_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "route-reset-1",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "set_route",
+                    "addonArgs": { "url": null },
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let reset_resp = reset_rx.try_recv().expect("reset set_route answered").panel;
+    assert!(reset_resp.ok);
+    let reset_val = reset_resp.addon_result.as_ref().unwrap();
+    assert_eq!(reset_val["url"], "https://orbit-panel.orbit");
+    assert_eq!(reset_val["previewUrl"], serde_json::Value::Null);
+
+    // 6. A remote Orbit profile update setting `previewUrl` switches the live panel route too.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_profile_fetch_for_test(
+                make_fetch(2, Some("https://remote-feat.orbit-panel.test")),
+                cx,
+            );
+        });
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let addons = app.read(cx).right_panel_for_test().read(cx).addons_arc();
+        let orbit = addons
+            .iter()
+            .find(|a| a.manifest.id == "orbit")
+            .expect("orbit addon");
+        assert_eq!(
+            orbit.external_url().as_deref(),
+            Some("https://remote-feat.orbit-panel.test")
+        );
+        assert_eq!(
+            orbit.default_url().as_deref(),
+            Some("https://orbit-panel.orbit")
+        );
+    });
+
+    // 7. A local panel that shadows the profile panel's id keeps its route on this device.
+    let local_dir = temp.path().join("orbit");
+    std::fs::create_dir_all(&local_dir).expect("local orbit dir");
+    std::fs::write(
+        local_dir.join(crate::panels::addons::MANIFEST_FILENAME),
+        json!({ "id": "orbit", "name": "Orbit (local)", "url": "http://127.0.0.1:5173" })
+            .to_string(),
+    )
+    .expect("local manifest");
+    let mut local_rx = cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.reload_panel_addons(cx);
+            app.dispatch_agent_panel_request_for_test(
+                panel_request(json!({
+                    "requestId": "route-local-1",
+                    "threadId": "thread-selected",
+                    "panel": "addon",
+                    "addonId": "orbit",
+                    "addonAction": "set_route",
+                    "addonArgs": { "url": "http://localhost:5174" },
+                    "focusWindow": false,
+                })),
+                None,
+                cx,
+            )
+        })
+    });
+    render_frames(cx, window);
+    let local_resp = local_rx.try_recv().expect("local set_route answered").panel;
+    assert!(local_resp.ok, "{:?}", local_resp.error);
+    assert_eq!(
+        local_resp.addon_result.as_ref().unwrap()["syncedToProfile"],
+        false
+    );
+
+    // 8. A later profile update keeps that local route.
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.apply_orbit_profile_fetch_for_test(
+                make_fetch(3, Some("https://other-feat.orbit-panel.test")),
+                cx,
+            );
+        });
+    });
+    render_frames(cx, window);
+    cx.read(|cx| {
+        let addons = app.read(cx).right_panel_for_test().read(cx).addons_arc();
+        let orbit = addons
+            .iter()
+            .find(|a| a.manifest.id == "orbit")
+            .expect("orbit addon");
+        assert_eq!(
+            orbit.external_url().as_deref(),
+            Some("http://localhost:5174")
+        );
+    });
 }

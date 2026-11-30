@@ -209,6 +209,53 @@ impl ConnApp {
             return resp;
         }
 
+        // `panel_set_route` switches (or resets) the active route URL for an external add-on
+        // panel immediately and syncs `previewUrl` back to the Orbit profile when applicable.
+        if request.panel == AgentPanelKind::Addon
+            && request.addon_action.as_deref() == Some("set_route")
+        {
+            let Some(addon_id) = request
+                .addon_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+            else {
+                resp.ok = false;
+                resp.error = Some("Missing addonId for set_route request.".to_owned());
+                return resp;
+            };
+            let next_url = request
+                .addon_args
+                .as_ref()
+                .and_then(|v| v.get("url"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let focus_window = request.focus_window;
+            let outcome = this.update(cx, |app, cx| {
+                let result = app.set_panel_route(&addon_id, next_url, cx)?;
+                if focus_window && app.thread_panels.owner() == Some(&owner) {
+                    app.select_right_panel_tab(
+                        conn_state::RightPanelTab::Addon(addon_id.clone()),
+                        cx,
+                    );
+                }
+                Ok::<serde_json::Value, String>(result)
+            });
+            match outcome {
+                Ok(Ok(value)) => resp.addon_result = Some(value),
+                Ok(Err(err)) => {
+                    resp.ok = false;
+                    resp.error = Some(err);
+                }
+                Err(_) => {
+                    resp.ok = false;
+                    resp.error = Some("Conn window closed.".to_owned());
+                }
+            }
+            return resp;
+        }
+
         // The shown panel is this environment's thread, not one with the same id elsewhere.
         let Some((on_thread, window_handle)) = this
             .read_with(cx, |app, _| {

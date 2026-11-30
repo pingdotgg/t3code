@@ -17,17 +17,46 @@ export const PROFILE_SCHEMA_VERSION = 1;
 
 /** Sections the Gateway accepts in a PATCH, besides `workspaces` (which keeps its own sync). */
 export const APPEARANCE_SECTION = "appearance";
+export const PANELS_SECTION = "panels";
 export const DESKTOP_DEVICE_SECTION = "devices.desktop";
 const IPHONE_DEVICE_SECTION = "devices.iphone";
 
 const PROFILE_SECTION_NAMES = [
   "workspaces",
   APPEARANCE_SECTION,
+  PANELS_SECTION,
   DESKTOP_DEVICE_SECTION,
   IPHONE_DEVICE_SECTION,
   "sidebarHiddenThreads",
 ] as const;
 export type ProfileSectionName = (typeof PROFILE_SECTION_NAMES)[number];
+
+export type ProfilePanelPlatform = "desktop" | "mobile";
+
+export interface ProfilePanelTool {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema?: JsonValue;
+}
+
+export interface ProfilePanelEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly previewUrl?: string | null;
+  readonly orbitProject?: string | null;
+  readonly icon?: string | null;
+  readonly needsProject?: boolean;
+  readonly platforms?: readonly ProfilePanelPlatform[];
+  readonly capabilities?: readonly string[];
+  readonly tools?: readonly ProfilePanelTool[];
+}
+
+/** Synced Orbit-hosted web panels stored in the profile's `panels` section. */
+export interface ProfilePanelsSection {
+  readonly schema: number;
+  readonly items: readonly ProfilePanelEntry[];
+}
 
 export type ProfileThemeAppearance = "light" | "dark";
 export type ProfileAppearanceMode = ProfileThemeAppearance | "system";
@@ -76,6 +105,9 @@ export const PROFILE_LIMITS = {
   appearanceBytes: 512 * 1024,
   deviceBytes: 64 * 1024,
   deviceKeys: 128,
+  panels: 32,
+  panelTools: 32,
+  panelsBytes: 128 * 1024,
 } as const;
 
 export function isJsonObject(value: unknown): value is JsonObject {
@@ -146,4 +178,147 @@ export function parseProfileDeviceSection(value: unknown): ProfileDeviceSection 
     return null;
   }
   return { schema: value.schema, values: value.values };
+}
+
+const PANEL_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const ORBIT_PROJECT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function isAllowedPanelUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed !== raw || /\s/.test(trimmed)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.username !== "" || parsed.password !== "") return false;
+  if (!parsed.hostname || parsed.hostname.startsWith(".") || parsed.hostname.endsWith(".")) {
+    return false;
+  }
+  if (parsed.protocol === "https:") return true;
+  return parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+function parseProfilePanelTool(value: unknown): ProfilePanelTool | null {
+  if (!isJsonObject(value) || typeof value.name !== "string") return null;
+  const name = value.name.trim();
+  if (!name) return null;
+  const description = typeof value.description === "string" ? value.description.trim() : undefined;
+  const inputSchema =
+    value.inputSchema !== undefined && value.inputSchema !== null ? value.inputSchema : undefined;
+  return {
+    name,
+    ...(description ? { description } : {}),
+    ...(inputSchema !== undefined ? { inputSchema } : {}),
+  };
+}
+
+function parseProfilePanelEntry(value: unknown): ProfilePanelEntry | null {
+  if (!isJsonObject(value)) return null;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.url !== "string"
+  ) {
+    return null;
+  }
+  const id = value.id.trim();
+  const name = value.name.trim();
+  if (!PANEL_ID_PATTERN.test(id) || !name || !isAllowedPanelUrl(value.url)) {
+    return null;
+  }
+  const previewUrl =
+    typeof value.previewUrl === "string" && isAllowedPanelUrl(value.previewUrl)
+      ? value.previewUrl
+      : null;
+  const orbitProject =
+    typeof value.orbitProject === "string" && ORBIT_PROJECT_SLUG_PATTERN.test(value.orbitProject)
+      ? value.orbitProject
+      : null;
+  const icon =
+    typeof value.icon === "string" && value.icon.trim().length > 0 ? value.icon.trim() : null;
+  const needsProject = typeof value.needsProject === "boolean" ? value.needsProject : false;
+  const platforms: ProfilePanelPlatform[] = [];
+  if (Array.isArray(value.platforms)) {
+    for (const rawPlatform of value.platforms) {
+      if (
+        (rawPlatform === "desktop" || rawPlatform === "mobile") &&
+        !platforms.includes(rawPlatform)
+      ) {
+        platforms.push(rawPlatform);
+      }
+    }
+  }
+  const capabilities: string[] = [];
+  if (Array.isArray(value.capabilities)) {
+    for (const rawCap of value.capabilities) {
+      if (rawCap === "orbit.gateway" && !capabilities.includes(rawCap)) {
+        capabilities.push(rawCap);
+      }
+    }
+  }
+  const tools: ProfilePanelTool[] = [];
+  if (Array.isArray(value.tools)) {
+    const seenToolNames = new Set<string>();
+    for (const rawTool of value.tools) {
+      const parsedTool = parseProfilePanelTool(rawTool);
+      if (parsedTool && !seenToolNames.has(parsedTool.name)) {
+        seenToolNames.add(parsedTool.name);
+        tools.push(parsedTool);
+        if (tools.length >= PROFILE_LIMITS.panelTools) break;
+      }
+    }
+  }
+  return {
+    id,
+    name,
+    url: value.url,
+    ...(previewUrl !== null ? { previewUrl } : {}),
+    ...(orbitProject !== null ? { orbitProject } : {}),
+    ...(icon !== null ? { icon } : {}),
+    needsProject,
+    ...(platforms.length > 0 ? { platforms } : {}),
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+    ...(tools.length > 0 ? { tools } : {}),
+  };
+}
+
+/** Returns the active route URL for a panel (`previewUrl` when set, else canonical `url`). */
+export function effectivePanelUrl(entry: ProfilePanelEntry): string {
+  return entry.previewUrl && entry.previewUrl.trim().length > 0 ? entry.previewUrl : entry.url;
+}
+
+/**
+ * Parses the synced `panels` section of an Orbit profile (`{"schema": 1, "items": [...]}`).
+ * Malformed or unsafe entries are skipped rather than discarding the rest of the section.
+ */
+export function parseProfilePanels(value: unknown): ProfilePanelsSection | null {
+  if (!isJsonObject(value) || typeof value.schema !== "number" || !Array.isArray(value.items)) {
+    return null;
+  }
+  const seenIds = new Set<string>();
+  const items: ProfilePanelEntry[] = [];
+  for (const raw of value.items) {
+    const entry = parseProfilePanelEntry(raw);
+    if (entry && !seenIds.has(entry.id)) {
+      seenIds.add(entry.id);
+      items.push(entry);
+      if (items.length >= PROFILE_LIMITS.panels) break;
+    }
+  }
+  return { schema: value.schema, items };
+}
+
+/** Returns panels enabled for `platform` (panels omitting `platforms` work on both desktop and mobile). */
+export function panelsForPlatform(
+  section: ProfilePanelsSection | null | undefined,
+  platform: ProfilePanelPlatform,
+): readonly ProfilePanelEntry[] {
+  if (!section) return [];
+  return section.items.filter(
+    (panel) =>
+      !panel.platforms || panel.platforms.length === 0 || panel.platforms.includes(platform),
+  );
 }

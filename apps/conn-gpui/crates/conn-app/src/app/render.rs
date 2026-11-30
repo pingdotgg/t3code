@@ -289,7 +289,9 @@ impl ConnApp {
         viewport_w: f32,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
-        use crate::panels::header::{PanelHeaderCallbacks, PanelHeaderProps, render_panel_header};
+        use crate::panels::header::{
+            PanelHeaderCallbacks, PanelHeaderProps, PanelRouteSwitcher, render_panel_header,
+        };
         use std::rc::Rc;
         let app = cx.entity();
         let available_tabs = self.available_right_panel_tabs();
@@ -303,6 +305,70 @@ impl ConnApp {
             .read(cx)
             .browser_titles(self.right_panel_tabs.browser_ids(), cx);
         let terminal_machine = self.right_panel.read(cx).terminal_machine(cx);
+        let active_route_addon = match &active_surface {
+            conn_state::PanelSurface::Kind(RightPanelTab::Addon(id)) => self
+                .panel_addons
+                .iter()
+                .find(|addon| addon.manifest.id == *id)
+                .and_then(|addon| addon.external_url().map(|active_url| (addon, active_url))),
+            _ => None,
+        };
+        let active_route_default = active_route_addon
+            .as_ref()
+            .and_then(|(addon, _)| addon.default_url());
+        let route_switcher = active_route_addon.as_ref().map(|(addon, active_url)| {
+            let panel_id = addon.manifest.id.clone();
+            let orbit_project = addon.orbit_project();
+            let instances = orbit_project
+                .and_then(|slug| self.orbit_project_instances.get(slug))
+                .map_or(&[][..], Vec::as_slice);
+            let is_preview = addon.preview_url().is_some();
+            PanelRouteSwitcher {
+                panel_id: &addon.manifest.id,
+                active_url: active_url.as_str(),
+                default_url: active_route_default.as_deref(),
+                is_preview,
+                orbit_project,
+                instances,
+                menu_open: self.panel_route_menu_open,
+                on_toggle_menu: {
+                    let app = app.clone();
+                    let orbit_slug = orbit_project.map(str::to_owned);
+                    Rc::new(move |_, cx| {
+                        app.update(cx, |this, cx| {
+                            this.right_panel_add_menu_open = false;
+                            this.panel_route_menu_open = !this.panel_route_menu_open;
+                            if this.panel_route_menu_open
+                                && let Some(slug) = orbit_slug.as_deref()
+                            {
+                                this.refresh_orbit_project_instances(slug, cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                },
+                on_select_route: {
+                    let app = app.clone();
+                    let panel_id = panel_id.clone();
+                    Rc::new(move |url, _, cx| {
+                        app.update(cx, |this, cx| {
+                            let _ = this.set_panel_route(&panel_id, url, cx);
+                        });
+                    })
+                },
+                on_reload: {
+                    let app = app.clone();
+                    Rc::new(move |_, cx| {
+                        app.update(cx, |this, cx| {
+                            this.panel_route_menu_open = false;
+                            this.right_panel
+                                .update(cx, |panel, cx| panel.reload_addon(&panel_id, cx));
+                            cx.notify();
+                        });
+                    })
+                },
+            }
+        });
         let header = render_panel_header(
             PanelHeaderProps {
                 open_tabs: &open_tabs,
@@ -316,25 +382,33 @@ impl ConnApp {
                 addons: &self.panel_addons,
                 has_project: self.shown_thread_has_project(),
                 terminal_machine: terminal_machine.as_deref(),
+                route_switcher,
                 tokens: &self.tokens,
             },
             PanelHeaderCallbacks {
                 on_select_tab: {
                     let app = app.clone();
                     Rc::new(move |tab, _, cx| {
-                        app.update(cx, |this, cx| this.select_right_panel_surface(tab, cx));
+                        app.update(cx, |this, cx| {
+                            this.panel_route_menu_open = false;
+                            this.select_right_panel_surface(tab, cx);
+                        });
                     })
                 },
                 on_close_tab: Some({
                     let app = app.clone();
                     Rc::new(move |tab, _, cx| {
-                        app.update(cx, |this, cx| this.close_right_panel_tab(&tab, cx));
+                        app.update(cx, |this, cx| {
+                            this.panel_route_menu_open = false;
+                            this.close_right_panel_tab(&tab, cx);
+                        });
                     })
                 }),
                 on_toggle_add_menu: {
                     let app = app.clone();
                     Rc::new(move |window, cx| {
                         app.update(cx, |this, cx| {
+                            this.panel_route_menu_open = false;
                             this.right_panel_add_menu_open = !this.right_panel_add_menu_open;
                             if this.right_panel_add_menu_open {
                                 this.reload_panel_addons(cx);
@@ -671,6 +745,10 @@ impl Render for ConnApp {
                     let mut changed = false;
                     if app.right_panel_add_menu_open {
                         app.right_panel_add_menu_open = false;
+                        changed = true;
+                    }
+                    if app.panel_route_menu_open {
+                        app.panel_route_menu_open = false;
                         changed = true;
                     }
                     if app.sidebar_filter_menu_open {

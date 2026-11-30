@@ -3131,6 +3131,12 @@ async fn panel_addon_proxy_lists_and_calls_tools_and_reports_errors() {
         json!({"panelId":"api","tool":"api_request"}),
     )
     .await;
+    not_offered(
+        &mut swamp,
+        "panel_set_route",
+        json!({"panelId":"orbit","url":"https://feat.orbit-panel.test"}),
+    )
+    .await;
     let thread = launch_as_swamp(&mut swamp, "AddonPanels", "hang", "full-access", "default").await;
     let broker = f.service.config.features.panels.as_ref().unwrap();
     let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
@@ -3343,6 +3349,96 @@ async fn panel_addon_proxy_lists_and_calls_tools_and_reports_errors() {
     assert!(
         error_text(&failed).contains("does not declare tool 'bogus_tool'"),
         "{failed}"
+    );
+
+    // panel_set_route switches to a feature-instance URL and resets back to default on null.
+    let (switched, ()) = tokio::join!(
+        agent.ok(
+            "panel_set_route",
+            json!({
+                "panelId": "orbit",
+                "url": "https://feat-ui.orbit-panel.test"
+            })
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            assert_eq!(request.panel.panel, conn_contract::AgentPanelKind::Addon);
+            assert_eq!(request.addon_action.as_deref(), Some("set_route"));
+            assert_eq!(request.addon_id.as_deref(), Some("orbit"));
+            assert_eq!(
+                request.addon_args,
+                Some(json!({ "url": "https://feat-ui.orbit-panel.test" }))
+            );
+            assert!(!request.focus_window);
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "deviceName": "Nick Mac",
+                    "addonResult": {
+                        "url": "https://feat-ui.orbit-panel.test",
+                        "defaultUrl": "https://orbit-panel.orbit",
+                        "previewUrl": "https://feat-ui.orbit-panel.test",
+                        "orbitProject": "orbit-panel",
+                        "syncedToProfile": true
+                    }
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(
+        switched,
+        json!({
+            "panelId": "orbit",
+            "url": "https://feat-ui.orbit-panel.test",
+            "defaultUrl": "https://orbit-panel.orbit",
+            "previewUrl": "https://feat-ui.orbit-panel.test",
+            "orbitProject": "orbit-panel",
+            "syncedToProfile": true,
+            "shownOn": "Nick Mac"
+        })
+    );
+
+    let (reset, ()) = tokio::join!(
+        agent.ok(
+            "panel_set_route",
+            json!({ "panelId": "orbit", "url": null })
+        ),
+        async {
+            let request = desktop.recv().await.unwrap();
+            assert_eq!(request.addon_action.as_deref(), Some("set_route"));
+            assert_eq!(request.addon_args, Some(json!({ "url": null })));
+            broker.respond(
+                from_json(json!({
+                    "requestId": request.request_id,
+                    "ok": true,
+                    "deviceName": "Nick Mac",
+                    "addonResult": {
+                        "url": "https://orbit-panel.orbit",
+                        "defaultUrl": "https://orbit-panel.orbit",
+                        "previewUrl": null,
+                        "orbitProject": "orbit-panel",
+                        "syncedToProfile": true
+                    }
+                }))
+                .unwrap(),
+            );
+        }
+    );
+    assert_eq!(reset["url"], "https://orbit-panel.orbit");
+    assert_eq!(reset["previewUrl"], Value::Null);
+    assert_eq!(reset["syncedToProfile"], true);
+
+    assert_eq!(
+        rpc_error(
+            &mut agent,
+            "panel_set_route",
+            json!({ "panelId": "orbit", "url": "   " })
+        )
+        .await
+        .0,
+        -32602
     );
 
     // Older desktop omitting addonResult fails clearly.

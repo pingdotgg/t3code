@@ -228,8 +228,21 @@ pub(crate) fn panel_menu_items(
     items
 }
 
+/// Route / Orbit-instance switcher state for an active external web-panel add-on.
+pub(crate) struct PanelRouteSwitcher<'a> {
+    pub(crate) panel_id: &'a str,
+    pub(crate) active_url: &'a str,
+    pub(crate) default_url: Option<&'a str>,
+    pub(crate) is_preview: bool,
+    pub(crate) orbit_project: Option<&'a str>,
+    pub(crate) instances: &'a [conn_desktop::orbit::OrbitInstanceRoute],
+    pub(crate) menu_open: bool,
+    pub(crate) on_toggle_menu: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) on_select_route: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
+    pub(crate) on_reload: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
 /// State passed to [`render_panel_header`].
-#[derive(Clone, Copy, Debug)]
 pub(crate) struct PanelHeaderProps<'a> {
     pub(crate) open_tabs: &'a [PanelSurface],
     /// Each open browser tab's title (`surfaceTitle`).
@@ -251,6 +264,8 @@ pub(crate) struct PanelHeaderProps<'a> {
     pub(crate) has_project: bool,
     /// The machine the shown thread's terminal runs on; the Terminal tab reads `Terminal · name`.
     pub(crate) terminal_machine: Option<&'a str>,
+    /// Optional route / Orbit instance switcher shown when an external web-panel add-on is active.
+    pub(crate) route_switcher: Option<PanelRouteSwitcher<'a>>,
     pub(crate) tokens: &'a Tokens,
 }
 
@@ -489,11 +504,17 @@ pub(crate) fn render_panel_header(
     let on_max = callbacks.on_toggle_maximize;
     let on_toggle = callbacks.on_toggle_panel;
 
-    let right_controls = h_flex()
+    let mut right_controls = h_flex()
         .flex_shrink_0()
         .h_full()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(4.0));
+
+    if let Some(switcher) = props.route_switcher {
+        right_controls = right_controls.child(render_route_switcher(switcher, props.tokens));
+    }
+
+    let right_controls = right_controls
         .child(header_icon_toggle(
             "right-panel-maximize-btn",
             "panel.maximize",
@@ -549,6 +570,367 @@ pub(crate) fn render_panel_header(
         })
         .child(left_strip)
         .child(right_controls)
+}
+
+fn compact_route_host(raw_url: &str) -> String {
+    if let Ok(parsed) = url::Url::parse(raw_url)
+        && let Some(host) = parsed.host_str()
+    {
+        return match parsed.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+    }
+    raw_url
+        .strip_prefix("https://")
+        .or_else(|| raw_url.strip_prefix("http://"))
+        .unwrap_or(raw_url)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+fn route_pill_label(switcher: &PanelRouteSwitcher<'_>) -> String {
+    if let Some(matched) = switcher
+        .instances
+        .iter()
+        .find(|inst| inst.url.trim() == switcher.active_url.trim())
+    {
+        return matched.name.clone();
+    }
+    if !switcher.is_preview && switcher.orbit_project.is_some() {
+        return "default".to_owned();
+    }
+    compact_route_host(switcher.active_url)
+}
+
+fn render_route_switcher(switcher: PanelRouteSwitcher<'_>, tokens: &Tokens) -> impl IntoElement {
+    let fg = to_hsla(tokens.foreground);
+    let muted = to_hsla(tokens.muted_foreground);
+    let highlight = to_hsla(tokens.shell_highlight);
+    let warning = to_hsla(tokens.warning);
+    let accent = to_hsla(tokens.accent);
+    let pill_label = route_pill_label(&switcher);
+    let tooltip = if switcher.is_preview {
+        format!("Preview route: {} (click to switch)", switcher.active_url)
+    } else {
+        format!("Route: {} (click to switch)", switcher.active_url)
+    };
+    let on_toggle = switcher.on_toggle_menu.clone();
+    let trigger_color = if switcher.is_preview || switcher.menu_open {
+        fg
+    } else {
+        muted
+    };
+
+    let trigger = h_flex()
+        .id(SharedString::from(format!(
+            "right-panel-route-btn-{}",
+            switcher.panel_id
+        )))
+        .test_support()
+        .a11y_button(
+            format!("panel.route.{}", switcher.panel_id),
+            format!("Panel route: {pill_label}"),
+        )
+        .aria_expanded(switcher.menu_open)
+        .h(px(ADD_BUTTON_SIZE_PX))
+        .max_w(px(150.0))
+        .px(px(7.0))
+        .gap(px(5.0))
+        .items_center()
+        .rounded(px(CONTROL_RADIUS_PX))
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(trigger_color)
+        .when(switcher.is_preview, |el| {
+            el.bg(to_hsla(tokens.warning.with_alpha(0.14)))
+                .border_1()
+                .border_color(to_hsla(tokens.warning.with_alpha(0.32)))
+        })
+        .when(!switcher.is_preview && switcher.menu_open, |el| {
+            el.bg(highlight)
+        })
+        .hover(move |s| s.bg(highlight).text_color(fg))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            on_toggle(window, cx);
+        })
+        .conn_tooltip(tooltip, tokens)
+        .child(if switcher.is_preview {
+            div()
+                .size(px(6.0))
+                .flex_shrink_0()
+                .rounded(px(99.0))
+                .bg(warning)
+                .into_any_element()
+        } else {
+            superhero_icon("superhero/globe.svg", 12.0, muted).into_any_element()
+        })
+        .child(div().min_w_0().truncate().child(pill_label));
+
+    let mut anchor = div().relative().flex_shrink_0().child(trigger);
+    if !switcher.menu_open {
+        return anchor;
+    }
+
+    let overlay_bg = to_hsla(tokens.popover);
+    let glass_border = to_hsla(tokens.foreground.with_alpha(0.08));
+    let divider_color = to_hsla(tokens.shell_divider);
+    let menu_highlight = crate::sidebar::thread_menu::MenuHighlight::new(tokens);
+    let shadow = dropdown_glass_shadow(tokens);
+
+    let heading = match switcher.orbit_project {
+        Some(slug) => format!("Orbit · {slug}"),
+        None => "Panel route".to_owned(),
+    };
+
+    let mut list = div()
+        .id("right-panel-route-menu")
+        .test_support()
+        .a11y(
+            gpui_kit::Role::Menu,
+            "panel.route-menu",
+            "Switch panel route",
+        )
+        .flex()
+        .flex_col()
+        .min_w(px(240.0))
+        .max_w(px(320.0))
+        .p(px(4.0))
+        .rounded(px(MENU_RADIUS_PX))
+        .bg(overlay_bg)
+        .border_1()
+        .border_color(glass_border)
+        .shadow(vec![shadow])
+        .floating_surface()
+        .child(
+            div()
+                .px(px(8.0))
+                .py(px(4.0))
+                .text_size(px(11.0))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .child(heading),
+        );
+
+    let active_trimmed = switcher.active_url.trim();
+    let default_trimmed = switcher.default_url.map(str::trim);
+
+    // 1. Canonical default route row.
+    if let Some(default_url) = default_trimmed {
+        let selected = !switcher.is_preview || active_trimmed == default_url;
+        let on_select = switcher.on_select_route.clone();
+        let subtitle = compact_route_host(default_url);
+        list = list.child(route_menu_row(
+            "right-panel-route-default",
+            "panel.route-menu.default",
+            "default",
+            &subtitle,
+            selected,
+            fg,
+            muted,
+            accent,
+            menu_highlight,
+            Rc::new(move |window, cx| on_select(None, window, cx)),
+        ));
+    }
+
+    // 2. Orbit instances for the backing project (skipping duplicates of `default_url`).
+    let mut matched_active_in_list = default_trimmed == Some(active_trimmed);
+    for inst in switcher.instances {
+        let inst_url = inst.url.trim();
+        if default_trimmed == Some(inst_url) {
+            continue;
+        }
+        let selected = active_trimmed == inst_url;
+        if selected {
+            matched_active_in_list = true;
+        }
+        let target = inst_url.to_owned();
+        let on_select = switcher.on_select_route.clone();
+        let subtitle = inst
+            .domain
+            .clone()
+            .unwrap_or_else(|| compact_route_host(inst_url));
+        list = list.child(route_menu_row(
+            SharedString::from(format!("right-panel-route-inst-{}", inst.id)),
+            format!("panel.route-menu.instance.{}", inst.name),
+            &inst.name,
+            &subtitle,
+            selected,
+            fg,
+            muted,
+            accent,
+            menu_highlight,
+            Rc::new(move |window, cx| on_select(Some(target.clone()), window, cx)),
+        ));
+    }
+
+    // 3. Active custom preview URL when not listed among Orbit instances.
+    if switcher.is_preview && !matched_active_in_list {
+        let host = compact_route_host(active_trimmed);
+        let target = active_trimmed.to_owned();
+        let on_select = switcher.on_select_route.clone();
+        list = list.child(route_menu_row(
+            "right-panel-route-custom-active",
+            "panel.route-menu.preview",
+            "preview",
+            &host,
+            true,
+            fg,
+            muted,
+            warning,
+            menu_highlight,
+            Rc::new(move |window, cx| on_select(Some(target.clone()), window, cx)),
+        ));
+    }
+
+    list = list.child(div().my(px(4.0)).h(px(1.0)).w_full().bg(divider_color));
+
+    if switcher.is_preview {
+        let on_reset = switcher.on_select_route.clone();
+        list = list.child(
+            h_flex()
+                .id("right-panel-route-reset")
+                .test_support()
+                .a11y(
+                    gpui_kit::Role::MenuItem,
+                    "panel.route-menu.reset",
+                    "Reset to default route",
+                )
+                .w_full()
+                .min_h(px(MENU_ROW_HEIGHT_PX))
+                .px(px(8.0))
+                .py(px(4.0))
+                .gap(px(8.0))
+                .items_center()
+                .rounded(px(MENU_ROW_RADIUS_PX))
+                .cursor_pointer()
+                .text_size(px(13.0))
+                .text_color(fg)
+                .hover(move |s| menu_highlight.hover_style(s))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_reset(None, window, cx);
+                })
+                .child("Reset to default"),
+        );
+    }
+
+    let on_reload = switcher.on_reload.clone();
+    list = list.child(
+        h_flex()
+            .id("right-panel-route-reload")
+            .test_support()
+            .a11y(
+                gpui_kit::Role::MenuItem,
+                "panel.route-menu.reload",
+                "Reload panel",
+            )
+            .w_full()
+            .min_h(px(MENU_ROW_HEIGHT_PX))
+            .px(px(8.0))
+            .py(px(4.0))
+            .gap(px(8.0))
+            .items_center()
+            .rounded(px(MENU_ROW_RADIUS_PX))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .text_color(fg)
+            .hover(move |s| menu_highlight.hover_style(s))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                on_reload(window, cx);
+            })
+            .child("Reload panel"),
+    );
+
+    anchor = anchor.child(
+        div()
+            .absolute()
+            .top(px(ADD_BUTTON_SIZE_PX + MENU_SIDE_OFFSET_PX))
+            .right_0()
+            .child(
+                deferred(
+                    gpui_kit::anchored()
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(list),
+                )
+                .with_priority(1),
+            ),
+    );
+    anchor
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders one route switcher menu row with active state and subtitle"
+)]
+fn route_menu_row(
+    id: impl Into<SharedString>,
+    ax_id: impl Into<SharedString>,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    fg: Hsla,
+    muted: Hsla,
+    dot_color: Hsla,
+    highlight: crate::sidebar::thread_menu::MenuHighlight,
+    on_press: Rc<dyn Fn(&mut Window, &mut App)>,
+) -> impl IntoElement {
+    let group: SharedString = id.into();
+    let title_owned = title.to_owned();
+    let subtitle_owned = subtitle.to_owned();
+    h_flex()
+        .id(group.clone())
+        .test_support()
+        .group(group.clone())
+        .a11y(gpui_kit::Role::MenuItem, ax_id.into(), title_owned.clone())
+        .w_full()
+        .min_h(px(MENU_ROW_HEIGHT_PX))
+        .px(px(8.0))
+        .py(px(4.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(MENU_ROW_RADIUS_PX))
+        .cursor_pointer()
+        .hover(move |s| highlight.hover_style(s))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            on_press(window, cx);
+        })
+        .child(
+            div()
+                .size(px(6.0))
+                .flex_shrink_0()
+                .rounded(px(99.0))
+                .when(selected, |el| el.bg(dot_color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(16.0))
+                        .text_color(fg)
+                        .truncate()
+                        .child(title_owned),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .text_color(muted)
+                        .group_hover(group, move |s| s.text_color(highlight.fg))
+                        .truncate()
+                        .child(subtitle_owned),
+                ),
+        )
 }
 
 #[expect(
@@ -795,12 +1177,15 @@ mod tests {
                 needs_project,
                 entry: Some("dist/index.html".to_owned()),
                 url: None,
+                preview_url: None,
+                orbit_project: None,
                 dev_url: None,
                 capabilities: Vec::new(),
                 tools: Vec::new(),
             },
             root_dir: Some(PathBuf::from("/tmp/panel-addon")),
             entry_rel_path: Some("dist/index.html".to_owned()),
+            synced: false,
         }
     }
 

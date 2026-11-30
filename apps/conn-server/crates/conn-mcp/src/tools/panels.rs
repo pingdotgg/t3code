@@ -205,6 +205,84 @@ pub(super) async fn call_tool(cx: &Cx<'_>, args: &Args) -> ToolResult {
     }))
 }
 
+pub(super) async fn set_route(cx: &Cx<'_>, args: &Args) -> ToolResult {
+    let mut decoded = args.clone();
+    super::trim_non_blank(&mut decoded, &["panelId"])?;
+    let args = &decoded;
+    let caller = cx.require_thread("panel_set_route")?;
+    cx.writing_caller().await?;
+    let broker = cx
+        .config()
+        .features
+        .panels
+        .as_ref()
+        .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
+    if !broker.has_desktop() {
+        return Err(ToolError::Message(
+            "No Conn desktop app is connected to this server, so Conn cannot switch panel routes. Ask the user to open Conn on their Mac.".into(),
+        ));
+    }
+    let panel_id = str_arg(args, "panelId")
+        .ok_or_else(|| ToolError::Message("panelId is required.".into()))?;
+    let next_url: Option<String> = match args.get("url") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(ToolError::InvalidParams(
+                    "url must not be blank; pass null to reset to the default route.".into(),
+                ));
+            }
+            Some(trimmed.to_owned())
+        }
+        Some(_) => {
+            return Err(ToolError::InvalidParams(
+                "url must be a string or null.".into(),
+            ));
+        }
+    };
+    let request = AgentPanelRequest {
+        request_id: "pending".into(),
+        thread_id: caller.thread_id.clone(),
+        panel: AgentPanelKind::Addon,
+        tab_id: None,
+        sql: None,
+        connection: None,
+        run: None,
+        mcp_server: None,
+        mcp_call: None,
+        addon_id: Some(panel_id.to_owned()),
+        addon_action: Some("set_route".into()),
+        addon_tool: None,
+        addon_args: Some(json!({ "url": next_url })),
+        focus_window: bool_arg(args, "focusWindow").unwrap_or(false),
+    };
+    let shown = broker
+        .show(request, ADDON_LIST_TOOLS_TIMEOUT)
+        .await
+        .map_err(|e| ToolError::Message(e.message))?;
+    let raw = shown.addon_result.ok_or_else(|| {
+        ToolError::Message(
+            "The Conn desktop answered panel_set_route without route details. It may run an older Conn."
+                .into(),
+        )
+    })?;
+    let mut result = match raw {
+        Value::Object(obj) => obj,
+        _ => {
+            return Err(ToolError::Message(
+                "The Conn desktop returned an invalid panel_set_route result.".into(),
+            ));
+        }
+    };
+    result.insert("panelId".into(), json!(panel_id));
+    result.insert(
+        "shownOn".into(),
+        json!(shown.device_name.unwrap_or_else(|| "Conn desktop".into())),
+    );
+    Ok(Value::Object(result))
+}
+
 /// How long `panel_open` waits for the desktop tab the Browser panel makes to register.
 const DESKTOP_TAB_WAIT: Duration = Duration::from_secs(10);
 

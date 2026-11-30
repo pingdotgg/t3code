@@ -66,6 +66,7 @@ pub(crate) fn offered(tool: &str, outside: bool) -> bool {
                 | "files_definition"
                 | "panel_list_tools"
                 | "panel_call_tool"
+                | "panel_set_route"
                 | "preview_run"
         ) && !OUTSIDE_HIDDEN.lines().any(|name| name == tool))
 }

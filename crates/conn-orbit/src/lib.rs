@@ -53,19 +53,23 @@ pub use gateway::{
     DEFAULT_ORBIT_GATEWAY_URL, GatewayError, GatewayRequest, GatewayResponse, GatewayTransport,
     OrbitGateway,
 };
-pub use panels::{OrbitPanelDescriptor, OrbitPanelTool, OrbitPanelsClient, decode_panels};
+pub use panels::{
+    OrbitPanelDescriptor, OrbitPanelPlatform, OrbitPanelTool, OrbitPanelsClient, decode_panels,
+    panel_to_wire,
+};
 pub use profile::{
-    APPEARANCE_SECTION, DESKTOP_DEVICE_SECTION, OrbitNode, OrbitProfile, OrbitProfileClient,
-    OrbitProfileSettings, OrbitSyncPrefs, OrbitWorkspace, PROFILE_SCHEMA_VERSION,
-    ProfileAppearance, ProfileAppearanceMode, ProfileCustomTheme, ProfileDeviceSection,
-    ProfileError, ProfileResult, ProfileThemeAppearance, ProfileThemeSlot, ProfileThemeSlots,
-    SectionMeta, SectionPatch, ThemeSlotSource, extract_section, merge_appearance,
-    merge_device_section, merge_workspaces, parse_profile_appearance, parse_profile_device_section,
-    same_workspaces, to_gateway_form, workspace_matches_project,
+    APPEARANCE_SECTION, DESKTOP_DEVICE_SECTION, MAX_PROFILE_PANELS, OrbitNode, OrbitProfile,
+    OrbitProfileClient, OrbitProfileSettings, OrbitSyncPrefs, OrbitWorkspace, PANELS_SECTION,
+    PROFILE_SCHEMA_VERSION, ProfileAppearance, ProfileAppearanceMode, ProfileCustomTheme,
+    ProfileDeviceSection, ProfileError, ProfilePanelsSection, ProfileResult,
+    ProfileThemeAppearance, ProfileThemeSlot, ProfileThemeSlots, SectionMeta, SectionPatch,
+    ThemeSlotSource, extract_section, merge_appearance, merge_device_section, merge_workspaces,
+    parse_profile_appearance, parse_profile_device_section, parse_profile_panels,
+    profile_panels_to_wire, same_workspaces, to_gateway_form, workspace_matches_project,
 };
 pub use projects::{
-    OrbitProject, OrbitProjectsClient, decode_projects, find_project, find_project_by_name,
-    find_project_by_slug,
+    OrbitInstanceRoute, OrbitProject, OrbitProjectsClient, decode_instance_routes, decode_projects,
+    find_project, find_project_by_name, find_project_by_slug,
 };
 pub use realtime::{
     OrbitRealtimeEvent, TasksFollower, TasksLiveStatus, follow_orbit_tasks, orbit_realtime_event,

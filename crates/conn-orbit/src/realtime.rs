@@ -107,6 +107,7 @@ pub fn orbit_task_notice(event: &str, data: &Value) -> Option<TasksInvalidation>
 pub struct TasksFollower {
     status: watch::Receiver<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
+    profile_channel: watch::Sender<Option<String>>,
     task: JoinHandle<()>,
 }
 
@@ -117,9 +118,20 @@ impl TasksFollower {
     }
 
     /// Subscribes to app-wide Orbit Gateway notices (`FleetChanged`, `ProfileChanged`) arriving
-    /// on the shared `private-orbit` Reverb WebSocket.
+    /// on the shared Reverb WebSocket (`private-orbit` + the bound `private-conn-profile.<key>`).
     pub fn subscribe_events(&self) -> broadcast::Receiver<OrbitRealtimeEvent> {
         self.events.subscribe()
+    }
+
+    /// Updates the private Conn profile channel (`private-conn-profile.<key>` returned by
+    /// `GET /api/v1/conn/me`) so `conn.profile.updated` broadcasts arrive live without polling.
+    pub fn set_profile_channel(&self, channel: Option<String>) {
+        let normalized = channel
+            .map(|c| c.trim().to_owned())
+            .filter(|c| !c.is_empty());
+        if *self.profile_channel.borrow() != normalized {
+            let _ = self.profile_channel.send(normalized);
+        }
     }
 }
 
@@ -137,10 +149,12 @@ pub fn follow_orbit_tasks(
 ) -> TasksFollower {
     let (sender, status) = watch::channel(TasksLiveStatus::Connecting);
     let (events, _) = broadcast::channel(64);
-    let task = runtime.spawn(run(client, sender, events.clone()));
+    let (profile_channel_tx, profile_channel_rx) = watch::channel(None);
+    let task = runtime.spawn(run(client, sender, events.clone(), profile_channel_rx));
     TasksFollower {
         status,
         events,
+        profile_channel: profile_channel_tx,
         task,
     }
 }
@@ -175,6 +189,34 @@ async fn request(
         body: body.map(|body| body.to_string()),
         timeout: Some(REQUEST_TIMEOUT),
         ..GatewayRequest::get(path).at_root()
+    };
+    let response = transport.send(request).await.ok()?;
+    if !(200..300).contains(&response.status) {
+        return None;
+    }
+    let envelope = realtime_object(&Value::String(response.body))?;
+    envelope
+        .get("data")
+        .and_then(realtime_object)
+        .or(Some(envelope))
+}
+
+/// One `/api/v1/conn/*` call (for example `POST /api/v1/conn/broadcasting/auth` to sign a
+/// `private-conn-profile.<key>` channel).
+async fn conn_request(
+    transport: &dyn GatewayTransport,
+    path: &str,
+    body: Option<Value>,
+) -> Option<Map<String, Value>> {
+    let request = GatewayRequest {
+        method: if body.is_some() {
+            GatewayMethod::Post
+        } else {
+            GatewayMethod::Get
+        },
+        body: body.map(|body| body.to_string()),
+        timeout: Some(REQUEST_TIMEOUT),
+        ..GatewayRequest::get(path)
     };
     let response = transport.send(request).await.ok()?;
     if !(200..300).contains(&response.status) {
@@ -236,6 +278,9 @@ struct Follow {
     status: watch::Sender<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
     socket: Option<Socket>,
+    socket_id: Option<String>,
+    desired_profile_channel: Option<String>,
+    subscribed_profile_channel: Option<String>,
     live: bool,
     handshake: Option<Instant>,
     batch: Option<TasksInvalidation>,
@@ -285,9 +330,47 @@ impl Follow {
 
     fn fallback(&mut self) {
         self.socket = None;
+        self.socket_id = None;
+        self.subscribed_profile_channel = None;
         self.live = false;
         self.handshake = None;
         self.publish(TasksLiveStatus::Polling);
+    }
+
+    async fn sync_profile_subscription(&mut self) {
+        if !self.live {
+            return;
+        }
+        let Some(socket_id) = self.socket_id.clone() else {
+            return;
+        };
+        if self.subscribed_profile_channel == self.desired_profile_channel {
+            return;
+        }
+        if let Some(old) = self.subscribed_profile_channel.take() {
+            let unsubscribe = json!({
+                "event": "pusher:unsubscribe",
+                "data": { "channel": old },
+            });
+            self.send(unsubscribe).await;
+        }
+        let Some(next) = self.desired_profile_channel.clone() else {
+            return;
+        };
+        let body = json!({ "socket_id": socket_id, "channel_name": next });
+        let auth = conn_request(&*self.transport, "/broadcasting/auth", Some(body)).await;
+        if let Some(signature) = auth
+            .as_ref()
+            .and_then(|a| a.get("auth"))
+            .and_then(Value::as_str)
+        {
+            let subscribe = json!({
+                "event": "pusher:subscribe",
+                "data": { "channel": next, "auth": signature },
+            });
+            self.subscribed_profile_channel = Some(next);
+            self.send(subscribe).await;
+        }
     }
 
     async fn connect(&mut self) {
@@ -297,6 +380,8 @@ impl Follow {
         match open_socket(&*self.transport).await {
             Some(socket) => {
                 self.socket = Some(socket);
+                self.socket_id = None;
+                self.subscribed_profile_channel = None;
                 self.handshake = Some(Instant::now() + HANDSHAKE);
             }
             None => self.fallback(),
@@ -338,6 +423,7 @@ impl Follow {
                 else {
                     return;
                 };
+                self.socket_id = Some(socket_id.clone());
                 let body = json!({ "socket_id": socket_id, "channel_name": CHANNEL });
                 let auth = request(&*self.transport, "/broadcasting/auth", Some(body)).await;
                 match auth
@@ -360,12 +446,30 @@ impl Follow {
                 self.live = true;
                 self.publish(TasksLiveStatus::Live);
                 self.enqueue(TasksInvalidation::List);
+                self.sync_profile_subscription().await;
+            }
+            "pusher_internal:subscription_succeeded"
+                if channel.is_some() && channel == self.subscribed_profile_channel.as_deref() => {}
+            "pusher:subscription_error"
+                if channel.is_some() && channel == self.subscribed_profile_channel.as_deref() =>
+            {
+                // Profile channel key may have expired or rotated; clear it without dropping `private-orbit`.
+                self.subscribed_profile_channel = None;
             }
             "pusher:error" | "pusher:subscription_error" => self.fallback(),
             _ if self.live && channel == Some(CHANNEL) && !event.is_empty() => {
                 if let Some(target) = orbit_task_notice(event, &raw_data) {
                     self.enqueue(target);
                 }
+                if let Some(orbit_event) = orbit_realtime_event(event) {
+                    self.enqueue_orbit_event(orbit_event);
+                }
+            }
+            _ if self.live
+                && channel.is_some()
+                && channel == self.subscribed_profile_channel.as_deref()
+                && !event.is_empty() =>
+            {
                 if let Some(orbit_event) = orbit_realtime_event(event) {
                     self.enqueue_orbit_event(orbit_event);
                 }
@@ -379,14 +483,19 @@ async fn run(
     client: OrbitTasksClient,
     status: watch::Sender<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
+    mut profile_channel_rx: watch::Receiver<Option<String>>,
 ) {
     let transport = client.transport();
+    let initial_profile_channel = profile_channel_rx.borrow().clone();
     let mut follow = Follow {
         client,
         transport,
         status,
         events,
         socket: None,
+        socket_id: None,
+        desired_profile_channel: initial_profile_channel,
+        subscribed_profile_channel: None,
         live: false,
         handshake: None,
         batch: None,
@@ -405,6 +514,12 @@ async fn run(
                 Some(Ok(Message::Close(_)) | Err(())) | None => follow.fallback(),
                 Some(Ok(_)) => {}
             },
+            changed = profile_channel_rx.changed() => {
+                if changed.is_ok() {
+                    follow.desired_profile_channel = profile_channel_rx.borrow().clone();
+                    follow.sync_profile_subscription().await;
+                }
+            }
             () = sleep_until_some(follow.batch_at) => follow.flush(),
             () = sleep_until_some(follow.handshake) => follow.fallback(),
             () = sleep_until(next_tick) => {
@@ -659,5 +774,97 @@ mod tests {
         )
         .await;
         assert!(polling.is_ok_and(|r| r.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn subscribes_to_private_profile_channel_and_emits_profile_changed() {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+            panic!("bind");
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("address");
+        };
+        let profile_channel = "private-conn-profile.abcdef0123456789";
+        let expected_channel = profile_channel.to_owned();
+        let (profile_sub_tx, profile_sub_rx) = tokio::sync::oneshot::channel::<Value>();
+        let server = tokio::spawn(async move {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let Ok(mut socket) = accept_async(stream).await else {
+                return;
+            };
+            let _ = socket
+                .send(frame(
+                    "pusher:connection_established",
+                    json!({ "socket_id": "999.111" }),
+                    None,
+                ))
+                .await;
+            let mut tx = Some(profile_sub_tx);
+            while let Some(Ok(message)) = socket.next().await {
+                let Message::Text(text) = message else {
+                    continue;
+                };
+                let value: Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+                if value["event"] == "pusher:subscribe" {
+                    let ch = value["data"]["channel"].as_str().unwrap_or("").to_owned();
+                    let _ = socket
+                        .send(frame(
+                            "pusher_internal:subscription_succeeded",
+                            json!({}),
+                            Some(ch.as_str()),
+                        ))
+                        .await;
+                    if ch == expected_channel {
+                        if let Some(sender) = tx.take() {
+                            let _ = sender.send(value);
+                        }
+                        let _ = socket
+                            .send(frame(
+                                "conn.profile.updated",
+                                json!({ "profile_id": 1, "version": 42 }),
+                                Some(ch.as_str()),
+                            ))
+                            .await;
+                    }
+                }
+            }
+        });
+
+        let transport = Arc::new(Reverb {
+            url: format!("ws://{address}"),
+            seen: Mutex::new(Vec::new()),
+        });
+        let client = OrbitTasksClient::new(transport.clone());
+        let follower = follow_orbit_tasks(&tokio::runtime::Handle::current(), client);
+        let mut events = follower.subscribe_events();
+        follower.set_profile_channel(Some(profile_channel.to_owned()));
+
+        let sub = timeout(Duration::from_secs(5), profile_sub_rx)
+            .await
+            .expect("profile subscribe timeout")
+            .expect("profile subscribe frame");
+        assert_eq!(sub["data"]["channel"], profile_channel);
+
+        let ev = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("profile changed timeout")
+            .expect("profile changed event");
+        assert_eq!(ev, OrbitRealtimeEvent::ProfileChanged);
+
+        // Verify `/api/v1/conn/broadcasting/auth` (non-root) was used for the profile channel.
+        let seen = transport.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(seen.iter().any(|req| {
+            req.path == "/broadcasting/auth"
+                && !req.root
+                && req
+                    .body
+                    .as_deref()
+                    .is_some_and(|b| b.contains(profile_channel))
+        }));
+
+        drop(follower);
+        server.abort();
     }
 }

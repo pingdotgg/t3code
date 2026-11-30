@@ -6,12 +6,12 @@
 //! panels discovered from `GET /api/v1/conn/panels` (or `CONN_ORBIT_PANEL_URL`) merge seamlessly
 //! into the same list, with local `~/.conn/panels/<id>` overrides taking precedence.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
 
-use conn_desktop::orbit::OrbitPanelDescriptor;
+use conn_desktop::orbit::{OrbitPanelDescriptor, OrbitPanelPlatform};
 use serde::{Deserialize, Serialize};
 use url::Host;
 
@@ -53,6 +53,12 @@ pub(crate) struct PanelAddonManifest {
     pub(crate) entry: Option<String>,
     #[serde(default)]
     pub(crate) url: Option<String>,
+    /// Optional active preview/feature-instance route URL overriding `url` without losing it.
+    #[serde(default)]
+    pub(crate) preview_url: Option<String>,
+    /// Optional Orbit Project slug backing this panel (e.g. `"orbit-panel"`).
+    #[serde(default)]
+    pub(crate) orbit_project: Option<String>,
     #[serde(default)]
     pub(crate) dev_url: Option<String>,
     #[serde(default)]
@@ -71,6 +77,9 @@ pub(crate) struct PanelAddon {
     /// Validated relative entry path normalized with forward slashes (e.g. `"dist/index.html"`),
     /// or `None` when the panel loads solely from `devUrl` or `url`.
     pub(crate) entry_rel_path: Option<String>,
+    /// Advertised by Orbit rather than installed locally. A synced panel holds no bridge grant
+    /// unless the user configured its URL locally (`CONN_ORBIT_PANEL_URL`).
+    pub(crate) synced: bool,
 }
 
 impl PanelAddon {
@@ -86,12 +95,91 @@ impl PanelAddon {
         env_url_override_for_id(&self.manifest.id)
     }
 
-    /// Returns the external URL (`CONN_WEB_PANEL_<UPPER_ID>_URL`, else `manifest.devUrl`, else
-    /// `manifest.url`), or `None` when the add-on should be served from `WebBridge`'s loopback
-    /// static file server.
+    /// Returns the panel's canonical default URL (`manifest.devUrl`, else `manifest.url`),
+    /// unaffected by active `previewUrl` overrides.
+    #[must_use]
+    pub(crate) fn default_url(&self) -> Option<String> {
+        self.manifest
+            .dev_url
+            .clone()
+            .or_else(|| self.manifest.url.clone())
+    }
+
+    /// Returns the active preview/feature-instance route URL when set and distinct from the
+    /// panel's canonical default URL.
+    #[must_use]
+    pub(crate) fn preview_url(&self) -> Option<&str> {
+        let preview = self
+            .manifest
+            .preview_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let default = self.default_url();
+        if default.as_deref() == Some(preview) {
+            return None;
+        }
+        Some(preview)
+    }
+
+    /// Returns the backing Orbit Project slug when configured (e.g. `"orbit-panel"`).
+    #[must_use]
+    pub(crate) fn orbit_project(&self) -> Option<&str> {
+        self.manifest
+            .orbit_project
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Whether a mounted host for `self` can keep serving `next`: same page, same files and the
+    /// same bridge grant, so a revoked or added capability remounts the panel.
+    #[must_use]
+    pub(crate) fn same_host(&self, next: &Self) -> bool {
+        self.external_url() == next.external_url()
+            && self.manifest.capabilities == next.manifest.capabilities
+            && self.root_dir == next.root_dir
+            && self.entry_rel_path == next.entry_rel_path
+    }
+
+    /// The URL the user configured for this panel on this Mac: `CONN_WEB_PANEL_<UPPER_ID>_URL`, else
+    /// `manifest.devUrl`, else `manifest.url`. `None` means the bundled `entry` is served by the
+    /// local bridge. Routes (`previewUrl` from `panel_set_route`, the header switcher, the profile
+    /// or the manifest) never count as configured.
+    #[must_use]
+    pub(crate) fn configured_url(&self) -> Option<String> {
+        self.env_url_override().or_else(|| self.default_url())
+    }
+
+    /// The declared bridge capabilities this panel may use at its active URL. They hold only at
+    /// the origin of [`Self::configured_url`]: a route to any other origin, loopback included,
+    /// loads without a bridge, and a route back to the configured origin gets it again.
+    #[must_use]
+    pub(crate) fn bridge_capabilities(&self) -> Vec<String> {
+        if self.manifest.capabilities.is_empty() {
+            return Vec::new();
+        }
+        let at_configured_origin = match (self.external_url(), self.configured_url()) {
+            (None, None) => true,
+            (Some(active), Some(configured)) => origin_of_url(&active).is_some_and(|origin| {
+                origin_of_url(&configured).as_deref() == Some(origin.as_str())
+            }),
+            _ => false,
+        };
+        if at_configured_origin {
+            self.manifest.capabilities.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Returns the active external URL (`CONN_WEB_PANEL_<UPPER_ID>_URL`, else `manifest.previewUrl`,
+    /// else `manifest.devUrl`, else `manifest.url`), or `None` when the add-on should be served
+    /// from `WebBridge`'s loopback static file server.
     #[must_use]
     pub(crate) fn external_url(&self) -> Option<String> {
         self.env_url_override()
+            .or_else(|| self.manifest.preview_url.clone())
             .or_else(|| self.manifest.dev_url.clone())
             .or_else(|| self.manifest.url.clone())
     }
@@ -122,6 +210,22 @@ pub(crate) fn env_url_override_for_id(id: &str) -> Option<String> {
         .ok()
         .map(|raw| raw.trim().to_owned())
         .filter(|trimmed| !trimmed.is_empty())
+}
+
+/// Validates an Orbit Project slug against `^[a-z0-9][a-z0-9-]{0,99}$`.
+#[must_use]
+pub(crate) fn is_valid_orbit_project_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    if bytes.is_empty() || bytes.len() > 100 {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
 /// Validates an add-on `id` against `^[a-z0-9][a-z0-9-]{0,47}$`.
@@ -449,6 +553,34 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
         }
     }
 
+    if let Some(preview_url) = manifest.preview_url.as_mut() {
+        let trimmed = preview_url.trim().to_owned();
+        if trimmed.is_empty() {
+            manifest.preview_url = None;
+        } else if !is_valid_panel_url(&trimmed) {
+            return Err(format!(
+                "add-on `{}` previewUrl `{trimmed}` must be an https:// or loopback http:// URL",
+                manifest.id
+            ));
+        } else {
+            *preview_url = trimmed;
+        }
+    }
+
+    if let Some(orbit_project) = manifest.orbit_project.as_mut() {
+        let trimmed = orbit_project.trim().to_owned();
+        if trimmed.is_empty() {
+            manifest.orbit_project = None;
+        } else if !is_valid_orbit_project_slug(&trimmed) {
+            return Err(format!(
+                "add-on `{}` orbitProject `{trimmed}` must be a lowercase slug",
+                manifest.id
+            ));
+        } else {
+            *orbit_project = trimmed;
+        }
+    }
+
     if let Some(entry) = manifest.entry.as_mut() {
         let trimmed = entry.trim().to_owned();
         if trimmed.is_empty() {
@@ -458,7 +590,11 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
         }
     }
 
-    if manifest.entry.is_none() && manifest.dev_url.is_none() && manifest.url.is_none() {
+    if manifest.entry.is_none()
+        && manifest.dev_url.is_none()
+        && manifest.url.is_none()
+        && manifest.preview_url.is_none()
+    {
         return Err(format!(
             "add-on `{}` must declare at least one of `entry`, `devUrl`, or `url`",
             manifest.id
@@ -467,6 +603,7 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
 
     let allow_missing_entry = manifest.dev_url.is_some()
         || manifest.url.is_some()
+        || manifest.preview_url.is_some()
         || env_url_override_for_id(&manifest.id).is_some();
     let entry_rel_path = match manifest.entry.as_deref() {
         Some(raw_entry) => Some(validate_entry_path(
@@ -481,6 +618,7 @@ pub(crate) fn load_addon_dir(addon_dir: &Path) -> Result<PanelAddon, String> {
         manifest,
         root_dir: Some(canonical_root),
         entry_rel_path,
+        synced: false,
     })
 }
 
@@ -584,6 +722,32 @@ pub(crate) fn addon_from_orbit_panel(
             "Orbit panel `{id}` url `{url}` must be an https:// or loopback http:// URL"
         ));
     }
+    let preview_url = descriptor
+        .preview_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != url)
+        .and_then(|candidate| {
+            if is_valid_panel_url(candidate) {
+                Some(candidate.to_owned())
+            } else {
+                log::warn!("ignoring invalid Orbit panel `{id}` previewUrl `{candidate}`");
+                None
+            }
+        });
+    let orbit_project = descriptor
+        .orbit_project
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|slug| {
+            if is_valid_orbit_project_slug(slug) {
+                Some(slug.to_owned())
+            } else {
+                log::warn!("ignoring invalid Orbit panel `{id}` orbitProject `{slug}`");
+                None
+            }
+        });
     let icon = descriptor
         .icon
         .as_deref()
@@ -606,6 +770,9 @@ pub(crate) fn addon_from_orbit_panel(
         })
         .collect();
 
+    // The profile cannot grant bridge capabilities (#543): any writer of the profile could
+    // otherwise hand this Mac's Gateway authority to any page. `descriptor.capabilities` is ignored;
+    // only a URL configured on this Mac gets a grant (see `merge_addons`).
     Ok(PanelAddon {
         manifest: PanelAddonManifest {
             id: id.to_owned(),
@@ -614,12 +781,15 @@ pub(crate) fn addon_from_orbit_panel(
             needs_project: descriptor.needs_project,
             entry: None,
             url: Some(url.to_owned()),
+            preview_url,
+            orbit_project,
             dev_url: None,
             capabilities: Vec::new(),
             tools,
         },
         root_dir: None,
         entry_rel_path: None,
+        synced: true,
     })
 }
 
@@ -641,8 +811,13 @@ pub(crate) fn merge_addons(
         }
     }
 
-    let mut effective_orbit: Vec<OrbitPanelDescriptor> = orbit_panels.to_vec();
-    if let Some(override_url) = configured_orbit_panel_url() {
+    let mut effective_orbit: Vec<OrbitPanelDescriptor> = orbit_panels
+        .iter()
+        .filter(|panel| panel.supports_platform(OrbitPanelPlatform::Desktop))
+        .cloned()
+        .collect();
+    let env_orbit_url = configured_orbit_panel_url();
+    if let Some(override_url) = env_orbit_url.clone() {
         if let Some(existing) = effective_orbit.iter_mut().find(|p| p.id.trim() == "orbit") {
             existing.url = override_url;
         } else {
@@ -651,7 +826,11 @@ pub(crate) fn merge_addons(
                 name: "Orbit".to_owned(),
                 icon: Some("orbit".to_owned()),
                 url: override_url,
+                preview_url: None,
+                orbit_project: None,
                 needs_project: false,
+                platforms: Vec::new(),
+                capabilities: Vec::new(),
                 tools: Vec::new(),
             });
         }
@@ -659,9 +838,18 @@ pub(crate) fn merge_addons(
 
     for descriptor in &effective_orbit {
         match addon_from_orbit_panel(descriptor) {
-            Ok(addon) => {
+            Ok(mut addon) => {
                 if !seen_ids.insert(addon.manifest.id.clone()) {
                     continue;
+                }
+                // `CONN_ORBIT_PANEL_URL` is set by the user on this Mac, so that URL (and only its
+                // origin, see `PanelAddon::bridge_capabilities`) gets the scoped Gateway bridge.
+                if addon.manifest.id == "orbit"
+                    && env_orbit_url.is_some()
+                    && addon.manifest.url == env_orbit_url
+                {
+                    addon.manifest.capabilities =
+                        vec![super::web_bridge::CAPABILITY_ORBIT_GATEWAY.to_owned()];
                 }
                 merged.push(addon);
             }
@@ -745,6 +933,53 @@ pub(crate) fn scan_default_addons() -> Vec<PanelAddon> {
         .unwrap_or_default()
 }
 
+/// Applies runtime per-panel route overrides onto merged add-ons.
+///
+/// - `Some(url)` sets `manifest.preview_url` (unless it matches `default_url()`, which clears it).
+/// - `None` clears `manifest.preview_url` back to the canonical default URL immediately.
+pub(crate) fn apply_route_overrides(
+    addons: &mut [PanelAddon],
+    overrides: &HashMap<String, Option<String>>,
+) {
+    if overrides.is_empty() {
+        return;
+    }
+    for addon in addons {
+        let Some(entry) = overrides.get(&addon.manifest.id) else {
+            continue;
+        };
+        match entry {
+            Some(url) if is_valid_panel_url(url) => {
+                // A route never carries the bridge grant to its origin; see
+                // `PanelAddon::bridge_capabilities`.
+                let trimmed = url.trim().to_owned();
+                if addon.default_url().as_deref() == Some(trimmed.as_str()) {
+                    addon.manifest.preview_url = None;
+                } else {
+                    addon.manifest.preview_url = Some(trimmed);
+                }
+            }
+            Some(_) => {}
+            None => {
+                addon.manifest.preview_url = None;
+            }
+        }
+    }
+}
+
+/// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels`, merges
+/// any Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL` when configured), and applies
+/// runtime route overrides.
+#[must_use]
+pub(crate) fn load_addons_with_orbit_and_overrides(
+    orbit_panels: &[OrbitPanelDescriptor],
+    route_overrides: &HashMap<String, Option<String>>,
+) -> Vec<PanelAddon> {
+    let mut merged = merge_addons(scan_default_addons(), orbit_panels);
+    apply_route_overrides(&mut merged, route_overrides);
+    merged
+}
+
 /// Live-scans installed web-panel add-ons from `CONN_PANELS_DIR` or `~/.conn/panels` and merges
 /// any Orbit-discovered panels (plus `CONN_ORBIT_PANEL_URL` when configured).
 #[must_use]
@@ -766,6 +1001,14 @@ pub(crate) struct PanelToolCatalogEntry {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) needs_project: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) default_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) preview_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) orbit_project: Option<String>,
     pub(crate) tools: Vec<PanelAddonTool>,
 }
 
@@ -778,11 +1021,16 @@ const BUILTIN_WEB_API_MANIFEST_JSON: &str =
 #[cfg(feature = "panel-api")]
 #[must_use]
 pub(crate) fn builtin_web_api_catalog_entry() -> PanelToolCatalogEntry {
+    let url = super::web_panel::configured_api_panel_url();
     match serde_json::from_str::<PanelAddonManifest>(BUILTIN_WEB_API_MANIFEST_JSON) {
         Ok(manifest) => PanelToolCatalogEntry {
             id: "api".to_owned(),
             name: manifest.name,
             needs_project: manifest.needs_project,
+            url: url.clone(),
+            default_url: url,
+            preview_url: None,
+            orbit_project: manifest.orbit_project,
             tools: manifest.tools,
         },
         Err(err) => {
@@ -791,6 +1039,10 @@ pub(crate) fn builtin_web_api_catalog_entry() -> PanelToolCatalogEntry {
                 id: "api".to_owned(),
                 name: "API Client".to_owned(),
                 needs_project: false,
+                url: url.clone(),
+                default_url: url,
+                preview_url: None,
+                orbit_project: None,
                 tools: Vec::new(),
             }
         }
@@ -821,6 +1073,10 @@ pub(crate) fn build_tool_catalog(
             id: addon.manifest.id.clone(),
             name: addon.manifest.name.clone(),
             needs_project: addon.manifest.needs_project,
+            url: addon.external_url(),
+            default_url: addon.default_url(),
+            preview_url: addon.preview_url().map(str::to_owned),
+            orbit_project: addon.orbit_project().map(str::to_owned),
             tools: addon.manifest.tools.clone(),
         });
     }
@@ -1246,6 +1502,231 @@ mod tests {
         assert_eq!(addons[1].entry_rel_path, None);
     }
 
+    fn gateway_panel(url: &str, preview: Option<&str>) -> OrbitPanelDescriptor {
+        OrbitPanelDescriptor {
+            id: "orbit".to_owned(),
+            name: "Orbit".to_owned(),
+            icon: None,
+            url: url.to_owned(),
+            preview_url: preview.map(str::to_owned),
+            orbit_project: None,
+            needs_project: false,
+            platforms: Vec::new(),
+            capabilities: vec![super::super::web_bridge::CAPABILITY_ORBIT_GATEWAY.to_owned()],
+            tools: Vec::new(),
+        }
+    }
+
+    fn local_panel(url: Option<&str>, capabilities: &[&str]) -> PanelAddon {
+        PanelAddon {
+            manifest: PanelAddonManifest {
+                id: "orbit".to_owned(),
+                name: "Orbit".to_owned(),
+                icon: None,
+                needs_project: false,
+                entry: url.is_none().then(|| "dist/index.html".to_owned()),
+                url: url.map(str::to_owned),
+                preview_url: None,
+                orbit_project: Some("orbit-panel".to_owned()),
+                dev_url: None,
+                capabilities: capabilities.iter().map(|cap| (*cap).to_owned()).collect(),
+                tools: Vec::new(),
+            },
+            root_dir: url.is_none().then(|| PathBuf::from("/tmp/orbit-addon")),
+            entry_rel_path: url.is_none().then(|| "dist/index.html".to_owned()),
+            synced: false,
+        }
+    }
+
+    /// Routes `addon` the way `panel_set_route` does and returns the bridge it would mount with.
+    fn routed(
+        addon: &PanelAddon,
+        route: Option<&str>,
+    ) -> (PanelAddon, super::super::web_panel::WebPanelConfig) {
+        let mut addons = vec![addon.clone()];
+        let overrides = HashMap::from([(addon.manifest.id.clone(), route.map(str::to_owned))]);
+        apply_route_overrides(&mut addons, &overrides);
+        let addon = addons.remove(0);
+        let config = super::super::web_panel::WebPanelConfig::for_addon(&addon);
+        (addon, config)
+    }
+
+    fn bridge_caps(config: &super::super::web_panel::WebPanelConfig) -> HashSet<String> {
+        match &config.external_url {
+            Some(url) => config.effective_capabilities(url),
+            None => config.capabilities.iter().cloned().collect(),
+        }
+    }
+
+    #[test]
+    fn profile_synced_panels_get_no_bridge() {
+        let _env_guard = set_test_orbit_panel_url(None);
+        for (url, preview) in [
+            ("https://orbit.test", None),
+            (
+                "https://orbit.test",
+                Some("https://feature.orbit-panel.test"),
+            ),
+            ("https://gateway.orbit", None),
+            ("http://127.0.0.1:5173", None),
+        ] {
+            let addon = addon_from_orbit_panel(&gateway_panel(url, preview)).expect("valid panel");
+            assert!(addon.synced);
+            assert!(
+                addon.manifest.capabilities.is_empty(),
+                "{url}: the profile cannot grant orbit.gateway"
+            );
+            let config = super::super::web_panel::WebPanelConfig::for_addon(&addon);
+            assert!(!config.needs_bridge(), "{url}: no bridge");
+            assert!(config.remote_bridge_origin().is_none());
+            assert!(config.bridge_config().allowed_origins.is_empty());
+            let (_, attach) = config.resolve_target_url(Some(("http://127.0.0.1:1", "tok")));
+            assert!(!attach, "{url}: no credentials");
+        }
+
+        let merged = merge_addons(Vec::new(), &[gateway_panel("https://orbit.test", None)]);
+        assert!(merged[0].manifest.capabilities.is_empty());
+        assert!(merged[0].bridge_capabilities().is_empty());
+    }
+
+    #[test]
+    fn locally_configured_panel_keeps_its_bridge_only_at_its_configured_origin() {
+        let gateway = super::super::web_bridge::CAPABILITY_ORBIT_GATEWAY;
+        let local = local_panel(Some("https://orbit-panel.test"), &[gateway, "api.send"]);
+
+        // Configured origin: the scoped Gateway bridge, never api.send.
+        let (_, config) = routed(&local, None);
+        assert!(config.needs_bridge());
+        assert_eq!(
+            config.remote_bridge_origin().as_deref(),
+            Some("https://orbit-panel.test")
+        );
+        assert_eq!(bridge_caps(&config), HashSet::from([gateway.to_owned()]));
+
+        // An agent's `panel_set_route` to another origin: the page loads, the bridge stays home.
+        for route in [
+            "https://other.project.test",
+            "https://feature.orbit-panel.test",
+            "https://orbit-panel.test:8443",
+            "https://gateway.orbit",
+            "http://127.0.0.1:5173",
+            "http://localhost:4173/app",
+        ] {
+            let (addon, config) = routed(&local, Some(route));
+            assert_eq!(
+                addon.external_url().as_deref(),
+                Some(route),
+                "{route} loads"
+            );
+            assert!(addon.bridge_capabilities().is_empty(), "{route}: no grant");
+            assert!(!config.needs_bridge(), "{route}: no bridge");
+            assert!(bridge_caps(&config).is_empty(), "{route}: no capability");
+            assert!(
+                config.remote_bridge_origin().is_none(),
+                "{route}: no origin"
+            );
+            assert!(
+                config.bridge_config().allowed_origins.is_empty(),
+                "{route}: no CORS origin"
+            );
+            let (target, attach) = config.resolve_target_url(Some(("http://127.0.0.1:1", "tok")));
+            assert!(!attach, "{route}: no setBridge");
+            assert!(!target.contains("token="), "{route}: no token in the URL");
+        }
+
+        // A route back to the configured origin (any path) restores the bridge, as does a reset.
+        for route in [
+            Some("https://orbit-panel.test"),
+            Some("https://orbit-panel.test/x"),
+            None,
+        ] {
+            let (_, config) = routed(&local, route);
+            assert!(config.needs_bridge(), "{route:?}: bridge restored");
+            assert_eq!(bridge_caps(&config), HashSet::from([gateway.to_owned()]));
+        }
+    }
+
+    #[test]
+    fn loopback_routes_do_not_escalate_to_declared_capabilities() {
+        let gateway = super::super::web_bridge::CAPABILITY_ORBIT_GATEWAY;
+
+        // A loopback URL the user configured keeps everything it declares, at that origin only.
+        let dev = local_panel(Some("http://127.0.0.1:5181"), &["api.send", gateway]);
+        assert_eq!(
+            bridge_caps(&routed(&dev, None).1),
+            HashSet::from(["api.send".to_owned(), gateway.to_owned()])
+        );
+        let (_, other_port) = routed(&dev, Some("http://127.0.0.1:5182"));
+        assert!(bridge_caps(&other_port).is_empty());
+        assert!(!other_port.needs_bridge());
+
+        // A bundled panel routed to loopback loses api.send instead of handing it to that page.
+        let bundled = local_panel(None, &["api.send"]);
+        assert!(routed(&bundled, None).1.needs_bridge());
+        let (_, routed_cfg) = routed(&bundled, Some("http://127.0.0.1:5173"));
+        assert!(bridge_caps(&routed_cfg).is_empty());
+        let (target, attach) = routed_cfg.resolve_target_url(Some(("http://127.0.0.1:1", "tok")));
+        assert!(!attach);
+        assert_eq!(target, "http://127.0.0.1:5173");
+
+        // An https panel routed to loopback gets nothing either.
+        let hosted = local_panel(Some("https://orbit-panel.test"), &[gateway, "api.send"]);
+        assert!(bridge_caps(&routed(&hosted, Some("http://localhost:5173")).1).is_empty());
+    }
+
+    #[test]
+    fn env_configured_orbit_panel_holds_the_bridge_only_at_its_env_url() {
+        let gateway = super::super::web_bridge::CAPABILITY_ORBIT_GATEWAY;
+        let env_url = "https://panel-dev.orbit-panel.test:5173";
+        let _env_guard = set_test_orbit_panel_url(Some(env_url.to_owned()));
+
+        // No profile panel: the synthetic env panel gets the scoped bridge.
+        let merged = merge_addons(Vec::new(), &[]);
+        assert_eq!(merged[0].bridge_capabilities(), vec![gateway.to_owned()]);
+
+        // The profile's panel takes the env URL, but its own grant and route don't count.
+        let merged = merge_addons(
+            Vec::new(),
+            &[gateway_panel(
+                "https://orbit.test",
+                Some("https://feature.orbit-panel.test"),
+            )],
+        );
+        let orbit = &merged[0];
+        assert_eq!(orbit.configured_url().as_deref(), Some(env_url));
+        assert_eq!(
+            orbit.external_url().as_deref(),
+            Some("https://feature.orbit-panel.test")
+        );
+        assert!(
+            orbit.bridge_capabilities().is_empty(),
+            "profile route: no bridge"
+        );
+        let (_, home) = routed(orbit, None);
+        assert_eq!(bridge_caps(&home), HashSet::from([gateway.to_owned()]));
+        let (_, away) = routed(orbit, Some("https://other.project.test"));
+        assert!(bridge_caps(&away).is_empty(), "agent route: no bridge");
+    }
+
+    #[test]
+    fn a_route_change_remounts_the_panel() {
+        let gateway = super::super::web_bridge::CAPABILITY_ORBIT_GATEWAY;
+        let local = local_panel(Some("https://orbit-panel.test"), &[gateway]);
+        let (away, _) = routed(&local, Some("https://other.project.test"));
+        let (home, _) = routed(&away, None);
+        assert!(
+            !local.same_host(&away),
+            "a new origin remounts without the bridge"
+        );
+        assert!(local.same_host(&home));
+        let mut revoked = local.clone();
+        revoked.manifest.capabilities.clear();
+        assert!(
+            !local.same_host(&revoked),
+            "a revoked grant remounts the panel"
+        );
+    }
+
     #[test]
     fn merge_addons_combines_orbit_panels_with_local_override_and_env_override() {
         let _env_guard = set_test_orbit_panel_url(None);
@@ -1266,7 +1747,11 @@ mod tests {
                 name: "Orbit".to_owned(),
                 icon: Some("server".to_owned()),
                 url: "https://orbit.test".to_owned(),
+                preview_url: None,
+                orbit_project: Some("orbit-panel".to_owned()),
                 needs_project: false,
+                platforms: vec![OrbitPanelPlatform::Desktop, OrbitPanelPlatform::Mobile],
+                capabilities: Vec::new(),
                 tools: vec![conn_desktop::orbit::OrbitPanelTool {
                     name: "orbit_navigate".to_owned(),
                     description: "Navigate Orbit".to_owned(),
@@ -1274,11 +1759,27 @@ mod tests {
                 }],
             },
             OrbitPanelDescriptor {
+                id: "phone-only".to_owned(),
+                name: "Phone Only".to_owned(),
+                icon: Some("phone".to_owned()),
+                url: "https://mobile.orbit".to_owned(),
+                preview_url: None,
+                orbit_project: None,
+                needs_project: false,
+                platforms: vec![OrbitPanelPlatform::Mobile],
+                capabilities: Vec::new(),
+                tools: Vec::new(),
+            },
+            OrbitPanelDescriptor {
                 id: "bad-remote".to_owned(),
                 name: "Unsafe".to_owned(),
                 icon: None,
                 url: "javascript:alert(1)".to_owned(),
+                preview_url: None,
+                orbit_project: None,
                 needs_project: false,
+                platforms: Vec::new(),
+                capabilities: Vec::new(),
                 tools: Vec::new(),
             },
         ];

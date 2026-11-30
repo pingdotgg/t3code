@@ -353,6 +353,12 @@ pub(crate) struct ConnApp {
     right_panel_tabs: RightPanelTabs,
     /// Discovered web-panel add-ons shared with `right_panel`.
     panel_addons: std::sync::Arc<[crate::panels::addons::PanelAddon]>,
+    /// Runtime per-panel route overrides (`Some(url)` for a preview/feature-instance route,
+    /// `None` to reset a profile panel back to its canonical default `url` immediately).
+    panel_route_overrides: HashMap<String, Option<String>>,
+    /// Cached active routed Orbit Instances keyed by Orbit Project slug (for the panel route switcher).
+    orbit_project_instances: HashMap<String, Vec<conn_desktop::orbit::OrbitInstanceRoute>>,
+    panel_route_menu_open: bool,
     /// The other threads' right panels; `right_panel_tabs` and `layout.right_panel_open` hold
     /// the shown thread's (`rightPanelStore.byThreadKey`).
     thread_panels: ThreadPanels,
@@ -863,6 +869,9 @@ impl ConnApp {
             // No tab until one is picked: opening the panel shows the surface launcher.
             right_panel_tabs: RightPanelTabs::default(),
             panel_addons,
+            panel_route_overrides: HashMap::new(),
+            orbit_project_instances: HashMap::new(),
+            panel_route_menu_open: false,
             thread_panels: ThreadPanels::default(),
             panel_saves: thread_panels::PanelSaves::new(thread_panels::thread_panels_file_path()),
             preview_host: crate::preview_host::PreviewHost::new(
@@ -949,11 +958,15 @@ impl ConnApp {
         .detach();
         app.sync_chat(cx);
         app.start_sidebar_clock(cx);
+        if !app.orbit.profile_panels.is_empty() {
+            app.reload_panel_addons(cx);
+        }
         if crate::orbit_sync::orbit_sync_enabled_by_env() {
             app.sync_orbit_profile(crate::orbit_sync::allow_startup_theme_adopt(), cx);
             if let Some(rx) = app.right_panel.read(cx).subscribe_orbit_events(cx) {
                 Self::pump_orbit_realtime(rx, cx);
             }
+            Self::start_orbit_profile_channel_renewal(cx);
         }
         app
     }

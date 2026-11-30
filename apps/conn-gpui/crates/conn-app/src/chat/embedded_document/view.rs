@@ -361,7 +361,7 @@ impl IsolatedSurface {
     }
 
     /// Loads the host page again, which replaces everything the previous one held.
-    pub(super) fn reload_page(&self) {
+    pub(crate) fn reload_page(&self) {
         if let Some(view) = self.view.borrow().as_ref() {
             view.load_url(&self.page_url);
         }

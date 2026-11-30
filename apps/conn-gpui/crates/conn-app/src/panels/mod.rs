@@ -1199,11 +1199,7 @@ impl RightPanel {
                 return false;
             };
             let prev = previous.iter().find(|addon| addon.manifest.id == *id);
-            prev.is_some_and(|p| {
-                p.external_url() == next.external_url()
-                    && p.root_dir == next.root_dir
-                    && p.entry_rel_path == next.entry_rel_path
-            })
+            prev.is_some_and(|p| p.same_host(next))
         });
         cx.notify();
     }
@@ -1216,6 +1212,13 @@ impl RightPanel {
     #[cfg(test)]
     pub(crate) fn addon_mounted_for_test(&self, id: &str) -> bool {
         self.addon_hosts.contains_key(id)
+    }
+
+    /// Reloads a mounted web-panel add-on in place if open.
+    pub(crate) fn reload_addon(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        if let Some(host) = self.addon_hosts.get(id) {
+            host.update(cx, |panel, cx| panel.reload(cx));
+        }
     }
 
     #[cfg(all(test, feature = "panel-api"))]
@@ -1710,6 +1713,12 @@ impl RightPanel {
         cx: &App,
     ) -> Option<tokio::sync::broadcast::Receiver<conn_desktop::orbit::OrbitRealtimeEvent>> {
         self.tasks.read(cx).subscribe_orbit_events()
+    }
+
+    /// Updates the private Conn profile channel (`private-conn-profile.<key>`) followed on the
+    /// shared Tasks Reverb WebSocket so `conn.profile.updated` pushes arrive live.
+    pub fn set_orbit_profile_channel(&self, channel: Option<String>, cx: &App) {
+        self.tasks.read(cx).set_orbit_profile_channel(channel);
     }
 
     /// Syncs the active project's live annotations queue and Watch state into Browser and Device.
@@ -2373,6 +2382,7 @@ impl RightPanel {
                 addons: &self.addons,
                 has_project: true,
                 terminal_machine: terminal_machine.as_deref(),
+                route_switcher: None,
                 tokens: &self.tokens,
             },
             callbacks,

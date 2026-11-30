@@ -12,6 +12,14 @@ use serde_json::Value;
 use super::gateway::{GatewayError, GatewayRequest, GatewayTransport, OrbitGateway};
 use super::profile::{ProfileError, ProfileResult};
 
+/// Target client platform for an Orbit-synced web panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OrbitPanelPlatform {
+    Desktop,
+    Mobile,
+}
+
 /// Tool schema exposed by an Orbit-advertised web panel (`handleToolCall`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +31,8 @@ pub struct OrbitPanelTool {
     pub input_schema: Value,
 }
 
-/// Descriptor for one dynamic web panel advertised by Orbit Gateway (`GET /api/v1/conn/panels`).
+/// Descriptor for one dynamic web panel synced via a Conn profile (`panels` section) or
+/// advertised by Orbit Gateway (`GET /api/v1/conn/panels`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrbitPanelDescriptor {
@@ -31,11 +40,61 @@ pub struct OrbitPanelDescriptor {
     pub name: String,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Canonical default route URL for this panel (typically the `default` Orbit Instance).
     pub url: String,
+    /// Optional active route override (e.g. an Orbit feature Instance route) without losing `url`.
+    #[serde(
+        default,
+        alias = "preview_url",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preview_url: Option<String>,
+    /// Optional Orbit Project slug backing this panel (e.g. `"orbit-panel"`).
+    #[serde(
+        default,
+        alias = "orbit_project",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub orbit_project: Option<String>,
     #[serde(default, alias = "needs_project")]
     pub needs_project: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<OrbitPanelPlatform>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
     #[serde(default)]
     pub tools: Vec<OrbitPanelTool>,
+}
+
+impl OrbitPanelDescriptor {
+    /// Returns `true` when this panel should be offered on `platform`.
+    ///
+    /// An empty `platforms` list means the panel is available on all platforms (desktop and mobile).
+    #[must_use]
+    pub fn supports_platform(&self, platform: OrbitPanelPlatform) -> bool {
+        self.platforms.is_empty() || self.platforms.contains(&platform)
+    }
+
+    /// Returns the active URL to load for this panel (`preview_url` when set and non-empty, else
+    /// canonical `url`).
+    #[must_use]
+    pub fn effective_url(&self) -> &str {
+        self.preview_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.url.trim())
+    }
+
+    /// True when `preview_url` points to a different route than the canonical default `url`.
+    #[must_use]
+    pub fn is_preview_active(&self) -> bool {
+        self.preview_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|preview| preview != self.url.trim())
+    }
 }
 
 /// Client for reading dynamic Conn web panels from Orbit Gateway (`GET /api/v1/conn/panels`).
@@ -154,17 +213,59 @@ fn optional_text(value: Option<&Value>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn decode_panel(value: &Value) -> Option<OrbitPanelDescriptor> {
+fn decode_platforms(value: Option<&Value>) -> Vec<OrbitPanelPlatform> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            continue;
+        };
+        let platform = match raw.trim().to_ascii_lowercase().as_str() {
+            "desktop" => OrbitPanelPlatform::Desktop,
+            "mobile" => OrbitPanelPlatform::Mobile,
+            _ => continue,
+        };
+        if !out.contains(&platform) {
+            out.push(platform);
+        }
+    }
+    out
+}
+
+fn decode_capabilities(value: Option<&Value>) -> Vec<String> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            continue;
+        };
+        let cap = raw.trim();
+        if !cap.is_empty() && !out.iter().any(|existing| existing == cap) {
+            out.push(cap.to_owned());
+        }
+    }
+    out
+}
+
+pub(crate) fn decode_panel(value: &Value) -> Option<OrbitPanelDescriptor> {
     let obj = value.as_object()?;
     let id = optional_text(obj.get("id"))?;
     let name = optional_text(obj.get("name"))?;
     let url = optional_text(obj.get("url"))?;
+    let preview_url = optional_text(obj.get("previewUrl").or_else(|| obj.get("preview_url")));
+    let orbit_project = optional_text(obj.get("orbitProject").or_else(|| obj.get("orbit_project")));
     let icon = optional_text(obj.get("icon"));
     let needs_project = obj
         .get("needsProject")
         .or_else(|| obj.get("needs_project"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let platforms = decode_platforms(obj.get("platforms"));
+    let capabilities = decode_capabilities(obj.get("capabilities"));
     let tools = obj
         .get("tools")
         .and_then(Value::as_array)
@@ -176,9 +277,120 @@ fn decode_panel(value: &Value) -> Option<OrbitPanelDescriptor> {
         name,
         icon,
         url,
+        preview_url,
+        orbit_project,
         needs_project,
+        platforms,
+        capabilities,
         tools,
     })
+}
+
+/// Serializes one [`OrbitPanelDescriptor`] into the canonical camelCase Gateway wire shape
+/// expected by `PATCH /api/v1/conn/profiles/{id}/settings` (`sections.panels.value.items[*]`).
+#[must_use]
+pub fn panel_to_wire(panel: &OrbitPanelDescriptor) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".to_owned(), Value::String(panel.id.trim().to_owned()));
+    obj.insert(
+        "name".to_owned(),
+        Value::String(panel.name.trim().to_owned()),
+    );
+    obj.insert("url".to_owned(), Value::String(panel.url.trim().to_owned()));
+    if let Some(preview_url) = panel
+        .preview_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        obj.insert(
+            "previewUrl".to_owned(),
+            Value::String(preview_url.to_owned()),
+        );
+    }
+    if let Some(orbit_project) = panel
+        .orbit_project
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        obj.insert(
+            "orbitProject".to_owned(),
+            Value::String(orbit_project.to_owned()),
+        );
+    }
+    if let Some(icon) = panel
+        .icon
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        obj.insert("icon".to_owned(), Value::String(icon.to_owned()));
+    }
+    obj.insert("needsProject".to_owned(), Value::Bool(panel.needs_project));
+    if !panel.platforms.is_empty() {
+        let mut deduped = Vec::new();
+        for p in &panel.platforms {
+            if !deduped.contains(p) {
+                deduped.push(*p);
+            }
+        }
+        obj.insert(
+            "platforms".to_owned(),
+            Value::Array(
+                deduped
+                    .into_iter()
+                    .map(|p| {
+                        Value::String(match p {
+                            OrbitPanelPlatform::Desktop => "desktop".to_owned(),
+                            OrbitPanelPlatform::Mobile => "mobile".to_owned(),
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+    }
+    if !panel.capabilities.is_empty() {
+        let mut deduped = Vec::new();
+        for cap in &panel.capabilities {
+            let trimmed = cap.trim();
+            if !trimmed.is_empty() && !deduped.iter().any(|existing| existing == trimmed) {
+                deduped.push(trimmed.to_owned());
+            }
+        }
+        if !deduped.is_empty() {
+            obj.insert(
+                "capabilities".to_owned(),
+                Value::Array(deduped.into_iter().map(Value::String).collect()),
+            );
+        }
+    }
+    if !panel.tools.is_empty() {
+        let tools: Vec<Value> = panel
+            .tools
+            .iter()
+            .filter_map(|tool| {
+                let name = tool.name.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                let mut t = serde_json::Map::new();
+                t.insert("name".to_owned(), Value::String(name.to_owned()));
+                let desc = tool.description.trim();
+                if !desc.is_empty() {
+                    t.insert("description".to_owned(), Value::String(desc.to_owned()));
+                }
+                if tool.input_schema.is_object() || tool.input_schema.is_array() {
+                    t.insert("inputSchema".to_owned(), tool.input_schema.clone());
+                }
+                Some(Value::Object(t))
+            })
+            .collect();
+        if !tools.is_empty() {
+            obj.insert("tools".to_owned(), Value::Array(tools));
+        }
+    }
+    Value::Object(obj)
 }
 
 fn decode_tool(value: &Value) -> Option<OrbitPanelTool> {
