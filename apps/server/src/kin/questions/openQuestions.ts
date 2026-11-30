@@ -122,7 +122,7 @@ export type QuestionRow = {
   readonly state: QuestionState;
   readonly raisedAt: number | null;
   readonly answer: string | null;
-  /** Asked for another chat (`askPerson.ts`): its answer goes back there. */
+  /** Asked for another chat (`askPerson.ts`): that chat hears only that it was answered. */
   readonly forChatId: KinChatId | null;
   /** Who asked for it there; null when no person did, as in a check-in. */
   readonly forPersonId: KinPersonId | null;
@@ -450,8 +450,9 @@ export const recordTextQuestion = Effect.fn("KinQuestions.recordText")(function*
 });
 
 /**
- * The person's tap on a question's card: it closes as answered, in the tap's transaction. One
- * asked for another chat goes back there (`sendBack`), and its card's outcome says so. `approves`:
+ * The person's tap on a question's card: it closes as answered, in the tap's transaction. For one
+ * asked for another chat, that chat hears only that it was answered (`sendBack`), and its card's
+ * outcome says so. `approves`:
  * the option's stored kind is yes, which on a sent-up draft is its Approve (`approveDraft`).
  */
 export const answerCard = Effect.fn("KinQuestions.answerCard")(function* (
@@ -540,7 +541,10 @@ export const answerCard = Effect.fn("KinQuestions.answerCard")(function* (
     } satisfies KinChoiceOutcome;
   if (isChangesFirst(row, input.label))
     return yield* changesFirst(input.orgId, row, row.forChatId, input.now, chat, "tap");
-  return { title: "Answered", text: `Sent to ${asker}.` } satisfies KinChoiceOutcome;
+  return {
+    title: "Answered",
+    text: `${capital(asker)} is told you answered.`,
+  } satisfies KinChoiceOutcome;
 });
 
 /** The title of an Approve that found its long draft changed since it went up. */
@@ -843,9 +847,10 @@ export const askedBy = (askerName: string | null, agentName: string) =>
   askerName === null ? `${agentName} asks.` : `${askerName} asks, through ${agentName}.`;
 
 /**
- * An answer to a question asked for another chat goes back there: Kin's line, and one turn there
- * (`question-answered:<id>`) unless its asker no longer writes there or it is a draft's Changes
- * first, whose redraft comes from the owner's chat (`redo`). Returns who that chat is with.
+ * A question asked for another chat was answered: that chat gets Kin's line saying so, with no
+ * answer, and one turn there (`question-answered:<id>`) unless its asker no longer writes there or
+ * it is a draft's Changes first, whose redraft comes from the owner's chat (`redo`). Returns who
+ * that chat is with.
  */
 const sendBack = Effect.fn("KinQuestions.sendBack")(function* (
   orgId: KinOrgId,
@@ -1273,11 +1278,11 @@ export const closeQuestion = Effect.fn("KinQuestions.close")(function* (
           : input.outcome === "answered"
             ? {
                 title: "Answered",
-                text: `${tookFromWords(row.agentName, answer)}${backTo === undefined ? "" : `${answer === null || /[.!?…]$/.test(answer) ? "" : "."} Sent to ${backTo}.`}`,
+                text: `${tookFromWords(row.agentName, answer)}${backTo === undefined ? "" : `${answer === null || /[.!?…]$/.test(answer) ? "" : "."} ${capital(backTo)} is told you answered.`}`,
               }
             : { title: "Withdrawn", text: `${withdrewBy} withdrew this question.` },
     });
-  // Sent on already, her answer has no Undo here: she says so in the chat if it was wrong.
+  // Its asking chat already told, her answer has no Undo here: she says so in the chat if it was wrong.
   if (input.outcome === "answered" && cards.length > 0 && backTo === undefined)
     yield* offerUndo(input.orgId, row, answer, input.now, chat);
   return {
@@ -2391,7 +2396,7 @@ export const openQuestionsSection = Effect.fn("KinQuestions.section")(function* 
       ...(forWhom.size === 0
         ? []
         : [
-            "One marked “for” someone was asked for their chat: Kin sends the answer back there, and only that chat withdraws it.",
+            "One marked “for” someone was asked for their chat: Kin tells that chat only that it was answered, and only that chat withdraws it.",
           ]),
       ...lines,
     ].join("\n"),
@@ -2400,7 +2405,7 @@ export const openQuestionsSection = Effect.fn("KinQuestions.section")(function* 
 
 /**
  * The questions this agent asked someone else for this chat, still open: so a turn here can say
- * truly whether they answered. Their answer arrives here as Kin's line.
+ * truly whether they answered. Kin's line here says when they answered, not what.
  */
 export const askedForSection = Effect.fn("KinQuestions.askedForSection")(function* (input: {
   readonly orgId: KinOrgId;

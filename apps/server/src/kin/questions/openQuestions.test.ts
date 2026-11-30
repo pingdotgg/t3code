@@ -2058,7 +2058,9 @@ it.effect("a tap on a question asked for someone goes back to the chat that aske
         answer: "Friday",
       });
       const card = yield* team.widgetOf((yield* team.cardOf(asked.questionId)).widgetId!);
-      assert.deepInclude(card.state, { outcome: { title: "Answered", text: "Sent to Rhea Rao." } });
+      assert.deepInclude(card.state, {
+        outcome: { title: "Answered", text: "Rhea Rao is told you answered." },
+      });
       // A tap's answer stays in Dev's chat: Rhea's hears only that he answered.
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
         "Dev Malhotra answered “Does the shoot move to Friday?” in the chat with Chief of staff.",
@@ -4744,8 +4746,8 @@ it.effect("an answer's turn answers in the chat that asked, or nowhere", () =>
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), rheaLines);
       // Her cards close as answered, the removed asker's by no name.
       for (const [asked, text] of [
-        [zoya, "Sent to the chat that asked."],
-        [dev, "Sent to Dev Malhotra."],
+        [zoya, "The chat that asked is told you answered."],
+        [dev, "Dev Malhotra is told you answered."],
       ] as const)
         assert.deepInclude(
           (yield* team.widgetOf((yield* team.cardOf(asked.questionId)).widgetId!)).state,
@@ -4851,7 +4853,7 @@ it.effect(
         assert.deepInclude(card.state, {
           outcome: {
             title: "Answered",
-            text: "Chief of staff took this from what you wrote: Friday works for me. Sent to Rhea Rao.",
+            text: "Chief of staff took this from what you wrote: Friday works for me. Rhea Rao is told you answered.",
           },
         });
         assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [
