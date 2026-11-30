@@ -165,6 +165,8 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 type RemoteLineageRow = {
   readonly remote: RemoteSubagent;
   readonly status: string;
+  /** The child's live thread overrides the task's recorded status. */
+  readonly live: boolean;
 };
 
 type LineageRow = ThreadRelationshipWalkRow | RemoteLineageRow;
@@ -335,6 +337,7 @@ function currentSubagent<Agent extends RuntimeSubagent>(
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   readonly status: string;
+  readonly live: boolean;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -362,10 +365,7 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed =
-    status === props.agent.status &&
-    status !== "waiting" &&
-    !failed &&
-    deriveSubagentElapsedMs(timing, 0) !== null;
+    !props.live && status !== "waiting" && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt("Subagent"),
     isSubagent: true,
@@ -704,7 +704,10 @@ export function ThreadRelationshipsPanel(props: {
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      .map((remote) => ({ remote, status: liveRemoteStatuses.get(remote.id) ?? remote.status })),
+      .map((remote) => {
+        const live = liveRemoteStatuses.get(remote.id);
+        return { remote, status: live ?? remote.status, live: live !== undefined };
+      }),
     ({ status }) => (isFinishedAgentStatus(status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
@@ -1180,6 +1183,7 @@ export function ThreadRelationshipsPanel(props: {
                       key={row.remote.id}
                       agent={row.remote}
                       status={row.status}
+                      live={row.live}
                       parentRef={ref}
                       // Its provider instance belongs to the environment it runs in.
                       provider={providersByEnvironment

@@ -337,11 +337,12 @@ export function resolveRemoteSubagentLiveStatus(
   }
   const activity = resolveDelegatedChildActivity(child.source);
   const status = child.source.activityRunStatus ?? child.source.status;
+  // Only the child's own requests end with its run; a live descendant can still ask.
   const live = isChildRunLive(child.source);
-  if (live && (child.hasPendingApprovals || child.pendingSubagentRequest === "approval")) {
+  if ((live && child.hasPendingApprovals) || child.pendingSubagentRequest === "approval") {
     return "approval";
   }
-  if (live && (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input")) {
+  if ((live && child.hasPendingUserInput) || child.pendingSubagentRequest === "user_input") {
     return "input";
   }
   if (activity === "waiting") {
