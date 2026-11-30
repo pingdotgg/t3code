@@ -386,7 +386,7 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
   const zone = yield* ownerZone(lead.orgId);
   if (previous !== undefined) return askReceipt(previous, zone);
   const taskKeys = target === asker && target === direct ? yield* turnTaskKeys(lead) : [];
-  const about = [...new Set([...(input.about ?? []), ...taskKeys])];
+  const about = input.about ?? [];
   const options =
     input.fill !== undefined
       ? [
@@ -498,9 +498,11 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
     detail,
     plans,
     about,
+    taskKeys,
     blocks,
     ...(dueAt === undefined ? {} : { dueAt }),
   });
-  if (!opened.retry) yield* reopenAsked({ ...lead, personId: target, about });
+  if (!opened.retry)
+    yield* reopenAsked({ ...lead, personId: target, about: [...new Set([...about, ...taskKeys])] });
   return askReceipt(opened, zone);
 });

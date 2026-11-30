@@ -75,6 +75,8 @@ type Open = {
   readonly askerChatId: KinChatId;
   readonly to: Recipient;
   readonly about: ReadonlyArray<string>;
+  /** Keys Kin adds from the turn's task; a confined turn replaces only its own chat's asks on them. */
+  readonly taskKeys?: ReadonlyArray<string>;
   readonly dueAt?: number;
   readonly clientId: string;
 } & (
@@ -425,7 +427,10 @@ const make = Effect.gen(function* () {
         ? yield* agentSource(input)
         : { outside: undefined, privatePerson: null };
     const card = input.source === "agent" ? input : input.render();
-    const about = [...new Set(input.about.map((key) => key.trim().toUpperCase()).filter(Boolean))];
+    const keys = (list: ReadonlyArray<string>) =>
+      list.map((key) => key.trim().toUpperCase()).filter(Boolean);
+    const written = [...new Set(keys(input.about))];
+    const about = [...new Set([...written, ...keys(input.taskKeys ?? [])])];
     const plans = card.plans ?? [];
     const { key: requestKey, row: previous } = yield* findRequest(input, card, about);
     if (previous !== undefined) return { ...(yield* opened(previous)), retry: true as const };
@@ -491,19 +496,28 @@ const make = Effect.gen(function* () {
     const existing = yield* sql<AskRow>`SELECT ${sql.literal(columns)} FROM kin_asks
       WHERE org_id = ${orgId} AND agent_id = ${agentId} AND recipient = ${recipient}
         AND person_id = ${personId} AND ending IS NULL ORDER BY serial`;
-    const replacing =
-      about.length === 0
-        ? []
-        : yield* sql<AskRow>`SELECT ${sql.literal(columns)}
+    const openOn = (list: ReadonlyArray<string>) =>
+      list.length === 0
+        ? Effect.succeed([])
+        : sql<AskRow>`SELECT ${sql.literal(columns)}
       FROM kin_asks WHERE org_id = ${orgId} AND agent_id = ${agentId}
         AND ending IS NULL
-        AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(about)})
+        AND EXISTS (SELECT 1 FROM json_each(about_json) WHERE value IN ${sql.in(list)})
       ORDER BY serial`;
-    if (
-      (outside !== undefined || privatePerson !== null) &&
-      replacing.some((row) => row.chatId !== askerChatId)
-    )
+    const confined = outside !== undefined || privatePerson !== null;
+    const replacingWritten = yield* openOn(written);
+    if (confined && replacingWritten.some((row) => row.chatId !== askerChatId))
       return yield* confinedAskClose;
+    const replacing = confined
+      ? [
+          ...replacingWritten,
+          ...(yield* openOn(about)).filter(
+            (row) =>
+              row.chatId === askerChatId &&
+              !replacingWritten.some((one) => one.askId === row.askId),
+          ),
+        ]
+      : yield* openOn(about);
     if (
       existing.length -
         replacing.filter((row) => row.personId === personId && row.recipient === recipient)

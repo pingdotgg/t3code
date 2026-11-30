@@ -23,7 +23,7 @@ import { wakeEvent } from "../lead/ChatWake.ts";
 import { DAY_MS } from "../durations.ts";
 import { laneFor } from "../reply/replyLane.ts";
 import type { CardDraw, PaymentPlan } from "../widgets/cardPlans.ts";
-import { askTurnText, inheritAskPrivacy } from "./KinAsks.ts";
+import { askTurnText, confinedAskClose, inheritAskPrivacy } from "./KinAsks.ts";
 
 import {
   agentId,
@@ -852,8 +852,13 @@ const taskTurn = Effect.fn("test.taskTurn")(function* (id: string) {
 it.effect("a confined task turn can still ask its own person", () =>
   Effect.gen(function* () {
     const answers = [{ label: "Yes" }, { label: "No" }];
-    const { lead, task, call } = yield* taskTurn("probe-a");
-    yield* call({ to: "Meera", question: "Is the van ready?", answers, about: [task.key] });
+    const { chat, lead, task, call } = yield* taskTurn("probe-a");
+    const meeras = yield* call({
+      to: "Meera",
+      question: "Is the van ready?",
+      answers,
+      about: [task.key],
+    });
     yield* markOutside(lead, "connection:mail");
     const result = yield* call({ question: "Can we load today?", answers }).pipe(Effect.result);
     assert.strictEqual(
@@ -861,6 +866,16 @@ it.effect("a confined task turn can still ask its own person", () =>
       "Success",
       result._tag === "Failure" ? result.failure.message : "",
     );
+    const own = result._tag === "Success" ? result.success.askId : "";
+    const written = yield* Effect.flip(
+      call({ question: "Can we load tomorrow?", answers, about: [task.key] }),
+    );
+    assert.strictEqual(written.message, confinedAskClose.message);
+    for (const [askId, who] of [
+      [meeras.askId, meera],
+      [own, rhea],
+    ] as const)
+      assert.isNull((yield* chat.readAsk([who], askId)).widget.closedAt);
   }).pipe(Effect.provide(layer)),
 );
 
