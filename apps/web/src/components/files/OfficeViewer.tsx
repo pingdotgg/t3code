@@ -233,6 +233,7 @@ function ExtendedOfficeViewer(props: {
         void data.catch(() => undefined);
         try {
           await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          delete session.pending;
           return;
         } catch {
           // A second native copy can write the staged text when async clipboard access is denied.
@@ -251,9 +252,8 @@ function ExtendedOfficeViewer(props: {
           description: thrownErrorMessage(cause, m) ?? gt("Try again."),
         });
       }
-    } finally {
-      delete session.pending;
     }
+    delete session.pending;
   };
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
