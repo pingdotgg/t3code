@@ -8066,6 +8066,46 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("the agent quotes a balance the bank's alerts alone give", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const now = yield* Clock.currentTimeMillis;
+      yield* bankAlert("only", "4821", 12_000_00, now - 3_600_000);
+      const alone = cashAnswer(yield* cashPosition(orgId, now));
+      if (!alone.known) return assert.fail(alone.note);
+      assert.deepStrictEqual(alone.byCurrency, [
+        {
+          currency: "INR",
+          accounts: 1,
+          totalOfTheseAccounts: "₹12,000.00",
+          noConfirmedStatement:
+            "No bank statement the owner confirmed gives a balance in INR: this total is the bank's alert mails only.",
+          recordedSince: { since: "2026-11-12", account: "not known", in: "₹0.00", out: "₹0.00" },
+        },
+      ]);
+      // With a dollar statement beside it, both currencies are quoted.
+      yield* statement("st_usd", {
+        bank: "Invented Bank",
+        account: "9001",
+        currency: "USD",
+        to: "2026-11-09",
+        closing: 2_000_00,
+      });
+      const both = cashAnswer(yield* cashPosition(orgId, now));
+      if (!both.known) return assert.fail(both.note);
+      assert.deepStrictEqual(
+        both.byCurrency.map((one) => [
+          one.currency,
+          "totalOfTheseAccounts" in one ? one.totalOfTheseAccounts : undefined,
+        ]),
+        [
+          ["INR", "₹12,000.00"],
+          ["USD", "$2,000.00"],
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "read one account's monthly CSV statements as one account, whatever each said of its digits",
     () =>

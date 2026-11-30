@@ -480,7 +480,8 @@ export const cashAnswer = (cash: CashPosition) => {
             ...alertLine(one, zone),
           })),
         };
-  if (!cash.known)
+  // With no statement account, every alert on its own is a balance of its own.
+  if (!cash.known && cash.alertAccounts.length === 0)
     return {
       known: false as const,
       note: "Kin has no balance of record: no bank statement the owner confirmed gives one, so the cash balance is unknown. The owner can send one in this chat and confirm it on its card.",
@@ -514,39 +515,57 @@ export const cashAnswer = (cash: CashPosition) => {
     ...(cards.length === 0 ? {} : { cardsOwed: cards.map(line) }),
     ...notOfRecord,
     ...fromAlerts,
-    byCurrency: cash.byCurrency.map((one) => {
-      const named = cash.bankFigures.find((each) => each.currency === one.currency);
-      const figures = named?.withheld === undefined ? named : undefined;
-      const accounts = figures?.balance.parts.length ?? named?.withheld?.length ?? one.accounts;
-      return {
-        currency: one.currency,
-        accounts,
-        ...(figures !== undefined
-          ? { totalOfTheseAccounts: formatMinor(figures.balance.minor, one.currency) }
-          : named?.withheld !== undefined
+    byCurrency: [...new Set([...cash.byCurrency, ...cash.bankFigures].map((one) => one.currency))]
+      .toSorted()
+      .map((currency) => {
+        const legacy = cash.byCurrency.find((each) => each.currency === currency);
+        const named = cash.bankFigures.find((each) => each.currency === currency);
+        const figures = named?.withheld === undefined ? named : undefined;
+        const accounts =
+          figures?.balance.parts.length ?? named?.withheld?.length ?? legacy?.accounts ?? 0;
+        const moved =
+          figures?.moved ??
+          (legacy === undefined
+            ? undefined
+            : { day: legacy.since, received: legacy.receivedSince, spent: legacy.spentSince });
+        return {
+          currency,
+          accounts,
+          ...(figures !== undefined
+            ? { totalOfTheseAccounts: formatMinor(figures.balance.minor, currency) }
+            : named?.withheld !== undefined
+              ? {
+                  totalWithheld: `Kin can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${currency} has no total. A statement with that account's last four digits would tell.`,
+                }
+              : {
+                  totalWithheld: `Kin can't tell apart balances that may be one account's, so ${currency} has no total. A statement that opens on another's closing balance links them.`,
+                }),
+          ...(legacy === undefined
             ? {
-                totalWithheld: `Kin can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${one.currency} has no total. A statement with that account's last four digits would tell.`,
+                noConfirmedStatement: `No bank statement the owner confirmed gives a balance in ${currency}: this total is the bank's alert mails only.`,
               }
+            : {}),
+          ...(moved === undefined
+            ? {}
             : {
-                totalWithheld: `Kin can't tell apart balances that may be one account's, so ${one.currency} has no total. A statement that opens on another's closing balance links them.`,
+                recordedSince: {
+                  since: moved.day,
+                  account: "not known" as const,
+                  in: formatMinor(moved.received, currency),
+                  out: formatMinor(moved.spent, currency),
+                },
               }),
-        recordedSince: {
-          since: figures?.moved.day ?? one.since,
-          account: "not known" as const,
-          in: formatMinor(figures?.moved.received ?? one.receivedSince, one.currency),
-          out: formatMinor(figures?.moved.spent ?? one.spentSince, one.currency),
-        },
-        ...(figures === undefined || figures.estimate === null
-          ? {}
-          : {
-              estimate: {
-                now: formatMinor(figures.estimate, one.currency),
-                label: "An estimate, not a bank figure.",
-                assumes: `Every payment and paid expense recorded since ${figures.moved.day} moved through ${accounts === 1 ? "the account" : "the accounts"} above, and the company has no other ${one.currency} account.`,
-              },
-            }),
-      };
-    }),
+          ...(figures === undefined || figures.estimate === null
+            ? {}
+            : {
+                estimate: {
+                  now: formatMinor(figures.estimate, currency),
+                  label: "An estimate, not a bank figure.",
+                  assumes: `Every payment and paid expense recorded since ${figures.moved.day} moved through ${accounts === 1 ? "the account" : "the accounts"} above, and the company has no other ${currency} account.`,
+                },
+              }),
+        };
+      }),
     basis:
       "closingBalance is the bank's own figure on that day, from a statement the owner confirmed; a bankAlert after it is that account's balance instead, and totalOfTheseAccounts adds each account's newest, with accounts known only from alerts. A read not confirmed, undone, or whose totals don't check out is never a balance. Kin's payments and expenses carry no account, so recordedSince is per currency, after the oldest of those balances' days, and estimate, given only when that balance is a statement's over a week old with no alert since, adds them up under the assumption it states. These are the accounts Kin has statements or alerts for, not necessarily all the company's.",
   };
