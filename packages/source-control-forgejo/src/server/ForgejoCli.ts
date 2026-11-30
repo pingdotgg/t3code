@@ -402,16 +402,25 @@ export const make = Effect.gen(function* () {
 
   const publicLogins = (
     keys: typeof ForgejoKeysSchema.Type,
-    remoteUrl?: string,
+    remoteUrl: string | undefined,
+    gtServers: ReadonlyArray<string>,
   ): ReturnType<typeof parseForgejoLogins> => {
     const remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
     return Object.keys(keys.hosts).flatMap((host) => {
       const url = parseForgejoRemote(`https://${host}`);
       // fj drops URL mounts during whoami and OAuth renewal; gt supports them.
       if (!url || url.path) return [];
-      // fj omits the scheme in storage. Only an explicit matching HTTP remote opts into HTTP.
+      // fj omits the scheme in storage. A web remote on the host states it; without one, the gt
+      // accounts for that server do, when they agree. Nothing else opts into HTTP.
+      const stated =
+        remoteUrl && remote && !remote.ssh && remote.host === url.host
+          ? [remoteUrl]
+          : gtServers.filter((server) => {
+              const parsed = parseForgejoRemote(server);
+              return parsed?.host === url.host && !parsed.path;
+            });
       const scheme =
-        remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? "")
+        stated.length > 0 && stated.every((server) => /^http:\/\//i.test(server))
           ? "http"
           : "https";
       const login = { name: host, url: `${scheme}://${host}`, user: "", default: "false" };
@@ -435,7 +444,21 @@ export const make = Effect.gen(function* () {
         if (Result.isFailure(available) && available.failure.reason === "missing-cli") return [];
         return yield* keys.failure;
       }
-      return publicLogins(keys.success, input.remoteUrl);
+      const remote = input.remoteUrl ? parseForgejoRemote(input.remoteUrl) : null;
+      // Reading gt's stored accounts is local. A gt that cannot be asked states nothing.
+      const gtServers =
+        (remote && !remote.ssh) || Object.keys(keys.success.hosts).length === 0
+          ? []
+          : yield* execute({
+              cwd: input.cwd,
+              args: ["auth", "status", "--json", GT_ACCOUNT_FIELDS],
+              allowNonZeroExit: true,
+              timeoutMs: 5_000,
+            }).pipe(
+              Effect.map((accounts) => parseForgejoLogins(accounts.stdout).map(({ url }) => url)),
+              Effect.orElseSucceed(() => []),
+            );
+      return publicLogins(keys.success, input.remoteUrl, gtServers);
     }
     const accounts = yield* execute({
       cwd: input.cwd,
@@ -739,9 +762,14 @@ export const make = Effect.gen(function* () {
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
     const schemeSource = callerNamedRemote ? input.context?.remoteUrl : remoteUrl;
+    // An SSH remote does not say how the web server is reached. A base URL resolved to HTTP
+    // does; an HTTPS one may only be the default assumed for a recognized hostname.
+    const baseUrl = input.context?.provider.baseUrl;
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
-        ? input.context?.provider.baseUrl
+        ? baseUrl && /^http:\/\//i.test(baseUrl)
+          ? baseUrl
+          : undefined
         : schemeSource;
     const fjLogins = yield* listLogins({
       cwd: input.cwd,
