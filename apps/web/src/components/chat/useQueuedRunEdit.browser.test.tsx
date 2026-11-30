@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
@@ -25,6 +26,8 @@ import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
   environmentContextReference,
+  responseContextRecord,
+  responseContextReference,
   terminalContextRecord,
   threadContextReference,
 } from "../../lib/composerContextRecords";
@@ -261,6 +264,24 @@ const savedContent = (prompt: string) => ({
   threadContexts: [],
   environmentContexts: [],
 });
+
+const SIGNUP_THREAD = threadContextRecord(THREAD_B, "Signup form");
+const REPLY = responseContextRecord({
+  citation: {
+    version: 1,
+    environmentId: ENV,
+    threadId: THREAD_A.threadId,
+    messageId: MessageId.make("message-answer"),
+    text: "Done.",
+    start: 0,
+    end: 5,
+    prefix: "",
+    suffix: "",
+  },
+  itemId: TurnItemId.make("item-answer"),
+  subagents: [],
+});
+const REPLY_REFERENCE = formatInlineContextReference(responseContextReference(REPLY));
 
 const promptOf = (ref: ScopedThreadRef) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
@@ -512,6 +533,73 @@ describe("useQueuedRunEdit", () => {
       }),
     );
   });
+
+  it.each([
+    {
+      second: "new words",
+      cleared: "",
+      // Cmd+Enter while a turn runs, with Steer as the default.
+      submission: { dispatchMode: "queue", submissionIntent: "alternate" } as const,
+      rest: "Fix the signup form",
+      threadContexts: [],
+    },
+    {
+      second: "a thread chip and no words",
+      cleared: "   ",
+      // Enter while a turn runs, with Steer as the default.
+      submission: { dispatchMode: "steer", submissionIntent: "foreground" } as const,
+      rest: formatInlineContextReference(threadContextReference(SIGNUP_THREAD)),
+      threadContexts: [SIGNUP_THREAD],
+    },
+  ])(
+    "saves nothing when the edit leaves only its reply, as the disabled button says, then saves $second",
+    async ({ cleared, submission, rest, threadContexts }) => {
+      const { hook } = setup();
+      mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+      const messageId = MessageId.make("message-1");
+      const text = `${REPLY_REFERENCE} Fix the login form`;
+      const messages = [{ id: messageId, text, context: { version: 1, records: [REPLY] } }];
+      await using screen = await render(view(THREAD_A, "queued", hook, messages));
+      await act(() =>
+        requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }),
+      );
+      const target = requireHook(hook).draftTarget;
+      expect(useComposerDraftStore.getState().getComposerDraft(target)?.replyTo).toEqual(REPLY);
+      await act(() => useComposerDraftStore.getState().setPrompt(target, cleared));
+      await expect
+        .element(screen.getByRole("button", { name: "Update queued message" }))
+        .toBeDisabled();
+
+      // Enter hands `saveEdit` the prompt with the reply's reference in front, as `onSend` builds it.
+      await requireHook(hook).saveEdit(
+        { ...savedContent(`${REPLY_REFERENCE} ${cleared}`), replyTo: REPLY },
+        () => {},
+        submission,
+      );
+
+      expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+      expect(requireHook(hook).isEditing).toBe(true);
+      expect(useComposerDraftStore.getState().getComposerDraft(target)?.replyTo).toEqual(REPLY);
+
+      await act(() => useComposerDraftStore.getState().setPrompt(target, rest));
+      await requireHook(hook).saveEdit(
+        { ...savedContent(`${REPLY_REFERENCE} ${rest}`), threadContexts, replyTo: REPLY },
+        () => {},
+      );
+
+      expect(mocks.editQueuedRun).toHaveBeenCalledOnce();
+      expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            text: `${REPLY_REFERENCE} ${rest}`,
+            edit: expect.objectContaining({
+              context: { version: 1, records: [REPLY, ...threadContexts] },
+            }),
+          }),
+        }),
+      );
+    },
+  );
 
   it("opens an edit with only the thread and machine records its text still mentions", async () => {
     const { hook } = setup();
