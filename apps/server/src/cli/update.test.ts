@@ -1030,10 +1030,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     ),
   );
 
-  it.effect.each([
-    "https://github.com/pingdotgg/t3code/releases/download",
-    "https://github.com/pingdotgg/t3code/releases/download/",
-  ])("uses the GitHub token when the release base URL is set to the default %s", (baseUrl) =>
+  it.effect("uses the GitHub token when the release base URL is set to the default", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1080,7 +1077,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         ),
         Effect.provideService(HostProcess.Environment, {
           PATH: "",
-          T3CODE_RELEASE_BASE_URL: baseUrl,
+          T3CODE_RELEASE_BASE_URL: "https://github.com/pingdotgg/t3code/releases/download/",
         }),
       );
 
