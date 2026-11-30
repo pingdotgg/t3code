@@ -869,7 +869,7 @@ const ask = Effect.fn("KinQuestions.ask")(function* (
           signedIn: joined,
           note: `${
             joined
-              ? `Kin posts it in ${target.name}'s chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
+              ? `Not posted yet: Kin posts it in ${target.name}'s chat with you when they're free. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`
               : notSignedIn(target.name)
           }${showed}`,
         };

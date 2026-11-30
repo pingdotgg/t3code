@@ -387,7 +387,7 @@ const runNudge = Effect.fnUntraced(function* (lead: Lead, input: typeof PulseNud
   return {
     person: sent.person,
     day: sent.day,
-    note: `${sent.held === undefined ? "Sent" : "Kin delivers it"} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
+    note: `${sent.held === undefined ? "Sent" : "Not delivered yet: Kin delivers it when they're free,"} in ${sent.person}'s chat with you. Their answer arrives there; if none comes, replan or tell the owner rather than nudging again.`,
   };
 });
 

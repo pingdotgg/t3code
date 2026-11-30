@@ -1055,7 +1055,7 @@ it.effect("a held message follows its reader's changed clock", () =>
       });
       assert.strictEqual(
         away.value.note,
-        "Kin delivers it in Zoya Sheikh's chat with you; tell the asker it is passed on. Their answer arrives there.",
+        "Not delivered yet: Kin delivers it in Zoya Sheikh's chat with you when they're free. Tell the asker it is passed on, not that Zoya Sheikh has it. Their answer arrives there.",
       );
       const [arrives] = yield* sql<{ body: string; when: string }>`SELECT body, when_json AS "when"
         FROM kin_messages WHERE org_id = ${orgId} AND chat_id = ${ownerChat}
@@ -1349,7 +1349,9 @@ it.effect(
         assert.isTrue(given.ok, JSON.stringify(given.value));
         // The giver reads that Kin tells her, with no time, not that she knows.
         assert.deepStrictEqual(given.value, {
-          toldLater: ["Kin tells Zoya Sheikh in their chat with you."],
+          toldLater: [
+            "Zoya Sheikh isn't told yet: Kin tells them in their chat with you when they're free.",
+          ],
           tasks: [{ key: prices, to: "Zoya Sheikh" }],
         });
         const handed = yield* OwnerWork.handOver([owner], {
@@ -1367,7 +1369,7 @@ it.effect(
         });
         assert.strictEqual(
           relayed.value.note,
-          "Kin delivers it in Zoya Sheikh's chat with you; tell the asker it is passed on. Their answer arrives there.",
+          "Not delivered yet: Kin delivers it in Zoya Sheikh's chat with you when they're free. Tell the asker it is passed on, not that Zoya Sheikh has it. Their answer arrives there.",
         );
         yield* startAgentWakeup({
           orgId,
@@ -1619,7 +1621,9 @@ const awayThenBack = (how: "date" | "early" | "restart") =>
         ],
       });
       assert.deepStrictEqual(given.value, {
-        toldLater: ["Kin tells Arjun Rao in their chat with you."],
+        toldLater: [
+          "Arjun Rao isn't told yet: Kin tells them in their chat with you when they're free.",
+        ],
         tasks: [
           { key: optOut, to: "Arjun Rao" },
           { key: phone, to: "Arjun Rao" },

@@ -1131,7 +1131,7 @@ const make = Effect.gen(function* () {
         note: `${
           unseen ??
           (isHeld(posted)
-            ? `Kin delivers it in ${to.name}'s chat with you; tell the asker it is passed on. Their answer arrives there.`
+            ? `Not delivered yet: Kin delivers it in ${to.name}'s chat with you when they're free. Tell the asker it is passed on, not that ${to.name} has it. Their answer arrives there.`
             : `Sent in ${to.name}'s chat with you; their answer arrives there.`)
         }${isHeld(posted) ? "" : replacedLine(to.name, posted.replaced)}${sentAs}`,
         ...named,
@@ -1255,7 +1255,7 @@ const make = Effect.gen(function* () {
             sent: true as const,
             note: `${
               unseen ??
-              `Kin delivers it in ${to.name}'s chat with you, waiting on them. Tell ${who?.name ?? "the asker"} it is passed on to ${to.name}; the answer comes back through you.`
+              `Not delivered yet: Kin delivers it in ${to.name}'s chat with you when they're free. Tell ${who?.name ?? "the asker"} it is passed on, not that ${to.name} has it; the answer comes back through you.`
             }${sentAs}`,
             ...named,
           };

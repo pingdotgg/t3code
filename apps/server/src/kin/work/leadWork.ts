@@ -4191,7 +4191,10 @@ const tell = Effect.fnUntraced(function* (
     name({ _tag: "person", personId: KinPersonId.make(id) }) ?? "a person";
   const named = (ids: Iterable<string>) => [...new Set(ids)].map(nameOf);
   const now = [...told].filter((id) => !waits.has(id));
-  const later = [...waits.keys()].map((id) => `Kin tells ${nameOf(id)} in their chat with you.`);
+  const later = [...waits.keys()].map(
+    (id) =>
+      `${nameOf(id)} isn't told yet: Kin tells them in their chat with you when they're free.`,
+  );
   return {
     ...(now.length === 0 ? {} : { told: named(now) }),
     ...(later.length === 0 ? {} : { toldLater: later }),
