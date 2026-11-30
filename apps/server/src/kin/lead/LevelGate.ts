@@ -1,3 +1,4 @@
+import { choiceCardState } from "../widgets/choiceCard.ts";
 import {
   KinChatError,
   formatKinMoney,
@@ -74,6 +75,12 @@ export const isHeld = (posted: KinMessage | HeldPost): posted is HeldPost =>
   "_tag" in posted && posted._tag === "held";
 type WidgetInput = Parameters<KinChatService["Service"]["upsertWidget"]>[1];
 type AskInput = Parameters<KinChatService["Service"]["ask"]>[1];
+type AskToInput = AskInput & {
+  readonly revise?: Pick<
+    Parameters<KinChatService["Service"]["reviseChoice"]>[0],
+    "widgetId" | "expectedRevision"
+  >;
+};
 type ChartInput = Parameters<KinChatService["Service"]["chart"]>[1];
 type VisualInput = Parameters<KinChatService["Service"]["visual"]>[1];
 type ReadInput = Parameters<KinChatService["Service"]["read"]>[1];
@@ -136,7 +143,7 @@ export class KinLevelGate extends Context.Service<
     readonly askTo: (
       agent: AgentIdentity,
       personId: KinPersonId,
-      input: AskInput,
+      input: AskToInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
     ) => Effect.Effect<KinWidget | HeldPost, KinChatError>;
     /**
@@ -450,11 +457,20 @@ const make = Effect.gen(function* () {
     function* (
       agent: AgentIdentity,
       personId: KinPersonId,
-      input: AskInput,
+      input: AskToInput,
       bind: (widget: KinWidget | null) => Effect.Effect<void, SqlError.SqlError>,
     ) {
       const where = { orgId: agent.orgId, personId, chatId: input.chatId, unasked: true };
       const held = yield* holdFor(where);
+      if (held === undefined && input.revise !== undefined) {
+        yield* input.recheck ?? Effect.void;
+        return yield* chat.reviseChoice({
+          orgId: agent.orgId,
+          ...input.revise,
+          state: choiceCardState(input),
+          rebind: bind,
+        });
+      }
       if (held === undefined)
         return yield* chat
           .ask({ ...agent, hostPosted: true }, { ...input, forChat: true })

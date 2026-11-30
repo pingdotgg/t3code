@@ -80,6 +80,10 @@ import { staleAsksStranded } from "./strandedAsks.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 
 // Invented org, people and services only; no request leaves the process.
+const buttons = "Confirm, Cancel";
+const withButtons = (note: string, edit = false) =>
+  `${note} Its buttons are ${edit ? "Confirm, Edit, Cancel" : buttons}.`;
+
 const orgId = KinOrgId.make("org");
 const ownerId = KinPersonId.make("owner");
 const mateId = KinPersonId.make("mate");
@@ -780,7 +784,7 @@ describe("KinConnections", () => {
             },
           ],
         });
-        assert.strictEqual((yield* call(connectionId, "archive_note")).note, ASKED);
+        assert.strictEqual((yield* call(connectionId, "archive_note")).note, withButtons(ASKED));
         assert.lengthOf(cards, 1);
         assert.deepStrictEqual(yield* toolCalls(fake), []);
       }),
@@ -809,8 +813,8 @@ describe("KinConnections", () => {
             tool: "delete_flag",
             arguments: { flag: "beta" },
           });
-          assert.strictEqual(asked.note, ASKED);
-          assert.include(asked.note, "their tap on Confirm sends it, and Cancel drops it.");
+          assert.strictEqual(asked.note, withButtons(ASKED));
+          assert.include(asked.note, "Only a tap on Confirm sends it; Cancel drops it.");
           assert.strictEqual(calls(), before);
           assert.strictEqual(cards.length, 1);
           assert.strictEqual(cards[0]!.send?.action, "call");
@@ -828,7 +832,7 @@ describe("KinConnections", () => {
               Effect.map((calls) => calls.filter((one) => one.name === "delete_flag").length),
             );
           for (const other of ["gamma", "delta", "epsilon"])
-            assert.strictEqual((yield* flagged(other)).note, ASKED);
+            assert.strictEqual((yield* flagged(other)).note, withButtons(ASKED));
           const widgetOf = (n: number) => cards[n]!.widgetId;
           const [beta, gamma, delta, epsilon] = [
             widgetOf(0),
@@ -863,12 +867,12 @@ describe("KinConnections", () => {
               Effect.provide(context),
             );
           hooks.beforeCard = tap(beta, true);
-          const replaced = `${Connections.DRAFTED} ${Connections.REPLACED(1)}`;
+          const replaced = `${withButtons(Connections.DRAFTED)} ${Connections.REPLACED(1)}`;
           assert.strictEqual((yield* flag()).note, replaced);
           hooks.beforeCard = tap(gamma, false);
           assert.strictEqual((yield* flagged("gamma")).note, replaced);
           assert.deepStrictEqual(raced, ["widget_changed", "widget_changed"]);
-          assert.strictEqual((yield* flag()).note, Connections.DRAFTED);
+          assert.strictEqual((yield* flag()).note, withButtons(Connections.DRAFTED));
           assert.lengthOf(cards, 6);
           assert.include(cards[4]!.question, "Drafted after reading text from PostHog");
           const sql = yield* SqlClient.SqlClient;
@@ -1012,9 +1016,12 @@ describe("KinConnections", () => {
           for (const _ of [1, 2])
             assert.strictEqual(
               (yield* search(posthog, { q: "Ambermill" })).note,
-              Connections.DRAFTED,
+              withButtons(Connections.DRAFTED),
             );
-          assert.strictEqual((yield* call("Notes", "query")).note, Connections.DRAFTED);
+          assert.strictEqual(
+            (yield* call("Notes", "query")).note,
+            withButtons(Connections.DRAFTED),
+          );
           assert.deepStrictEqual(yield* toolCalls(fake), before);
           assert.lengthOf(cards, 2);
           assert.strictEqual(
@@ -2529,7 +2536,7 @@ describe("KinConnections sign-in", () => {
           connectionId: id,
           modes: [{ tool: "query", mode: "ask", digest: toolOf(kept, "query")!.pinDigest }],
         });
-        assert.strictEqual((yield* call(id, "query")).note, Connections.DRAFTED);
+        assert.strictEqual((yield* call(id, "query")).note, withButtons(Connections.DRAFTED));
         const asked = yield* answer(cards.at(-1)!.widgetId, ownerId, true);
         vendor.vendor.access = "at-elsewhere";
         vendor.vendor.revoked = true;
@@ -2780,7 +2787,7 @@ describe("KinConnections sending", () => {
           ["mail_reply", { threadId: "t1", body: "Here is the latest." }],
         ] as const) {
           const list = yield* sendCall(tool, { ...draft, to: [to], cc: [cc] });
-          assert.strictEqual(list.note, ASKED);
+          assert.strictEqual(list.note, withButtons(ASKED, true));
           const card = cards.at(-1)!;
           const before = JSON.stringify(card);
           const count = cards.length;
@@ -2873,7 +2880,7 @@ describe("KinConnections sending", () => {
           body,
           attachments: ["INV-1"],
         });
-        assert.strictEqual(asked.note, ASKED);
+        assert.strictEqual(asked.note, withButtons(ASKED, true));
         assert.lengthOf(vendor.vendor.sent, 0);
         const card = cards[0]!;
         assert.strictEqual(card.question, "Send this email from Gmail?");
@@ -3025,7 +3032,7 @@ describe("KinConnections sending", () => {
             end: "2026-11-20T15:30:00+05:30",
             invitees: ["ana@client.example"],
           });
-          assert.strictEqual(event.note, ASKED);
+          assert.strictEqual(event.note, withButtons(ASKED));
           // Its times read plainly in the owner's zone, UTC here.
           assert.include(JSON.stringify(cards.at(-1)), "When: Fri, 20 Nov, 9:30 am to 10:00 am");
           assert.include(cards.at(-1)!.send!.body, "In your calendar");
@@ -3091,10 +3098,10 @@ describe("KinConnections sending", () => {
             start: "2026-11-20T16:00:00+05:30",
             end: "2026-11-20T16:30:00+05:30",
           });
-          assert.strictEqual((yield* rename).note, ASKED);
+          assert.strictEqual((yield* rename).note, withButtons(ASKED));
           const drawn = cards.length;
           vendor.vendor.e1 = { ...vendor.vendor.e1, summary: "Board prep (Meera's copy)" };
-          assert.strictEqual((yield* rename).note, ASKED);
+          assert.strictEqual((yield* rename).note, withButtons(ASKED));
           assert.lengthOf(cards, drawn);
           assert.strictEqual(patches(), 1);
 
@@ -3124,10 +3131,10 @@ describe("KinConnections sending", () => {
           yield* markOutside(turn, google);
           assert.strictEqual(
             (yield* sendCall("calendar_save_event", sync)).note,
-            Connections.DRAFTED,
+            withButtons(Connections.DRAFTED),
           );
           read.resolve();
-          assert.strictEqual((yield* Fiber.join(plain)).note, Connections.DRAFTED);
+          assert.strictEqual((yield* Fiber.join(plain)).note, withButtons(Connections.DRAFTED));
           assert.deepStrictEqual(
             yield* (yield* SqlClient.SqlClient)`SELECT outside_from AS outside
               FROM kin_connection_asks WHERE state = 'open' AND payload_json LIKE '%Board sync%'
@@ -3155,7 +3162,7 @@ describe("KinConnections sending", () => {
               yield* outsideToolAllowed(turn, "kin_connection_call", { connection: "mail", tool }),
             );
           const asked = yield* sendCall("mail_send", { ...mail, body: "Attached." });
-          assert.strictEqual(asked.note, Connections.DRAFTED);
+          assert.strictEqual(asked.note, withButtons(Connections.DRAFTED, true));
           assert.include(
             asked.note,
             "the owner or a co-owner taps Confirm there; Cancel drops it.",
@@ -4662,7 +4669,7 @@ describe("KinConnections Microsoft", () => {
           arguments: { threadId: "conv1", body: "Quote attached." },
         });
         // The reply was drafted after reading the thread, and its card says so.
-        assert.strictEqual(asked.note, Connections.DRAFTED);
+        assert.strictEqual(asked.note, withButtons(Connections.DRAFTED, true));
         const card = cards.at(-1)!;
         assert.strictEqual(
           card.question,
