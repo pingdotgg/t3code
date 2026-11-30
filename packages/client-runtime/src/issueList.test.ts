@@ -193,7 +193,7 @@ describe("holdIssuePages", () => {
     ).toBe(reread);
   });
 
-  it("stops rereading a failed scope while letting healthy scopes finish and keeps failed pages out of depth", async () => {
+  describe("with a scope that keeps failing", () => {
     const github = "github.com acme/api";
     const linear = "linear.app ENG";
     const page2 = { [github]: "g2", [linear]: "l2" };
@@ -201,72 +201,76 @@ describe("holdIssuePages", () => {
     const failure = { projectId: api, projectTitle: "api", message: "rate limited" };
     const first = answer({ entries: [entry({ key: "g1" })], nextCursors: page2 });
 
-    const failedMore = continueIssuePage(
-      hold(first),
-      answer({ errors: [failure], nextCursors: { [github]: "g2" } }),
-      { [github]: "g2" },
-    );
-    const refreshedAfterFailure = holdIssuePages(
-      [[environmentId, answer({ entries: [entry({ key: "g1-new" })], nextCursors: page2 })]],
-      new Map([[environmentId, failedMore]]),
-    ).get(environmentId)!;
-    expect(refreshedAfterFailure.rereading).toBeNull();
-    expect(refreshedAfterFailure.errors).toEqual([]);
-    expect(refreshedAfterFailure.moreFailed).toBe(false);
-
-    const loaded2 = continueIssuePage(
-      hold(first),
-      answer({ entries: [entry({ key: "g2" }), entry({ key: "l2" })], nextCursors: page3 }),
-      page2,
-    );
-    const loaded3 = continueIssuePage(
-      loaded2,
-      answer({ entries: [entry({ key: "g3" }), entry({ key: "l3" })] }),
-      page3,
-    );
-    const refreshed = answer({ entries: [entry({ key: "g1-v2" })], nextCursors: page2 });
-    const held = holdIssuePages(
-      [[environmentId, refreshed]],
-      new Map([[environmentId, loaded3]]),
-    ).get(environmentId)!;
-    const asked: unknown[] = [];
-    const reread = await rereadIssuePage({ ...held, rereading: refreshed }, async (next) => {
-      asked.push(next);
-      return answer({
-        entries: next[linear] ? [entry({ key: `${next[linear]}-v2` })] : [],
-        errors: github in next ? [failure] : [],
-        nextCursors: {
-          ...(github in next ? { [github]: next[github]! } : {}),
-          ...(next[linear] === "l2" ? { [linear]: "l3" } : {}),
-        },
-      });
+    it("does not count a failed Load more as a page to read again", () => {
+      const failedMore = continueIssuePage(
+        hold(first),
+        answer({ errors: [failure], nextCursors: { [github]: "g2" } }),
+        { [github]: "g2" },
+      );
+      const refreshedAfterFailure = holdIssuePages(
+        [[environmentId, answer({ entries: [entry({ key: "g1-new" })], nextCursors: page2 })]],
+        new Map([[environmentId, failedMore]]),
+      ).get(environmentId)!;
+      expect(refreshedAfterFailure.rereading).toBeNull();
+      expect(refreshedAfterFailure.errors).toEqual([]);
+      expect(refreshedAfterFailure.moreFailed).toBe(false);
     });
-    expect(asked).toEqual([page2, { [linear]: "l3" }]);
-    expect(reread.entries.map((issue) => issue.key)).toEqual(["g1-v2", "l2-v2", "l3-v2"]);
-    expect(reread.errors).toEqual([failure]);
-    expect(reread.moreFailed).toBe(true);
-    expect(reread.nextCursors).toEqual({ [github]: "g2" });
 
-    const refreshedAgain = answer({ entries: [entry({ key: "g1-v3" })], nextCursors: page2 });
-    const heldAgain = holdIssuePages(
-      [[environmentId, refreshedAgain]],
-      new Map([[environmentId, reread]]),
-    ).get(environmentId)!;
-    expect(heldAgain.rereading).toBe(refreshedAgain);
-    const askedAgain: unknown[] = [];
-    const rereadAgain = await rereadIssuePage(
-      { ...heldAgain, rereading: refreshedAgain },
-      async (next) => {
-        askedAgain.push(next);
+    it("rereads the healthy scopes, stops at the failing one and does not ask it again", async () => {
+      const loaded2 = continueIssuePage(
+        hold(first),
+        answer({ entries: [entry({ key: "g2" }), entry({ key: "l2" })], nextCursors: page3 }),
+        page2,
+      );
+      const loaded3 = continueIssuePage(
+        loaded2,
+        answer({ entries: [entry({ key: "g3" }), entry({ key: "l3" })] }),
+        page3,
+      );
+      const refreshed = answer({ entries: [entry({ key: "g1-v2" })], nextCursors: page2 });
+      const held = holdIssuePages(
+        [[environmentId, refreshed]],
+        new Map([[environmentId, loaded3]]),
+      ).get(environmentId)!;
+      const asked: unknown[] = [];
+      const reread = await rereadIssuePage({ ...held, rereading: refreshed }, async (next) => {
+        asked.push(next);
         return answer({
-          entries: next[linear] ? [entry({ key: `${next[linear]}-v3` })] : [],
-          nextCursors: next[linear] === "l2" ? { [linear]: "l3" } : {},
+          entries: next[linear] ? [entry({ key: `${next[linear]}-v2` })] : [],
+          errors: github in next ? [failure] : [],
+          nextCursors: {
+            ...(github in next ? { [github]: next[github]! } : {}),
+            ...(next[linear] === "l2" ? { [linear]: "l3" } : {}),
+          },
         });
-      },
-    );
-    expect(askedAgain).toEqual([{ [linear]: "l2" }, { [linear]: "l3" }]);
-    expect(rereadAgain.errors).toEqual([]);
-    expect(rereadAgain.moreFailed).toBe(false);
+      });
+      expect(asked).toEqual([page2, { [linear]: "l3" }]);
+      expect(reread.entries.map((issue) => issue.key)).toEqual(["g1-v2", "l2-v2", "l3-v2"]);
+      expect(reread.errors).toEqual([failure]);
+      expect(reread.moreFailed).toBe(true);
+      expect(reread.nextCursors).toEqual({ [github]: "g2" });
+
+      const refreshedAgain = answer({ entries: [entry({ key: "g1-v3" })], nextCursors: page2 });
+      const heldAgain = holdIssuePages(
+        [[environmentId, refreshedAgain]],
+        new Map([[environmentId, reread]]),
+      ).get(environmentId)!;
+      expect(heldAgain.rereading).toBe(refreshedAgain);
+      const askedAgain: unknown[] = [];
+      const rereadAgain = await rereadIssuePage(
+        { ...heldAgain, rereading: refreshedAgain },
+        async (next) => {
+          askedAgain.push(next);
+          return answer({
+            entries: next[linear] ? [entry({ key: `${next[linear]}-v3` })] : [],
+            nextCursors: next[linear] === "l2" ? { [linear]: "l3" } : {},
+          });
+        },
+      );
+      expect(askedAgain).toEqual([{ [linear]: "l2" }, { [linear]: "l3" }]);
+      expect(rereadAgain.errors).toEqual([]);
+      expect(rereadAgain.moreFailed).toBe(false);
+    });
   });
 });
 
