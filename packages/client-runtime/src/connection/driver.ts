@@ -85,6 +85,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
+    confirmCompatibility: () => void,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
 ) {
   const routes = usableRoutes(entry);
@@ -95,16 +96,21 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
+  let reachableTransient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   let unsupported: ConnectionAttemptError | undefined;
+  const retryableFailure = () => (unsupported === undefined ? transient : reachableTransient);
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, check: RouteCheck) {
+    let reachedHost = check === "answered";
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
+    const result = yield* connectRoute(route, () => {
+      reachedHost = true;
+    }).pipe(
       Scope.provide(routeScope),
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
       Effect.result,
@@ -113,6 +119,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
         firstTransient ??= result.failure;
+        if (reachedHost) reachableTransient ??= result.failure;
       }
       // Saved routes can reach different server versions.
       else if (result.failure.reason === "unsupported") unsupported ??= result.failure;
@@ -138,7 +145,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       silent.push({ route, index });
       continue;
     }
-    const result = yield* attempt(route);
+    const result = yield* attempt(route, check);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
   }
   const stillSilent: typeof silent = [];
@@ -155,24 +162,22 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       stillSilent.push(candidate);
       continue;
     }
-    const result = yield* attempt(candidate.route);
+    const result = yield* attempt(candidate.route, check);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
   }
   stillSilent.sort((left, right) => left.index - right.index);
   for (const { route } of stillSilent) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
-    // retries, the retry reaches it sooner than waiting here would. After a
-    // version mismatch, still give the remaining routes a chance to connect.
-    if (transient !== undefined && unsupported === undefined) break;
-    const previousTransient = transient;
-    const result = yield* attempt(route);
+    // retries, the retry reaches it sooner than waiting here would.
+    if (retryableFailure() !== undefined) break;
+    const result = yield* attempt(route, "silent");
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
-    // A silent route's transport failure should not hide an existing diagnosis.
-    if ((blocked ?? relayRefused ?? unsupported) !== undefined) transient = previousTransient;
+    // A route that never answered cannot explain why a host that answered refused.
+    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
   }
   return yield* (
-    transient ??
+    retryableFailure() ??
     blocked ??
     unsupported ??
     firstTransient ??
@@ -270,9 +275,10 @@ export const make = Effect.gen(function* () {
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
+      Effect.fnUntraced(function* (route, confirmCompatibility) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        confirmCompatibility();
         yield* reportProgress({ stage: "opening", prepared });
         const session = yield* sessions.connect(prepared);
         yield* reportProgress({ stage: "synchronizing", prepared });
