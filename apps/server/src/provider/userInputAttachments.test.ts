@@ -755,6 +755,8 @@ describe("question answer paths", () => {
   it.effect("preserves office structure and EPUB reading order with bounded archives", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+      const drawing =
+        '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
       const cases = [
         {
           ext: "epub",
@@ -1903,6 +1905,18 @@ describe("question answer paths", () => {
             ],
             [
               "odt",
+              '<office:text><text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>“Turn left”</text:p></office:text>',
+              "Dock map “Turn left”",
+            ],
+            [
+              "odt",
+              `<office:text><text:p>${drawing}„Turn left“</text:p><text:p>${drawing}‚Turn left‘</text:p><text:p>${drawing}(see inset)</text:p>` +
+                '<text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>“Arrow”</svg:desc></draw:custom-shape></text:p>' +
+                `<text:p>See „${drawing}“ here.</text:p><text:p>See ‚${drawing}‘ here.</text:p><text:p>See "${drawing}" here.</text:p><text:p>See „${drawing.replace("Dock map", "Follow “Exit” signs")}“ here.</text:p><text:p>6"${drawing}</text:p><text:p>6<text:span>"</text:span>${drawing}</text:p><text:p>Use "a 6" gauge ${drawing}".</text:p><text:p>Use "a 6<text:span>"</text:span> gauge ${drawing}".</text:p><text:p>Han sa »se ${drawing}» och gick.</text:p><text:p>«Longue citation<text:line-break/>avec ${drawing}» ici</text:p><text:p>„Langes Zitat<text:line-break/>mit ${drawing}“ hier</text:p></office:text>`,
+              'Dock map „Turn left“\nDock map ‚Turn left‘\nDock map (see inset)\nTurn left “Arrow”\nSee „Dock map“ here.\nSee ‚Dock map‘ here.\nSee "Dock map" here.\nSee „Follow “Exit” signs“ here.\n6" Dock map\n6" Dock map\nUse "a 6" gauge Dock map".\nUse "a 6" gauge Dock map".\nHan sa »se Dock map» och gick.\n«Longue citation\navec Dock map» ici\n„Langes Zitat\nmit Dock map“ hier',
+            ],
+            [
+              "odt",
               '<office:text><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape></text:p>' +
                 '<text:p>Press the button,<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow (red)</svg:desc></draw:custom-shape>then wait.</text:p>' +
                 '<text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>She said “Done.”</svg:desc></draw:custom-shape>Next.</text:p>' +
@@ -1919,6 +1933,17 @@ describe("question answer paths", () => {
           expected: [],
           exact,
         })),
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+            "chapter.xhtml":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p><img alt="Dock map"/>“Turn left”</p></body></html>',
+          },
+          expected: ["## Chapter 1\nDock map “Turn left”"],
+        },
         ...["<mismatch>", "<nested>".repeat(129) + "</nested>".repeat(129)].map((trailer) => ({
           ext: "odt",
           parts: {
