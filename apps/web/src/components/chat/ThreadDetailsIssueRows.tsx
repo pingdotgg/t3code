@@ -84,7 +84,6 @@ function LinkedIssueRow({
     ) : null;
   const assignedActors = detail?.assignees ?? [];
   const [firstAssignee] = assignedActors;
-  const singleAssignee = assignedActors.length === 1;
   const assigneeLabel = firstAssignee
     ? gt("Assignees: {names}", {
         names: new Intl.ListFormat(locale).format(
@@ -93,24 +92,17 @@ function LinkedIssueRow({
       })
     : undefined;
   const assignees = firstAssignee ? (
-    <span
-      role="img"
-      aria-label={assigneeLabel}
-      className={cn("flex shrink-0 items-center", !singleAssignee && "-space-x-1")}
-    >
-      {singleAssignee ? (
-        <PullRequestActorLabel actor={firstAssignee} tooltip={false} className="max-w-24" />
-      ) : (
-        assignedActors
-          .slice(0, 3)
-          .map((assignee) => (
-            <PullRequestActorAvatar
-              key={assignee.login}
-              actor={assignee}
-              className="ring-1 ring-background"
-            />
-          ))
-      )}
+    <span role="img" aria-label={assigneeLabel} className="flex shrink-0 items-center gap-1">
+      <span className="flex items-center -space-x-1">
+        {assignedActors.slice(0, 3).map((assignee) => (
+          <PullRequestActorAvatar
+            key={assignee.login}
+            actor={assignee}
+            className="ring-1 ring-background"
+          />
+        ))}
+      </span>
+      {assignedActors.length > 3 ? <span aria-hidden>+{assignedActors.length - 3}</span> : null}
     </span>
   ) : null;
   const status =

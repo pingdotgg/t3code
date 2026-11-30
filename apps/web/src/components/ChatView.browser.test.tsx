@@ -201,7 +201,13 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
       createdAt: issue.linkedAt,
       updatedAt: issue.linkedAt,
       closedAt: null,
-      assignees: isCompleted ? [] : [{ login: "alex", name: "Alex Chen", avatarUrl: null }],
+      assignees: isCompleted
+        ? []
+        : ["Alex Chen", "Jules Park", "Maya Ito", "Kit Ross"].map((name) => ({
+            login: name.split(" ")[0]!.toLowerCase(),
+            name,
+            avatarUrl: null,
+          })),
       labels: [],
       commentCount: 3,
       projectTitle: "render",
@@ -294,7 +300,13 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     .getByRole("region", { name: "Linked issues" })
     .getByRole("link", { name: issueName });
   await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
-  await expect.element(issueRow.getByText("alex", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      issueRow.getByRole("img", {
+        name: "Assignees: Alex Chen, Jules Park, Maya Ito, and Kit Ross",
+      }),
+    )
+    .toBeVisible();
   await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
   await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
   await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
