@@ -1298,7 +1298,7 @@ export const make = Effect.gen(function* () {
       },
     ),
     pendingTurnStops: sql<PendingTurnStop>`SELECT * FROM workflow_turn_stops`.pipe(Effect.orDie),
-    tryTurnStop: (turn, attempt) => {
+    tryTurnStop: Effect.fn("WorkflowStore.tryTurnStop")((turn, attempt) => {
       const key = JSON.stringify([turn.run_id, turn.step_name, turn.turn_id]);
       const match = sql`run_id = ${turn.run_id} AND step_name = ${turn.step_name} AND turn_id = ${turn.turn_id}`;
       return Effect.acquireUseRelease(
@@ -1323,7 +1323,7 @@ export const make = Effect.gen(function* () {
             if (claimed) stoppingTurns.delete(key);
           }),
       );
-    },
+    }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {
       const rows = yield* (
         "runId" in address
