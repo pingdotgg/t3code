@@ -70,6 +70,10 @@ export function buildThreadRouteParams(ref: ScopedThreadRef): {
   };
 }
 
+export function threadRouteHref(ref: ScopedThreadRef): string {
+  return `/${encodeURIComponent(ref.environmentId)}/${encodeURIComponent(ref.threadId)}`;
+}
+
 /** The router keeps reserved characters encoded in location.pathname. */
 export function isThreadRoutePathname(pathname: string, ref: ScopedThreadRef): boolean {
   const parts = pathname.replace(/\/$/, "").split("/");
