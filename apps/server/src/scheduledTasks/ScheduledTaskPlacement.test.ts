@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ScheduledTask } from "@t3tools/contracts";
+import { EnvironmentId, OrchestratorMcpFailure, ScheduledTask, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import * as HostPlacement from "../peer/HostPlacement.ts";
 import { hostMocks, load } from "../peer/HostPlacement.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ScheduledTaskPlacement from "./ScheduledTaskPlacement.ts";
 
 /** Which machine is chosen is HostPlacement's to test; these cover what a fire does with the choice. */
@@ -166,6 +167,113 @@ it.effect("fails the fire rather than run it twice when the launch there may hav
     );
   }),
 );
+
+it.effect("reads a placed fire's chat on its machine, and reports none when it cannot", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<{ tool: string; args: unknown }>>([]);
+    const read = (answer: "settled" | "running" | "unreachable") =>
+      Effect.gen(function* () {
+        const { readPlacedRun } = yield* ScheduledTaskPlacement.ScheduledTaskPlacement;
+        return yield* readPlacedRun({
+          task,
+          environmentId: EnvironmentId.make("box-2"),
+          threadId: ThreadId.make("thread-on-box-2"),
+        });
+      }).pipe(
+        Effect.provide(
+          ScheduledTaskPlacement.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(HostPlacement.HostPlacement)({}),
+                Layer.mock(PeerMcpClient.PeerMcpClient)({
+                  call: ({ tool, arguments: args, success }) =>
+                    Ref.update(calls, (made) => [...made, { tool, args }]).pipe(
+                      Effect.andThen(
+                        answer === "unreachable"
+                          ? Effect.fail(
+                              new OrchestratorMcpFailure({
+                                code: "orchestration_error",
+                                message: "The linked environment stopped answering.",
+                              }),
+                            )
+                          : Schema.decodeEffect(success)({
+                              thread: {
+                                ...peerThread,
+                                settled: answer === "settled",
+                                activeRunId: answer === "running" ? "run-2" : null,
+                              },
+                              recentRuns: [
+                                {
+                                  runId: "run-2",
+                                  ordinal: 2,
+                                  status: answer === "running" ? "running" : "completed",
+                                  providerInstanceId: "claude_box-2",
+                                  model: "claude-opus-5-5",
+                                  requestedAt: "2026-11-30T10:00:00.000Z",
+                                  startedAt: "2026-11-30T10:00:05.000Z",
+                                  completedAt:
+                                    answer === "running" ? null : "2026-11-30T12:00:00.000Z",
+                                },
+                              ],
+                              items: [],
+                              nextPosition: null,
+                              hasMore: false,
+                            }).pipe(Effect.orDie),
+                      ),
+                    ),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    assert.deepEqual(Option.getOrUndefined(yield* read("running")), {
+      closed: false,
+      running: true,
+      lastActivityAtMs: Date.parse("2026-11-30T10:00:05.000Z"),
+    });
+    assert.deepEqual(Option.getOrUndefined(yield* read("settled")), {
+      closed: true,
+      running: false,
+      lastActivityAtMs: Date.parse("2026-11-30T12:00:00.000Z"),
+    });
+    assert.isTrue(Option.isNone(yield* read("unreachable")));
+    const threadRead = {
+      tool: "t3_thread_read",
+      args: { threadId: "thread-on-box-2", limit: 1, runLimit: 1 },
+    };
+    assert.deepEqual(yield* Ref.get(calls), [threadRead, threadRead, threadRead]);
+  }),
+);
+
+const peerThread = {
+  threadId: "thread-on-box-2",
+  projectId: "project-box-2",
+  title: "auto: Dead code",
+  createdBy: "user",
+  creationSource: "web",
+  status: "idle",
+  latestRunId: "run-2",
+  providerInstanceId: "claude_box-2",
+  model: "claude-opus-5-5",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  linkedPullRequest: null,
+  titleRegeneration: null,
+  branch: null,
+  worktreePath: null,
+  parentThreadId: null,
+  relationshipToParent: null,
+  runCount: 2,
+  itemCount: 4,
+  pendingRequestCount: 0,
+  archived: false,
+  settledAt: null,
+  snoozed: false,
+  snoozedUntil: null,
+  createdAt: "2026-11-30T10:00:00.000Z",
+  updatedAt: "2026-11-30T12:00:00.000Z",
+};
 
 it.effect("runs a fire that needs a worktree on this machine here without asking anyone", () =>
   Effect.gen(function* () {

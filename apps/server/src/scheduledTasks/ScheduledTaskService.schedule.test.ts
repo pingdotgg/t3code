@@ -8,6 +8,7 @@ import {
   RunId,
   ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -612,4 +613,161 @@ it.effect(
       });
       expect(morning?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(8, 0, 2))));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+interface ChatState {
+  readonly settled: boolean;
+  readonly running: boolean;
+  readonly lastActivityMs: number;
+  readonly delegating?: boolean;
+}
+
+it.effect("a recurring new-chat task waits for its previous chat instead of stacking another", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const launched = yield* Ref.make<ReadonlyArray<string>>([]);
+    const chats = yield* Ref.make<ReadonlyMap<string, ChatState>>(new Map());
+    const setChat = (threadId: string, state: ChatState) =>
+      Ref.update(chats, (current) => new Map(current).set(threadId, state));
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      ManagedPolicy.layerTest(),
+      Layer.mock(Scheduler.Scheduler)({
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      }),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        launch: () =>
+          Effect.gen(function* () {
+            const threadId = `thread:run-${(yield* Ref.get(launched)).length + 1}`;
+            yield* Ref.update(launched, (ids) => [...ids, threadId]);
+            yield* setChat(threadId, {
+              settled: false,
+              running: true,
+              lastActivityMs: yield* Clock.currentTimeMillis,
+            });
+            return { threadId, resumed: false } as never;
+          }),
+        isNonGitProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Ref.get(chats).pipe(
+            Effect.map((current) => {
+              const chat = current.get(threadId);
+              if (chat === undefined) return null;
+              const lastActivity = DateTime.makeUnsafe(chat.lastActivityMs);
+              return {
+                projectId: "project-single-flight",
+                deletedAt: null,
+                archivedAt: null,
+                settledOverride: chat.settled ? "settled" : null,
+                activeRunId: chat.running ? RunId.make(`run:${threadId}`) : null,
+                latestUserMessageAt: lastActivity,
+                latestRunRequestedAt: lastActivity,
+                latestRunStartedAt: lastActivity,
+                latestRunCompletedAt: chat.running ? null : lastActivity,
+                pendingBackgroundTasks:
+                  chat.delegating === true ? [{ taskId: "task:child", kind: "subagent" }] : [],
+              } as never;
+            }),
+          ),
+        getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "auto: Red deploys",
+          prompt: "Watch the deploys.",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60 * 60 * 1000 },
+          projectId: "project-single-flight",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      const stored = service
+        .list()
+        .pipe(Effect.map(({ tasks }) => tasks.find((listed) => listed.id === task.id)));
+      const pollAt = (iso: string) =>
+        TestClock.setTime(Date.parse(iso)).pipe(
+          Effect.andThen(Effect.flatten(Ref.get(runDueWork))),
+        );
+
+      yield* pollAt("2026-07-01T10:00:00.000Z");
+      expect(yield* Ref.get(launched)).toEqual(["thread:run-1"]);
+
+      // The first chat is still working when the next interval comes due.
+      yield* pollAt("2026-07-01T11:00:00.000Z");
+      expect(yield* Ref.get(launched)).toEqual(["thread:run-1"]);
+      const waiting = yield* stored;
+      expect(waiting?.lastRunError).toBe(
+        "Waiting for the previous run to finish (chat thread:run-1). Settle or archive that chat to start the next run.",
+      );
+      expect(waiting?.nextRunAt).toBe("2026-07-01T11:10:00.000Z");
+
+      // Rechecks while it works move the one waiting fire on instead of adding fires.
+      yield* pollAt("2026-07-01T11:10:00.000Z");
+      expect(yield* Ref.get(launched)).toEqual(["thread:run-1"]);
+      expect((yield* stored)?.nextRunAt).toBe("2026-07-01T11:20:00.000Z");
+
+      // Once its agent settles it, the next recheck starts the run.
+      yield* setChat("thread:run-1", {
+        settled: true,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:15:00.000Z"),
+      });
+      yield* pollAt("2026-07-01T11:20:00.000Z");
+      expect(yield* Ref.get(launched)).toEqual(["thread:run-1", "thread:run-2"]);
+      const started = yield* stored;
+      expect(started?.lastRunError).toBeNull();
+      expect(started?.nextRunAt).toBe("2026-07-01T12:20:00.000Z");
+
+      // An unsettled chat quiet for over three hours was forgotten, so it stops holding the task.
+      yield* setChat("thread:run-2", {
+        settled: false,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:30:00.000Z"),
+      });
+      yield* pollAt("2026-07-01T12:20:00.000Z");
+      yield* pollAt("2026-07-01T14:29:00.000Z");
+      expect((yield* Ref.get(launched)).length).toBe(2);
+      // A quiet root whose delegated child still works is still running.
+      yield* setChat("thread:run-2", {
+        settled: false,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:30:00.000Z"),
+        delegating: true,
+      });
+      yield* pollAt("2026-07-01T14:39:00.000Z");
+      expect((yield* Ref.get(launched)).length).toBe(2);
+      yield* setChat("thread:run-2", {
+        settled: false,
+        running: false,
+        lastActivityMs: Date.parse("2026-07-01T11:30:00.000Z"),
+      });
+      yield* pollAt("2026-07-01T14:49:00.000Z");
+      expect(yield* Ref.get(launched)).toEqual(["thread:run-1", "thread:run-2", "thread:run-3"]);
+
+      // Run now is an explicit request, so it starts even while the last chat works.
+      yield* service.runNow({ id: task.id });
+      expect((yield* Ref.get(launched)).length).toBe(4);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

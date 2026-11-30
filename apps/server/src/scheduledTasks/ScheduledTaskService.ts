@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -72,8 +73,9 @@ import {
   launchFire,
   resumableCloudRun,
 } from "./ScheduledCloudFire.ts";
-import { ScheduledTaskPlacement } from "./ScheduledTaskPlacement.ts";
+import { ScheduledTaskPlacement, type RunActivity } from "./ScheduledTaskPlacement.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import {
   redactHeaders,
@@ -340,6 +342,9 @@ function iso(value: DateTime.DateTime): string {
 }
 
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
+const PREVIOUS_RUN_RECHECK_MINUTES = 10;
+/** Long programs touch their root chat at least hourly, so a quieter unsettled chat was forgotten. */
+const PREVIOUS_RUN_QUIET_MS = 3 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
 const UNSUCCESSFUL_RUN_ERRORS = {
@@ -952,6 +957,123 @@ export const layer = Layer.effect(
       ),
     );
 
+    // The chat already started, so a failed write only costs the next fire's wait for it.
+    const recordFire = Effect.fn("ScheduledTaskService.recordFire")(
+      function* (
+        taskId: ScheduledTaskId,
+        startedAtIso: string,
+        threadId: ThreadId,
+        environmentId: EnvironmentId | null,
+      ) {
+        yield* sql`
+          UPDATE scheduled_tasks
+          SET last_fire_thread_id = ${threadId}, last_fire_environment_id = ${environmentId}
+          WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+        `;
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not record a scheduled task run's chat.", cause),
+      ),
+    );
+
+    const localRunActivity = Effect.fn("ScheduledTaskService.localRunActivity")(function* (
+      threadId: ThreadId,
+    ) {
+      const shell = yield* threadManagement.getThreadShell(threadId);
+      if (shell === null || shell.deletedAt !== null) return Option.none<RunActivity>();
+      const moments = [
+        shell.latestUserMessageAt,
+        shell.latestRunRequestedAt,
+        shell.latestRunStartedAt,
+        shell.latestRunCompletedAt,
+      ].flatMap((moment) => (moment == null ? [] : [DateTime.toEpochMillis(moment)]));
+      return Option.some<RunActivity>({
+        closed: shell.archivedAt !== null || shell.settledOverride === "settled",
+        running:
+          shell.activeRunId !== null ||
+          backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []),
+        lastActivityAtMs: moments.length === 0 ? null : Math.max(...moments),
+      });
+    });
+
+    // A finished run's agent settles its root chat. A chat that is gone, unreadable, or quiet for
+    // hours counts as finished, so a dead machine or a forgotten chat cannot hold the task forever.
+    const openPreviousFire = Effect.fn("ScheduledTaskService.openPreviousFire")(
+      function* (task: ScheduledTask, now: DateTime.DateTime) {
+        const [row] = yield* sql<{
+          readonly last_fire_thread_id: string | null;
+          readonly last_fire_environment_id: string | null;
+        }>`
+          SELECT last_fire_thread_id, last_fire_environment_id FROM scheduled_tasks
+          WHERE task_id = ${task.id}
+        `.pipe(NodeSqliteClient.readOnly);
+        if (row === undefined || row.last_fire_thread_id === null) return Option.none();
+        const threadId = ThreadId.make(row.last_fire_thread_id);
+        const environmentId =
+          row.last_fire_environment_id === null
+            ? null
+            : EnvironmentId.make(row.last_fire_environment_id);
+        const activity =
+          environmentId === null
+            ? yield* localRunActivity(threadId)
+            : yield* placement.readPlacedRun({ task, environmentId, threadId });
+        if (Option.isNone(activity)) {
+          yield* Effect.logInfo("Previous schedule task run is gone; treating it as finished", {
+            taskId: task.id,
+            threadId,
+            environmentId,
+          });
+          return Option.none();
+        }
+        const { closed, running, lastActivityAtMs } = activity.value;
+        const open =
+          !closed &&
+          (running ||
+            (lastActivityAtMs !== null &&
+              DateTime.toEpochMillis(now) - lastActivityAtMs < PREVIOUS_RUN_QUIET_MS));
+        return open ? Option.some({ threadId, environmentId }) : Option.none();
+      },
+      (effect, task) =>
+        effect.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not check a schedule task's previous run", {
+              taskId: task.id,
+              cause,
+            }).pipe(Effect.as(Option.none())),
+          ),
+        ),
+    );
+
+    // One deferred fire at most: it moves next_run_at instead of queueing another.
+    const deferFire = Effect.fn("ScheduledTaskService.deferFire")(function* (
+      task: ScheduledTask,
+      now: DateTime.DateTime,
+      previous: { readonly threadId: ThreadId; readonly environmentId: EnvironmentId | null },
+    ) {
+      const next = iso(DateTime.add(now, { minutes: PREVIOUS_RUN_RECHECK_MINUTES }));
+      const where = previous.environmentId === null ? "" : ` on ${previous.environmentId}`;
+      const waiting = `Waiting for the previous run to finish (chat ${previous.threadId}${where}). Settle or archive that chat to start the next run.`;
+      yield* Effect.logInfo("Deferring schedule task run until its previous run finishes", {
+        taskId: task.id,
+        threadId: previous.threadId,
+        environmentId: previous.environmentId,
+        recheckAt: next,
+      });
+      const updated = yield* sql`
+        UPDATE scheduled_tasks
+        SET next_run_at = ${next}, updated_at = ${iso(now)}, last_run_error = ${waiting}
+        WHERE task_id = ${task.id}
+          AND next_run_at IS ${task.nextRunAt}
+          AND last_run_at IS ${task.lastRunAt}
+        RETURNING task_id
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not defer schedule task run.", { taskId: task.id, cause }),
+        ),
+      );
+      if (updated.length > 0) yield* notifyChanged;
+    });
+
     // A dispatch is recorded once the message is accepted; the provider can still
     // reject the turn after that, so follow the run and record its failure. A one-time
     // task whose turn completed at or after its runAt is spent, so it is removed; its
@@ -1089,6 +1211,18 @@ export const layer = Layer.effect(
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
+        // A new-thread run can outlast its interval; firing anyway would stack a second chat.
+        if (
+          trigger === "scheduled" &&
+          (active.schedule.type === "interval" || active.schedule.type === "fixed_time") &&
+          scheduledTaskThreadMode(active) === "new_thread"
+        ) {
+          const previous = yield* openPreviousFire(active, startedAt);
+          if (Option.isSome(previous)) {
+            yield* deferFire(active, startedAt, previous.value);
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {
           const reason =
@@ -1201,7 +1335,15 @@ export const layer = Layer.effect(
                           active.loadBalance === true && threadMode === "new_thread"
                             ? yield* placement.launchElsewhere({ task: active, prompt, fireKey })
                             : Option.none();
-                        if (Option.isSome(placed)) return null;
+                        if (Option.isSome(placed)) {
+                          yield* recordFire(
+                            active.id,
+                            startedAtIso,
+                            placed.value.threadId,
+                            placed.value.environmentId,
+                          );
+                          return null;
+                        }
                         // A folder that is not a Git repository, Scratch included, cannot hold a
                         // worktree. Checked at fire time too: rows saved before this fallback,
                         // or whose folder has since stopped being a repository, still carry one.
@@ -1214,6 +1356,7 @@ export const layer = Layer.effect(
                           workspaceStrategy,
                         });
                         if (threadMode !== "new_thread") yield* bindThread(active, threadId);
+                        else yield* recordFire(active.id, startedAtIso, threadId, null);
                         return threadId;
                       })
                     : // A cloud fire's chat lives on its machine, so this server has no thread of

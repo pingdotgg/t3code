@@ -1,4 +1,5 @@
 import {
+  OrchestratorMcpThreadReadResult,
   ScheduledTaskError,
   type EnvironmentId,
   type ScheduledTask,
@@ -10,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as HostPlacement from "../peer/HostPlacement.ts";
@@ -24,6 +26,13 @@ export interface PlacedRun {
   readonly threadId: ThreadId;
 }
 
+/** How far a fire's chat has got: settled or archived, running, and when it last moved. */
+export interface RunActivity {
+  readonly closed: boolean;
+  readonly running: boolean;
+  readonly lastActivityAtMs: number | null;
+}
+
 /**
  * Places one fire of a load-balanced task. It starts the fire's chat on the least busy linked
  * machine that has the task's repository and driver, and returns where. It returns nothing when
@@ -35,8 +44,17 @@ export class ScheduledTaskPlacement extends Context.Reference<{
     readonly prompt: string;
     readonly fireKey: string;
   }) => Effect.Effect<Option.Option<PlacedRun>, ScheduledTaskError>;
+  /** A placed fire's chat as its machine reports it; none when that machine or chat is gone. */
+  readonly readPlacedRun: (input: {
+    readonly task: ScheduledTask;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<Option.Option<RunActivity>>;
 }>("t3/scheduledTasks/ScheduledTaskPlacement", {
-  defaultValue: () => ({ launchElsewhere: () => Effect.succeedNone }),
+  defaultValue: () => ({
+    launchElsewhere: () => Effect.succeedNone,
+    readPlacedRun: () => Effect.succeedNone,
+  }),
 }) {}
 
 const make = Effect.gen(function* () {
@@ -116,7 +134,47 @@ const make = Effect.gen(function* () {
     });
   });
 
-  return { launchElsewhere };
+  const readPlacedRun = Effect.fn("ScheduledTaskPlacement.readPlacedRun")(function* (input: {
+    readonly task: ScheduledTask;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+  }) {
+    const read = yield* peers
+      .call({
+        environmentId: input.environmentId,
+        tool: "t3_thread_read",
+        arguments: { threadId: input.threadId, limit: 1, runLimit: 1 },
+        limits: {
+          runtimeMode: input.task.runtimeMode,
+          interactionMode: input.task.interactionMode,
+        },
+        success: OrchestratorMcpThreadReadResult,
+      })
+      .pipe(Effect.timeoutOption(PROBE_TIMEOUT), Effect.result);
+    if (Result.isSuccess(read) && Option.isSome(read.success)) {
+      const { thread, recentRuns } = read.success.value;
+      const latest = recentRuns[0];
+      const moments = [latest?.requestedAt, latest?.startedAt, latest?.completedAt].flatMap(
+        (moment) => (moment == null ? [] : [Date.parse(moment)]),
+      );
+      return Option.some<RunActivity>({
+        closed: thread.archived || thread.settled,
+        running:
+          thread.activeRunId !== null ||
+          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
+        lastActivityAtMs: moments.length === 0 ? null : Math.max(...moments),
+      });
+    }
+    yield* Effect.logWarning("scheduled-task-placement.previous-run-unreadable", {
+      taskId: input.task.id,
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      failure: Result.isFailure(read) ? read.failure : "timed out",
+    });
+    return Option.none<RunActivity>();
+  });
+
+  return { launchElsewhere, readPlacedRun };
 });
 
 export const layer = Layer.effect(ScheduledTaskPlacement, make);
