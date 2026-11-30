@@ -73,7 +73,7 @@ import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
 );
-const EMPTY_VISIBLE_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
+const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
   EMPTY_THREAD_SHELLS,
 ).pipe(Atom.withLabel("mobile:composer-command-menu:empty-thread-shells"));
 
@@ -255,7 +255,6 @@ export function useComposerCommandMenu({
   draftMessage,
   ownerKey,
   environmentId,
-  threadShells,
   threadShellsAtom,
   environments = EMPTY_ENVIRONMENTS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
@@ -280,7 +279,6 @@ export function useComposerCommandMenu({
   readonly draftMessage: string;
   readonly ownerKey: string | null;
   readonly environmentId: EnvironmentId | null;
-  readonly threadShells?: ReadonlyArray<EnvironmentThreadShell>;
   readonly threadShellsAtom?: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly environments?: ReadonlyArray<ComposerEnvironmentCandidate>;
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
@@ -358,12 +356,9 @@ export function useComposerCommandMenu({
   })();
   // Subscribe to visible thread shells only while `@` mention search is active so live streaming
   // in other threads never re-renders the composer during normal typing.
-  const onDemandThreadShells = useAtomValue(
-    threadShells === undefined && trigger?.kind === "path" && threadShellsAtom !== undefined
-      ? threadShellsAtom
-      : EMPTY_VISIBLE_THREAD_SHELLS_ATOM,
+  const threadShells = useAtomValue(
+    trigger?.kind === "path" && threadShellsAtom ? threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
   );
-  const resolvedThreadShells = threadShells ?? onDemandThreadShells;
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
@@ -538,7 +533,7 @@ export function useComposerCommandMenu({
       const threadItems = environmentId
         ? matchComposerThreadItems(
             {
-              shells: resolvedThreadShells,
+              shells: threadShells,
               environmentId,
               linkedEnvironments,
               excludeThreadId: currentThreadId,
@@ -612,7 +607,7 @@ export function useComposerCommandMenu({
     }
     if (item.type === "thread") {
       if (!ownerKey || trigger.kind !== "path") return;
-      const shell = resolvedThreadShells.find(
+      const shell = threadShells.find(
         (candidate) =>
           candidate.environmentId === item.thread.environmentId &&
           candidate.id === item.thread.threadId,
