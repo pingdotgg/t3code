@@ -587,7 +587,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     Stream.catchCause((cause) =>
       Stream.fromEffect(
         Effect.suspend(() => {
-          if (warned) return Effect.void;
+          if (warned || Cause.hasInterruptsOnly(cause)) return Effect.void;
           warned = true;
           return Effect.logWarning(
             "Workflow definitions are not watched for changes",
