@@ -9,9 +9,9 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostPlacement from "./HostPlacement.ts";
-import { hostMocks, load, REPOSITORY, type Peer } from "./HostPlacement.testkit.ts";
+import { hostMocks, load, REPOSITORY, type Peer, type PeerCall } from "./HostPlacement.testkit.ts";
 
-type Calls = ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>;
+type Calls = ReadonlyArray<PeerCall>;
 
 const placement = (input: {
   readonly here: ReturnType<typeof load>;

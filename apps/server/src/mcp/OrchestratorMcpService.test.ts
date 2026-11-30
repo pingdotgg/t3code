@@ -78,7 +78,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as HostPlacement from "../peer/HostPlacement.ts";
-import { hostMocks, load, type Peer } from "../peer/HostPlacement.testkit.ts";
+import { hostMocks, load, type Peer, type PeerCall } from "../peer/HostPlacement.testkit.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -2987,9 +2987,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           readonly input: Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[1];
           readonly placed: Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[2];
         }> = [];
-        const probes = Ref.makeUnsafe<
-          ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
-        >([]);
+        const probes = Ref.makeUnsafe<ReadonlyArray<PeerCall>>([]);
         const placement = yield* HostPlacement.HostPlacement.pipe(
           Effect.provide(
             HostPlacement.layer.pipe(

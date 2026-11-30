@@ -9,6 +9,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -55,6 +56,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** A linked environment's scheduled task this request is made for (`T3-Scheduled-Task`). */
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -79,6 +82,12 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Scheduled-Task: <taskId>`: the scheduled task another environment places a
+ * run here for, so the thread it starts lists as an automation. Read only from a linked client.
+ */
+export const SCHEDULED_TASK_HEADER = "t3-scheduled-task";
 
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;

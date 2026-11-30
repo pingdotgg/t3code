@@ -24,6 +24,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -1955,6 +1956,159 @@ describe("Working section beta", () => {
       "v2-settled-shelf",
       "settled",
     ]);
+  });
+});
+
+describe("Automations shelf", () => {
+  const scheduledTaskId = ScheduledTaskId.make("task:daily-audit");
+  const running = {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: NOW,
+  };
+  const threads = [
+    makeThread({ id: ThreadId.make("ordinary"), title: "ordinary" }),
+    makeThread({
+      id: ThreadId.make("auto"),
+      title: "auto",
+      scheduledTaskId,
+      createdAt: "2026-06-01T00:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("auto-working"),
+      title: "auto-working",
+      scheduledTaskId,
+      runtime: running,
+      createdAt: "2026-06-01T10:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("auto-pinned"),
+      title: "auto-pinned",
+      scheduledTaskId,
+      pinnedAt: "2026-06-01T00:00:00.000Z",
+    }),
+    makeThread({
+      id: ThreadId.make("auto-settled"),
+      title: "auto-settled",
+      scheduledTaskId,
+      settledOverride: "settled",
+    }),
+    makeThread({
+      id: ThreadId.make("auto-snoozed"),
+      title: "auto-snoozed",
+      scheduledTaskId,
+      snoozedUntil: "2026-06-03T09:00:00.000Z",
+      snoozedAt: "2026-06-01T12:00:00.000Z",
+    }),
+  ];
+  const build = (input: Partial<Parameters<typeof buildThreadListV2Items>[0]> = {}) =>
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      ...input,
+    });
+  const ids = (layout: ReturnType<typeof buildThreadListV2Items>) =>
+    layout.items.map((item) => item.thread.id);
+
+  it.each([false, true])(
+    "moves active and working automations to their shelf (working shelf %s)",
+    (workingShelfEnabled) => {
+      const layout = build({
+        workingShelfEnabled,
+        automationsShelfExpanded: true,
+        snoozedShelfExpanded: true,
+      });
+      expect(ids(layout)).toEqual([
+        "auto-pinned",
+        "ordinary",
+        "auto-working",
+        "auto",
+        "auto-snoozed",
+        "auto-settled",
+      ]);
+      expect(layout.automationsCount).toBe(2);
+      expect(layout.automationsShelfHeaderIndex).toBe(2);
+      expect(layout.workingCount).toBe(0);
+      expect(layout.snoozedCount).toBe(1);
+      expect(layout.settledCount).toBe(1);
+    },
+  );
+
+  it("keeps the shelf collapsed except for the selected thread", () => {
+    const collapsed = build();
+    expect(ids(collapsed).slice(0, 2)).toEqual(["auto-pinned", "ordinary"]);
+    expect(collapsed.automationsCount).toBe(2);
+    expect(ids(collapsed)).not.toContain("auto");
+    const selected = build({ selectedThreadKey: `${environmentId}:auto` });
+    expect(ids(selected)).toContain("auto");
+    expect(ids(selected)).not.toContain("auto-working");
+  });
+
+  it("leaves ordinary threads and the other shelves unchanged", () => {
+    const layout = build({ threads: threads.filter((thread) => thread.scheduledTaskId == null) });
+    expect(ids(layout)).toEqual(["ordinary"]);
+    expect(layout.automationsCount).toBe(0);
+    expect(layout.automationsShelfHeaderIndex).toBeNull();
+  });
+
+  it("orders the shelf between Working and Snoozed", () => {
+    const layout = build({
+      workingShelfEnabled: true,
+      workingShelfExpanded: true,
+      automationsShelfExpanded: true,
+      snoozedShelfExpanded: true,
+      threads: [
+        ...threads,
+        makeThread({ id: ThreadId.make("working"), title: "working", runtime: running }),
+      ],
+    });
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      workingCount: layout.workingCount,
+      workingShelfExpanded: true,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      automationsCount: layout.automationsCount,
+      automationsShelfExpanded: true,
+      automationsShelfHeaderIndex: layout.automationsShelfHeaderIndex,
+      snoozedCount: layout.snoozedCount,
+      snoozedShelfExpanded: true,
+      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
+      settledCount: layout.settledCount,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+    });
+    expect(
+      items.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.type)),
+    ).toEqual([
+      "auto-pinned",
+      "ordinary",
+      "v2-working-shelf",
+      "working",
+      "v2-automations-shelf",
+      "auto-working",
+      "auto",
+      "v2-snoozed-shelf",
+      "auto-snoozed",
+      "v2-settled-shelf",
+      "auto-settled",
+    ]);
+  });
+
+  it("leaves automations out of the active section's reorder list", () => {
+    const section = (excludeAutomations: boolean) =>
+      getThreadListV2OrderedSection({
+        threads,
+        section: "active",
+        now: NOW,
+        excludeAutomations,
+      }).map((thread) => thread.id);
+    expect(section(false)).toEqual(expect.arrayContaining(["ordinary", "auto"]));
+    expect(section(true)).toEqual(["ordinary"]);
   });
 });
 
