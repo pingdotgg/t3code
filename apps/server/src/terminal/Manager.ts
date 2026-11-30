@@ -3682,7 +3682,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
-    if (input.stopOnSettle !== undefined) session.stopOnSettle = input.stopOnSettle;
+    // Resuming replays the original attach input, which can predate a newer setting.
+    if (!input.resume && input.stopOnSettle !== undefined) {
+      session.stopOnSettle = input.stopOnSettle;
+    }
     return snapshot(session, input.supportsSnapshotSequenceState);
   });
 

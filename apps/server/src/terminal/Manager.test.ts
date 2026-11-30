@@ -1079,11 +1079,17 @@ it.layer(
     }),
   );
 
-  it.effect("resumed attaches recreate terminals this server has never seen", () =>
+  it.effect("resumed attaches recreate unknown terminals with their stop-on-settle setting", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput({ stopOnSettle: true });
       const attachEvents = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
-      const unsubscribe = yield* manager.attachStream({ ...openInput(), resume: true }, (event) =>
+      const unsubscribe = yield* manager.attachStream({ ...input, resume: true }, (event) =>
         Ref.update(attachEvents, (events) => [...events, event]),
       );
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
@@ -1091,6 +1097,9 @@ it.layer(
         { type: "snapshot", snapshot: expect.objectContaining({ status: "running" }) },
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+      expect(ptyAdapter.processes[0]?.killed).toBe(true);
     }),
   );
 
@@ -1287,6 +1296,30 @@ it.layer(
         yield* manager.closeOnSettle({ threadId: "thread-1" });
         expect(ptyAdapter.processes[0]?.killed).toBe(stopOnSettle);
       }),
+  );
+
+  it.effect("resuming an attachment preserves a later stop-on-settle opt-out", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput({ stopOnSettle: true });
+      const stop = yield* manager.attachStream(input, () => Effect.void);
+      stop();
+
+      yield* manager.open({ ...input, stopOnSettle: false });
+      const stopResumed = yield* manager.attachStream(
+        { ...input, resume: true },
+        () => Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopResumed));
+
+      yield* manager.closeOnSettle({ threadId: input.threadId });
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+    }),
   );
 
   it.effect.each([
