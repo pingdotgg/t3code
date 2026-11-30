@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FileContents } from "@pierre/diffs";
+import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
@@ -123,6 +123,7 @@ function Surface({
   });
   // What the draft started from. The file on disk moving past it is someone else's edit.
   const [baseline, setBaseline] = useState(source);
+  const [newFileDraft, setNewFileDraft] = useState(draft);
   // The file as this editor last took note of it, so only a real change on disk is acted on: after
   // a save, `source` is still the old text until the server's answer is read again.
   const [seen, setSeen] = useState(source);
@@ -153,12 +154,17 @@ function Surface({
   }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
-  const dirty = edited !== null && edited !== baseline;
-  const adopt = () => {
+  const unsavedNewFile = !savedOnce && newFileDraft !== undefined;
+  const backToBaseline =
+    edited !== null &&
+    normalizeLineBreaks(edited) === normalizeLineBreaks(unsavedNewFile ? newFileDraft : baseline);
+  const dirty = edited !== null && (unsavedNewFile || !backToBaseline);
+  const adopt = (clearProblems = true) => {
     setBaseline(source);
+    setNewFileDraft(undefined);
     setShown(fileOf(path, source, revision));
     setEdited(null);
-    setProblems([]);
+    if (clearProblems) setProblems([]);
     setStaleAt(null);
   };
   if (source !== seen) {
@@ -168,6 +174,8 @@ function Surface({
     if (change === "stale") setStaleAt({ source });
     else if (change === "settle") setStaleAt(null);
     else if (change === "follow") adopt();
+  } else if (stale && !saving && backToBaseline) {
+    adopt(false);
   }
   // Why a saved file did not run is old news once the server loads it cleanly.
   if (revision !== seenRevision) {
@@ -286,7 +294,7 @@ function Surface({
           <span className="min-w-0 flex-1 text-muted-foreground">
             <T>The file changed on disk while you were editing. Saving replaces that change.</T>
           </span>
-          <Button size="xs" variant="outline" disabled={saving} onClick={adopt}>
+          <Button size="xs" variant="outline" disabled={saving} onClick={() => adopt()}>
             <T>Load the file and drop my changes</T>
           </Button>
         </div>
@@ -320,10 +328,7 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => {
-              if (stale && !saving && file.contents === baseline) adopt();
-              else setEdited(file.contents);
-            }}
+            onEditChange={({ file }) => setEdited(file.contents)}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
