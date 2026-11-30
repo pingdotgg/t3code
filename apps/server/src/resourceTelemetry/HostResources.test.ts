@@ -467,6 +467,13 @@ describe("pressure levels", () => {
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
   });
 
+  it("does not call the CPU overloaded while only a job outside T3 waits on its own cpu.max", () => {
+    // Host CPU PSI counts tasks held back by one cgroup's quota while most cores sit idle.
+    const capped = { ...quiet, cpuSome: 59.5, cpuIdle: 0.78 };
+    expect(HostResources.nextPressureLevels(levels({}), capped).cpu).toBe("none");
+    expect(HostResources.nextPressureLevels(levels({ cpu: "severe" }), capped).cpu).toBe("none");
+  });
+
   it("stops blaming memory once the agents recover while a job outside T3 keeps stalling", () => {
     const outside = { ...quiet, memorySome: 35, memoryFull: 33, memoryAvailableShare: 0.18 };
     let current = HostResources.nextPressureLevels(levels({}), {
