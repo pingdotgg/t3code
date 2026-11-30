@@ -160,6 +160,8 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  /** False when labels were asked for and could not be added; the pull request is open anyway. */
+  readonly labelsAdded?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -228,6 +230,7 @@ export class GitManager extends Context.Service<
        * without private pull requests.
        */
       readonly private?: boolean | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * For a caller whose own commands wait for a person: the push runs the repository's hooks
        * only when `approvedDigest` is the digest of what it would run, and otherwise fails with
@@ -578,12 +581,19 @@ function limitContext(value: string, maxChars: number): string {
 function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   if (item.type !== "command_execution" || item.output === undefined) return item;
   if (item.output.length <= PR_THREAD_COMMAND_OUTPUT_CHARS) return item;
-  return { ...item, output: `[truncated]\n${item.output.slice(-PR_THREAD_COMMAND_OUTPUT_CHARS)}` };
+  const tail = item.output.slice(-PR_THREAD_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
 }
 
 function shortenSha(sha: string | undefined): string | null {
   if (!sha) return null;
   return sha.slice(0, SHORT_SHA_LENGTH);
+}
+
+// Never cut a combining mark off its letter, or leave the first half of an emoji.
+function cutText(value: string, end: number): string {
+  while (end > 0 && /\p{M}/u.test(value.charAt(end))) end -= 1;
+  return value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
 function truncateText(
@@ -593,7 +603,7 @@ function truncateText(
   if (!value) return undefined;
   if (value.length <= maxLength) return value;
   if (maxLength <= 3) return "...".slice(0, maxLength);
-  return `${value.slice(0, Math.max(0, maxLength - 3)).trimEnd()}...`;
+  return `${cutText(value, Math.max(0, maxLength - 3)).trimEnd()}...`;
 }
 
 function withDescription(title: string, description: string | undefined) {
@@ -657,7 +667,11 @@ function sanitizeCommitMessage(
         (_, prefix: string, word: string) => prefix + word.toLowerCase(),
       )
     : trimmedSubject;
-  const safeSubject = subject.length > 0 ? subject.slice(0, 72).trimEnd() : "Update project files";
+  const safeSubject =
+    subject
+      .slice(0, 72)
+      .replace(/[\uD800-\uDBFF]$/u, "")
+      .trimEnd() || "Update project files";
   return {
     subject: safeSubject,
     body: generated.body.trim(),
@@ -673,7 +687,7 @@ function sanitizeProgressText(value: string): string | null {
   if (trimmed.length <= MAX_PROGRESS_TEXT_LENGTH) {
     return trimmed;
   }
-  return trimmed.slice(0, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
+  return cutText(trimmed, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
 }
 
 interface CommitAndBranchSuggestion {
@@ -3221,7 +3235,25 @@ export const make = Effect.gen(function* () {
         detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
       });
     }
-    return result;
+    if (input.labels === undefined) return result;
+    const project = yield* projects.getShell(input.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
+    const labelsAdded =
+      key !== null &&
+      (yield* pullRequests
+        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("GitManager.createPullRequest labels failed", {
+              errorTag: cause._tag,
+            }).pipe(Effect.as(false)),
+          ),
+        ));
+    return { ...result, labelsAdded };
   });
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */
@@ -4151,6 +4183,7 @@ export const make = Effect.gen(function* () {
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     branch: string | null,
+    recordCheckout: (branch: string) => Effect.Effect<void>,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
@@ -4175,7 +4208,18 @@ export const make = Effect.gen(function* () {
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
     yield* gitCore.createRef({ cwd, refName: resolvedBranch });
-    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
+    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+      Effect.tap(() => recordCheckout(resolvedBranch)),
+      // A failing post-checkout hook can leave HEAD on the new branch.
+      Effect.tapError(() =>
+        gitCore.readCurrentBranch(cwd).pipe(
+          Effect.flatMap((branch) =>
+            branch === resolvedBranch ? recordCheckout(resolvedBranch) : Effect.void,
+          ),
+          Effect.ignore,
+        ),
+      ),
+    );
 
     return {
       branchStep: { status: "created" as const, name: resolvedBranch },
@@ -4188,6 +4232,7 @@ export const make = Effect.gen(function* () {
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
+      const createdBranch = yield* Ref.make<string | undefined>(undefined);
 
       const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
         GitRunStackedActionResult,
@@ -4283,6 +4328,7 @@ export const make = Effect.gen(function* () {
             textGenerationSettings,
             input.cwd,
             initialStatus.branch,
+            (branch) => Ref.set(createdBranch, branch),
             input.commitMessage,
             input.filePaths,
           );
@@ -4387,13 +4433,16 @@ export const make = Effect.gen(function* () {
       return yield* runAction().pipe(
         Effect.ensuring(invalidateStatus(input.cwd)),
         Effect.tapError((error) =>
-          Effect.flatMap(Ref.get(currentPhase), (phase) =>
-            progress.emit({
+          Effect.gen(function* () {
+            const phase = yield* Ref.get(currentPhase);
+            const branch = yield* Ref.get(createdBranch);
+            yield* progress.emit({
               kind: "action_failed",
               phase: Option.getOrNull(phase),
               message: error.message,
-            }),
-          ),
+              ...(branch !== undefined ? { createdBranch: branch } : {}),
+            });
+          }),
         ),
       );
     },
