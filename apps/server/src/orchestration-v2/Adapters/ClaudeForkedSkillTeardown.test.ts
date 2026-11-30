@@ -276,10 +276,8 @@ it.effect.each(["Stop times out", "another query opens"] as const)(
         yield* Deferred.await(replacementOpened);
       }
       yield* TestClock.adjust("250 millis");
-      const timeoutReplacement =
-        transition === "Stop times out" ? yield* Effect.forkScoped(replacement) : undefined;
-      if (timeoutReplacement !== undefined) {
-        yield* Fiber.join(timeoutReplacement);
+      if (transition === "Stop times out") {
+        yield* replacement;
         yield* Queue.offer(replacementFrames, {
           ...started,
           task_id: "replacement-fork",
@@ -321,7 +319,7 @@ it.effect.each(["Stop times out", "another query opens"] as const)(
         outcomes.find((task) => task.nativeTaskRef?.nativeId === taskId)?.result,
         report,
       );
-      if (timeoutReplacement !== undefined) {
+      if (transition === "Stop times out") {
         yield* Queue.offer(replacementFrames, { ...notification, task_id: "replacement-fork" });
         yield* Queue.end(replacementFrames);
         const live = yield* runtime.events.pipe(
