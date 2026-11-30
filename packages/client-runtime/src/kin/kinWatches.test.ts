@@ -19,7 +19,7 @@ import {
   kinWatchLimitLine,
   kinWatchLine,
   kinWatchLogDay,
-  kinWatchLogRows,
+  kinWatchLogLines,
   kinWatchEmptyLine,
 } from "./kinWatches.ts";
 
@@ -213,20 +213,40 @@ describe("the log", () => {
         folded: { at: at("11:55"), count: 9, looks: [look("11:55"), look("11:10")] },
       },
     ];
-    expect(kinWatchLogRows(rows, words)).toEqual([
-      "14:10 · You asked · Closed a loop · Brightwell Labs' INV-11: INV-11 was paid on 25 Nov",
-      "13:25 · Worth another look · Spotted a problem · Build the quote page: the work failed",
-      "12:40 · Routine round · Checked work · Brightwell Labs' INV-11: nothing new",
-      "11:55 · 9 more looks, nothing new",
+    const read = (lines: ReturnType<typeof kinWatchLogLines>) =>
+      lines.map(({ title, detail }) => [title, detail]);
+    expect(read(kinWatchLogLines(rows, words))).toEqual([
+      ["Brightwell Labs' INV-11", "14:10 · Done: INV-11 was paid on 25 Nov · You asked"],
+      ["Build the quote page", "13:25 · Found a problem: the work failed · Second look"],
+      ["Brightwell Labs' INV-11", "12:40 · Checked the work: nothing new"],
+      ["9 more checks, nothing new", "11:55"],
     ]);
     expect(
-      kinWatchLogRows(
-        [{ _tag: "folded", folded: { at: at("03:15"), count: 41, looks: [] } }],
-        words,
+      read(
+        kinWatchLogLines(
+          [{ _tag: "folded", folded: { at: at("03:15"), count: 41, looks: [] } }],
+          words,
+        ),
       ),
-    ).toEqual(["03:15 · 41 looks, nothing new"]);
-    expect(kinWatchLogRows([{ _tag: "look", look: look("11:10") }], words)).toEqual([
-      "11:10 · Routine round · Nothing new · Brightwell Labs' INV-11",
+    ).toEqual([["41 checks, nothing new", "03:15"]]);
+    expect(read(kinWatchLogLines([{ _tag: "look", look: look("11:10") }], words))).toEqual([
+      ["Brightwell Labs' INV-11", "11:10 · Nothing new"],
+    ]);
+  });
+
+  it("drops a look that repeats the one above it word for word", () => {
+    const same = look("18:03", { did: "closed", outcome: "closed", line: "the work ran later" });
+    const lines = kinWatchLogLines(
+      [
+        { _tag: "look", look: same },
+        { _tag: "look", look: { ...same, lookId: "again" } },
+        { _tag: "look", look: look("17:10") },
+      ],
+      words,
+    );
+    expect(lines.map((line) => line.detail)).toEqual([
+      "18:03 · Done: the work ran later",
+      "17:10 · Nothing new",
     ]);
   });
 
@@ -241,7 +261,7 @@ describe("the log", () => {
   it("says the limit, and each empty state", () => {
     expect([KIN_WATCH_LOG_TITLE, KIN_WATCH_LOG_INTRO]).toEqual([
       "What Kin checked",
-      "Kin looks at open loops every 45 minutes, day and night.",
+      "Kin checks unfinished work every 45 minutes, day and night.",
     ]);
     expect(kinWatchLimitLine(Date.parse(at("18:20")), words)).toBe(
       "From 18:20 Kin only did the checks that need no model: today's daily limit was reached.",
