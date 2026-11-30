@@ -24,6 +24,8 @@ export interface ElectronMenuTemplateInput {
   readonly window: Electron.BrowserWindow;
   readonly template: readonly Electron.MenuItemConstructorOptions[];
   readonly frame?: Electron.WebFrameMain;
+  // Without it, Electron treats every opening as a mouse click and selects no item.
+  readonly sourceType?: Electron.PopupOptions["sourceType"];
 }
 
 const ElectronMenuOperation = Schema.Literals([
@@ -242,6 +244,7 @@ export const make = Effect.gen(function* () {
               Electron.Menu.buildFromTemplate([...input.template]).popup({
                 window: input.window,
                 ...(input.frame ? { frame: input.frame } : {}),
+                ...(input.sourceType ? { sourceType: input.sourceType } : {}),
               }),
             catch: (cause) =>
               new ElectronMenuOperationError({

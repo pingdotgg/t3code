@@ -776,6 +776,7 @@ export const make = Effect.gen(function* () {
           electronMenu.popupTemplate({
             window: ownerWindow,
             template: menuTemplate,
+            sourceType: params.menuSourceType,
             ...(params.frame ? { frame: params.frame } : {}),
           }),
         );
