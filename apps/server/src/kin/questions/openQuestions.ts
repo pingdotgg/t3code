@@ -2382,7 +2382,7 @@ export const openQuestionsSection = Effect.fn("KinQuestions.section")(function* 
   return {
     heading: openQuestionsHeading(who),
     body: [
-      "Like a fact already told, each is with them once: never put one to them again, on a card or in words; at most say it is open and what happens at its day. When they answer one of yours in words in its chat, kin_ask_close it as answered; withdraw yours when it no longer stands. Another agent's is that agent's to close. A task one of yours is about waits on its answer: never set it done.",
+      "Like a fact already told, each is with them once: put none to them again, on a card or in words; at most say it is open and what happens at its day. When they answer one of yours in words in its chat, close it with kin_ask close and their answer; withdraw yours with close alone when it no longer stands. Another agent's is that agent's to close. A task one of yours is about waits on its answer: leave it open until then.",
       ...(forWhom.size === 0
         ? []
         : [
@@ -2422,7 +2422,7 @@ export const askedForSection = Effect.fn("KinQuestions.askedForSection")(functio
   return {
     heading: OPEN_QUESTION_HEADINGS.askedHere,
     body: [
-      "Each waits on its person, with no default. When one answers, Kin says so here and wakes you to carry on; until then say it is with them, and don't ask again. Withdraw one with kin_ask_close when it no longer stands.",
+      "Each waits on its person, with no default. Their answer wakes you in their chat with you, and this chat hears only that it ended; until then say it is with them, and don't ask again. Withdraw one with kin_ask close when it no longer stands.",
       ...lines,
     ].join("\n"),
   };
@@ -2443,7 +2443,7 @@ export const redraftsSection = Effect.fn("KinQuestions.redraftsSection")(functio
     body: waiting
       .map(({ draft }) => {
         const party = draft.for === null ? "" : ` for ${draft.for.title} (${draft.for.key})`;
-        return `- ${draft.names.asker}'s ${DRAFT_WORDS[draft.kind]}${party}: its new draft goes up with kin_ask_person and draft, or doc_create with draft; Kin puts it back on ${draft.names.owner}'s Approve card and tells ${draft.names.asker} itself, so nothing needs relaying to ${draft.names.asker}.`;
+        return `- ${draft.names.asker}'s ${DRAFT_WORDS[draft.kind]}${party}: its new draft goes up with kin_ask and draft, or doc_create with draft; Kin puts it back on ${draft.names.owner}'s Approve card and tells ${draft.names.asker} itself, so nothing needs relaying to ${draft.names.asker}.`;
       })
       .join("\n"),
   };

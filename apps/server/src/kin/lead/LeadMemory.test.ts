@@ -1306,7 +1306,7 @@ it.live(
           .soft(
             oldCancel._tag === "Failure" ? oldCancel.failure.message : oldCancel.success.outcome,
           )
-          .toContain("Offer it to the owner with kin_ask");
+          .toContain("Finish what you can here and say what you'd do");
         const oldReplace = yield* service
           .defer(scope, {
             ...deferred,
@@ -1320,7 +1320,7 @@ it.live(
               ? oldReplace.failure.message
               : oldReplace.success.scheduled,
           )
-          .toContain("Offer it to the owner with kin_ask");
+          .toContain("Finish what you can here and say what you'd do");
         expect
           .soft((yield* KinSchedules.readSchedule(sql, orgId, olderRoutine))?.deletedAt)
           .toBeNull();

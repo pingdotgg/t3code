@@ -92,7 +92,7 @@ it.effect("a bank payment proposal is protected, Kin-written, and only records o
     yield* chat.act(rhea, { ...tap, clientActionId: "second" }).pipe(Effect.exit);
     const again = yield* proposeMoney(lead, input);
     assert.strictEqual(again.askId, opened.askId);
-    assert.match(again.note, /^Already asked:/);
+    assert.match(again.note, /^Already asked, unchanged:/);
     assert.strictEqual((yield* records.get(orgId, invoice.key))!.paid, 400_00);
     assert.deepStrictEqual(
       yield* sql`SELECT created_by_id AS person FROM kin_record_payments WHERE org_id = ${orgId}`,

@@ -188,14 +188,7 @@ it("every deferred Kin tool has a hint, no always-loaded tool has one, no hint r
     (word.length >= 4 && part.length >= 4 && (word.startsWith(part) || part.startsWith(word)));
   const misses = Object.entries(KIN_SEARCH_HINTS).flatMap(([name, hint]) => {
     const words = hint.split(" ");
-    // The money proposal hint is fixed for the release train.
-    const repeats = words.filter((word) =>
-      name
-        .split("_")
-        .some(
-          (part) => sharesName(word, part) && !(name === "money_propose" && word === "propose"),
-        ),
-    );
+    const repeats = words.filter((word) => name.split("_").some((part) => sharesName(word, part)));
     return words.length < 3 || words.length > 8 || repeats.length > 0 ? [`${name}: ${hint}`] : [];
   });
   assert.deepStrictEqual(misses, []);

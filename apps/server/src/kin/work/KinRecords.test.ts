@@ -813,7 +813,7 @@ it.effect("record_update changes only named fields, logs each change, and both o
       assert.include(paid.failure, {
         reason: "invalid_state",
         message:
-          "Only the owner or a co-owner marks a bill paid, by a tap. Nothing changed. If a bank debit paid it, offer kin_ask with action mark_bill_paid on that debit's key; else say the owner or a co-owner marks it paid on EXP-1's page in Money.",
+          "Only the owner or a co-owner marks a bill paid, by a tap. Nothing changed. If a bank debit paid it, put it to them with money_propose mark_bill_paid on that debit's key; else say the owner or a co-owner marks it paid on EXP-1's page in Money.",
       });
     assert.deepStrictEqual(yield* records.get(orgId, bill.key), unchanged);
     const createExpense = (title: string, state: "open" | "done") =>
@@ -868,7 +868,7 @@ it.effect("record_update changes only named fields, logs each change, and both o
         reason: "invalid_state",
         message:
           patch.state === "done"
-            ? `Only the owner or a co-owner marks a bill paid, by a tap. Nothing changed. If a bank debit paid it, offer kin_ask with action mark_bill_paid on that debit's key; else say the owner or a co-owner marks it paid on ${key}'s page in Money.`
+            ? `Only the owner or a co-owner marks a bill paid, by a tap. Nothing changed. If a bank debit paid it, put it to them with money_propose mark_bill_paid on that debit's key; else say the owner or a co-owner marks it paid on ${key}'s page in Money.`
             : `Only the owner or a co-owner puts a bill back to pay, on ${key}'s page in Money. Nothing changed.`,
         unchanged: true,
       })),
@@ -1797,7 +1797,7 @@ it.effect(
         "deal_stages",
         "touch_log",
       ]);
-      assert.lengthOf(Object.keys(KinWorkToolkit.tools), 24);
+      assert.lengthOf(Object.keys(KinWorkToolkit.tools), 25);
       for (const tool of Object.keys(KinWorkToolkit.tools))
         assert.strictEqual(yield* sharedToolAllowed(shared, tool, {}), view.has(tool), tool);
       // G06: tasks made for the people there, whoever holds them, are shared with the team.

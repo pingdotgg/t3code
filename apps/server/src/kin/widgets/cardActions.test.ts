@@ -643,7 +643,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.isTrue(explained.ok, JSON.stringify(explained.value));
       assert.strictEqual(
         beforeExplaining.value.message,
-        `${debit.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then offer kin_ask with record_bill on it and mark_bill_paid on ${debit.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
+        `${debit.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then money_propose record_bill on it and mark_bill_paid on ${debit.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
       );
       yield* kin.records.update(orgId, ownerWrites, debit.key, { state: "open" });
       yield* kin.records.create(orgId, ownerWrites, {

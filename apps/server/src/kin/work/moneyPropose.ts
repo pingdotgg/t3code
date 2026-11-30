@@ -11,6 +11,7 @@ import {
   inAskTurn,
   refuseAsk,
 } from "../questions/askTool.ts";
+import { ownerZone } from "./recordRows.ts";
 import { sensitiveShown } from "./sensitiveReads.ts";
 import { KinAsks } from "../questions/KinAsks.ts";
 import { draw } from "../widgets/cardActions.ts";
@@ -87,9 +88,10 @@ export const proposeMoney = (
       const { target } = yield* askRecipient(lead, chatId, input.to, true);
       const request = askRequest(lead, chatId, target, "money_propose", input);
       const previous = yield* asks.retry(request);
+      const zone = yield* ownerZone(lead.orgId);
       if (previous !== undefined) {
         yield* sensitiveShown(lead);
-        return askReceipt(previous);
+        return askReceipt(previous, zone);
       }
       const prepared = yield* draw(lead, chatId, action);
       const plan = prepared.plan;
@@ -126,7 +128,7 @@ export const proposeMoney = (
         blocks,
       });
       yield* sensitiveShown(lead);
-      return askReceipt(opened);
+      return askReceipt(opened, zone);
     }),
   );
 

@@ -37,6 +37,8 @@ import {
   type AskResult,
   type LeadAskInput,
 } from "../widgets/choiceCard.ts";
+import { timeIn } from "../work/money.ts";
+import { ownerZone } from "../work/recordRows.ts";
 import { unreadableBy } from "../work/teamView.ts";
 import { DRAFT_OPTIONS } from "./approval.ts";
 import { askDraft } from "./askPerson.ts";
@@ -175,9 +177,10 @@ export const askRecipient = Effect.fn("KinAskTool.recipient")(function* (
 type Receipt = Omit<Effect.Success<ReturnType<KinAsks["Service"]["open"]>>, "toldAt"> & {
   readonly toldAt?: string | null;
 };
-export const askReceipt = (opened: Receipt): typeof AskResult.Type => {
+export const askReceipt = (opened: Receipt, zone: string): typeof AskResult.Type => {
   const to = opened.where.personName;
-  const where = opened.where.ownerLevel ? "Waiting on you" : to + "'s chat with you";
+  const owners = opened.where.ownerLevel;
+  const where = owners ? "Waiting on you" : to + "'s chat with you";
   const toldAt = opened.toldAt ?? undefined;
   return {
     askId: opened.askId,
@@ -186,16 +189,26 @@ export const askReceipt = (opened: Receipt): typeof AskResult.Type => {
     ...(toldAt === undefined ? {} : { toldAt }),
     buttons: opened.buttons,
     note:
-      (opened.retry ? "Already asked: " : "Asked ") +
+      (opened.retry ? "Already asked, unchanged: " : "Asked ") +
       to +
-      " in " +
+      " on a card in " +
       where +
-      (toldAt === undefined ? "" : ", told at " + toldAt.slice(11, 16) + " UTC") +
-      ". Its buttons: " +
+      "." +
+      (toldAt === undefined
+        ? ""
+        : " Kin tells " +
+          (owners ? "them" : to) +
+          " at " +
+          timeIn(Date.parse(toldAt), zone).slice(11, 16) +
+          ".") +
+      " Its buttons: " +
       opened.buttons.join(", ") +
       ". Its id: " +
       opened.askId +
-      ". The answer comes back in the chat where they answer.",
+      (owners
+        ? ". Whichever owner answers, you are woken in your owner's chat with you"
+        : ". Their answer wakes you in their chat with you") +
+      "; any other chat hears only that it ended.",
   };
 };
 
@@ -284,7 +297,9 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
     where: row.recipient === "owner_level" ? "Waiting on you" : row.personName + "'s chat with you",
     buttons: [],
     note:
-      "Closed " + row.askId + (answer === undefined ? " without an answer." : " with their reply."),
+      answer === undefined
+        ? "Withdrew " + row.askId + ": its card takes no more answers."
+        : "Closed " + row.askId + " with their words as the answer.",
   };
 });
 
@@ -368,7 +383,8 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
 
   const request = askRequest(lead, chatId, target, "kin_ask", input);
   const previous = yield* asks.retry(request);
-  if (previous !== undefined) return askReceipt(previous);
+  const zone = yield* ownerZone(lead.orgId);
+  if (previous !== undefined) return askReceipt(previous, zone);
   const taskKeys = target === asker && target === direct ? yield* turnTaskKeys(lead) : [];
   const about = [...new Set([...(input.about ?? []), ...taskKeys])];
   const options =
@@ -486,5 +502,5 @@ export const askQuestion = Effect.fn("KinAskTool.ask")(function* (
     ...(dueAt === undefined ? {} : { dueAt }),
   });
   if (!opened.retry) yield* reopenAsked({ ...lead, personId: target, about });
-  return askReceipt(opened);
+  return askReceipt(opened, zone);
 });

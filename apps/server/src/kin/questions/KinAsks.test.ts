@@ -92,7 +92,7 @@ it.effect(
       assert.strictEqual((yield* call({ close: "JUNIPER-1" })).askId, opened.askId);
       const retried = yield* call(withKey);
       assert.strictEqual(retried.askId, opened.askId);
-      assert.match(retried.note, /^Already asked:/);
+      assert.match(retried.note, /^Already asked, unchanged:/);
       assert.isNotNull((yield* chat.readAsk([zoya], opened.askId)).widget.closedAt);
       const another = yield* call(args);
       assert.notStrictEqual(another.askId, opened.askId);

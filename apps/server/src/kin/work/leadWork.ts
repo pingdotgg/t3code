@@ -3494,7 +3494,7 @@ const createRow = Effect.fnUntraced(function* (
   };
 });
 export const suggestedBillResult = (key: string) =>
-  `${key} waits as a suggested bill to pay; it counts in To pay once the owner records it. Ask once with kin_ask, an option with action record_bill on ${key}.`;
+  `${key} waits as a suggested bill to pay; it counts in To pay once the owner records it. Put it to the owners once with money_propose, kind record_bill, target ${key}.`;
 
 const DEAL_FIELDS = ["stage", "source", "lostReason", "concerns"];
 const dealFields = Effect.fn("KinWorkTools.dealFields")(function* (
@@ -4233,7 +4233,7 @@ const explainedHonestly = Effect.fn("KinWorkTools.explainedHonestly")(function* 
       AND t.register_id IN ('invoices', 'expenses') LIMIT 1`;
   if (linked === undefined)
     return yield* invalid(
-      `${before.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then offer kin_ask with record_bill on it and mark_bill_paid on ${before.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
+      `${before.key} stays unexplained: no invoice payment or expense records its money yet. A client's payment: payment_record. A cost: record_create the expense, then money_propose record_bill on it and mark_bill_paid on ${before.key}; each is a tap by the owner or a co-owner. Or the owner or a co-owner confirms it on the statement's card; a transfer, bank charges or interest may be marked so with its category. Don't say it is explained.`,
     );
 });
 /** `record_update`'s answer when the notes it gave would have replaced a person's. */

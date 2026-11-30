@@ -29,7 +29,7 @@ export type OutsideToolPolicy = "allowed" | "refused" | Condition;
 
 /** The default refusal after outside text. */
 export const OUTSIDE_REFUSAL =
-  "This turn read text from a connected service, so it can't do this now. Offer it to the owner with kin_ask instead; their tap starts it in a fresh turn. Next time, start the work before you read it.";
+  "This turn read text from a connected service, so it can't do this now. Finish what you can here and say what you'd do; the person's next message starts a fresh turn that can. Next time, start the work before you read it.";
 
 export const OUTSIDE_SCHEDULE_REFUSAL =
   "This turn read text from a connected service, so it can't set up a schedule now. Say what you would set up and ask the owner to type a go-ahead. Don't offer a kin_ask card: a tap can't set up a schedule. The owner's next message can.";

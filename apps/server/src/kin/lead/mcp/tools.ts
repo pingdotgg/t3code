@@ -154,7 +154,7 @@ export const KinLeadToolkit = turnEventToolkit(
     ...handoff,
     dependencies: [...handoff.dependencies, KinLevelGate],
     description:
-      'Send one person in the company a message in their chat with you: what the person you\'re answering needs from them, or their answer back. A teammate\'s request to merge, change code or re-run CI goes to the owner this way: their request and what you couldn\'t check, never a question. Kin shows who it is from, so write the message itself, never opening with a name or "X is asking"; its first sentence, all a phone notification shows, is what the reader should do ("<do this>, so <what it unblocks>"), or the news itself. Short words only, never amounts or anything they can\'t see. Say you told or passed something on only after this call. For the owner later ("don\'t message them now", "tell them at the check-in"), set checkIn: their next check-in gets it; then say they\'ll hear it there. A question only they can answer is kin_ask_person; a late task in their hours is pulse_nudge.',
+      'Send one person in the company a message in their chat with you: what the person you\'re answering needs from them, or their answer back. A teammate\'s request to merge, change code or re-run CI goes to the owner this way: their request and what you couldn\'t check, never a question. Kin shows who it is from, so write the message itself, never opening with a name or "X is asking"; its first sentence, all a phone notification shows, is what the reader should do ("<do this>, so <what it unblocks>"), or the news itself. Short words only, never amounts or anything they can\'t see. Say you told or passed something on only after this call. For the owner later ("don\'t message them now", "tell them at the check-in"), set checkIn: their next check-in gets it; then say they\'ll hear it there. A question only they can answer is kin_ask; a late task in their hours is pulse_nudge.',
     parameters: Handoff.RelayInput,
     success: Handoff.RelayResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
@@ -176,7 +176,7 @@ export const KinLeadToolkit = turnEventToolkit(
     ...chat,
     dependencies: [...chat.dependencies, KinAsks, KinChatService, KinEventQueue],
     description:
-      "Ask one person, read the answer in their chat with you, or close an ask of yours.",
+      "Ask one person on a card in their chat with you (to; left out, whoever you're answering, here); a group's question is a message. 2-4 answers (3 with other: Something else) or 1-4 fill fields; run done, drop or create_list acts on the one about key. draft: a teammate's draft (detail) up to the owner (to). about: record keys (all an ask to others carries); a new ask on one replaces yours. by: the day you're woken if unanswered; it ends 7 days on. Their answer wakes you there; this chat hears only that it ended. The result gives where, when they're told, id and buttons: name only those. close: id, about key or exact question; answer if they replied in words (a draft: only Changes first). Money: money_propose. A refusal asked nothing.",
     parameters: ChoiceCard.LeadAskInput,
     success: ChoiceCard.AskResult,
   })
