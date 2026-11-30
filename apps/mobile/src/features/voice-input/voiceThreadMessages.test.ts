@@ -10,7 +10,9 @@ import {
   voiceItemLabel,
   voiceProgressDisplay,
   voiceQueueItems,
+  VOICE_MESSAGE_LABEL,
   voiceThreadStartOf,
+  withoutVoicePlaceholder,
   withVoiceMessages,
 } from "./voiceThreadMessages";
 
@@ -220,5 +222,13 @@ describe("the label of a failed recording", () => {
       "Could not reach the chat. Retry, or put the words in the draft.",
     );
     expect(failed("The recording could not be saved.")).toBe("The recording could not be saved.");
+  });
+});
+
+describe("withoutVoicePlaceholder", () => {
+  it("drops the stand-in label and keeps typed text and live words", () => {
+    expect(withoutVoicePlaceholder(VOICE_MESSAGE_LABEL)).toBe("");
+    expect(withoutVoicePlaceholder(`Typed first\n\n${VOICE_MESSAGE_LABEL}`)).toBe("Typed first");
+    expect(withoutVoicePlaceholder("Hallo das ist […]")).toBe("Hallo das ist […]");
   });
 });

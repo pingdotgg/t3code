@@ -1,10 +1,10 @@
 import { T, useGT } from "gt-react-native";
 import { View } from "react-native";
 
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { VoiceOutboxItem } from "./voiceOutbox";
 import { VoiceItemStatus } from "./VoiceMessageStatus";
+import { VoiceMessageWaveform } from "./VoiceMessageWaveform";
 import { voicePreviewText } from "./voiceThreadMessages";
 
 /**
@@ -27,17 +27,11 @@ export function NewChatVoiceMessage(props: {
         accessibilityLabel={words ? `${gt("Voice message")}: ${words}` : gt("Voice message")}
         className="max-w-[85%] gap-1.5 self-end rounded-[20px] bg-user-bubble px-4 py-3"
       >
-        <View className="flex-row items-center gap-1.5">
-          <SymbolView
-            name="mic"
-            size={12}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
-            <T>Voice message</T>
-          </Text>
-        </View>
+        <VoiceMessageWaveform
+          seed={item.id}
+          text={words}
+          accessibilityLabel={gt("Voice message")}
+        />
         {words ? (
           <Text className="text-base text-user-bubble-foreground" numberOfLines={8}>
             {words}

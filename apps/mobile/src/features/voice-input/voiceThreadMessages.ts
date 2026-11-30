@@ -47,6 +47,14 @@ export const voiceThreadStartOf = (item: Pick<VoiceOutboxItem, "id" | "previewTe
   placeholder: voicePreviewText(item.previewText) || VOICE_MESSAGE_LABEL,
 });
 
+/** A waiting voice message's text without the stand-in label; its bubble shows a waveform instead. */
+export const withoutVoicePlaceholder = (text: string) =>
+  text === VOICE_MESSAGE_LABEL
+    ? ""
+    : text.endsWith(`\n\n${VOICE_MESSAGE_LABEL}`)
+      ? text.slice(0, -(VOICE_MESSAGE_LABEL.length + 2))
+      : text;
+
 export const voiceItemText = (item: VoiceOutboxItem) =>
   [item.prefixText, voicePreviewText(item.previewText)].filter(Boolean).join("\n\n") ||
   VOICE_MESSAGE_LABEL;
