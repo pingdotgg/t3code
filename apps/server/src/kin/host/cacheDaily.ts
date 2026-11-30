@@ -1,4 +1,9 @@
-import type { KinCacheDailyInput, KinCacheDailyResult, KinOrgId } from "@t3tools/contracts";
+import {
+  KinGithubTrigger,
+  type KinCacheDailyInput,
+  type KinCacheDailyResult,
+  type KinOrgId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -16,6 +21,8 @@ import { dayIn } from "../work/money.ts";
 import { ownerZone, startOfDay } from "../work/recordRows.ts";
 
 type Tokens = KinCacheDailyResult["tokens"];
+type WakeUsage = NonNullable<KinCacheDailyResult["byWake"]>[number];
+type RoadUsage = NonNullable<KinCacheDailyResult["otherRoads"]>[number];
 type UsageByKind = Omit<KinCacheDailyResult["upkeep"], "byKind">;
 type Counts = {
   readonly kind: string;
@@ -34,6 +41,16 @@ type Metered = Tokens & {
   readonly reportedCostUsd: number | null;
 };
 
+type Breakdown = Omit<Metered, "model" | "reportedCostUsd"> & {
+  readonly scope: "wake" | "road";
+  readonly model: string | null;
+  readonly count: number;
+  readonly carried: number;
+  readonly fresh: number;
+  readonly postedNothing: number;
+  readonly withoutUsage: number;
+};
+
 export class KinCacheDaily extends Context.Service<
   KinCacheDaily,
   {
@@ -43,10 +60,11 @@ export class KinCacheDaily extends Context.Service<
   }
 >()("t3/kin/host/cacheDaily/KinCacheDaily") {}
 
+const zeroTokens = (): Tokens => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 const empty = (): UsageByKind => ({
   count: 0,
   failedOrWithoutUsage: 0,
-  tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+  tokens: zeroTokens(),
   budgetUnits: 0,
   costUsd: 0,
 });
@@ -67,6 +85,23 @@ const meteredLedger = `CASE WHEN u.type = 'object' THEN
     json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'),
     json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'),
     json_extract(u.value, '$.turnTokenUsage.outputTokens')) IS NOT NULL ELSE 0 END`;
+const ledgerRows = `json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u`;
+const ledgerMetrics = `CASE WHEN json_array_length(u.value, '$.turnTokenUsage.models') = 1
+    THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.models[0]'), w.model)
+    ELSE w.model END AS model,
+  MAX(0, COALESCE(json_extract(u.value, '$.turnTokenUsage.inputTokens'), 0)
+    - COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0)
+    - COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)) AS input,
+  COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0) AS cached,
+  COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0) AS written,
+  -- The cache lifetime Claude's adapter saw written; Kin's owner seat asks for an hour.
+  CASE WHEN json_extract(u.value, '$.tokenUsage.promptCacheTtlMs') >= 3600000
+    THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)
+    ELSE 0 END AS written1h,
+  COALESCE(json_extract(u.value, '$.turnTokenUsage.outputTokens'), 0) AS output`;
+const sumTokens = `SUM(input) AS input, SUM(cached) AS "cacheRead",
+  SUM(written) AS "cacheWrite", SUM(written1h) AS "cacheWrite1h", SUM(output) AS output`;
+
 const meteredRaw = `json_type(w.tokens_json, '$.input') IN ('integer', 'real') AND w.kind <> 'turn'`;
 // A compaction is stored as an upkeep row (sessionCompaction.ts) but is its own kind here.
 const kindOf = `CASE WHEN w.kind = 'upkeep' AND json_extract(w.carry_json, '$.action') = 'compaction'
@@ -98,7 +133,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
           AND json_type(w.carry_json, '$.reason') = 'text' THEN json_extract(w.carry_json, '$.reason')
         END AS reason,
         CASE WHEN ${sql.literal(meteredRaw)} OR EXISTS (
-          SELECT 1 FROM json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u
+          SELECT 1 FROM ${sql.literal(ledgerRows)}
           WHERE ${sql.literal(meteredLedger)}
         ) THEN 1 ELSE 0 END AS metered
       FROM kin_wakeups w
@@ -126,29 +161,140 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
         json_extract(w.tokens_json, '$.cost') AS reported
       FROM wakeups w WHERE ${sql.literal(meteredRaw)}
       UNION ALL
-      SELECT w.kind,
-        CASE WHEN json_array_length(u.value, '$.turnTokenUsage.models') = 1
-          THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.models[0]'), w.model)
-          ELSE w.model END AS model,
-        MAX(0, COALESCE(json_extract(u.value, '$.turnTokenUsage.inputTokens'), 0)
-          - COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0)
-          - COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)) AS input,
-        COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0) AS cached,
-        COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0) AS written,
-        -- The cache lifetime Claude's adapter saw written; Kin's owner seat asks for an hour.
-        CASE WHEN json_extract(u.value, '$.tokenUsage.promptCacheTtlMs') >= 3600000
-          THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)
-          ELSE 0 END AS written1h,
-        COALESCE(json_extract(u.value, '$.turnTokenUsage.outputTokens'), 0) AS output,
-        NULL AS reported
-      FROM wakeups w, json_each(CASE WHEN json_type(w.tokens_json) = 'array' THEN w.tokens_json END) u
+      SELECT w.kind, ${sql.literal(ledgerMetrics)}, NULL AS reported
+      FROM wakeups w, ${sql.literal(ledgerRows)}
       WHERE ${sql.literal(meteredLedger)}
     )
-    SELECT kind, model, SUM(input) AS input, SUM(cached) AS "cacheRead",
-      SUM(written) AS "cacheWrite", SUM(written1h) AS "cacheWrite1h", SUM(output) AS output,
-      SUM(reported) AS "reportedCostUsd"
+    SELECT kind, model, ${sql.literal(sumTokens)}, SUM(reported) AS "reportedCostUsd"
     FROM usage GROUP BY kind, model, reported IS NOT NULL ORDER BY kind, model, reported IS NOT NULL`;
-  return { localDate, counts, metered };
+  const breakdown = yield* sql<Breakdown>`
+    WITH activity AS MATERIALIZED (
+      SELECT 'wake' AS scope,
+        CASE e.tag
+          -- Check-ins and rules can also carry outside-arrival metadata.
+          WHEN 'pulse' THEN CASE
+            WHEN NOT json_valid(e.json) THEN 'pulse.other'
+            WHEN json_type(e.json, '$.checkIn') IS NOT NULL THEN 'pulse.check_in'
+            WHEN json_type(e.json, '$.rule') IS NOT NULL THEN 'pulse.mail_rule'
+            WHEN json_type(e.json, '$.arrivalId') IS NOT NULL OR json_type(e.json, '$.outside') IS NOT NULL
+              THEN 'pulse.outside'
+            ELSE 'pulse.other' END
+          WHEN 'github' THEN CASE
+            WHEN json_valid(e.json) THEN CASE
+              WHEN json_extract(e.json, '$.eventName') IN ${sql.in(KinGithubTrigger.fields.kind.literals)}
+                THEN 'github.' || json_extract(e.json, '$.eventName')
+              ELSE 'github' END
+            ELSE 'github' END
+          ELSE COALESCE(e.tag, 'unknown')
+        END AS kind,
+        w.status = 'completed' AS counted, w.posted_at IS NULL AS silent,
+        json_extract(w.carry_json, '$.sent') AS sent, w.model, w.tokens_json
+      FROM kin_wakeups w
+      -- The queue stores its first claim first, and only appends later steering claims.
+      LEFT JOIN kin_events e ON e.org_id = w.org_id
+        AND e.event_id = CASE WHEN json_valid(w.event_ids) THEN json_extract(w.event_ids, '$[0]') END
+      WHERE w.kind = 'turn' AND ${inDay}
+      UNION ALL
+      SELECT 'road', 'helpers', 1, 0, NULL, '', tokens_json
+      FROM kin_task_charges WHERE org_id = ${orgId} AND day = ${localDate}
+      UNION ALL
+      SELECT 'road', 'dream', 1, 0, NULL, '', tokens_json
+      FROM kin_dream_charges WHERE org_id = ${orgId} AND day = ${localDate}
+    ), usage AS (
+      SELECT w.scope, w.kind, ${sql.literal(ledgerMetrics)}
+      FROM activity w, ${sql.literal(ledgerRows)} WHERE ${sql.literal(meteredLedger)}
+    )
+    SELECT scope, kind, NULL AS model,
+      COUNT(*) FILTER (WHERE counted) AS count,
+      COUNT(*) FILTER (WHERE counted AND sent IN ('carried', 'refill')) AS carried,
+      COUNT(*) FILTER (WHERE counted AND sent = 'fresh') AS fresh,
+      COUNT(*) FILTER (WHERE counted AND silent) AS "postedNothing",
+      COUNT(*) FILTER (WHERE counted AND NOT EXISTS (
+        SELECT 1 FROM ${sql.literal(ledgerRows)} WHERE ${sql.literal(meteredLedger)}
+      )) AS "withoutUsage",
+      0 AS input, 0 AS "cacheRead", 0 AS "cacheWrite", 0 AS "cacheWrite1h", 0 AS output
+    FROM activity w GROUP BY scope, kind
+    UNION ALL
+    SELECT scope, kind, model, 0, 0, 0, 0, 0, ${sql.literal(sumTokens)}
+    FROM usage GROUP BY scope, kind, model
+    ORDER BY scope, kind, model`;
+  return { localDate, counts, metered, breakdown };
+});
+
+const priceInput = ({
+  model,
+  input,
+  cacheRead,
+  cacheWrite,
+  cacheWrite1h,
+  output,
+  reportedCostUsd,
+}: Omit<Metered, "kind">) => ({
+  model,
+  cacheCreation1hTokens: cacheWrite1h,
+  totals: {
+    uncachedInputTokens: input,
+    cachedInputTokens: cacheRead,
+    cacheCreationTokens: cacheWrite,
+    outputTokens: output,
+    reasoningTokens: 0,
+  },
+  reportedCostUsd,
+});
+
+const splitUsage = Effect.fn("KinCacheDaily.splitUsage")(function* (
+  usage: UsageService.UsageService["Service"],
+  rows: ReadonlyArray<Breakdown>,
+) {
+  const priceInputs = rows.flatMap((row) =>
+    row.model === null || row.model === ""
+      ? []
+      : [priceInput({ ...row, model: row.model, reportedCostUsd: null })],
+  );
+  const prices = yield* usage
+    .priceAggregatedUsage(priceInputs)
+    .pipe(Effect.orElseSucceed(() => []));
+  let nextPrice = 0;
+  const wakes = new Map<string, WakeUsage>();
+  const emptyRoad = (kind: RoadUsage["kind"]): RoadUsage => ({
+    kind,
+    threads: 0,
+    tokens: zeroTokens(),
+    costUsd: 0,
+  });
+  const roads = { helpers: emptyRoad("helpers"), dream: emptyRoad("dream") };
+  for (const row of rows) {
+    // NULL marks the count row; an empty model marks metered tokens that can't be priced.
+    const costUsd =
+      row.model === null
+        ? row.withoutUsage > 0
+          ? null
+          : 0
+        : row.model === ""
+          ? null
+          : (prices[nextPrice++] ?? null);
+    if (row.scope === "wake") {
+      const prior = wakes.get(row.kind);
+      wakes.set(row.kind, {
+        kind: row.kind,
+        turns: (prior?.turns ?? 0) + row.count,
+        carried: (prior?.carried ?? 0) + row.carried,
+        fresh: (prior?.fresh ?? 0) + row.fresh,
+        postedNothing: (prior?.postedNothing ?? 0) + row.postedNothing,
+        tokens: addTokens(prior?.tokens ?? zeroTokens(), row),
+        costUsd: addCost(prior === undefined ? 0 : prior.costUsd, costUsd),
+      });
+    } else if (row.kind === "helpers" || row.kind === "dream") {
+      const prior = roads[row.kind];
+      roads[row.kind] = {
+        ...prior,
+        threads: prior.threads + row.count,
+        tokens: addTokens(prior.tokens, row),
+        costUsd: addCost(prior.costUsd, costUsd),
+      };
+    }
+  }
+  return { byWake: [...wakes.values()], otherRoads: [roads.helpers, roads.dream] };
 });
 
 const make = Effect.gen(function* () {
@@ -159,28 +305,14 @@ const make = Effect.gen(function* () {
     localDate: requested,
   }) {
     const now = yield* Clock.currentTimeMillis;
-    const { localDate, counts, metered } = yield* NodeSqliteClient.readOnly(
+    const { localDate, counts, metered, breakdown } = yield* NodeSqliteClient.readOnly(
       sql.withTransaction(
         readDay(orgId, requested, now).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
       ),
     );
+    // Keep road-only models from refreshing the rate card before the legacy figure is priced.
     const prices = yield* usage
-      .priceAggregatedUsage(
-        metered.map(
-          ({ model, input, cacheRead, cacheWrite, cacheWrite1h, output, reportedCostUsd }) => ({
-            model,
-            cacheCreation1hTokens: cacheWrite1h,
-            totals: {
-              uncachedInputTokens: input,
-              cachedInputTokens: cacheRead,
-              cacheCreationTokens: cacheWrite,
-              outputTokens: output,
-              reasoningTokens: 0,
-            },
-            reportedCostUsd,
-          }),
-        ),
-      )
+      .priceAggregatedUsage(metered.map(priceInput))
       .pipe(Effect.orElseSucceed(() => metered.map(() => null)));
 
     const byKind = new Map<string, UsageByKind>([["turn", empty()]]);
@@ -245,6 +377,7 @@ const make = Effect.gen(function* () {
       turnCostUsd,
       costPerTurnUsd: turn.count === 0 || combined === null ? null : combined / turn.count,
       upkeep: { ...upkeep, byKind: kinds },
+      ...(yield* splitUsage(usage, breakdown)),
     };
   });
   return KinCacheDaily.of({ day });

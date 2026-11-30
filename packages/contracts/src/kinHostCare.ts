@@ -405,6 +405,29 @@ export const KinCacheDailyResult = Schema.Struct({
     ...CacheUpkeep,
     byKind: Schema.Array(Schema.Struct({ kind: Schema.String, ...CacheUpkeep })),
   }),
+  byWake: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.String,
+        turns: NonNegativeInt,
+        carried: NonNegativeInt,
+        fresh: NonNegativeInt,
+        postedNothing: NonNegativeInt,
+        tokens: CacheTokens,
+        costUsd: Schema.NullOr(CacheAmount),
+      }),
+    ),
+  ),
+  otherRoads: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["helpers", "dream"]),
+        threads: NonNegativeInt,
+        tokens: CacheTokens,
+        costUsd: Schema.NullOr(CacheAmount),
+      }),
+    ),
+  ),
 });
 export type KinCacheDailyResult = typeof KinCacheDailyResult.Type;
 
