@@ -368,6 +368,10 @@ describe("pull request timeline", () => {
         "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
         "Checked the cache first and it was stale.",
       ],
+      ["Please re**start** the job.", "Please restart the job."],
+      ["Run `make`.\n\nThen check CI.", "Run make. Then check CI."],
+      ["Linux![passing](https://example.com/linux.svg)Windows", "Linux Windows"],
+      ["# Plan\n- **one**\n- two  \nthree\n\n| a | b |\n|---|---|", "Plan one two three a b"],
     ] as const) {
       expect(
         pullRequestLinkSubject(`${pr}#issuecomment-5`, {
@@ -1754,18 +1758,34 @@ describe("pull request panel context beside a thread", () => {
     expect(pullRequestPanelContext(thread, surface(2))).toBe("page");
   });
 
-  it("falls back to the legacy fields only for a thread with no link list", () => {
+  it("falls back to the legacy fields only for a thread with no link list and matches the repository case-insensitively", () => {
     const legacy = {
       projectId: "proj-a",
       repository: "pingdotgg/t3code",
       number: 3,
       url: "https://github.com/pingdotgg/t3code/pull/3",
     };
+    const mixedCaseLegacy = {
+      ...legacy,
+      repository: "PingDotGG/T3Code",
+    };
     expect(
       pullRequestPanelContext({ projectId: "proj-a", linkedPullRequest: legacy }, surface(3)),
     ).toBe("thread");
     expect(
       pullRequestPanelContext({ projectId: "proj-a", branchPullRequest: legacy }, surface(3)),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", linkedPullRequest: legacy },
+        surface(3, { repository: "PingDotGG/T3Code" }),
+      ),
+    ).toBe("thread");
+    expect(
+      pullRequestPanelContext(
+        { projectId: "proj-a", branchPullRequest: mixedCaseLegacy },
+        surface(3),
+      ),
     ).toBe("thread");
     expect(pullRequestPanelContext({ projectId: "proj-a", pullRequests: [] }, surface(3))).toBe(
       "page",

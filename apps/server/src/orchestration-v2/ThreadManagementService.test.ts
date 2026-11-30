@@ -386,6 +386,117 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
   }),
 );
 
+it.effect(
+  "waitForThread without runId skips a queued run cancelled while an earlier run is active",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:wait-cancelled-queued");
+      const threadId = ThreadId.make("thread:thread-management:wait-cancelled-queued");
+      const activeRunId = RunId.make("run:thread-management:wait-cancelled-queued:1");
+      const cancelledRunId = RunId.make("run:thread-management:wait-cancelled-queued:2");
+      let subscribed = yield* Deferred.make<void>();
+      const cancellationRead = yield* Deferred.make<void>();
+      const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+      let runs = [
+        {
+          id: activeRunId,
+          ordinal: 1,
+          status: "running" as OrchestrationV2Run["status"],
+          startedAt: at(0),
+          completedAt: null as DateTime.Utc | null,
+        },
+        {
+          id: cancelledRunId,
+          ordinal: 2,
+          status: "queued" as OrchestrationV2Run["status"],
+          startedAt: null,
+          completedAt: null as DateTime.Utc | null,
+        },
+      ];
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            awaitRestartContinuation: () => Effect.never,
+            streamStoredEventsFrom: (input) =>
+              input?.eventType === "run.updated"
+                ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                    Stream.drain,
+                    Stream.concat(Stream.fromQueue(events)),
+                  )
+                : Stream.never,
+            getThreadRecords: () =>
+              Effect.gen(function* () {
+                const snapshot = runs;
+                if (snapshot[1]?.status === "cancelled" && snapshot[0]?.status === "running") {
+                  yield* Deferred.succeed(cancellationRead, undefined);
+                }
+                return {
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs: snapshot,
+                } as unknown as OrchestrationV2ThreadProjection;
+              }),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+
+      const whileQueued = yield* service
+        .waitForThread({ projectId, threadId, timeoutMs: 60 * 60 * 1_000 })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(subscribed);
+      runs = [runs[0]!, { ...runs[1]!, status: "cancelled", completedAt: at(1) }];
+      yield* Queue.offer(events, {
+        sequence: 1,
+        event: { type: "run.updated", threadId, payload: runs[1] },
+      } as unknown as OrchestrationV2StoredEvent);
+      yield* Deferred.await(cancellationRead);
+      runs = [{ ...runs[0]!, status: "completed", completedAt: at(2) }, runs[1]!];
+      yield* Queue.offer(events, {
+        sequence: 2,
+        event: { type: "run.updated", threadId, payload: runs[0] },
+      } as unknown as OrchestrationV2StoredEvent);
+      expect(yield* Fiber.join(whileQueued)).toMatchObject({
+        timedOut: false,
+        run: { id: activeRunId, status: "completed" },
+      });
+
+      subscribed = yield* Deferred.make<void>();
+      runs = [{ ...runs[0]!, status: "running", completedAt: null }, runs[1]!];
+      const afterCancel = yield* service
+        .waitForThread({ projectId, threadId, timeoutMs: 60 * 60 * 1_000 })
+        .pipe(Effect.forkChild);
+      yield* Effect.race(Deferred.await(subscribed), Fiber.await(afterCancel));
+      expect(yield* Deferred.isDone(subscribed)).toBe(true);
+      runs = [{ ...runs[0]!, status: "completed", completedAt: at(2) }, runs[1]!];
+      yield* Queue.offer(events, {
+        sequence: 3,
+        event: { type: "run.updated", threadId, payload: runs[0] },
+      } as unknown as OrchestrationV2StoredEvent);
+      expect(yield* Fiber.join(afterCancel)).toMatchObject({
+        timedOut: false,
+        run: { id: activeRunId, status: "completed" },
+      });
+
+      const afterCompleted = yield* service.waitForThread({
+        projectId,
+        threadId,
+        timeoutMs: 60 * 60 * 1_000,
+      });
+      expect(afterCompleted).toMatchObject({
+        timedOut: false,
+        run: { id: activeRunId, status: "completed" },
+      });
+    }),
+);
+
 it.effect("waitForThread can wait past an ended run for the thread's delegated work", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-delegated");
