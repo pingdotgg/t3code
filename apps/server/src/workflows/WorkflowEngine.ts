@@ -845,12 +845,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // Retry stops that failed or were cut short after the run ended.
     for (const row of yield* store.cancelsCutShort(END_STEP)) {
       if (cancelling.has(row.run_id) || ending.has(row.run_id)) continue;
-      cancelling.add(row.run_id);
-      yield* Effect.gen(function* () {
-        const engine = byTag.get(row.engine_tag);
-        if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
-        yield* stopSteps(row.run_id);
-      }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(row.run_id))));
+      const engine = byTag.get(row.engine_tag);
+      if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
+      yield* stopSteps(row.run_id);
     }
     // A run that ended without its parent hearing of it. Telling twice is harmless.
     for (const child of yield* store.untold) yield* ended(child.run_id);
@@ -1221,7 +1218,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
     function* (runId, reason) {
       const row = yield* requireRun(runId);
-      if (row.ended_at !== null || cancelling.has(runId)) return;
+      if (row.ended_at !== null) return;
       const engine = byTag.get(row.engine_tag);
       cancelling.add(runId);
       yield* Effect.gen(function* () {
