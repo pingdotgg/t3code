@@ -99,7 +99,8 @@ async fn new_thread_uses_the_primary_scratch_project_and_launches_the_first_mess
         window.render_frame(cx);
         let filter = window.find_by_label("Filter by project").bounds();
         let new_thread = window.find_by_label("New thread").bounds();
-        assert_eq!(filter.right(), new_thread.left());
+        // One rounded group, 2px apart (`thread_list.rs`, the browser toolbar's gap).
+        assert_eq!(filter.right() + gpui_kit::px(2.0), new_thread.left());
     })
     .expect("sidebar actions");
     click_row(cx, window, "New thread", MouseButton::Left);
