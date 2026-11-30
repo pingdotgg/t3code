@@ -2028,7 +2028,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (
               prefix.cursor !== start ||
               overlap.cursor !== end ||
-              !prefix.output.endsWith("\uFFFD") ||
               removed <= 0 ||
               removed > 3 ||
               !text.startsWith("\uFFFD".repeat(removed)) ||
