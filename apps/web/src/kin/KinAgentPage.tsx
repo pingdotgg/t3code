@@ -16,7 +16,8 @@ import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { kinDocMarkdown } from "@t3tools/client-runtime/kin/kinChatFeed";
 import { kinCheckInLine } from "@t3tools/client-runtime/kin/kinCheckIns";
 import {
-  kinDomainLabel,
+  kinAgentArea,
+  kinAgentInHand,
   kinLeadModelName,
   kinLeadOwnerSeesLine,
   kinLeadTrackingDetail,
@@ -120,6 +121,12 @@ function KinAgentSheet(props: { readonly target: KinAgentPageTarget }) {
   const own = leads?.leads.find((lead) => lead.agentId === agentId);
   const contact = leads?.contacts?.find((one) => one.agentId === agentId);
   const name = own?.name ?? contact?.name ?? "Agent";
+  const subtitle =
+    own === undefined
+      ? null
+      : [kinAgentArea(own), working.has(agentId) ? "Working now" : null]
+          .filter((part) => part !== null)
+          .join(" · ") || null;
   return (
     <Sheet open onOpenChange={(open) => (open ? undefined : closePage())}>
       <SheetPopup side="right">
@@ -128,12 +135,7 @@ function KinAgentSheet(props: { readonly target: KinAgentPageTarget }) {
             <KinAvatar avatar={kinAgentAvatar(agentId)} />
             <div className="flex min-w-0 flex-col">
               <SheetTitle>{name}</SheetTitle>
-              {own === undefined ? null : (
-                <SheetDescription>
-                  {kinDomainLabel(own.domain)}
-                  {working.has(agentId) ? " · Working now" : ""}
-                </SheetDescription>
-              )}
+              {subtitle === null ? null : <SheetDescription>{subtitle}</SheetDescription>}
             </div>
           </div>
         </SheetHeader>
@@ -656,7 +658,9 @@ function AgentCharacter(props: {
           </details>
           <div className="flex flex-col gap-1">
             <p className="text-sm font-medium">{KIN_AGENT_PAGE.ownPart}</p>
-            <p className="text-xs text-muted-foreground">{KIN_AGENT_PAGE.ownPartHint}</p>
+            {editor === null ? null : (
+              <p className="text-xs text-muted-foreground">{KIN_AGENT_PAGE.ownPartHint}</p>
+            )}
             {editor ??
               (parts.own.trim() === "" ? (
                 <p className="text-sm text-muted-foreground">{KIN_AGENT_PAGE.ownPartEmpty}</p>
@@ -666,7 +670,9 @@ function AgentCharacter(props: {
           </div>
         </>
       )}
-      <p className="text-xs text-muted-foreground">{KIN_AGENT_PAGE.characterRule}</p>
+      {editor === null ? null : (
+        <p className="text-xs text-muted-foreground">{KIN_AGENT_PAGE.characterRule}</p>
+      )}
       {problem === null ? null : (
         <p role="alert" className="text-xs text-destructive-foreground">
           {problem}
@@ -737,15 +743,16 @@ function AgentInHand(props: {
   const { lead, environmentId, orgId } = props;
   const retired = lead.retired !== undefined;
   const names = useKinWorkDirectory({ environmentId, orgId }, true).names;
+  const inHand = kinAgentInHand(lead.tracking);
   return (
     <KinAgentSection title={retired ? "On hold" : KIN_AGENT_PAGE.activity}>
-      {lead.tracking.length === 0 ? (
+      {inHand.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {retired ? KIN_AGENT_PAGE.nothingWaiting : "Nothing in hand right now."}
+          {retired ? KIN_AGENT_PAGE.nothingWaiting : KIN_AGENT_PAGE.activityNone}
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
-          {lead.tracking.map((item, index) => {
+          {inHand.map((item, index) => {
             const detail = kinLeadTrackingDetail(item, undefined, undefined, names);
             return (
               // Titles can repeat and items carry no id; the host's order is stable.

@@ -341,9 +341,19 @@ export function kinAgentRowLine(
   const intro = lead.intro?.trim() ?? "";
   if (intro !== "") return intro;
   if ((lead.roleTags ?? []).length > 0) return (lead.roleTags ?? []).join(", ");
+  return kinAgentArea(lead);
+}
+
+/** An agent's area under its name, or null when the name already says it ("Chief of staff"). */
+export function kinAgentArea(lead: Pick<KinLeadProfile, "name" | "domain">): string | null {
   const area = kinDomainLabel(lead.domain);
   return area === "" || lead.name.toLowerCase().includes(area.toLowerCase()) ? null : area;
 }
+
+/** What an agent has in hand: its routines are listed under Check-ins, so they aren't repeated. */
+export const kinAgentInHand = <T extends Pick<KinLeadTracking, "kind">>(
+  tracking: ReadonlyArray<T>,
+): ReadonlyArray<T> => tracking.filter((item) => item.kind !== "scheduled");
 
 /** Settings → Agents. */
 export const KIN_AGENTS_PAGE = {
