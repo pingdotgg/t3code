@@ -73,6 +73,7 @@ import * as ChatWake from "../lead/ChatWake.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { presetDefinition } from "../work/registers.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
+import { KinAsks } from "./KinAsks.ts";
 import * as Provision from "../lead/KinLeadProvision.ts";
 import * as Reach from "../lead/Reach.ts";
 import * as People from "../people/KinPeople.ts";
@@ -1526,6 +1527,153 @@ const askingTeam = Effect.gen(function* () {
     wakeQueued,
   };
 });
+
+// Every poster of a card, to Dev while he is away and while he is free: held, the card's
+// message is quiet for good (every later push of it a badge); free, it notifies as before.
+it.effect(
+  "a card to someone on hold posts quiet, from every poster; to someone free, as before",
+  () =>
+    Effect.andThen(
+      TestClock.setTime(IST_MON_1130),
+      Effect.gen(function* () {
+        const team = yield* askingTeam;
+        const { sql, orgId, services, chatOf, chiefChat, askFor, wakeOn, cardOf } = team;
+        const org = KinOrgId.make(orgId);
+        const chief = KinAgentId.make("chief");
+        const dev = KinPersonId.make("dev");
+        const devChat = yield* chiefChat("dev");
+        const gate = Context.get(services, KinLevelGate);
+        const asks = Context.get(services, KinAsks);
+        yield* team.signIn("dev");
+        const card = (n: string) => ({
+          chatId: devChat,
+          clientMessageId: n,
+          question: `Is ${n} still on?`,
+          options: [{ label: "Yes" }, { label: "No" }],
+          untilAnswered: true as const,
+        });
+        const widgetOfAsk = (askId: string) =>
+          sql<{ widgetId: string }>`SELECT widget_id AS "widgetId" FROM kin_asks
+          WHERE ask_id = ${askId}`.pipe(Effect.map((rows) => rows[0]!.widgetId));
+        // Kin's own ask record, opened by the host between turns.
+        const askRecord = (n: string) =>
+          asks
+            .open({
+              source: "host",
+              render: () => ({ question: `Is ${n} booked?`, options: card(n).options }),
+              orgId: org,
+              agentId: chief,
+              askerChatId: chatOf("chief"),
+              to: dev,
+              about: [],
+              clientId: n,
+            })
+            .pipe(Effect.flatMap((opened) => widgetOfAsk(opened.askId)));
+        const posters = (n: string, rhea: KinWakeupId) =>
+          [
+            [
+              "kin_ask_person, direct",
+              askFor("chief", rhea, { to: "Dev", intent: `direct ${n}`, about: [] }).pipe(
+                Effect.flatMap((asked) => cardOf(asked.questionId)),
+                Effect.map((row) => row.widgetId!),
+              ),
+            ],
+            [
+              "kin_ask_person, a press",
+              gate
+                .askToOnPress(team.lead("chief", rhea), dev, card(`press ${n}`), () => Effect.void)
+                .pipe(Effect.map((widget) => (widget as KinWidget).widgetId)),
+            ],
+            ...(["a redraft", "a facts card", "a facts card replacing another"] as const).map(
+              (name) =>
+                [
+                  name,
+                  gate
+                    .askTo(team.lead("chief", rhea), dev, card(`${name} ${n}`), () => Effect.void)
+                    .pipe(Effect.map((widget) => (widget as KinWidget).widgetId)),
+                ] as const,
+            ),
+            [
+              "the legacy direct ask",
+              // In Rhea's own chat, to her: her turn's own question (`kin_ask`'s gate post).
+              gate
+                .ask(team.lead("chief", rhea), {
+                  ...card(`legacy ${n}`),
+                  chatId: chatOf("chief"),
+                })
+                .pipe(Effect.map((widget) => widget.widgetId)),
+            ],
+          ] as const;
+        const silentOf = (widgetId: string) =>
+          sql<{ silent: number }>`SELECT m.silent FROM kin_messages m JOIN kin_widgets w
+          ON w.org_id = m.org_id AND w.message_id = m.message_id
+          WHERE w.widget_id = ${widgetId}`.pipe(Effect.map((rows) => rows[0]?.silent));
+        for (const held of [true, false]) {
+          const n = held ? "held" : "free";
+          const hold = (personId: string) =>
+            sql`UPDATE kin_people SET away_until = ${held ? "2026-11-30" : null}
+              WHERE person_id = ${personId}`;
+          yield* hold("dev");
+          yield* sql`UPDATE kin_wakeups SET status = 'completed' WHERE status = 'running'`;
+          yield* sql`UPDATE kin_events SET state = 'done' WHERE state = 'queued'`;
+          assert.strictEqual(
+            yield* silentOf(yield* askRecord(n)),
+            held ? 1 : 0,
+            `the ask record, ${n}`,
+          );
+          const rhea = yield* wakeOn(
+            "chief",
+            "rhea",
+            chatOf("chief"),
+            `Ask Dev about the ${n} van.`,
+          );
+          // Her line is a quarter of an hour old: it no longer makes her free there (`holdFor`).
+          yield* sql`UPDATE kin_messages SET created_at = ${DateTime.formatIso(DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 15 * 60_000))}
+            WHERE author_person_id = ${team.owner.personId}`;
+          for (const [name, post] of posters(n, rhea)) {
+            // The legacy direct ask is Rhea's own, in her chat: she is the one held for it.
+            const hers = name === "the legacy direct ask";
+            if (hers) yield* hold(team.owner.personId);
+            assert.strictEqual(yield* silentOf(yield* post), held ? 1 : 0, `${name}, ${n}`);
+            if (hers)
+              yield* sql`UPDATE kin_people SET away_until = NULL
+                WHERE person_id = ${team.owner.personId}`;
+          }
+          // The legacy re-raise of one asked for Rhea, at its day.
+          const raised = yield* askFor("chief", rhea, {
+            to: "Dev",
+            intent: `raise ${n}`,
+            about: [],
+          });
+          const now = yield* Clock.currentTimeMillis;
+          yield* sql`UPDATE kin_questions SET act_at = ${now} WHERE question_id = ${raised.questionId}`;
+          yield* settle(orgId, now);
+          const raise = (yield* questionRow(sql, raised.questionId)).raiseWidget;
+          assert.isNotNull(raise, n);
+          assert.strictEqual(yield* silentOf(raise!), held ? 1 : 0, `the legacy re-raise, ${n}`);
+          // The compatibility post of a question stored before cards posted at once: it waits out
+          // his hold by its own check, and posts once he is free.
+          yield* sql`INSERT INTO kin_questions (question_id, org_id, agent_id, person_id, chat_id, kind,
+            widget_id, question, options_json, default_label, safe, about, intent, asked_at, due_at,
+            act_at, state, for_chat_id, for_person_id, card_json, draft_json)
+          VALUES (${`q-stored-${n}`}, ${orgId}, 'chief', 'dev', ${devChat}, 'card', NULL,
+            'Is the stored van on?', '[]', NULL, 0, '', ${`stored ${n}`}, ${now}, ${now + 7 * 86_400_000},
+            ${now + 7 * 86_400_000}, 'open', ${chatOf("chief")}, ${team.owner.personId},
+            ${JSON.stringify({ detail: "Rhea asks.", options: [{ label: "Yes" }, { label: "No" }] })},
+            NULL)`;
+          yield* settle(orgId, now);
+          const [{ stored }] = (yield* sql<{ stored: string | null }>`SELECT widget_id AS stored
+          FROM kin_questions WHERE question_id = ${`q-stored-${n}`}`) as [
+            { stored: string | null },
+          ];
+          if (held) assert.isNull(stored, "the compatibility post waits while he is held");
+          else assert.strictEqual(yield* silentOf(stored!), 0, "the compatibility post, free");
+          yield* sql`UPDATE kin_questions SET state = 'answered' WHERE person_id = 'dev'`;
+          yield* sql`UPDATE kin_asks SET ending = 'withdrawn' WHERE person_id = 'dev'`;
+        }
+      }).pipe(Effect.provide(layer)),
+    ),
+);
 
 // Question 1's table: from the owner side anyone who may message the agent; from a teammate's own
 // chat only the owner side or a project's lead; never a group, themselves or an agent.

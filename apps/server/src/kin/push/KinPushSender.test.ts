@@ -311,6 +311,40 @@ const categories = (sent: ReadonlyArray<KinApnsPush>) =>
   sent.map((push) => (push.payload as { aps: { category: string } }).aps.category);
 
 describe("KinPushSender", () => {
+  it.effect("a card posted quiet is only a badge, even when its push comes after the night", () => {
+    const apns = makeApns();
+    return Effect.gen(function* () {
+      const { sql, notify } = yield* seed;
+      // Posted in her quiet hours (`postCard` marked it), its push held until its turn ended at 09:00.
+      const messageId = yield* postMessage(sql, { agentMemberId: "m_fin_dm" }, "posted", {
+        chatId: "chat_dm",
+        body: "",
+        silent: true,
+      });
+      const widgetId = KinWidgetId.make(`w_${messageId}`);
+      yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class, type,
+          revision, state_json, awaiting_json, updated_at)
+        VALUES (${widgetId}, 'org_01', 'chat_dm', ${messageId}, 'native', 'choice', 1,
+          ${JSON.stringify({
+            question: "Is the Juniper shipment still on for Monday?",
+            detail: null,
+            options: [
+              { optionId: "option-1", label: "Yes" },
+              { optionId: "option-2", label: "No" },
+            ],
+            answer: null,
+          })}, ${JSON.stringify([owner])}, ${T})`;
+      yield* TestClock.setTime(Date.parse("2026-11-08T14:00:00Z")); // 09:00 in New York
+      yield* notify({ _tag: "widget", orgId, widgetId });
+      assert.isNotEmpty(apns.sent);
+      for (const push of apns.sent) {
+        const { aps } = push.payload as { aps: Record<string, unknown> };
+        assert.deepStrictEqual(Object.keys(aps), ["badge"]);
+      }
+      assert.notInclude(JSON.stringify(apns.sent), "Juniper");
+    }).pipe(Effect.provide(build(apns)));
+  });
+
   it.effect("an ask's reference line in the asking chat pushes nobody, in a group or alone", () => {
     const apns = makeApns();
     return Effect.gen(function* () {

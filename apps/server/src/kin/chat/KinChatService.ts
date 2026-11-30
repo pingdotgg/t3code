@@ -168,7 +168,7 @@ import * as LeadAccess from "../lead/LeadAccess.ts";
 import * as Reach from "../lead/Reach.ts";
 import { ownerLevel, ownerLevelSql, ownsAgent } from "../people/KinAccess.ts";
 import { HELD_ID } from "../triggers/heldDelivery.ts";
-import { relayWakeup } from "../triggers/quietHold.ts";
+import { holdFor, relayWakeup } from "../triggers/quietHold.ts";
 import { arrivalNoteId, isDismissedArrival } from "./arrivalNotes.ts";
 import { keySentSql } from "./keySent.ts";
 import { memberReads, visibleToPeople } from "./sharing.ts";
@@ -2915,6 +2915,25 @@ const make = Effect.gen(function* () {
       identity.hostPosted === true
         ? { runId: null, owed: true }
         : yield* floor.authorize(identity, chat, input.intent);
+    // Only a question waits on the people in the chat.
+    const awaiting =
+      input.askPersonId === undefined
+        ? (input.type === "choice" ? yield* repo.listMembers(member) : []).flatMap((row) =>
+            row.leftAt === null && row.role !== "guest" && row.principal._tag === "person"
+              ? [row.principal.personId]
+              : [],
+          )
+        : [input.askPersonId];
+    // A question to people all on hold now posts quiet for good: whenever its push goes, it is a
+    // badge, as a message to them now would be held (`holdFor`). Nothing rings for it later.
+    const held =
+      awaiting.length > 0 &&
+      (yield* Effect.forEach(awaiting, (personId) =>
+        holdFor({ orgId: identity.orgId, personId, chatId: input.chatId }).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.mapError(toPersistenceSqlError("KinChatService.postCard")),
+        ),
+      )).every((hold) => hold !== undefined);
     const message = yield* post(identity, member, {
       chatId: input.chatId,
       body: "",
@@ -2929,19 +2948,10 @@ const make = Effect.gen(function* () {
       ...(identity.hostPosted === true ? { serverCard: true } : {}),
       ...(mailRule ? { serverMailRule: true } : {}),
       ...(input.forChat === true ? { forChat: true } : {}),
-      silent: input.silent,
+      silent: input.silent ?? (held ? true : undefined),
     });
     if (authorization.runId === null && authorization.owed !== true)
       yield* floor.recordNotice(identity, message);
-    // Only a question waits on the people in the chat.
-    const awaiting =
-      input.askPersonId === undefined
-        ? (input.type === "choice" ? yield* repo.listMembers(member) : []).flatMap((row) =>
-            row.leftAt === null && row.role !== "guest" && row.principal._tag === "person"
-              ? [row.principal.personId]
-              : [],
-          )
-        : [input.askPersonId];
     const widget: KinWidget = {
       orgId: identity.orgId,
       chatId: input.chatId,
