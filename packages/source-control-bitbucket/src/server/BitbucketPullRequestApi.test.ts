@@ -509,6 +509,30 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("finds a workspace member who is past the first page of 50", () =>
+    Effect.gen(function* () {
+      const zoe = { uuid: "{zoe}", nickname: "zoe" };
+      const firstPage = Array.from({ length: 50 }, (_, index) => ({
+        user: { uuid: `{member${index}}`, nickname: `member${index}` },
+      }));
+      const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      mockedRequest.mockImplementation((request) => {
+        if (request.url.includes("/pullrequests/7")) {
+          return Effect.succeed(response(pullRequestJson({ reviewers: [] })));
+        }
+        if (request.url === "/workspaces/acme/members?pagelen=50") {
+          return Effect.succeed(response(valuePage(firstPage, next)));
+        }
+        return Effect.succeed(response(valuePage([{ user: zoe }])));
+      });
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const list = yield* api.listReviewerCandidates({ repository: "acme/web", number: 7 });
+
+      expect(list.candidates.map((candidate) => candidate.id)).toContain("{zoe}");
+    }),
+  );
+
   it.effect("writes the reviewer set back with the one being asked added to it", () =>
     Effect.gen(function* () {
       mockedRequest
