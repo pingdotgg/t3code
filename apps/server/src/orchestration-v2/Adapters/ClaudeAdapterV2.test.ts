@@ -1543,8 +1543,10 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
             file_path: "/workspace/src/math.ts",
             old_string: Array.from({ length: 3_000 }, (_, index) => `old ${index}`).join("\n"),
             new_string: Array.from({ length: 3_000 }, (_, index) => `new ${index}`).join("\n"),
+            replace_all: true,
           },
           expected: [
+            "Every occurrence of the removed text is replaced.",
             "Edit changes /workspace/src/math.ts:",
             "preview unavailable because the change is too large to show",
           ],

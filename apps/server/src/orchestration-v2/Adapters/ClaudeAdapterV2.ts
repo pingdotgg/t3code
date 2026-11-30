@@ -4669,6 +4669,7 @@ function claudeFileChangeApprovalPrompt(
   const decoded = decodeClaudeFileEditApprovalInput(value);
   if (Option.isNone(decoded)) return undefined;
   const { file_path, old_string, new_string, replace_all } = decoded.value;
+  const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
   const patch = structuredPatch(
     file_path,
     file_path,
@@ -4683,11 +4684,10 @@ function claudeFileChangeApprovalPrompt(
   );
   if (patch === undefined) {
     return bound(
-      `Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
+      `${scope}Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
     );
   }
   if (patch.hunks.length === 0) return undefined;
-  const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
   return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
 }
 
