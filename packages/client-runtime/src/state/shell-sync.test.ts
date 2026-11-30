@@ -1182,6 +1182,7 @@ describe("environment shell cold start", () => {
     early?: {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
+      readonly snapshotSequence?: number;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -1262,7 +1263,7 @@ describe("environment shell cold start", () => {
                 ? { resumable: true }
                 : {
                     ...v2ShellSnapshot,
-                    snapshotSequence: HTTP_SEQUENCE + count - 1,
+                    snapshotSequence: (early?.snapshotSequence ?? HTTP_SEQUENCE) + count - 1,
                     projectIdentities: `identities-${count}`,
                   },
             ),
@@ -1400,10 +1401,42 @@ describe("environment shell cold start", () => {
         expect(after.commandHistory?.synchronizedSession).not.toBe(
           before.commandHistory?.synchronizedSession,
         );
-        expect(after.commandHistory?.rewindGeneration).toBe(
-          kind === "snapshot" ? after.generation : undefined,
-        );
+        if (kind === "snapshot") {
+          expect(after.commandHistory?.rewind).toEqual({
+            generation: after.generation,
+            session: after.commandHistory?.synchronizedSession,
+            bootstrap: true,
+          });
+        } else {
+          expect(after.commandHistory?.rewind).toBeUndefined();
+        }
       }),
+  );
+
+  it.effect("associates a delayed HTTP bootstrap snapshot with the socket that claims it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(
+        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+        { serverResumes: false, holdLoads: true, snapshotSequence: CACHED_SEQUENCE },
+      );
+      yield* Queue.take(h.loadOptions);
+      const configRead = yield* Deferred.make<void>();
+      yield* h.connect(FAMILY_CONFIG, configRead);
+      yield* Deferred.await(configRead);
+      // Let the socket claim the in-flight HTTP load before its answer is released.
+      yield* TestClock.adjust("1 millis");
+      yield* h.releaseLoads;
+      const subscription = yield* Queue.take(h.subscriptions);
+      expect(subscription.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+      yield* Queue.offer(subscription.events, { kind: "synchronized" });
+      const live = yield* h.liveAt(CACHED_SEQUENCE);
+      expect(live.commandHistory?.synchronizedSession).toBeDefined();
+      expect(live.commandHistory?.rewind).toEqual({
+        generation: live.generation,
+        session: live.commandHistory?.synchronizedSession,
+        bootstrap: true,
+      });
+    }),
   );
 
   it.effect.each([
