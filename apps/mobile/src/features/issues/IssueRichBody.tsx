@@ -1,4 +1,4 @@
-import type { IssueRichBlock } from "@t3tools/contracts";
+import { canRenderIssueTableGrid, type IssueRichBlock } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -208,7 +208,7 @@ function IssueBodyBlock({
           {block.items.map((item, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- Jira list items are identified by document position
             <View key={index} role="listitem" className="flex-row items-start gap-2">
-              <Text>{block.start === null ? "•" : `${block.start + index}.`}</Text>
+              <Text>{block.start === null ? "•" : `${BigInt(block.start) + BigInt(index)}.`}</Text>
               <View className="min-w-0 flex-1">
                 <IssueRichBody blocks={item} context={context} />
               </View>
@@ -217,6 +217,14 @@ function IssueBodyBlock({
         </View>
       );
     case "table":
+      if (!canRenderIssueTableGrid(block)) {
+        return (
+          <IssueRichBody
+            blocks={block.rows.flatMap((row) => row.flatMap((cell) => cell.blocks))}
+            context={context}
+          />
+        );
+      }
       return <JiraTable block={block} context={context} />;
   }
 }

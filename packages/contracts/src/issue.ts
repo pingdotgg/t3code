@@ -205,6 +205,19 @@ export const IssueRichBlock = Schema.Union([
 ]);
 export type IssueRichBlock = typeof IssueRichBlock.Type;
 
+export const ISSUE_HTML_MAX_COLUMN_SPAN = 1_000;
+export const ISSUE_HTML_MAX_ROW_SPAN = 65_534;
+
+// HTML clamps these spans. Use the cell contents without a grid when it cannot draw the source.
+export function canRenderIssueTableGrid(block: Extract<IssueRichBlock, { kind: "table" }>) {
+  return block.rows.every((row) =>
+    row.every(
+      (cell) =>
+        cell.colSpan <= ISSUE_HTML_MAX_COLUMN_SPAN && cell.rowSpan <= ISSUE_HTML_MAX_ROW_SPAN,
+    ),
+  );
+}
+
 export const IssueComment = Schema.Struct({
   id: TrimmedNonEmptyString,
   author: Schema.NullOr(IssueActor),
@@ -511,13 +524,18 @@ export const IssueUpdateInput = Schema.Struct({
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
 }).check(
   withinBodyLimit,
-  Schema.makeFilter(
-    (input) =>
-      input.bodyFormat !== "html" ||
-      input.body === undefined ||
-      input.bodyRevision !== undefined ||
-      "An HTML description update requires the editor's revision.",
-  ),
+  Schema.makeFilter((input) => {
+    const htmlUpdate = input.bodyFormat === "html" && input.body !== undefined;
+    if (htmlUpdate) {
+      return (
+        input.bodyRevision !== undefined ||
+        "An HTML description update requires the editor's revision."
+      );
+    }
+    return (
+      input.bodyRevision === undefined || "An editor revision requires an HTML description update."
+    );
+  }),
 );
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

@@ -88,11 +88,12 @@ export function beginIssueCommentPost(
   registry: AtomRegistry.AtomRegistry,
   atom: IssueCommentDraftAtom,
   dictatedBody?: string,
+  submittedAudience?: IssueCommentAudience,
 ) {
   const draft = registry.get(atom);
   const body = dictatedBody ?? draft.body;
   if (draft.posting || body.trim().length === 0) return null;
-  const pending = { ...draft, body, posting: true };
+  const pending = { ...draft, body, audience: submittedAudience ?? draft.audience, posting: true };
   registry.set(atom, pending);
   return pending;
 }

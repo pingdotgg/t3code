@@ -157,13 +157,21 @@ describe("JiraIssueTracker", () => {
                     content: [
                       {
                         type: "tableHeader",
-                        attrs: { colspan: 2 },
+                        attrs: { colspan: 101 },
                         content: [paragraph("First line"), paragraph("Second line")],
                       },
                     ],
                   },
                 ],
               },
+            ],
+          },
+          {
+            type: "orderedList",
+            attrs: { order: 999_999_999 },
+            content: [
+              { type: "listItem", content: [paragraph("Nine digits")] },
+              { type: "listItem", content: [paragraph("Ten digits")] },
             ],
           },
         ],
@@ -255,13 +263,21 @@ describe("JiraIssueTracker", () => {
                 [
                   {
                     header: true,
-                    colSpan: 2,
+                    colSpan: 101,
                     rowSpan: 1,
                     blocks: [{ kind: "markdown", text: "First line\n\nSecond line" }],
                   },
                 ],
               ],
             },
+          ],
+        },
+        {
+          kind: "list",
+          start: 999_999_999,
+          items: [
+            [{ kind: "markdown", text: "Nine digits" }],
+            [{ kind: "markdown", text: "Ten digits" }],
           ],
         },
       ]);
@@ -692,6 +708,12 @@ describe("JiraIssueTracker", () => {
       expect(isIssueUpdate(html)).toBe(false);
       expect(isIssueUpdate({ ...ref, title: "New title" })).toBe(true);
       expect(isIssueUpdate({ ...ref, body: "Plain Markdown" })).toBe(true);
+      expect(
+        isIssueUpdate({ ...ref, body: "Plain Markdown", bodyRevision: htmlUpdate.bodyRevision }),
+      ).toBe(false);
+      expect(
+        isIssueUpdate({ ...ref, title: "New title", bodyRevision: htmlUpdate.bodyRevision }),
+      ).toBe(false);
       expect(isIssueComment({ ...ref, body })).toBe(false);
       expect(
         isIssueUpdate({ ...htmlUpdate, body: "x".repeat(ISSUE_HTML_BODY_MAX_LENGTH + 1) }),

@@ -122,10 +122,14 @@ export function richBody(
       case "bulletList":
       case "orderedList": {
         const items = children(node).map((item) => render(children(item)));
-        if (!items.some((item) => item.some((part) => part.kind !== "markdown"))) {
+        const start = node.type === "orderedList" ? (orderedListStart(node) ?? 1) : null;
+        const exceedsMarkdown = start !== null && start + items.length > 1_000_000_000;
+        if (
+          !exceedsMarkdown &&
+          !items.some((item) => item.some((part) => part.kind !== "markdown"))
+        ) {
           return undefined;
         }
-        const start = node.type === "orderedList" ? (orderedListStart(node) ?? 1) : null;
         return [{ kind: "list", start, items }];
       }
       case "mediaSingle":
@@ -170,9 +174,7 @@ export function richBody(
 
 function span(node: AdfNode, key: string): number {
   const value = node.attrs?.[key];
-  return typeof value === "number" && Number.isSafeInteger(value)
-    ? Math.min(100, Math.max(1, value))
-    : 1;
+  return typeof value === "number" && Number.isSafeInteger(value) ? Math.max(1, value) : 1;
 }
 
 export function hasRenderedImage(

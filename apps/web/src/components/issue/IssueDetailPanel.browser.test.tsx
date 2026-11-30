@@ -134,6 +134,11 @@ vi.mock(import("~/state/issues"), async (original) => {
           title: "Runbook notes",
           blocks: [{ kind: "markdown", text: "Internal troubleshooting steps." }],
         },
+        {
+          kind: "list",
+          start: 2_147_483_648,
+          items: [[{ kind: "markdown", text: "A large list number" }]],
+        },
       ],
     }),
   );
@@ -340,6 +345,7 @@ describe("IssueDetailPanel", () => {
     expect(list?.children.length).toBe(2);
     await expect.element(page.getByRole("img", { name: "Fixture image" })).toBeVisible();
     expect(list?.querySelector("li img")?.getAttribute("alt")).toBe("Fixture image");
+    await expect.element(page.getByText("2147483648.", { exact: true })).toBeInTheDocument();
   });
 
   it("accepts escaped Jira text and blocks a draft whose text is over the limit", async () => {
@@ -422,6 +428,18 @@ describe("IssueDetailPanel", () => {
         await userEvent.fill(field, "你好");
         await act(() => speech!.commitDraft("世界", { start: 2, end: 2 }));
         await expect.element(field).toHaveTextContent("你好世界");
+
+        await act(async () => {
+          const editor = await field.element();
+          editor.innerHTML = "<p>Hello<br>ready</p>";
+          const lastLine = editor.querySelector("p")?.lastChild;
+          if (lastLine) editor.ownerDocument.getSelection()?.collapse(lastLine, 0);
+          editor.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        });
+        await act(() => speech!.commitDraft("get", { start: 3, end: 3 }));
+        const paragraph = (await field.element()).querySelector("p");
+        expect(paragraph?.textContent?.replaceAll("\u00a0", " ")).toBe("Helloget ready");
+        expect(paragraph?.querySelector("br")).toBeInstanceOf(HTMLBRElement);
       },
     );
   });

@@ -190,6 +190,7 @@ describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
     ["café", "noir", "café noir"],
+    ["cafe\u0301", "noir", "cafe\u0301 noir"],
     ["𝟚", "teams", "𝟚 teams"],
     ["Hello", "世界", "Hello世界"],
     ["Hello", "𝟚", "Hello 𝟚"],
