@@ -19,7 +19,7 @@ import {
   type KinWaitingItem,
   type KinWaitingView,
 } from "./kinWaiting.ts";
-import type { KinWaitingChatKey, KinWaitingStore } from "./kinWaitingStore.ts";
+import type { KinWaitingChatKey, KinWaitingClaim, KinWaitingStore } from "./kinWaitingStore.ts";
 
 /** What the ordinary send made of a message: the outbox's own answers. */
 export type KinWaitingSendResult = "queued" | "full" | "too_long";
@@ -101,12 +101,32 @@ export function createKinWaitingWatcher(options: {
     };
   };
 
+  /** Puts a message back where it stood, held: storage couldn't record that it was taken. */
+  const putBack = (key: KinWaitingChatKey, item: KinWaitingItem, index: number) => {
+    const now = store.read(key);
+    if (now.items.some((one) => one.id === item.id)) return;
+    const items = [...now.items];
+    items.splice(Math.min(index, items.length), 0, { ...item, held: "notSaved" });
+    store.write(key, { ...now, items });
+  };
+
   const deliver = async (
     key: KinWaitingChatKey,
     item: KinWaitingItem,
-    claimed: Promise<boolean>,
+    claimed: Promise<KinWaitingClaim>,
   ) => {
-    if (!(await claimed)) return;
+    const claim = await claimed;
+    if (claim === "failed") {
+      // The ones behind it waited on its send: they are held with it, and it goes back first.
+      const held = kinWaitingSendFailed(store.read(key), session, item, "");
+      return store.write(key, {
+        ...held,
+        items: held.items.map((one) =>
+          one.id === item.id ? { ...one, held: "notSaved", error: null } : one,
+        ),
+      });
+    }
+    if (claim === "lost") return;
     const refused = refusal(await options.send(key, item.body));
     if (refused === null) return void store.settle(key, item, true);
     const failed = { ...item, held: "sendFailed" as const, error: refused };
@@ -246,7 +266,9 @@ export function createKinWaitingWatcher(options: {
       const item = current.items[index]!;
       const claimed = store.claim(key, id);
       store.write(key, { ...current, items: current.items.filter((one) => one.id !== id) });
-      if (!(await claimed)) return false;
+      const claim = await claimed;
+      if (claim === "failed") putBack(key, item, index);
+      if (claim !== "won") return false;
       const refused = refusal(await options.send(key, item.body));
       if (refused === null) {
         await store.settle(key, item, true);

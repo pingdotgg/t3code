@@ -22,6 +22,21 @@ const memory = () => {
   };
 };
 
+/** This device's storage, refusing every save while `failing` (full, or the browser says no). */
+const faulty = () => {
+  const inner = memory();
+  const control = { failing: false };
+  return {
+    control,
+    load: inner.load,
+    save: async (next: string) => {
+      if (control.failing) throw new Error("QuotaExceededError");
+      await inner.save(next);
+    },
+    raw: inner.raw,
+  };
+};
+
 /** One browser's storage, shared by its tabs: a lock and the other tabs' write events. */
 const browser = () => {
   let payload: string | null = null;
@@ -113,7 +128,7 @@ describe("createKinWaiting", () => {
     expect(right.read(ada).items.map((item) => item.id)).toEqual(["a"]);
     // Both see its run land at once, and both try.
     const won = await Promise.all([left.claim(ada, "a"), right.claim(ada, "a")]);
-    expect(won).toEqual([true, false]);
+    expect(won).toEqual(["won", "lost"]);
     // The winner sends it; the loser's view drops it while it is on its way, and after.
     await right.flushWrites();
     expect(right.read(ada).items).toEqual([]);
@@ -130,18 +145,18 @@ describe("createKinWaiting", () => {
     await Promise.all([left.load(), right.load()]);
     left.write(ada, one("a"));
     await left.flushWrites();
-    expect(await left.claim(ada, "a")).toBe(true);
+    expect(await left.claim(ada, "a")).toBe("won");
     // Another tab's Remove, before it heard of the claim, doesn't land: the send is on its way.
     right.write(ada, { ...right.read(ada), items: [] });
     await right.flushWrites();
-    expect(await right.claim(ada, "a")).toBe(false);
+    expect(await right.claim(ada, "a")).toBe("lost");
     const failed = { ...one("a").items[0]!, held: "sendFailed" as const, error: "Too long" };
     await left.settle(ada, failed, false);
     await right.flushWrites();
     expect(right.read(ada).items.map((item) => [item.id, item.held])).toEqual([
       ["a", "sendFailed"],
     ]);
-    expect(await right.claim(ada, "a")).toBe(true);
+    expect(await right.claim(ada, "a")).toBe("won");
   });
 
   it('reads round one\'s "left the chat" as away', async () => {
@@ -230,5 +245,58 @@ describe("one sender", () => {
     // The tap lost or won; either way the tab that lost sent nothing.
     expect(right.sent.length === 1).toBe(results);
     expect(JSON.parse(shared.tab().raw()!).records).toEqual([]);
+  });
+
+  it("a wait that can't be saved is refused, and nothing shows as waiting", async () => {
+    const storage = faulty();
+    const { store } = tab(storage as never, "s-1");
+    await store.load();
+    storage.control.failing = true;
+    const view = kinWaitingChatView({
+      session: "s-1",
+      live: true,
+      agentId: "agent-finn",
+      presence: [working],
+      messages: [],
+      now: 20_000,
+    });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+    const added = await store.add(ada, message.id, (current) =>
+      kinWaitingAdd(current, view, message),
+    );
+    expect(added).toBe("notSaved");
+    expect(store.read(ada).items).toEqual([]);
+    // Once storage takes it, it waits.
+    storage.control.failing = false;
+    expect(
+      await store.add(ada, message.id, (current) => kinWaitingAdd(current, view, message)),
+    ).toBe("added");
+    expect(store.read(ada).items.map((item) => item.id)).toEqual(["a"]);
+    expect(JSON.parse(storage.raw()!).records).toHaveLength(1);
+  });
+
+  it("a later save that fails leaves the message in sight, held, and sends nothing", async () => {
+    const storage = faulty();
+    const one_ = tab(storage as never, "s-1");
+    await one_.store.load();
+    const view = kinWaitingChatView({
+      session: "s-1",
+      live: true,
+      agentId: "agent-finn",
+      presence: [working],
+      messages: [],
+      now: 20_000,
+    });
+    const message = { id: "a", body: "first", createdAt: T(12) };
+    await one_.store.add(ada, message.id, (current) => kinWaitingAdd(current, view, message));
+    // Storage fails just as the run lands: the claim to send it can't be written.
+    storage.control.failing = true;
+    one_.watcher.show(ada, { chat: direct, live: true, presence: [], messages: [reply] });
+    await one_.store.flushWrites();
+    await one_.store.flushWrites();
+    expect(one_.sent).toEqual([]);
+    expect(one_.store.read(ada).items.map((item) => [item.id, item.held])).toEqual([
+      ["a", "notSaved"],
+    ]);
   });
 });

@@ -28,6 +28,12 @@ export interface KinWaitingStorage {
   readonly onOtherWrite?: (changed: () => void) => () => void;
 }
 
+/**
+ * Taking a message to send, edit or remove: "won" is this window's alone; "lost" means another
+ * window has it or it is gone; "failed" means storage couldn't record the claim.
+ */
+export type KinWaitingClaim = "won" | "lost" | "failed";
+
 /** Whose chat on which host: one person's waiting messages are never another's. */
 export interface KinWaitingChatKey {
   readonly environmentId: string;
@@ -45,6 +51,7 @@ const HELD_REASONS = [
   "away",
   "earlierFailed",
   "sendFailed",
+  "notSaved",
 ] as const satisfies ReadonlyArray<KinHeldReason>;
 
 const Record_ = Schema.Struct({
@@ -188,26 +195,46 @@ export function createKinWaiting(options: {
     ...item,
   });
 
-  /** Replaces a chat's state; its messages' changes are saved as changes, not as a copy. */
-  const write = (key: KinWaitingChatKey, state: KinWaitingState) => {
+  const commit = (key: KinWaitingChatKey, state: KinWaitingState) => {
     const id = keyOf(key);
-    const before = chats.get(id)?.state.items ?? [];
     chats.set(id, { key, state });
     publish(id, key);
-    if (before !== state.items) {
-      const ops: Array<Op> = [];
-      for (const item of before)
-        if (!sending.has(item.id) && !state.items.some((one) => one.id === item.id))
-          ops.push({ kind: "remove", id: item.id });
-      for (const item of state.items) {
-        if (sending.has(item.id)) continue;
-        const was = before.find((one) => one.id === item.id);
-        if (was === undefined) ops.push({ kind: "add", record: recordOf(key, item) });
-        else if (was !== item) ops.push({ kind: "update", record: recordOf(key, item) });
-      }
-      if (ops.length > 0) void persist(ops);
-    }
     notify();
+  };
+
+  /**
+   * Storage refused a change: the messages it named stay in sight here, held, so nothing that
+   * still waits can go by itself from a record storage doesn't have.
+   */
+  const unsaved = (key: KinWaitingChatKey, ids: ReadonlySet<string>) => {
+    const current = read(key);
+    if (!current.items.some((item) => ids.has(item.id) && item.held === null)) return;
+    commit(key, {
+      ...current,
+      items: current.items.map((item) =>
+        ids.has(item.id) && item.held === null ? { ...item, held: "notSaved" } : item,
+      ),
+    });
+  };
+
+  /** Replaces a chat's state; its messages' changes are saved as changes, not as a copy. */
+  const write = (key: KinWaitingChatKey, state: KinWaitingState) => {
+    const before = read(key).items;
+    commit(key, state);
+    if (before === state.items) return;
+    const ops: Array<Op> = [];
+    for (const item of before)
+      if (!sending.has(item.id) && !state.items.some((one) => one.id === item.id))
+        ops.push({ kind: "remove", id: item.id });
+    for (const item of state.items) {
+      if (sending.has(item.id)) continue;
+      const was = before.find((one) => one.id === item.id);
+      if (was === undefined) ops.push({ kind: "add", record: recordOf(key, item) });
+      else if (was !== item) ops.push({ kind: "update", record: recordOf(key, item) });
+    }
+    if (ops.length === 0) return;
+    const named = new Set(ops.flatMap((op) => (op.kind === "update" ? [op.record.id] : [])));
+    persist(ops).catch(() => unsaved(key, named));
   };
 
   /** Replaces what each chat holds with storage's records; the runs being watched stay. */
@@ -271,6 +298,30 @@ export function createKinWaiting(options: {
       countAtom(rowKeyOf(row)),
     read,
     write,
+    /**
+     * Sets a message to wait only once storage holds it: `place` puts it into the chat's state as
+     * it is then. "notSaved" leaves nothing behind, so the composer keeps the text.
+     */
+    add: async (
+      key: KinWaitingChatKey,
+      id: string,
+      place: (current: KinWaitingState) => KinWaitingState | null,
+    ): Promise<"added" | "notOffered" | "notSaved"> => {
+      const planned = place(read(key))?.items.find((item) => item.id === id);
+      if (planned === undefined) return "notOffered";
+      try {
+        await persist([{ kind: "add", record: recordOf(key, planned) }]);
+      } catch {
+        return "notSaved";
+      }
+      const next = place(read(key));
+      if (next === null) {
+        await persist([{ kind: "remove", id }]).catch(() => undefined);
+        return "notOffered";
+      }
+      commit(key, next);
+      return "added";
+    },
     /** Every chat holding messages, with its key. */
     chats: () =>
       [...chats.values()].filter(
@@ -285,30 +336,31 @@ export function createKinWaiting(options: {
      * Takes the message for this session to send, in storage first: false when it is gone or
      * another window has it, and then this one does nothing. Call before taking it out of `items`.
      */
-    claim: (key: KinWaitingChatKey, id: string): Promise<boolean> => {
+    claim: (key: KinWaitingChatKey, id: string): Promise<KinWaitingClaim> => {
       sending.add(id);
-      return queue(async (records) => {
+      return queue(async (records): Promise<KinWaitingClaim> => {
         const record = records.find((one) => one.id === id && keyOf(one) === keyOf(key));
-        if (
-          record === undefined ||
-          (record.claimedBy !== undefined && record.claimedBy !== session)
-        )
-          return false;
+        if (record === undefined || !ours(record)) return "lost";
         await writeFile(
           records.map((one) => (one === record ? { ...one, claimedBy: session } : one)),
         );
-        return true;
-      }).then((won) => {
-        if (!won) sending.delete(id);
-        return won;
-      });
+        return "won";
+      })
+        .catch((): KinWaitingClaim => "failed")
+        .then((claim) => {
+          if (claim !== "won") sending.delete(id);
+          // Not written: it stays here, in sight and held, rather than go unclaimed.
+          if (claim === "failed") unsaved(key, new Set([id]));
+          return claim;
+        });
     },
     /** A claimed message's send ended: gone when sent, back as held with the refusal otherwise. */
     settle: (key: KinWaitingChatKey, item: KinWaitingItem, sent: boolean) => {
       sending.delete(item.id);
+      // A refused one is already back in sight here; a sent one is gone either way.
       return persist([
         sent ? { kind: "remove", id: item.id } : { kind: "update", record: recordOf(key, item) },
-      ]);
+      ]).catch(() => undefined);
     },
     /** The chat was cleared: what waited in it goes. */
     clearChat: (environmentId: string, chatId: string) =>

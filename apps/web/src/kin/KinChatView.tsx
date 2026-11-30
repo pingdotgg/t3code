@@ -220,7 +220,10 @@ import {
   type KinSendChoice,
   type KinWaitingChat,
 } from "@t3tools/client-runtime/kin/kinWaiting";
-import { useKinWaiting } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import {
+  useKinWaiting,
+  type KinWaitingControls,
+} from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import type { KinWaitingSendResult } from "@t3tools/client-runtime/kin/kinWaitingWatcher";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1617,13 +1620,15 @@ function KinComposer(props: {
   /** What an empty composer's Stop can end; null where this person can stop nothing here. */
   readonly stop: KinComposerStopProps | null;
   /** While a direct chat's agent works: a message can wait for its reply instead. */
-  readonly waiting: { readonly add: (body: string) => boolean } | null;
+  readonly waiting: Pick<KinWaitingControls, "add"> | null;
 }) {
   const { draftKey, environmentId, recipient, textareaRef, onSend } = props;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const waitShortcut = { context: { composerFocus: true, turnRunning: true } };
-  // The text a wait was refused for: said until the box changes.
-  const [onlyText, setOnlyText] = useState<string | null>(null);
+  // The text a wait was refused for, and why: said until the box changes.
+  const [refused, setRefused] = useState<{ readonly text: string; readonly why: string } | null>(
+    null,
+  );
   // Where the caret is, and the text the suggestions were last dismissed for.
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -1660,7 +1665,7 @@ function KinComposer(props: {
     : full
       ? KIN_COMPOSER_COPY.tooMany
       : files.blockReason;
-  const notice = hint ?? files.refusal ?? (onlyText === text ? KIN_WAITING_COPY.onlyText : null);
+  const notice = hint ?? files.refusal ?? (refused?.text === text ? refused.why : null);
 
   const send = async (choice: KinSendChoice = KIN_WAITING_DEFAULT) => {
     const drafted = appAtomRegistry.get(atom);
@@ -1668,9 +1673,14 @@ function KinComposer(props: {
     if (body.length > KIN_MESSAGE_MAX_LENGTH) return;
     if (choice === "wait" && props.waiting !== null) {
       // A kept message is text only: uploads and doc links are the host's, not this device's.
-      if (files.count > 0 || appAtomRegistry.get(pendingAtom) !== null) return setOnlyText(drafted);
+      if (files.count > 0 || appAtomRegistry.get(pendingAtom) !== null)
+        return setRefused({ text: drafted, why: KIN_WAITING_COPY.onlyText });
       if (body.length === 0) return;
-      if (props.waiting.add(body)) {
+      const added = await props.waiting.add(body);
+      // Not saved in this browser: the text stays as typed, and the notice line says so.
+      if (added === "notSaved") return setRefused({ text: drafted, why: KIN_WAITING_COPY.notKept });
+      if (added === "added") {
+        // Only once it is kept; anything typed meanwhile stays.
         const typed = appAtomRegistry.get(atom);
         appAtomRegistry.set(atom, typed.startsWith(drafted) ? typed.slice(drafted.length) : typed);
         return;

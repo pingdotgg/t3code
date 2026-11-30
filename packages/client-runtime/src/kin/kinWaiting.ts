@@ -30,7 +30,9 @@ export type KinHeldReason =
   | "offscreen"
   | "away"
   | "earlierFailed"
-  | "sendFailed";
+  | "sendFailed"
+  /** This device couldn't save a change to it; it stays here, in sight. */
+  | "notSaved";
 
 /** One message as this device keeps it. `held` null: waiting, if `session` is this one. */
 export interface KinWaitingItem {
@@ -423,6 +425,7 @@ export const KIN_WAITING_COPY = {
     away: "Ended while away",
     earlierFailed: "Earlier one didn't send",
     sendFailed: "Not sent",
+    notSaved: "Couldn't save",
   } satisfies Record<KinHeldReason, string>,
   countWaiting: (count: number) => `${count} waiting`,
   countHeld: (count: number) => `${count} held`,
@@ -431,6 +434,7 @@ export const KIN_WAITING_COPY = {
   edit: "Edit",
   remove: "Remove",
   onlyText: "Only text can wait. Send it now, or remove the attachment.",
+  notKept: "Not set to wait: this device couldn't save it. It's still here to send now.",
   more: (count: number) => `Show ${count} more`,
   fewer: "Show fewer",
 } as const;

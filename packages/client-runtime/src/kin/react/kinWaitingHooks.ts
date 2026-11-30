@@ -30,8 +30,11 @@ export interface KinWaitingControls {
   readonly rows: ReadonlyArray<KinWaitingRow>;
   /** "2 waiting" or "2 held"; null with none. */
   readonly count: string | null;
-  /** False when nothing is going to wait behind; the caller sends it instead. */
-  readonly add: (body: string) => boolean;
+  /**
+   * "added" once this device has saved it. "notOffered": nothing is going to wait behind, so the
+   * caller sends it. "notSaved": nothing was kept; the caller keeps the text and says so.
+   */
+  readonly add: (body: string) => Promise<"added" | "notOffered" | "notSaved">;
   /** Stop was pressed here on that wake-up. */
   readonly stopped: (wakeupId: string) => void;
   readonly sendNow: (id: string) => Promise<void>;
@@ -111,16 +114,10 @@ export function useKinWaiting(
     offered,
     rows,
     count: kinWaitingCount(rows),
-    add: (body) => {
-      if (key === null || view === null) return false;
-      const next = kinWaitingAdd(store.read(key), view, {
-        id: store.makeId(),
-        body,
-        createdAt: new Date(kinNowMs()).toISOString(),
-      });
-      if (next === null) return false;
-      store.write(key, next);
-      return true;
+    add: async (body) => {
+      if (key === null || view === null) return "notOffered";
+      const message = { id: store.makeId(), body, createdAt: new Date(kinNowMs()).toISOString() };
+      return store.add(key, message.id, (current) => kinWaitingAdd(current, view, message));
     },
     stopped: (wakeupId) => {
       if (key !== null) store.write(key, kinWaitingStopped(store.read(key), session, wakeupId));

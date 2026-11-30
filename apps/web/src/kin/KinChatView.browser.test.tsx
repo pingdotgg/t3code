@@ -16,6 +16,8 @@ const WORKING: Readonly<Record<string, ReadonlyArray<string>>> = vi.hoisted(() =
   "chat-two": ["agent-ada", "agent-finn"],
   "chat-fail": ["agent-ada"],
   "chat-hold": ["agent-ada"],
+  // Direct chats with Finn, where a message can wait for the reply.
+  "direct-full": ["agent-finn"],
 }));
 
 vi.mock(import("./useKinHost"), async (importOriginal) => ({
@@ -36,7 +38,7 @@ vi.mock(import("./useKinHost"), async (importOriginal) => ({
             ],
           },
         ],
-        me: [],
+        me: [{ orgId: "org-1", personId: "p-1", displayName: "Nish" }],
       },
     },
   })) as never,
@@ -111,7 +113,29 @@ vi.mock(import("./kinClient"), async (importOriginal) => {
     lastMessage: null,
     unread: 0,
   });
-  const inbox = Atom.make(synced({ chats: Object.keys(WORKING).map(group) }));
+  const member = (chatId: string, principal: unknown, memberId: string, role: string) => ({
+    orgId: "org-1",
+    chatId,
+    memberId,
+    principal,
+    role,
+    joinedAt: at,
+    leftAt: null,
+    mutedUntil: null,
+  });
+  const summary = (chatId: string) =>
+    chatId.startsWith("direct-")
+      ? {
+          ...group(chatId),
+          kind: "direct",
+          title: null,
+          members: [
+            member(chatId, { _tag: "agent", agentId: "agent-finn" }, "m-finn", "member"),
+            member(chatId, { _tag: "person", personId: "p-1" }, "m-me", "owner"),
+          ],
+        }
+      : group(chatId);
+  const inbox = Atom.make(synced({ chats: Object.keys(WORKING).map(summary) }));
   const members = Atom.make(AsyncResult.success({ chat: group("chat-one"), members: [] }));
   const orgs = Atom.make(AsyncResult.success({ orgs: [], me: [] }));
   return {
@@ -279,5 +303,33 @@ describe("Stop sits where Send is", () => {
     // The hold ends on its own, and the spot is Stop again.
     await expect.element(page.getByRole("button", { name: "Stop Ada" })).toBeVisible();
     expect(host.stopped).toEqual([]);
+  });
+});
+
+describe("a message set to wait for the reply", () => {
+  it("stays in the box, said so, when this browser can't save it", async () => {
+    setup(null);
+    window.localStorage.removeItem("t3code:kin:waiting");
+    await using _screen = await screen("direct-full");
+    const setItem = Storage.prototype.setItem;
+    using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === "t3code:kin:waiting") throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    const box = page.getByRole("textbox");
+    await userEvent.type(box, "Invented: also bring the ladder");
+    await userEvent.click(page.getByRole("button", { name: "Choose when to send" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Send after the reply/ }));
+
+    await expect
+      .element(page.getByRole("alert").filter({ hasText: "Not set to wait" }))
+      .toBeVisible();
+    await expect.element(box).toHaveValue("Invented: also bring the ladder");
+    expect(page.getByText("Waiting", { exact: true }).query()).toBeNull();
+    expect(host.sends).toEqual([]);
   });
 });

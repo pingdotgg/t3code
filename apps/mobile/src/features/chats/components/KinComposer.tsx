@@ -86,6 +86,7 @@ import {
   KIN_WAITING_DEFAULT,
   type KinSendChoice,
 } from "@t3tools/client-runtime/kin/kinWaiting";
+import type { KinWaitingControls } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { Chip } from "../../../components/ui/Chip";
@@ -188,7 +189,7 @@ export function KinComposer({
     readonly onStop: (wakeupId: string) => void;
   } | null;
   /** While a direct chat's agent works: a message can wait for its reply instead. */
-  readonly waiting: { readonly add: (body: string) => boolean } | null;
+  readonly waiting: Pick<KinWaitingControls, "add"> | null;
 }) {
   const draftKey = kinDraftKey(props.environmentId, props.orgId, props.chatId);
   const draft = useComposerDraft(draftKey);
@@ -258,8 +259,10 @@ export function KinComposer({
   const canAttach =
     useAtomValue(kinClient.send.permissionAtom(props.environmentId)) && serverConfig !== null;
   const [sending, setSending] = useState(false);
-  // The text a wait was refused for: said until the box changes.
-  const [onlyText, setOnlyText] = useState<string | null>(null);
+  // The text a wait was refused for, and why: said until the box changes.
+  const [refused, setRefused] = useState<{ readonly text: string; readonly why: string } | null>(
+    null,
+  );
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const attach = useComposerAttachmentActions({
@@ -341,8 +344,8 @@ export function KinComposer({
           ? `${uploadBlock}.`
           : hasAttachments && !props.connected
             ? "Attachments send once the server is connected."
-            : onlyText === draft.text
-              ? KIN_WAITING_COPY.onlyText
+            : refused?.text === draft.text
+              ? refused.why
               : null;
 
   /** The uploads the host already holds for this draft, as the references a message carries. */
@@ -396,9 +399,17 @@ export function KinComposer({
     if (choice === "wait" && props.waiting !== null) {
       // A kept message is text only: uploads and doc links are the host's, not this phone's.
       if (snapshot.attachments.length > 0 || appAtomRegistry.get(pendingAtom) !== null)
-        return setOnlyText(snapshot.text);
-      if (body.length > 0 && props.waiting.add(body)) {
-        clearComposerDraftContent(draftKey);
+        return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.onlyText });
+      const added = body.length > 0 ? await props.waiting.add(body) : "notOffered";
+      // Not saved on this phone: the text stays as typed, and the hint line says so.
+      if (added === "notSaved")
+        return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.notKept });
+      if (added === "added") {
+        // Only once it is kept; anything typed meanwhile stays.
+        const typed = getComposerDraftSnapshot(draftKey).text;
+        if (typed === snapshot.text) clearComposerDraftContent(draftKey);
+        else if (typed.startsWith(snapshot.text))
+          setComposerDraftText(draftKey, typed.slice(snapshot.text.length));
         Haptics.selectionAsync().catch(() => undefined);
         return;
       }
