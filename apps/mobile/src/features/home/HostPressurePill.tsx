@@ -88,9 +88,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
   if (strained.length === 0) return null;
   const only = strained.length === 1 ? strained[0]! : null;
   const title =
-    only === null
-      ? machinesTitle(gt, strained)
-      : kindTitle(gt, only.kinds[0]!, configs.size > 1 ? only.label : null);
+    only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
     setExpanded(false);
@@ -119,7 +117,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
     >
       <Details
         strained={strained}
-        machineName={only !== null && configs.size > 1 ? only.label : null}
+        machineName={only?.label ?? null}
         canHideUntilClear={canHideUntilClear}
         onHide={hide}
         onOpenThread={(target) => {
