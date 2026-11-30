@@ -32,7 +32,13 @@ export function resolveSvgImageSize(props: Readonly<Record<string, unknown>>) {
     viewBox[3]! <= 0
   )
     return null;
-  return { width: viewBox[2]!, height: viewBox[3]! };
+  const viewBoxWidth = viewBox[2]!;
+  const viewBoxHeight = viewBox[3]!;
+  if (Number.isFinite(width) && width > 0)
+    return { width, height: (width * viewBoxHeight) / viewBoxWidth };
+  if (Number.isFinite(height) && height > 0)
+    return { width: (height * viewBoxWidth) / viewBoxHeight, height };
+  return { width: viewBoxWidth, height: viewBoxHeight };
 }
 
 export function resolveMarkdownImageDisplaySize(input: {
