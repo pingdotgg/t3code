@@ -736,7 +736,7 @@ const noiseCommand = Command.make(
   },
   Effect.fn("mobileMetrics.noise")(function* (input) {
     const fs = yield* FileSystem.FileSystem;
-    const pairs = yield* Effect.forEach(input.dirs, (dir) =>
+    const samples = yield* Effect.forEach(input.dirs, (dir) =>
       Effect.gen(function* () {
         const a = yield* readMetrics(NodePath.join(dir, "a.json"));
         const b = yield* readMetrics(NodePath.join(dir, "b.json"));
@@ -745,10 +745,20 @@ const noiseCommand = Command.make(
           return yield* new MetricsError({
             message: `${dir}: floors need one commit against itself with one set of settings`,
           });
-        return [flatten(a), flatten(b)] as const;
+        return { platform: a.meta.platform, pair: [flatten(a), flatten(b)] as const };
       }),
     );
-    const { floors, table } = noiseOfSeries(pairs, "ios-simulator");
+    const platform = samples[0]?.platform;
+    if (platform !== "ios-simulator" && platform !== "android-emulator")
+      return yield* new MetricsError({ message: "Floors need a supported mobile platform." });
+    if (samples.some((sample) => sample.platform !== platform))
+      return yield* new MetricsError({
+        message: "Floors need calibration runs from one platform.",
+      });
+    const { floors, table } = noiseOfSeries(
+      samples.map((sample) => sample.pair),
+      platform,
+    );
     yield* Console.log(table);
     if (Option.isSome(input.out))
       yield* fs.writeFileString(input.out.value, `${yield* encodeFloors(floors)}\n`);

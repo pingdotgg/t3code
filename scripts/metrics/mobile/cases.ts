@@ -288,7 +288,15 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
     if (name === "fling-home") {
       const firstInboxRow = (entries: ReadonlyArray<AxNode>) =>
         entries
-          .find((entry) => entry.label?.startsWith("Bench inbox thread "))
+          .find(
+            ({ label, rect }) =>
+              label?.startsWith("Bench inbox thread ") &&
+              rect !== undefined &&
+              rect.x < root.x + root.width &&
+              rect.x + rect.width > root.x &&
+              rect.y < root.y + root.height &&
+              rect.y + rect.height > root.y,
+          )
           ?.label?.split(",")[0];
       const before = firstInboxRow(nodes);
       const after = firstInboxRow(yield* ctx.device.nodes);
