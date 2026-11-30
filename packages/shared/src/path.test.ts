@@ -83,6 +83,7 @@ describe("resolvePastedPath", () => {
       "/Users/me/'My Folder'",
     ],
     ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
+    ["Explorer, a drive root", "", '"C:\\"', "C:\\"],
     ["Explorer, a share", "", '"\\\\host\\share\\My Code"', "\\\\host\\share\\My Code"],
     ["an apostrophe in double quotes", "", '"/Users/me/Bob\'s Stuff"', "/Users/me/Bob's Stuff"],
     ["POSIX escaped quotes", "~/", String.raw`~/"/tmp/say \"hi\""`, '/tmp/say "hi"'],
