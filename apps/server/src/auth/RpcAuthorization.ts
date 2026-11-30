@@ -134,6 +134,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadFoldersSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.threadSideTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.boardSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardCardSummaries]: AuthOrchestrationReadScope,
+  [WS_METHODS.boardDecisions]: AuthOrchestrationReadScope,
+  // Writes the day's brief and may ask a paid model, so reading clients do not get it.
+  [WS_METHODS.boardBrief]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,

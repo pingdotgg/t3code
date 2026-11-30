@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { BoardColumn, BoardMutation, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -20,10 +20,9 @@ import {
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { displayThreadTitle } from "../../lib/threadTitle";
 import { cn } from "../../lib/utils";
-import { type EnvironmentBoardCard, mutateBoard } from "../../state/board";
+import { type EnvironmentBoardCard, mutateBoard, useBoard } from "../../state/board";
 import { useThreadShells } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -39,10 +38,22 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { BOARD_COLUMN_ORDER, cardPrompt, checklistProgress } from "./board.logic";
+import { BOARD_COLUMN_ORDER, checklistProgress } from "./board.logic";
+import {
+  AcceptanceSection,
+  CompleteCard,
+  RequirementTasks,
+  SendBackCard,
+  SummariesSection,
+  TaskFields,
+} from "./BoardCardTasks";
 import { ProjectDot } from "./BoardCardItem";
+import { tasksOf } from "./boardTasks.logic";
+import { useStartCardThread } from "./useStartCardThread";
 import { BoardThreadRow } from "./BoardThreadRow";
+import { CardDocLink } from "./BoardDocsControls";
 import { useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const MAX_LINKABLE_THREADS = 20;
@@ -52,20 +63,31 @@ export function BoardCardDetail({
   card,
   projects,
   onClose,
+  onOpenCard,
   onOpenThread,
   closeLabel,
 }: {
   readonly card: EnvironmentBoardCard;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly onClose: () => void;
+  /** Opens another card in this place: a task's requirement, or a requirement's task. */
+  readonly onOpenCard: (card: EnvironmentBoardCard) => void;
   readonly onOpenThread: (ref: ScopedThreadRef) => void;
   readonly closeLabel: "back" | "close";
 }) {
   const gt = useGT();
   const messages = useMessages();
   const columnLabels = useBoardColumnLabels();
-  const handleNewThread = useNewThreadHandler();
+  const startCardThread = useStartCardThread();
+  const board = useBoard();
   const shells = useThreadShells();
+  const isTask = card.parentCardId !== null;
+  const isRequirement =
+    !isTask &&
+    tasksOf(
+      board.cards.filter((entry) => entry.environmentId === card.environmentId),
+      card.id,
+    ).length > 0;
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [detailsDraft, setDetailsDraft] = useState<string | null>(null);
   // A saved edit shows at once; the card catches up when the server echoes it.
@@ -87,6 +109,9 @@ export function BoardCardDetail({
     (project) => project.environmentId === card.environmentId && !project.archivedAt,
   );
   const project = environmentProjects.find((entry) => entry.id === card.projectId) ?? null;
+  const cardModule = board.modules.find(
+    (module) => module.environmentId === card.environmentId && module.id === card.moduleId,
+  );
   const progress = checklistProgress(details);
 
   const saveTitle = () => {
@@ -104,15 +129,8 @@ export function BoardCardDetail({
     void update({ details: next });
   };
 
-  const handToAgent = async (projectId: ProjectId) => {
-    if (card.projectId !== projectId) await update({ projectId });
-    const opened = await handleNewThread(scopeProjectRef(card.environmentId, projectId), {
-      prompt: cardPrompt(card),
-    }).catch(() => null);
-    if (opened === null) return;
-    // The draft already owns its thread id, so the card follows the thread from its first send.
-    await mutate({ type: "card.attachThread", cardId: card.id, threadId: opened.threadId });
-  };
+  // A task's thread starts from its requirement, what done means, and what came before it.
+  const handToAgent = (projectId: ProjectId) => startCardThread(card, projectId, board.cards);
 
   const linkable = shells
     .filter(
@@ -234,6 +252,35 @@ export function BoardCardDetail({
             </MenuPopup>
           </Menu>
 
+          {card.parentCardId === null ? (
+            <>
+              <span className="text-muted-foreground">{gt("Starts")}</span>
+              <div className="flex items-center gap-1">
+                <Input
+                  type="date"
+                  size="sm"
+                  aria-label={gt("Start date")}
+                  value={card.startDate ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    void update({ startDate: /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null });
+                  }}
+                  className="w-40"
+                />
+                {card.startDate !== null ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Clear start date")}
+                    onClick={() => void update({ startDate: null })}
+                  >
+                    <XIcon />
+                  </Button>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+
           <span className="text-muted-foreground">{gt("Due")}</span>
           <div className="flex items-center gap-1">
             <Input
@@ -259,6 +306,39 @@ export function BoardCardDetail({
             ) : null}
           </div>
 
+          {card.parentCardId === null && board.modules.length > 0 ? (
+            <>
+              <span className="text-muted-foreground">{gt("Module")}</span>
+              <Menu>
+                <MenuTrigger
+                  render={<Button size="xs" variant="outline" className="justify-self-start" />}
+                >
+                  {cardModule === undefined ? null : <ProjectDot name={cardModule.name} />}
+                  <span className="truncate">{cardModule?.name ?? gt("No module")}</span>
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  <MenuRadioGroup
+                    value={card.moduleId ?? ""}
+                    onValueChange={(next) => void update({ moduleId: next === "" ? null : next })}
+                  >
+                    <MenuRadioItem value="">{gt("No module")}</MenuRadioItem>
+                    {board.modules
+                      .filter(
+                        (module) =>
+                          module.environmentId === card.environmentId &&
+                          (module.archivedAt === null || module.id === card.moduleId),
+                      )
+                      .map((module) => (
+                        <MenuRadioItem key={module.id} value={module.id}>
+                          {module.name}
+                        </MenuRadioItem>
+                      ))}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            </>
+          ) : null}
+
           <span className="text-muted-foreground">{gt("Project")}</span>
           <Menu>
             <MenuTrigger
@@ -283,7 +363,85 @@ export function BoardCardDetail({
               </MenuRadioGroup>
             </MenuPopup>
           </Menu>
+          {isRequirement ? (
+            <>
+              <span className="text-muted-foreground">{gt("Auto advance")}</span>
+              <label className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                <Switch
+                  size="sm"
+                  checked={card.autoAdvance}
+                  onCheckedChange={(checked) => void update({ autoAdvance: checked })}
+                />
+                <span className="min-w-0">
+                  {gt(
+                    "Agent tasks start in a new thread once what they wait on is done, with the agent of this requirement's latest thread",
+                  )}
+                </span>
+              </label>
+              {card.autoAdvance ? (
+                <>
+                  <span className="text-muted-foreground">{gt("Task checkout")}</span>
+                  <Menu>
+                    <MenuTrigger
+                      render={<Button size="xs" variant="outline" className="justify-self-start" />}
+                    >
+                      {card.taskWorkspace === "worktree"
+                        ? gt("New worktree per task")
+                        : gt("Shared checkout")}
+                    </MenuTrigger>
+                    <MenuPopup align="start">
+                      <MenuRadioGroup
+                        value={card.taskWorkspace}
+                        onValueChange={(next) =>
+                          void update({ taskWorkspace: next === "shared" ? "shared" : "worktree" })
+                        }
+                      >
+                        <MenuRadioItem value="worktree">
+                          {gt("New worktree per task")}
+                        </MenuRadioItem>
+                        <MenuRadioItem value="shared">{gt("Shared checkout")}</MenuRadioItem>
+                      </MenuRadioGroup>
+                    </MenuPopup>
+                  </Menu>
+                  <span />
+                  <p className="text-muted-foreground text-xs">
+                    {card.taskWorkspace === "worktree"
+                      ? gt(
+                          "Each task branches from the task it waited on, so tasks running at once never edit the same files. Agents commit before handing back.",
+                        )
+                      : gt(
+                          "Every task works in the latest thread's folder. Tasks that can run at once may edit the same files.",
+                        )}
+                  </p>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <TaskFields card={card} cards={board.cards} onOpenCard={onOpenCard} />
+          )}
         </div>
+
+        {/* A requirement is accepted once its tasks are done, which puts it in review. */}
+        {card.column !== "done" &&
+        card.archivedAt === null &&
+        (!isRequirement || card.column === "review") ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            <CompleteCard card={card} isRequirement={isRequirement} />
+            {/* Work an agent stopped on can go back to its thread with what is missing. */}
+            {!isRequirement && card.column === "review" && card.threadIds.length > 0 ? (
+              <SendBackCard card={card} />
+            ) : null}
+          </div>
+        ) : null}
+        {/* An agent that called its work done moves the task to done itself; it can still go back. */}
+        {!isRequirement &&
+        card.column === "done" &&
+        card.archivedAt === null &&
+        card.threadIds.length > 0 ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            <SendBackCard card={card} />
+          </div>
+        ) : null}
 
         <section className="mt-4" aria-labelledby="board-card-details-heading">
           <div className="mb-1 flex items-center gap-2">
@@ -355,6 +513,20 @@ export function BoardCardDetail({
             </div>
           )}
         </section>
+
+        {isRequirement ? null : <AcceptanceSection card={card} />}
+        {isTask ? null : (
+          <RequirementTasks
+            card={card}
+            cards={board.cards}
+            template={cardModule?.archivedAt === null ? cardModule.template : "general"}
+            onOpenCard={onOpenCard}
+          />
+        )}
+        <div className="mt-4">
+          <CardDocLink card={card} docsDir={board.docsDirs.get(card.environmentId) ?? null} />
+        </div>
+        <SummariesSection card={card} cards={board.cards} onOpenCard={onOpenCard} />
 
         <section className="mt-5" aria-labelledby="board-card-threads-heading">
           <h3

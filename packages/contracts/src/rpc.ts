@@ -504,6 +504,12 @@ import {
   ThreadSideTaskMutationResult,
 } from "./threadSideTask.ts";
 import {
+  BoardCardSummariesInput,
+  BoardCardSummariesResult,
+  BoardBriefInput,
+  BoardBriefResult,
+  BoardDecisionsInput,
+  BoardDecisionsResult,
   BoardError,
   BoardListInput,
   BoardListResult,
@@ -672,6 +678,9 @@ export const WS_METHODS = {
 
   boardSubscribe: "board.subscribe",
   boardMutate: "board.mutate",
+  boardCardSummaries: "board.cardSummaries",
+  boardDecisions: "board.decisions",
+  boardBrief: "board.brief",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -2413,6 +2422,24 @@ const WsBoardMutateRpc = Rpc.make(WS_METHODS.boardMutate, {
   error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
 });
 
+const WsBoardCardSummariesRpc = Rpc.make(WS_METHODS.boardCardSummaries, {
+  payload: BoardCardSummariesInput,
+  success: BoardCardSummariesResult,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardBriefRpc = Rpc.make(WS_METHODS.boardBrief, {
+  payload: BoardBriefInput,
+  success: BoardBriefResult,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
+const WsBoardDecisionsRpc = Rpc.make(WS_METHODS.boardDecisions, {
+  payload: BoardDecisionsInput,
+  success: BoardDecisionsResult,
+  error: Schema.Union([BoardError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
   success: WorkflowRunsUpdate,
@@ -2654,6 +2681,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadSideTasksMutateRpc,
   WsBoardSubscribeRpc,
   WsBoardMutateRpc,
+  WsBoardCardSummariesRpc,
+  WsBoardDecisionsRpc,
+  WsBoardBriefRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

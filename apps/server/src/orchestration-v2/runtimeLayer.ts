@@ -19,6 +19,7 @@ import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ThreadFolderService from "../threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTaskService from "../threadSideTasks/ThreadSideTaskService.ts";
+import * as BoardBrief from "../board/BoardBrief.ts";
 import * as BoardService from "../board/BoardService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -463,6 +464,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerThreadLaunchProvided)),
   ),
   BoardService.layer.pipe(Layer.provide(ProjectionStore.layer)),
+  BoardBrief.layer.pipe(Layer.provide(TextGeneration.layer)),
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),

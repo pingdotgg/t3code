@@ -1,4 +1,5 @@
 import {
+  BoardSummaryOutputInput,
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
@@ -35,9 +36,14 @@ import {
   BoardCardTitle,
   BoardColumn,
   BoardDueDate,
+  BoardCardAcceptance,
+  BoardDecision,
+  BoardExecutor,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -46,6 +52,8 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadFolderService from "../../../threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTaskService from "../../../threadSideTasks/ThreadSideTaskService.ts";
 import * as BoardService from "../../../board/BoardService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -333,6 +341,133 @@ const BoardAddCardTool = Tool.make("board_add_card", {
   .annotate(Tool.Title, "Add a board card")
   .annotate(Tool.Destructive, false);
 
+const BoardTaskRef = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
+const BoardTaskFields = {
+  title: BoardCardTitle,
+  /** Markdown: what to do and where. */
+  details: Schema.optional(BoardCardDetails),
+  /** Markdown: what has to be true for it to count as done. */
+  acceptance: Schema.optional(BoardCardAcceptance),
+  /** "human" for steps the user does or checks themselves. Default "agent". */
+  executor: Schema.optional(BoardExecutor),
+};
+const BoardSummaryFields = {
+  /** One line: what came of it. */
+  headline: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** Markdown: what was done. */
+  did: Schema.String.check(Schema.isMaxLength(20_000)),
+  decisions: Schema.optional(Schema.Array(BoardDecision).check(Schema.isMaxLength(50))),
+  /** Approaches tried or weighed and dropped, and why. */
+  rejected: Schema.optional(Schema.String.check(Schema.isMaxLength(10_000))),
+  /** What is left for later. */
+  openItems: Schema.optional(Schema.String.check(Schema.isMaxLength(10_000))),
+  /**
+   * Files the work produced, relative to this thread's checkout or absolute. `doc: true` for
+   * documents worth keeping (a design, a report); the board keeps a copy of those.
+   */
+  outputs: Schema.optional(Schema.Array(BoardSummaryOutputInput).check(Schema.isMaxLength(50))),
+};
+const BoardReadyTask = Schema.Struct({
+  cardId: BoardCardId,
+  title: Schema.String,
+  executor: BoardExecutor,
+});
+
+const BoardProposePlanTool = Tool.make("board_propose_plan", {
+  description:
+    'Split work into a requirement and its tasks on the user\'s board, when the user asks you to plan or break down work ("拆一下", "split this into steps"). The requirement is this thread\'s card (its requirement if the card is a task), or `requirementId`; a thread on no card gets a new card titled `title`, attached to this thread. Tasks may run in parallel unless `waitsOn` names tasks that must finish first, by their `ref` in this call or by card id. Mark steps the user does or checks themselves `executor: "human"`. Usual shapes: building software goes design doc, then the user confirms it, then implementation tasks (often in parallel), then acceptance by the user; research goes question, then gathering sources (in parallel), then a conclusion; learning goes outline, then chapters in order, then a review. Tasks for a requirement already under way apply at once. A plan for new work, or for splitting a card that has no tasks yet, is saved as a draft the user confirms on the board (`draft: true`); tell the user it waits for them.',
+  parameters: Schema.Struct({
+    requirementId: Schema.optional(BoardCardId),
+    /** Title for a new requirement card, used only when this thread has no card. */
+    title: Schema.optional(BoardCardTitle),
+    tasks: Schema.Array(
+      Schema.Struct({
+        ref: BoardTaskRef,
+        ...BoardTaskFields,
+        waitsOn: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(20))),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+  }),
+  success: Schema.Struct({
+    requirementId: BoardCardId,
+    /** The plan waits for the user to confirm it on the board. */
+    draft: Schema.Boolean,
+    tasks: Schema.Array(Schema.Struct({ ref: Schema.String, cardId: BoardCardId })),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Plan a requirement's tasks")
+  .annotate(Tool.Destructive, false);
+
+const BoardAddTaskTool = Tool.make("board_add_task", {
+  description:
+    "Add one task to the requirement this thread works on, when you or the user find a step it still needs (a follow-up, a missing piece, \"add a task after this one\"). It applies at once. `waitsOn`: card ids that must finish first; `blocks`: card ids of existing tasks that should wait for this one. Without `requirementId`, uses this thread's card's requirement. Without `blocks`, tasks waiting on the task this thread works on also wait on the new one. The user can take an added task back until it starts. When this thread's card has no tasks yet, it becomes a requirement: the work so far moves to a first task (`firstTaskId`, still this thread's) and the new task waits on it. For work outside this requirement, use suggest_task instead.",
+  parameters: Schema.Struct({
+    requirementId: Schema.optional(BoardCardId),
+    ...BoardTaskFields,
+    waitsOn: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(20))),
+    blocks: Schema.optional(Schema.Array(BoardCardId).check(Schema.isMaxLength(20))),
+  }),
+  success: Schema.Struct({
+    cardId: BoardCardId,
+    requirementId: BoardCardId,
+    /** Set when the card turned into a requirement: the task now holding the work so far. */
+    firstTaskId: Schema.optional(BoardCardId),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Add a task")
+  .annotate(Tool.Destructive, false);
+
+const BoardStartTaskTool = Tool.make("board_start_task", {
+  description:
+    "Work on a ready task in this thread: the board shows it in progress with this thread on it. Without `cardId`, takes the first ready agent task of this thread's requirement. Returns the task brief: what to do, what done means, and the summaries of the tasks before it. Finish one task with board_complete_task before starting the next.",
+  parameters: Schema.Struct({ cardId: Schema.optional(BoardCardId) }),
+  success: Schema.Struct({ cardId: BoardCardId, title: Schema.String, brief: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...commandTool.dependencies, BoardService.BoardService],
+})
+  .annotate(Tool.Title, "Start a task")
+  .annotate(Tool.Destructive, false);
+
+const BoardCompleteTaskTool = Tool.make("board_complete_task", {
+  description:
+    "Finish the board task this thread is on and leave its summary, so the user can later see what was done and why. Call it once the task's work is done, not for progress along the way. Without `cardId`, finishes this thread's card. `decisions` are the choices you made, each with its reason. List the files you produced in `outputs`, marking documents `doc: true`. The board records the branch, commits and time itself. When later tasks start in worktrees of their own, they only see what is committed: the call is refused while this checkout has uncommitted changes, so commit this task's work first. Returns the tasks of the requirement that can start now.",
+  parameters: Schema.Struct({
+    cardId: Schema.optional(BoardCardId),
+    ...BoardSummaryFields,
+    leaveUncommitted: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "Finish even though the checkout has uncommitted changes. Only when those changes are not this task's work.",
+    }),
+  }),
+  success: Schema.Struct({
+    cardId: BoardCardId,
+    ready: Schema.Array(BoardReadyTask),
+    /** The requirement starts its ready agent tasks itself. */
+    autoAdvance: Schema.Boolean,
+    /** Outputs that were not found on disk; check their paths. */
+    missingOutputs: Schema.optional(Schema.Array(Schema.String)),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    ...commandTool.dependencies,
+    BoardService.BoardService,
+    ProjectService.ProjectService,
+    GitVcsDriver.GitVcsDriver,
+    FileSystem.FileSystem,
+    Path.Path,
+  ],
+})
+  .annotate(Tool.Title, "Complete a task")
+  .annotate(Tool.Destructive, false);
+
 const SubmitOutputTool = Tool.make("t3_submit_output", {
   ...commandTool,
   description:
@@ -355,6 +490,10 @@ export const ThreadToolkit = Toolkit.make(
   ThreadFolderTool,
   SuggestTaskTool,
   BoardAddCardTool,
+  BoardProposePlanTool,
+  BoardAddTaskTool,
+  BoardStartTaskTool,
+  BoardCompleteTaskTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

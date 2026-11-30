@@ -136,9 +136,3 @@ export function columnOrderAfterDrop(
   ids.splice(at, 0, movedId);
   return ids;
 }
-
-/** The text a new thread starts from: the title, then the details when there are any. */
-export function cardPrompt(card: Pick<BoardCard, "title" | "details">): string {
-  const details = card.details.trim();
-  return details.length === 0 ? card.title : `${card.title}\n\n${details}`;
-}

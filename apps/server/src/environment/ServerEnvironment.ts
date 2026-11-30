@@ -265,6 +265,7 @@ export const make = Effect.gen(function* () {
       threadFolders: true,
       threadSideTasks: true,
       board: true,
+      boardTasks: true,
       threadAutoSettleOptOut: true,
       threadProjectFromScratch: true,
       threadTitleRegeneration: true,

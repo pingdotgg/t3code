@@ -14,8 +14,11 @@ import type { BoardColumn, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import {
+  AlarmClockIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BookOpenIcon,
+  ShapesIcon,
   CalendarDaysIcon,
   ChevronDownIcon,
   MoreHorizontalIcon,
@@ -52,12 +55,21 @@ import {
 import { BoardCalendar } from "./BoardCalendar";
 import { BoardCardDetail } from "./BoardCardDetail";
 import { BoardCardItem, ProjectDot } from "./BoardCardItem";
+import { BoardDecisionsView } from "./BoardDecisionsView";
+import { BoardDocsDialog, BriefTimeDialog } from "./BoardDocsControls";
+import { BoardModulesDialog } from "./BoardModulesDialog";
+import { BoardPlanDrafts } from "./BoardPlanDrafts";
+import { BoardTimelineView } from "./BoardTimelineView";
 import { BoardSuggestions } from "./BoardSuggestions";
+import { BoardTodayView } from "./BoardTodayView";
+import { tasksOf } from "./boardTasks.logic";
 import { dropThreadsOnBoardColumn } from "./boardThreadDrop";
 import { cardKeyString, sameCardKey, useBoardUiStore } from "./boardUiStore";
 import { BOARD_COLUMN_DOT, useBoardColumnLabels } from "./useBoardColumnLabels";
 
 const projectKey = (environmentId: string, projectId: string) => `${environmentId}:${projectId}`;
+
+const BoardPageViewSchema = Schema.Literals(["today", "board", "timeline", "decisions"]);
 
 function DraggableCard({
   card,
@@ -162,10 +174,34 @@ export function BoardView({
     true,
     Schema.Boolean,
   );
+  // The page opens on today's work; the thread panel only has room for the columns.
+  const [pageView, setPageView] = useLocalStorage(
+    "t3code:board:view",
+    "today",
+    BoardPageViewSchema,
+  );
+  // The panel beside a thread keeps its own tab, so the page and the panel can differ.
+  const [panelView, setPanelView] = useLocalStorage(
+    "t3code:board:panel-view",
+    "board",
+    BoardPageViewSchema,
+  );
+  const view = layout === "page" ? pageView : panelView;
+  const setView = layout === "page" ? setPageView : setPanelView;
   const [quickTitle, setQuickTitle] = useState("");
+  const [docsOpen, setDocsOpen] = useState(false);
+  const [modulesOpen, setModulesOpen] = useState(false);
+  const [briefTimeOpen, setBriefTimeOpen] = useState(false);
   const [activeDrag, setActiveDrag] = useState<EnvironmentBoardCard | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
+  // The library belongs to the primary machine's board, else to the first one that has a board.
+  const primaryDocsEnvironment =
+    (primaryEnvironmentId !== null && board.docsDirs.has(primaryEnvironmentId)
+      ? primaryEnvironmentId
+      : null) ??
+    board.environmentIds.find((id) => board.docsDirs.has(id)) ??
+    null;
   const projectsByKey = new Map<string, EnvironmentProject>(
     projects.map((project) => [projectKey(project.environmentId, project.id), project]),
   );
@@ -176,13 +212,30 @@ export function BoardView({
 
   const live = board.cards.filter((card) => card.archivedAt === null);
   const archived = board.cards.filter((card) => card.archivedAt !== null);
+  // A task is in its requirement's module.
+  const moduleOf = (card: EnvironmentBoardCard) =>
+    card.parentCardId === null
+      ? card.moduleId
+      : (board.cards.find(
+          (entry) => entry.environmentId === card.environmentId && entry.id === card.parentCardId,
+        )?.moduleId ?? null);
   const matchesProject = (card: EnvironmentBoardCard) =>
-    ui.projectFilter === null ||
-    (ui.projectFilter === "none"
-      ? card.projectId === null
-      : card.projectId !== null &&
-        projectKey(card.environmentId, card.projectId) === ui.projectFilter);
-  const inScope = live.filter(matchesProject);
+    (ui.projectFilter === null ||
+      (ui.projectFilter === "none"
+        ? card.projectId === null
+        : card.projectId !== null &&
+          projectKey(card.environmentId, card.projectId) === ui.projectFilter)) &&
+    (ui.moduleFilter === null ||
+      `${card.environmentId}:${moduleOf(card) ?? ""}` === ui.moduleFilter);
+  const liveModules = board.modules.filter((module) => module.archivedAt === null);
+  const inScopeAll = live.filter(matchesProject);
+  // Tasks show inside their requirement's card, not as cards of their own.
+  const inScope = inScopeAll.filter((card) => card.parentCardId === null);
+  const tasksFor = (card: EnvironmentBoardCard) =>
+    tasksOf(
+      live.filter((entry) => entry.environmentId === card.environmentId),
+      card.id,
+    );
   const visible = inScope.filter(
     (card) => ui.selectedDay === null || card.dueDate === ui.selectedDay,
   );
@@ -244,6 +297,10 @@ export function BoardView({
         title,
         projectId: filteredProject?.id ?? null,
         dueDate: ui.selectedDay,
+        // A card added while a module is picked joins it.
+        ...(ui.moduleFilter !== null && ui.moduleFilter.startsWith(`${createEnvironmentId}:`)
+          ? { moduleId: ui.moduleFilter.slice(`${createEnvironmentId}:`.length) }
+          : {}),
       },
       gt("Could not add the card"),
     );
@@ -330,6 +387,7 @@ export function BoardView({
       projects={projects}
       closeLabel={layout === "panel" ? "back" : "close"}
       onClose={() => ui.openCardDetail(null)}
+      onOpenCard={openCardView}
       onOpenThread={onOpenThread}
     />
   ) : null;
@@ -338,8 +396,54 @@ export function BoardView({
     return <div className="flex h-full min-h-0 flex-col">{detail}</div>;
   }
 
+  const viewTabs = (
+    <div
+      className={cn(
+        "flex items-center border-b border-border",
+        layout === "page" ? "gap-4 text-sm" : "gap-3 text-xs",
+      )}
+      role="tablist"
+    >
+      {(["today", "board", "timeline", "decisions"] as const).map((entry) => (
+        <button
+          key={entry}
+          type="button"
+          role="tab"
+          aria-selected={view === entry}
+          onClick={() => setView(entry)}
+          className={cn(
+            "-mb-px cursor-pointer border-b-2 border-transparent pb-2 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground",
+            view === entry && "border-primary text-foreground",
+          )}
+        >
+          {entry === "today"
+            ? gt("Today", { $context: "board tab with today's work" })
+            : entry === "board"
+              ? gt("Board", { $context: "board tab with the columns" })
+              : entry === "timeline"
+                ? gt("Timeline", { $context: "board tab drawing cards on a calendar" })
+                : gt("Decisions", { $context: "board tab listing why things were decided" })}
+        </button>
+      ))}
+    </div>
+  );
+
   const toolbar = (
     <div className="flex flex-wrap items-center gap-1.5">
+      {liveModules.map((module) => {
+        const key = `${module.environmentId}:${module.id}`;
+        return (
+          <FilterChip
+            key={key}
+            active={ui.moduleFilter === key}
+            onClick={() => ui.setModuleFilter(ui.moduleFilter === key ? null : key)}
+          >
+            <ProjectDot name={module.name} />
+            {module.name}
+          </FilterChip>
+        );
+      })}
+      {liveModules.length > 0 ? <span aria-hidden className="mx-0.5 h-4 w-px bg-border" /> : null}
       <FilterChip active={ui.projectFilter === null} onClick={() => ui.setProjectFilter(null)}>
         {gt("All", { $context: "board filter showing every project" })}
       </FilterChip>
@@ -362,57 +466,93 @@ export function BoardView({
         </FilterChip>
       ) : null}
       <span className="flex-1" />
-      <span className="flex items-center gap-2 text-2xs whitespace-nowrap tabular-nums">
-        {overdueCount > 0 ? (
-          <span className="text-destructive-foreground">
-            {gt("Overdue {count}", { count: overdueCount })}
+      {view !== "board" ? null : (
+        <>
+          <span className="flex items-center gap-2 text-2xs whitespace-nowrap tabular-nums">
+            {overdueCount > 0 ? (
+              <span className="text-destructive-foreground">
+                {gt("Overdue {count}", { count: overdueCount })}
+              </span>
+            ) : null}
+            <span className="text-warning-foreground">
+              {gt("To review {count}", { count: reviewCount })}
+            </span>
+            <span className="text-info-foreground">
+              {gt("In progress {count}", { count: doingCount })}
+            </span>
           </span>
-        ) : null}
-        <span className="text-warning-foreground">
-          {gt("To review {count}", { count: reviewCount })}
-        </span>
-        <span className="text-info-foreground">
-          {gt("In progress {count}", { count: doingCount })}
-        </span>
-      </span>
-      <Button
-        size="icon-xs"
-        variant={calendarOpen ? "secondary" : "ghost"}
-        aria-pressed={calendarOpen}
-        aria-label={gt("Calendar")}
-        onClick={() => setCalendarOpen(!calendarOpen)}
-      >
-        <CalendarDaysIcon />
-      </Button>
-      <Menu>
-        <MenuTrigger
-          render={<Button size="icon-xs" variant="ghost" aria-label={gt("Board options")} />}
-        >
-          <MoreHorizontalIcon />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          <MenuCheckboxItem
-            checked={board.autoFlow}
-            onCheckedChange={(checked) => {
-              for (const environmentId of board.environmentIds) {
-                void mutateBoard(
-                  environmentId,
-                  { type: "board.setAutoFlow", enabled: checked },
-                  gt("Could not update the board"),
-                );
-              }
-            }}
+          <Button
+            size="icon-xs"
+            variant={calendarOpen ? "secondary" : "ghost"}
+            aria-pressed={calendarOpen}
+            aria-label={gt("Calendar")}
+            onClick={() => setCalendarOpen(!calendarOpen)}
           >
-            {gt("Move cards with their threads")}
-          </MenuCheckboxItem>
-          <MenuItem onClick={() => ui.setShowArchive(!ui.showArchive)}>
-            <ArchiveIcon />
-            {ui.showArchive
-              ? gt("Back to board")
-              : gt("Archived cards ({count})", { count: archived.length })}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+            <CalendarDaysIcon />
+          </Button>
+          <Menu>
+            <MenuTrigger
+              render={<Button size="icon-xs" variant="ghost" aria-label={gt("Board options")} />}
+            >
+              <MoreHorizontalIcon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                checked={board.autoFlow}
+                onCheckedChange={(checked) => {
+                  for (const environmentId of board.environmentIds) {
+                    void mutateBoard(
+                      environmentId,
+                      { type: "board.setAutoFlow", enabled: checked },
+                      gt("Could not update the board"),
+                    );
+                  }
+                }}
+              >
+                {gt("Move cards with their threads")}
+              </MenuCheckboxItem>
+              <MenuCheckboxItem
+                checked={board.briefEnabled}
+                onCheckedChange={(checked) => {
+                  for (const environmentId of board.environmentIds) {
+                    void mutateBoard(
+                      environmentId,
+                      { type: "board.setBrief", enabled: checked },
+                      gt("Could not update the board"),
+                    );
+                  }
+                }}
+              >
+                {gt("Let AI order today's list")}
+              </MenuCheckboxItem>
+              {board.briefEnabled ? (
+                <MenuItem onClick={() => setBriefTimeOpen(true)}>
+                  <AlarmClockIcon />
+                  {gt("Brief written daily at {time}…", { time: board.briefTime ?? "08:30" })}
+                </MenuItem>
+              ) : null}
+              {primaryDocsEnvironment === null ? null : (
+                <MenuItem onClick={() => setModulesOpen(true)}>
+                  <ShapesIcon />
+                  {gt("Modules…")}
+                </MenuItem>
+              )}
+              {primaryDocsEnvironment === null ? null : (
+                <MenuItem onClick={() => setDocsOpen(true)}>
+                  <BookOpenIcon />
+                  {gt("Document library…")}
+                </MenuItem>
+              )}
+              <MenuItem onClick={() => ui.setShowArchive(!ui.showArchive)}>
+                <ArchiveIcon />
+                {ui.showArchive
+                  ? gt("Back to board")
+                  : gt("Archived cards ({count})", { count: archived.length })}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </>
+      )}
     </div>
   );
 
@@ -469,9 +609,11 @@ export function BoardView({
       <DraggableCard key={`${card.environmentId}|${card.id}`} card={card}>
         <BoardCardItem
           card={card}
+          tasks={tasksFor(card)}
           projectName={projectNameOf(card)}
           today={today}
           onOpen={() => openCardView(card)}
+          onOpenTask={openCardView}
           onOpenThread={onOpenThread}
         />
       </DraggableCard>
@@ -599,10 +741,44 @@ export function BoardView({
       </div>
     );
 
+  const planDrafts = ui.showArchive ? null : (
+    <BoardPlanDrafts
+      cards={board.cards.filter(matchesProject)}
+      drafts={board.drafts.filter(matchesProject)}
+      onOpenThread={onOpenThread}
+    />
+  );
+
   const body = ui.showArchive ? (
     archiveView
   ) : loading ? (
     <p className="text-xs text-muted-foreground">{gt("Loading the board…")}</p>
+  ) : view === "today" ? (
+    <BoardTodayView
+      briefEnabled={board.briefEnabled}
+      modules={board.modules}
+      cards={board.cards.filter(matchesProject)}
+      projects={projects}
+      now={now}
+      onOpenCard={openCardView}
+      onOpenThread={onOpenThread}
+      onShowBoard={() => setView("board")}
+    />
+  ) : view === "timeline" ? (
+    <BoardTimelineView
+      modules={board.modules}
+      cards={board.cards.filter(matchesProject)}
+      projects={projects}
+      today={today}
+      onOpenCard={openCardView}
+    />
+  ) : view === "decisions" ? (
+    <BoardDecisionsView
+      cards={board.cards.filter(matchesProject)}
+      environmentIds={board.environmentIds}
+      onOpenCard={openCardView}
+      onOpenThread={onOpenThread}
+    />
   ) : (
     columnsView
   );
@@ -617,13 +793,21 @@ export function BoardView({
       {layout === "page" ? (
         <div className="relative flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+            {viewTabs}
             {toolbar}
-            {quickAdd}
-            {dayFilter}
-            <div className="flex min-h-0 flex-1 gap-3">
-              {calendar ? <div className="w-56 shrink-0">{calendar}</div> : null}
-              {body}
-            </div>
+            {planDrafts}
+            {view !== "board" && !ui.showArchive ? (
+              body
+            ) : (
+              <>
+                {quickAdd}
+                {dayFilter}
+                <div className="flex min-h-0 flex-1 gap-3">
+                  {calendar ? <div className="w-56 shrink-0">{calendar}</div> : null}
+                  {body}
+                </div>
+              </>
+            )}
           </div>
           {detail ? (
             // Slides over the board from the right, so the columns keep their width.
@@ -634,18 +818,55 @@ export function BoardView({
         </div>
       ) : (
         <div className="flex h-full min-h-0 flex-col gap-2.5 overflow-y-auto p-3">
+          {viewTabs}
           {toolbar}
-          {calendar}
-          {quickAdd}
-          {dayFilter}
+          {planDrafts}
+          {view === "board" || ui.showArchive ? (
+            <>
+              {calendar}
+              {quickAdd}
+              {dayFilter}
+            </>
+          ) : null}
           {body}
         </div>
       )}
+      {briefTimeOpen ? (
+        <BriefTimeDialog
+          time={board.briefTime ?? "08:30"}
+          onSave={(time) => {
+            for (const environmentId of board.environmentIds) {
+              void mutateBoard(
+                environmentId,
+                { type: "board.setBrief", enabled: true, time },
+                gt("Could not update the board"),
+              );
+            }
+            setBriefTimeOpen(false);
+          }}
+          onClose={() => setBriefTimeOpen(false)}
+        />
+      ) : null}
+      {modulesOpen && primaryDocsEnvironment !== null ? (
+        <BoardModulesDialog
+          environmentId={primaryDocsEnvironment}
+          modules={board.modules}
+          onClose={() => setModulesOpen(false)}
+        />
+      ) : null}
+      {docsOpen && primaryDocsEnvironment !== null ? (
+        <BoardDocsDialog
+          environmentId={primaryDocsEnvironment}
+          docsDir={board.docsDirs.get(primaryDocsEnvironment) ?? null}
+          onClose={() => setDocsOpen(false)}
+        />
+      ) : null}
       <DragOverlay dropAnimation={null}>
         {activeDrag ? (
           <div className="w-64 rotate-1">
             <BoardCardItem
               card={activeDrag}
+              tasks={tasksFor(activeDrag)}
               projectName={projectNameOf(activeDrag)}
               today={today}
               dragging

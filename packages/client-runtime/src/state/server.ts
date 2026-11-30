@@ -1470,6 +1470,10 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     );
   });
+  const boardLive = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:board:live",
+    tag: WS_METHODS.boardSubscribe,
+  });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
     // Asks for what changed after the first list; a server older than that sends whole lists.
@@ -1670,9 +1674,43 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-side-tasks:live",
       tag: WS_METHODS.threadSideTasksSubscribe,
     }),
-    boardLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:board:live",
-      tag: WS_METHODS.boardSubscribe,
+    boardLive,
+    // Read again when the card changes: completing it adds a summary and touches `updatedAt`.
+    boardCardSummaries: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:board:card-summaries",
+      tag: WS_METHODS.boardCardSummaries,
+      refreshTrigger: ({ environmentId, input }) => {
+        const live = boardLive({ environmentId, input: {} });
+        return Atom.make((get) => {
+          const board = Option.getOrUndefined(AsyncResult.value(get(live)));
+          const cards = board?.cards ?? [];
+          // A requirement's summaries also change when one of its tasks does.
+          return cards
+            .filter((card) => card.id === input.cardId || card.parentCardId === input.cardId)
+            .map((card) => card.updatedAt)
+            .join("|");
+        });
+      },
+    }),
+    // Keyed by the day's candidates: a new set asks again, and the server decides whether to write.
+    boardBrief: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:board:brief",
+      tag: WS_METHODS.boardBrief,
+    }),
+    // Read again when any card changes; summaries only change with their card's `updatedAt`.
+    boardDecisions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:board:decisions",
+      tag: WS_METHODS.boardDecisions,
+      refreshTrigger: ({ environmentId }) => {
+        const live = boardLive({ environmentId, input: {} });
+        return Atom.make((get) => {
+          const board = Option.getOrUndefined(AsyncResult.value(get(live)));
+          const cards = board?.cards ?? [];
+          let latest = "";
+          for (const card of cards) if (card.updatedAt > latest) latest = card.updatedAt;
+          return `${cards.length}|${latest}`;
+        });
+      },
     }),
     workflowsLive,
     workflowsLiveAcross,

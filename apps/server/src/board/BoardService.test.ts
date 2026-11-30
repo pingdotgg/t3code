@@ -1,12 +1,22 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { BoardCardId, type OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as BoardAutoAdvanceReactor from "./BoardAutoAdvanceReactor.ts";
+import { autoAdvanceReady, taskWorkspacePlan } from "./BoardAutoAdvanceReactor.ts";
+import { ensureBoardSchema } from "./boardSchema.ts";
 import * as BoardService from "./BoardService.ts";
 
 const agent = ThreadId.make("thread:agent");
@@ -40,6 +50,8 @@ const layer = BoardService.layer.pipe(
         Effect.sync(() => (threadId in activity ? shellFor(threadId) : null)),
     }),
   ),
+  Layer.provide(SecureRandom.layerWebCrypto),
+  Layer.provide(NodeServices.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
@@ -191,6 +203,657 @@ it.layer(layer)("BoardService", (it) => {
       assert.strictEqual((yield* board.list()).autoFlow, false);
     }),
   );
+});
+
+it.layer(layer)("BoardService requirements and tasks", (it) => {
+  it.effect("rolls a requirement up from its tasks and keeps their summaries", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      const find = (id: BoardCardId) =>
+        board.list().pipe(Effect.map((r) => r.cards.find((card) => card.id === id)));
+      yield* board.mutate({ type: "card.create", cardId: cardId("pay"), title: "Take payments" });
+      yield* board.mutate({
+        type: "card.create",
+        cardId: cardId("design"),
+        title: "Design doc",
+        parentCardId: cardId("pay"),
+      });
+      yield* board.mutate({
+        type: "card.create",
+        cardId: cardId("form"),
+        title: "Payment form",
+        parentCardId: cardId("pay"),
+        blockedBy: [cardId("design")],
+        acceptance: "- [ ] Card errors show inline",
+      });
+      const form = yield* find(cardId("form"));
+      assert.deepStrictEqual(
+        [form?.parentCardId, form?.blockedBy, form?.executor, form?.acceptance],
+        [cardId("pay"), [cardId("design")], "agent", "- [ ] Card errors show inline"],
+      );
+
+      // Two levels only, and no circles.
+      const nested = yield* board
+        .mutate({
+          type: "card.create",
+          cardId: cardId("deeper"),
+          title: "Too deep",
+          parentCardId: cardId("form"),
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(nested._tag, "BoardError");
+      const circle = yield* board
+        .mutate({ type: "card.setDeps", cardId: cardId("design"), blockedBy: [cardId("form")] })
+        .pipe(Effect.flip);
+      assert.strictEqual(circle._tag, "BoardError");
+      const acrossLevels = yield* board
+        .mutate({ type: "card.setDeps", cardId: cardId("form"), blockedBy: [cardId("pay")] })
+        .pipe(Effect.flip);
+      assert.strictEqual(acrossLevels._tag, "BoardError");
+
+      // A started task moves the requirement to doing; its threads no longer do.
+      assert.strictEqual((yield* find(cardId("design")))?.startedAt, null);
+      yield* board.mutate({ type: "card.move", cardId: cardId("design"), column: "doing" });
+      assert.strictEqual((yield* find(cardId("pay")))?.column, "doing");
+      // Both record when work began; the plan's start date is the user's.
+      assert.isNotNull((yield* find(cardId("design")))?.startedAt);
+      assert.isNotNull((yield* find(cardId("pay")))?.startedAt);
+      yield* board.mutate({ type: "card.update", cardId: cardId("pay"), startDate: "2026-11-02" });
+      assert.strictEqual((yield* find(cardId("pay")))?.startDate, "2026-11-02");
+      activity[agent] = "waiting";
+      yield* board.mutate({ type: "card.attachThread", cardId: cardId("pay"), threadId: agent });
+      yield* board.syncThread(agent);
+      assert.strictEqual((yield* find(cardId("pay")))?.column, "doing");
+
+      yield* board.mutate({
+        type: "card.complete",
+        cardId: cardId("design"),
+        summary: {
+          headline: "Use the hosted payment element",
+          did: "Wrote the design doc.",
+          decisions: [{ decision: "Hosted element", reason: "No card data on our servers" }],
+          openItems: "Refund flow",
+        },
+      });
+      yield* board.mutate({ type: "card.complete", cardId: cardId("form") });
+      const design = yield* find(cardId("design"));
+      assert.deepStrictEqual(
+        [design?.column, design?.summaryHeadline],
+        ["done", "Use the hosted payment element"],
+      );
+      // Every task done waits for the user to accept the requirement.
+      assert.strictEqual((yield* find(cardId("pay")))?.column, "review");
+
+      yield* board.mutate({ type: "card.complete", cardId: cardId("pay") });
+      const pay = yield* find(cardId("pay"));
+      assert.deepStrictEqual([pay?.column, pay?.summaryHeadline], ["done", "Finished 2 tasks"]);
+      const { summaries } = yield* board.cardSummaries(cardId("pay"));
+      const gathered = summaries.find((summary) => summary.cardId === cardId("pay"));
+      assert.strictEqual(gathered?.author, "system");
+      assert.strictEqual(gathered?.kind, "requirement");
+      assert.deepStrictEqual(gathered?.decisions, [
+        { decision: "Hosted element", reason: "No card data on our servers" },
+      ]);
+      assert.include(gathered?.did ?? "", "Design doc: Use the hosted payment element");
+      assert.include(gathered?.openItems ?? "", "Refund flow");
+      // The requirement's view also carries each task's newest summary.
+      assert.isTrue(summaries.some((summary) => summary.cardId === cardId("design")));
+      // The decision is listed once, from the task, not again from the gathered summary.
+      assert.deepStrictEqual(
+        (yield* board.decisions()).decisions.map((entry) => [entry.cardId, entry.decision]),
+        [[cardId("design"), "Hosted element"]],
+      );
+
+      // A new task reopens it.
+      yield* board.mutate({
+        type: "card.create",
+        cardId: cardId("email"),
+        title: "Receipt email",
+        parentCardId: cardId("pay"),
+        executor: "human",
+      });
+      assert.strictEqual((yield* find(cardId("pay")))?.column, "doing");
+
+      // Archiving takes the tasks along, restoring brings them back, deleting removes them.
+      yield* board.mutate({ type: "card.archive", cardId: cardId("pay") });
+      assert.notStrictEqual((yield* find(cardId("email")))?.archivedAt, null);
+      yield* board.mutate({ type: "card.restore", cardId: cardId("pay") });
+      assert.strictEqual((yield* find(cardId("email")))?.archivedAt, null);
+      yield* board.mutate({ type: "card.archive", cardId: cardId("pay") });
+      yield* board.mutate({ type: "card.delete", cardId: cardId("pay") });
+      assert.deepStrictEqual((yield* board.list()).cards, []);
+    }),
+  );
+});
+
+it.layer(layer)("BoardService plans and upgrades", (it) => {
+  it.effect("keeps a proposed plan aside until the user takes it, and upgrades a lone card", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      const find = (id: BoardCardId) =>
+        board.list().pipe(Effect.map((r) => r.cards.find((card) => card.id === id)));
+
+      // A plan for new work is a draft: it starts nothing and moves nothing.
+      const plan = yield* board.createDraftRequirement({
+        title: "Ship search",
+        projectId: null,
+        threadId: helper,
+      });
+      const [index] = (yield* board.addTasks({
+        requirementId: plan,
+        tasks: [{ title: "Build the index" }],
+        draft: true,
+      })) as [BoardCardId];
+      assert.deepStrictEqual(
+        [(yield* find(plan))?.draft, (yield* find(index))?.draft, (yield* find(plan))?.column],
+        [true, true, "todo"],
+      );
+      const refused = yield* board.startTask({ cardId: index, threadId: agent }).pipe(Effect.flip);
+      assert.include(refused.message, "not confirmed");
+      yield* board.mutate({ type: "plan.confirm", cardId: plan });
+      assert.deepStrictEqual(
+        [(yield* find(plan))?.draft, (yield* find(index))?.draft],
+        [false, false],
+      );
+
+      // Turning a plan for an existing card down removes only the proposed tasks.
+      yield* board.mutate({ type: "card.create", cardId: cardId("lone"), title: "Fix login" });
+      yield* board.addTasks({
+        requirementId: cardId("lone"),
+        tasks: [{ title: "Maybe this" }],
+        draft: true,
+      });
+      yield* board.mutate({ type: "plan.reject", cardId: cardId("lone") });
+      const after = yield* board.list();
+      assert.deepStrictEqual(
+        after.cards.filter((card) => card.parentCardId === cardId("lone")),
+        [],
+      );
+      assert.isDefined(yield* find(cardId("lone")));
+      // A rejected draft requirement goes entirely.
+      const other = yield* board.createDraftRequirement({
+        title: "Not now",
+        projectId: null,
+        threadId: deleted,
+      });
+      yield* board.mutate({ type: "plan.reject", cardId: other });
+      assert.isUndefined(yield* find(other));
+
+      // A lone card with a thread and a summary becomes a requirement; its work is task one.
+      yield* board.mutate({ type: "card.attachThread", cardId: cardId("lone"), threadId: agent });
+      yield* board.mutate({ type: "card.move", cardId: cardId("lone"), column: "doing" });
+      const first = yield* board.upgradeToRequirement(cardId("lone"));
+      const task = yield* find(first);
+      const lone = yield* find(cardId("lone"));
+      assert.deepStrictEqual(
+        [task?.title, task?.column, task?.threadIds, task?.parentCardId, lone?.threadIds],
+        ["Fix login", "doing", [agent], cardId("lone"), []],
+      );
+      assert.strictEqual(lone?.column, "doing");
+      const again = yield* board.upgradeToRequirement(cardId("lone")).pipe(Effect.flip);
+      assert.include(again.message, "already has tasks");
+
+      // A task an agent added can be taken back until it starts; the user's own cannot.
+      const [extra, later] = (yield* board.addTasks({
+        requirementId: cardId("lone"),
+        tasks: [{ title: "Agent's idea" }, { title: "Another" }],
+        addedBy: "agent",
+        originCardId: first,
+      })) as [BoardCardId, BoardCardId];
+      assert.deepStrictEqual(
+        [(yield* find(extra))?.addedByAgent, (yield* find(extra))?.originCardId],
+        [true, first],
+      );
+      yield* board.mutate({ type: "card.undoAdd", cardId: extra });
+      assert.isUndefined(yield* find(extra));
+      yield* board.mutate({ type: "card.move", cardId: later, column: "doing" });
+      const started = yield* board
+        .mutate({ type: "card.undoAdd", cardId: later })
+        .pipe(Effect.flip);
+      assert.include(started.message, "has started");
+      const mine = yield* board.mutate({ type: "card.undoAdd", cardId: first }).pipe(Effect.flip);
+      assert.include(mine.message, "an agent added");
+
+      // Sent back from review, it is in progress again, and so is its requirement.
+      yield* board.mutate({ type: "card.move", cardId: first, column: "review" });
+      yield* board.mutate({ type: "card.sendBack", cardId: first, note: "Tests are missing" });
+      assert.deepStrictEqual(
+        [(yield* find(first))?.column, (yield* find(cardId("lone")))?.column],
+        ["doing", "doing"],
+      );
+    }),
+  );
+});
+
+it.layer(layer)("BoardService modules", (it) => {
+  it.effect("groups cards in modules, each with the plan its work usually takes", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardService.BoardService;
+      yield* board.mutate({ type: "module.create", moduleId: "module:pay", name: "Payments" });
+      yield* board.mutate({ type: "module.update", moduleId: "module:pay", template: "dev" });
+      yield* board.mutate({ type: "card.create", cardId: cardId("stripe"), title: "Stripe" });
+      yield* board.mutate({
+        type: "card.update",
+        cardId: cardId("stripe"),
+        moduleId: "module:pay",
+      });
+      let result = yield* board.list();
+      assert.deepStrictEqual(
+        result.modules.map((module) => [
+          module.id,
+          module.name,
+          module.template,
+          module.archivedAt,
+        ]),
+        [["module:pay", "Payments", "dev", null]],
+      );
+      assert.strictEqual(
+        result.cards.find((card) => card.id === cardId("stripe"))?.moduleId,
+        "module:pay",
+      );
+      // Archived, it stays on its cards so restoring brings them back together.
+      yield* board.mutate({ type: "module.archive", moduleId: "module:pay" });
+      result = yield* board.list();
+      assert.isNotNull(result.modules[0]?.archivedAt);
+      assert.strictEqual(
+        result.cards.find((card) => card.id === cardId("stripe"))?.moduleId,
+        "module:pay",
+      );
+    }),
+  );
+});
+
+it.layer(layer)("BoardService for agents", (it) => {
+  it.effect("adds a plan's tasks at once, starts them in order, and briefs the next one", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      const find = (id: BoardCardId) =>
+        board.list().pipe(Effect.map((r) => r.cards.find((card) => card.id === id)));
+      yield* board.mutate({ type: "card.create", cardId: cardId("api"), title: "Public API" });
+      yield* board.mutate({
+        type: "card.create",
+        cardId: cardId("existing"),
+        title: "Ship it",
+        parentCardId: cardId("api"),
+      });
+
+      // A later task may be named before it is listed; `blocks` puts an existing task behind.
+      const [spec, build] = (yield* board.addTasks({
+        requirementId: cardId("api"),
+        tasks: [
+          { ref: "spec", title: "Write the spec", acceptance: "Reviewed by the user" },
+          { ref: "build", title: "Build it", waitsOn: ["spec"], blocks: [cardId("existing")] },
+        ],
+      })) as [BoardCardId, BoardCardId];
+      assert.deepStrictEqual((yield* find(build))?.blockedBy, [spec]);
+      assert.deepStrictEqual((yield* find(cardId("existing")))?.blockedBy, [build]);
+
+      // A cycle adds nothing at all.
+      const before = (yield* board.list()).cards.length;
+      const refused = yield* board
+        .addTasks({
+          requirementId: cardId("api"),
+          tasks: [{ ref: "loop", title: "Loop", waitsOn: [cardId("existing")], blocks: [spec] }],
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "BoardError");
+      assert.strictEqual((yield* board.list()).cards.length, before);
+
+      // A task that still waits cannot start; a ready one moves to doing with the thread on it.
+      const waiting = yield* board.startTask({ cardId: build, threadId: agent }).pipe(Effect.flip);
+      assert.include(waiting.message, "Write the spec");
+      yield* board.startTask({ cardId: spec, threadId: agent });
+      const started = yield* find(spec);
+      assert.deepStrictEqual([started?.column, started?.threadIds], ["doing", [agent]]);
+      assert.strictEqual((yield* find(cardId("api")))?.column, "doing");
+
+      yield* board.complete({
+        cardId: spec,
+        author: "agent",
+        threadId: agent,
+        summary: {
+          headline: "REST with cursor paging",
+          did: "Wrote docs/api.md.",
+          decisions: [{ decision: "Cursor paging", reason: "Offsets drift on inserts" }],
+          openItems: "Rate limits",
+        },
+      });
+      const brief = yield* board.taskPrompt(build);
+      assert.include(brief, "Part of: Public API");
+      assert.include(brief, "- Write the spec: REST with cursor paging");
+      assert.include(brief, "Decided: Cursor paging (Offsets drift on inserts)");
+      assert.include(brief, "Left open: Rate limits");
+      assert.include(brief, "board_complete_task");
+
+      yield* board.mutate({ type: "card.update", cardId: cardId("api"), autoAdvance: true });
+      assert.strictEqual((yield* find(cardId("api")))?.autoAdvance, true);
+    }),
+  );
+
+  it.effect("starts the next agent task in a new thread once its upstream is done", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const board = yield* BoardService.BoardService;
+        const launches = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+        yield* Layer.build(
+          BoardAutoAdvanceReactor.layer.pipe(
+            Layer.provide(Layer.succeed(BoardService.BoardService, board)),
+            Layer.provide(
+              Layer.mock(ThreadLaunch.ThreadLaunchService)({
+                checkWorktreeBase: () => Effect.void,
+                launch: (input) =>
+                  Queue.offer(launches, input).pipe(
+                    Effect.as({ threadId: helper } as ThreadLaunch.ThreadLaunchResult),
+                  ),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                // The first task worked in a worktree of its own.
+                getThreadShell: (threadId) =>
+                  Effect.succeed(
+                    threadId === agent
+                      ? {
+                          ...liveThreadShell(threadId),
+                          branch: "t3/schema",
+                          worktreePath: "/repo/.worktrees/schema",
+                        }
+                      : liveThreadShell(threadId),
+                  ),
+              }),
+            ),
+          ),
+        );
+        yield* board.mutate({ type: "card.create", cardId: cardId("ship"), title: "Ship v2" });
+        const [first, next, check] = (yield* board.addTasks({
+          requirementId: cardId("ship"),
+          tasks: [
+            { ref: "first", title: "Migrate the schema" },
+            { ref: "next", title: "Backfill rows", waitsOn: ["first"] },
+            { ref: "check", title: "Check the numbers", executor: "human", waitsOn: ["first"] },
+          ],
+        })) as [BoardCardId, BoardCardId, BoardCardId];
+        yield* board.startTask({ cardId: first, threadId: agent });
+        yield* board.mutate({ type: "card.update", cardId: cardId("ship"), autoAdvance: true });
+        // Nothing is ready while the first task runs.
+        assert.strictEqual(yield* Queue.size(launches), 0);
+
+        yield* board.complete({
+          cardId: first,
+          author: "agent",
+          threadId: agent,
+          summary: { headline: "Added the orders_v2 table", did: "Migration 42." },
+          outputs: [{ path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true }],
+          git: { commits: ["c4d5e6f"], diffStat: { files: 2, added: 40, removed: 3 } },
+        });
+        // The summary keeps what the work left behind, and what the board saw of it.
+        const [kept] = (yield* board.cardSummaries(first)).summaries;
+        assert.deepStrictEqual(kept?.outputs, [
+          { path: "/repo/docs/orders.md", title: "Orders", doc: true, exists: true },
+        ]);
+        assert.deepStrictEqual(
+          [kept?.facts?.commits, kept?.facts?.diffStat?.added, kept?.facts?.branch],
+          // The board's own view of this thread has no branch.
+          [["c4d5e6f"], 40, null],
+        );
+        assert.isNumber(kept?.facts?.durationMs);
+        const launch = yield* Queue.take(launches);
+        assert.strictEqual(launch.title, "Backfill rows");
+        assert.include(
+          launch.initialMessage?.text ?? "",
+          "- Migrate the schema: Added the orders_v2 table",
+        );
+        assert.strictEqual(launch.createdBy, "system");
+        // Its own worktree, from the branch the first task left its work on.
+        assert.deepStrictEqual(launch.workspaceStrategy, {
+          type: "worktree",
+          baseRef: "t3/schema",
+          startFromOrigin: false,
+        });
+        assert.include(launch.initialMessage?.text ?? "", "  - Branch: t3/schema");
+        assert.include(launch.initialMessage?.text ?? "", "This worktree starts from t3/schema.");
+        assert.include(launch.initialMessage?.text ?? "", "commit your changes on this branch");
+
+        const started = yield* board.subscribeList().pipe(
+          Stream.map((result) => result.cards.find((card) => card.id === next)),
+          Stream.filter((card) => card !== undefined && card.threadIds.length > 0),
+          Stream.runHead,
+        );
+        const card = Option.getOrUndefined(started);
+        assert.deepStrictEqual([card?.column, card?.threadIds], ["doing", [helper]]);
+        // The user's own task is left for the user.
+        assert.strictEqual(yield* Queue.size(launches), 0);
+        assert.deepStrictEqual(
+          (yield* board.list()).cards.find((c) => c.id === check)?.threadIds,
+          [],
+        );
+      }),
+    ),
+  );
+});
+
+it.layer(layer)("BoardService auto advance without a thread", (it) => {
+  it.effect("starts a set-aside task once its requirement gets a thread to copy", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const board = yield* BoardService.BoardService;
+        const launches = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+        const lookedUp = yield* Deferred.make<void>();
+        yield* Layer.build(
+          BoardAutoAdvanceReactor.layer.pipe(
+            Layer.provide(Layer.succeed(BoardService.BoardService, board)),
+            Layer.provide(
+              Layer.mock(ThreadLaunch.ThreadLaunchService)({
+                checkWorktreeBase: () => Effect.void,
+                launch: (input) =>
+                  Queue.offer(launches, input).pipe(
+                    Effect.as({ threadId: deleted } as ThreadLaunch.ThreadLaunchResult),
+                  ),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                // The requirement's first thread is gone, so there is nothing to copy yet.
+                getThreadShell: (threadId) =>
+                  threadId === helper
+                    ? Deferred.succeed(lookedUp, undefined).pipe(Effect.as(null))
+                    : Effect.succeed(liveThreadShell(threadId)),
+              }),
+            ),
+          ),
+        );
+        yield* board.mutate({
+          type: "card.create",
+          cardId: cardId("late"),
+          title: "Late start",
+          threadIds: [helper],
+        });
+        const [first] = (yield* board.addTasks({
+          requirementId: cardId("late"),
+          tasks: [
+            { ref: "first", title: "Prepare" },
+            { ref: "second", title: "Follow up", waitsOn: ["first"] },
+          ],
+        })) as [BoardCardId, BoardCardId];
+        yield* board.complete({
+          cardId: first,
+          author: "user",
+          threadId: null,
+          summary: undefined,
+        });
+        yield* board.mutate({ type: "card.update", cardId: cardId("late"), autoAdvance: true });
+        // The reactor looked for a thread, found none, and set the task aside.
+        yield* Deferred.await(lookedUp);
+
+        // A thread joining the requirement gives it one to copy, so the task starts.
+        yield* board.mutate({ type: "card.attachThread", cardId: cardId("late"), threadId: agent });
+        const launch = yield* Queue.take(launches);
+        assert.strictEqual(launch.title, "Follow up");
+        // The thread it copies has no branch, yet it still gets a worktree of its own.
+        assert.deepStrictEqual(launch.workspaceStrategy, {
+          type: "worktree",
+          baseRef: "HEAD",
+          startFromOrigin: false,
+        });
+      }),
+    ),
+  );
+});
+
+it("picks the agent tasks an auto-advancing requirement starts", () => {
+  const base = {
+    title: "t",
+    details: "",
+    projectId: null,
+    dueDate: null,
+    pinned: false,
+    sortOrder: null,
+    sideTaskId: null,
+    createdAt: "2026-11-01T00:00:00.000Z",
+    updatedAt: "2026-11-01T00:00:00.000Z",
+    completedAt: null,
+    archivedAt: null,
+    acceptance: "",
+    summaryHeadline: null,
+    executor: "agent" as const,
+    threadIds: [] as Array<ThreadId>,
+    blockedBy: [] as Array<BoardCardId>,
+    parentCardId: cardId("req") as BoardCardId | null,
+    column: "todo" as const,
+    autoAdvance: false,
+    taskWorkspace: "worktree" as const,
+    docPath: null,
+    startDate: null,
+    startedAt: null,
+    draft: false,
+    moduleId: null,
+    originCardId: null,
+    addedByAgent: false,
+  };
+  const cards = [
+    { ...base, id: cardId("req"), parentCardId: null, column: "doing" as const, autoAdvance: true },
+    { ...base, id: cardId("done"), column: "done" as const } as never,
+    { ...base, id: cardId("next"), blockedBy: [cardId("done")] },
+    { ...base, id: cardId("later"), blockedBy: [cardId("next")] },
+    { ...base, id: cardId("mine"), executor: "human" as const },
+    { ...base, id: cardId("running"), threadIds: [agent] },
+  ];
+  assert.deepStrictEqual(
+    autoAdvanceReady(cards).map((card) => card.id),
+    [cardId("next")],
+  );
+  const off = cards.map((card) =>
+    card.id === cardId("req") ? { ...card, autoAdvance: false } : card,
+  );
+  assert.deepStrictEqual(autoAdvanceReady(off), []);
+
+  // Tasks sharing one checkout start one at a time, and not while another is under way.
+  const twoReady = [...cards, { ...base, id: cardId("also"), blockedBy: [cardId("done")] }];
+  const shared = (list: typeof twoReady) =>
+    list.map((card) =>
+      card.id === cardId("req") ? { ...card, taskWorkspace: "shared" as const } : card,
+    );
+  assert.deepStrictEqual(
+    autoAdvanceReady(twoReady).map((card) => card.id),
+    [cardId("next"), cardId("also")],
+  );
+  assert.deepStrictEqual(
+    autoAdvanceReady(shared(twoReady)).map((card) => card.id),
+    [cardId("next")],
+  );
+  const oneRunning = shared(twoReady).map((card) =>
+    card.id === cardId("running") ? { ...card, column: "doing" as const } : card,
+  );
+  assert.deepStrictEqual(autoAdvanceReady(oneRunning as never), []);
+});
+
+it.layer(layer)("BoardService claims", (it) => {
+  it.effect("claims a ready task once, and keeps a second thread off a started task", () =>
+    Effect.gen(function* () {
+      yield* seedThreads;
+      const board = yield* BoardService.BoardService;
+      const columnOf = (id: BoardCardId) =>
+        board.list().pipe(Effect.map(({ cards }) => cards.find((card) => card.id === id)?.column));
+      yield* board.mutate({ type: "card.create", cardId: cardId("claim"), title: "Claim" });
+      const [task] = (yield* board.addTasks({
+        requirementId: cardId("claim"),
+        tasks: [{ ref: "a", title: "A" }],
+      })) as [BoardCardId];
+      // Only an auto-advancing requirement's tasks are claimed.
+      assert.isFalse(yield* board.claimTask(task));
+      yield* board.mutate({ type: "card.update", cardId: cardId("claim"), autoAdvance: true });
+      assert.isTrue(yield* board.claimTask(task));
+      assert.strictEqual(yield* columnOf(task), "doing");
+      // Taken: a second launch gets nothing.
+      assert.isFalse(yield* board.claimTask(task));
+      // A launch that failed gives it back.
+      yield* board.releaseTask(task);
+      assert.strictEqual(yield* columnOf(task), "todo");
+
+      assert.isTrue(yield* board.claimTask(task));
+      yield* board.startTask({ cardId: task, threadId: agent });
+      const refused = yield* board.startTask({ cardId: task, threadId: helper }).pipe(Effect.flip);
+      assert.include(refused.message, "Another thread");
+      // Once a thread is on it, a late release leaves it where it is.
+      yield* board.releaseTask(task);
+      assert.strictEqual(yield* columnOf(task), "doing");
+    }),
+  );
+});
+
+it("picks where an auto-started task works", () => {
+  const onBranch = { branch: "t3/schema", worktreePath: "/repo/.worktrees/schema" };
+  assert.deepStrictEqual(taskWorkspacePlan({ taskWorkspace: "worktree" }, onBranch), {
+    workspaceStrategy: { type: "worktree", baseRef: "t3/schema", startFromOrigin: false },
+    startsFrom: "t3/schema",
+  });
+  assert.deepStrictEqual(taskWorkspacePlan({ taskWorkspace: "shared" }, onBranch), {
+    workspaceStrategy: {
+      type: "existing_worktree",
+      worktreePath: "/repo/.worktrees/schema",
+      branch: "t3/schema",
+    },
+    startsFrom: null,
+  });
+  // Without a branch it still gets its own worktree, from what the project has checked out.
+  assert.deepStrictEqual(
+    taskWorkspacePlan({ taskWorkspace: "worktree" }, { branch: null, worktreePath: null }),
+    {
+      workspaceStrategy: { type: "worktree", baseRef: "HEAD", startFromOrigin: false },
+      startsFrom: null,
+    },
+  );
+  assert.deepStrictEqual(
+    taskWorkspacePlan({ taskWorkspace: "shared" }, { branch: null, worktreePath: null }),
+    { workspaceStrategy: { type: "root" }, startsFrom: null },
+  );
+});
+
+it.effect("sets the board's tables up when two services check them at once", () =>
+  Effect.gen(function* () {
+    yield* Effect.all([ensureBoardSchema, ensureBoardSchema, ensureBoardSchema], {
+      concurrency: "unbounded",
+    });
+    const sql = yield* SqlClient.SqlClient;
+    const columns = (yield* sql<{ name: string }>`PRAGMA table_info(board_cards)`).map(
+      (column) => column.name,
+    );
+    assert.includeMembers(columns, ["draft", "started_at", "doc_path", "task_workspace"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it("adds up a requirement's column from its tasks", () => {
+  assert.strictEqual(BoardService.rollupColumn("todo", []), null);
+  assert.strictEqual(BoardService.rollupColumn("todo", ["todo", "todo"]), null);
+  assert.strictEqual(BoardService.rollupColumn("todo", ["done", "todo"]), "doing");
+  assert.strictEqual(BoardService.rollupColumn("doing", ["done", "done"]), "review");
+  assert.strictEqual(BoardService.rollupColumn("done", ["done"]), null);
+  assert.strictEqual(BoardService.rollupColumn("done", ["done", "todo"]), "doing");
 });
 
 it("reads a thread's activity for the board", () => {

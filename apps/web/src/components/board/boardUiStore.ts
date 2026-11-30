@@ -15,11 +15,14 @@ interface BoardUiState {
   readonly selectedDay: string | null;
   /** A project key ("environmentId:projectId"), "none" for unfiled cards, or null for all. */
   readonly projectFilter: string | null;
+  /** A module key ("environmentId:moduleId"), or null for all. */
+  readonly moduleFilter: string | null;
   readonly showArchive: boolean;
   readonly showOlderDone: boolean;
   openCardDetail: (key: BoardCardKey | null) => void;
   selectDay: (day: string | null) => void;
   setProjectFilter: (filter: string | null) => void;
+  setModuleFilter: (filter: string | null) => void;
   setShowArchive: (show: boolean) => void;
   setShowOlderDone: (show: boolean) => void;
 }
@@ -28,11 +31,13 @@ export const useBoardUiStore = create<BoardUiState>((set) => ({
   openCard: null,
   selectedDay: null,
   projectFilter: null,
+  moduleFilter: null,
   showArchive: false,
   showOlderDone: false,
   openCardDetail: (key) => set({ openCard: key }),
   selectDay: (day) => set({ selectedDay: day }),
   setProjectFilter: (filter) => set({ projectFilter: filter }),
+  setModuleFilter: (filter) => set({ moduleFilter: filter }),
   setShowArchive: (show) => set({ showArchive: show, openCard: null }),
   setShowOlderDone: (show) => set({ showOlderDone: show }),
 }));
