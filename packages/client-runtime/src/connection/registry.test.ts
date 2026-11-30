@@ -2819,4 +2819,50 @@ describe("EnvironmentRegistry routes", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+
+  it.effect("runIfConnected skips unregistered, disabled, and offline environments", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([TARGET, SECOND_TARGET, RELAY_TARGET], [], [], {
+        initialDisabled: [SECOND_TARGET.environmentId],
+        prepareRoute: (target) =>
+          target.environmentId === RELAY_TARGET.environmentId
+            ? new ConnectionBlockedError({ reason: "authentication", detail: "Offline" })
+            : undefined,
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* registry.stateChanges(TARGET.environmentId).pipe(
+          Stream.filter((state) => state.phase === "connected"),
+          Stream.runHead,
+        );
+        yield* registry.stateChanges(RELAY_TARGET.environmentId).pipe(
+          Stream.filter((state) => state.phase === "blocked"),
+          Stream.runHead,
+        );
+
+        const ran: Array<EnvironmentId> = [];
+        const probe = (environmentId: EnvironmentId) =>
+          registry.runIfConnected(environmentId, (session) =>
+            Effect.gen(function* () {
+              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+              ran.push(supervisor.target.environmentId);
+              return session;
+            }),
+          );
+
+        expect(Option.isNone(yield* probe(EnvironmentId.make("environment-missing")))).toBe(true);
+        expect(Option.isNone(yield* probe(SECOND_TARGET.environmentId))).toBe(true);
+        expect(Option.isNone(yield* probe(RELAY_TARGET.environmentId))).toBe(true);
+
+        const connected = yield* probe(TARGET.environmentId);
+        expect(Option.isSome(connected)).toBe(true);
+        expect(ran).toEqual([TARGET.environmentId]);
+
+        yield* registry.setEnabled(TARGET.environmentId, false);
+        expect(Option.isNone(yield* probe(TARGET.environmentId))).toBe(true);
+        expect(ran).toEqual([TARGET.environmentId]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
 });

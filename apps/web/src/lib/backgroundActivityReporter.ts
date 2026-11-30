@@ -1,7 +1,7 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   EnvironmentRpcSubscriptionObserver,
-  request,
+  requestInSession,
   type EnvironmentRpcSubscriptionObservation,
 } from "@t3tools/client-runtime/rpc";
 import {
@@ -200,9 +200,9 @@ export const layer = Layer.effectDiscard(
         entries.keys(),
         (environmentId) =>
           registry
-            .run(
-              environmentId,
-              request(
+            .runIfConnected(environmentId, (session) =>
+              requestInSession(
+                session,
                 WS_METHODS.serverReportClientActivity,
                 createActivityReport(environmentId, lastInteractionAtMs, observedAtMs),
               ),
