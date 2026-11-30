@@ -107,6 +107,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     Layer.mock(AntigravityInstallation.AntigravityInstallation)({
       managedDirectory: "/unused-managed-runtime",
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       start: Effect.sync(() => {
         calls.push("start");
         return { ...state, operationId: "install-1", phase: "downloading" as const };

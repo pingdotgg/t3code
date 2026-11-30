@@ -296,6 +296,10 @@ export const AntigravityDriver: ProviderDriver<
     const managedRuntimeState = installation.state.pipe(
       Effect.map((state) => (settings.binaryPath.trim() === "" ? state : undefined)),
     );
+    const updateChecksEnabled = host.settings.get.pipe(
+      Effect.map((current) => current.enableProviderUpdateChecks),
+      Effect.orElseSucceed(() => true),
+    );
     const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
       "AntigravityDriver.updateManagedRuntime",
     )(function* (onProgress) {
@@ -328,11 +332,13 @@ export const AntigravityDriver: ProviderDriver<
       Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
     );
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.zipWith(currentCatalog, managedRuntimeState, (catalog, state) =>
-        withVersionAdvisory(
-          stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
-          state,
-          updateManagedRuntime,
+      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
+        Effect.map(([catalog, state, checksEnabled]) =>
+          withVersionAdvisory(
+            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
+            checksEnabled ? state : undefined,
+            updateManagedRuntime,
+          ),
         ),
       );
 
@@ -743,11 +749,28 @@ export const AntigravityDriver: ProviderDriver<
       environment: processEnvironment,
       stampIdentity: classifyModels,
       resolveMaintenance,
-      snapshotInputChanges: installation.changes.pipe(
-        Stream.changesWith(
-          (previous, next) =>
-            previous.version === next.version &&
-            previous.installedVersion === next.installedVersion,
+      snapshotInputChanges: Stream.merge(
+        installation.changes.pipe(
+          Stream.changesWith(
+            (previous, next) =>
+              previous.version === next.version &&
+              previous.installedVersion === next.installedVersion,
+          ),
+        ),
+        host.settings.changes.pipe(
+          Stream.map((current) => current.enableProviderUpdateChecks),
+          Stream.changes,
+          Stream.tap((checksEnabled) =>
+            checksEnabled
+              ? managedRuntimeState.pipe(
+                  Effect.flatMap((state) =>
+                    state?.installedVersion != null
+                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
+                      : Effect.void,
+                  ),
+                )
+              : Effect.void,
+          ),
         ),
       ),
       probe,
@@ -904,6 +927,7 @@ export const AntigravityDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       auth: authFlow.controller,
+      invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;
   }),

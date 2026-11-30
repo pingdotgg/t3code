@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -49,6 +50,7 @@ import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failu
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -198,6 +200,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 
   const installState = yield* SubscriptionRef.make(options.installState ?? noManagedRuntime);
   const updateChecked = yield* Deferred.make<void>();
+  let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
     managedDirectory: root,
@@ -208,6 +211,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         : SubscriptionRef.changes(installState),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
+    invalidateUpdateCheck: Effect.sync(() => {
+      updateCheckInvalidations += 1;
+    }),
     compatibility: (version) =>
       Effect.succeed(
         resolveProviderCompatibility(
@@ -331,6 +337,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     controls,
     installState,
     updateChecked,
+    updateCheckInvalidations: () => updateCheckInvalidations,
     acquisitions,
     releases,
     launches,
@@ -727,7 +734,63 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           installedVersion: "1.5.18",
         });
         expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe("current");
+        yield* h.instance.invalidateCaches ?? Effect.void;
+        expect(h.updateCheckInvalidations()).toBe(1);
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "clears and restores the managed version advisory when update checks are toggled",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const baseSettings = yield* host.settings.get;
+        const settingsRef = yield* SubscriptionRef.make(baseSettings);
+        const h = yield* makeHarness({ installState: outdatedManagedRuntime }).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            settings: {
+              ...host.settings,
+              get: SubscriptionRef.get(settingsRef),
+              changes: SubscriptionRef.changes(settingsRef),
+            },
+          }),
+        );
+        h.controls.selected = yield* h.makeExecutable("1.5.17", { agentVersion: "1.5.17" });
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
+          "behind_latest",
+        );
+
+        const waitChange = (
+          trigger: Effect.Effect<void>,
+          predicate: (snapshot: ServerProvider) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const fiber = yield* h.instance.snapshot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.runHead,
+              Effect.forkScoped,
+            );
+            yield* Effect.yieldNow;
+            yield* trigger;
+            yield* Fiber.join(fiber);
+          });
+
+        yield* waitChange(
+          SubscriptionRef.set(settingsRef, { ...baseSettings, enableProviderUpdateChecks: false }),
+          (snapshot) => snapshot.versionAdvisory === undefined,
+        );
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toBeUndefined();
+
+        yield* waitChange(
+          SubscriptionRef.set(settingsRef, { ...baseSettings, enableProviderUpdateChecks: true }),
+          (snapshot) => snapshot.versionAdvisory?.status === "behind_latest",
+        );
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory?.status).toBe(
+          "behind_latest",
+        );
       }),
   );
 
@@ -899,6 +962,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               managedDirectory: config.stateDir,
               state: Effect.succeed(noManagedRuntime),
               changes: Stream.make(noManagedRuntime),
+              invalidateUpdateCheck: Effect.void,
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),
             }),
