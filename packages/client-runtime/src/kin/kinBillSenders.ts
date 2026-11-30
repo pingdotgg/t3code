@@ -46,7 +46,7 @@ export const KIN_BILL_SENDERS = {
   /** The heading once there are any, with how many. */
   titleCount: (count: number) => `Billing senders · ${count}`,
   more: (count: number) => `Show ${count} more ${count === 1 ? "sender" : "senders"}`,
-  fewer: "Show fewer senders",
+  fewer: "Show fewer",
   description:
     "Addresses whose mailed bills Kin reads into suggested expenses. Nothing counts in Money until it is kept.",
   /** Under the heading while Money is off; approving, declining and adding still save. */

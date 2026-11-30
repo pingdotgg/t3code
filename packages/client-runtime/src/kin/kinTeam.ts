@@ -845,7 +845,7 @@ export const KIN_TEAM_LIST = {
   heading: (count: number) => `People · ${count}`,
   search: "Search people",
   everyone: (count: number) =>
-    count === 1 ? "That's everyone: 1 person" : `That's everyone: ${count} people`,
+    count === 1 ? "1 person. That's everyone." : `${count} people. That's everyone.`,
   matching: (shown: number, count: number) => `${shown} of ${count} people match`,
   noMatch: "No one on the team matches.",
 } as const;

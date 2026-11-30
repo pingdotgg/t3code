@@ -1246,7 +1246,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. It opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next list of both sides (five, then All N open tasks), a few projects (five on the web, three on the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Files and Last contact. On the phone adding sits under the bar's Add and Edit under More.",
+    "note": "Amounts, contacts and history are owner-level. Someone who can't open it is told so. It opens short: who to call with Call and Email, what they owe to whoever sees Money, one Next list of both sides (five, then All N open tasks), a few projects (five on the web, three on the phone), then one counted row each for Contacts, Deals, Invoices and quotes, Docs and Last contact. On the phone adding sits under the bar's Add and Edit under More.",
     "form": false
   },
   {

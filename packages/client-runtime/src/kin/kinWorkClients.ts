@@ -1217,7 +1217,7 @@ export const KIN_CLIENT_PAGE = {
   email: "Email",
   deals: "Deals",
   invoices: "Invoices and quotes",
-  files: "Files",
+  files: "Docs",
   lastContact: "Last contact",
   detailsAndHistory: "Details and history",
   contactsSummary: (names: ReadonlyArray<string>, total: number) => {
@@ -1598,7 +1598,7 @@ export const kinProjectsGroupCount = (group: KinProjectsGroupView, more: boolean
 export function kinProjectsEnd(filter: KinProjectsFilter, shown: number, more: boolean) {
   if (more || shown === 0) return null;
   const kind = filter.view === "open" ? "open" : filter.view;
-  return `That's everything · ${shown.toLocaleString()} ${kind} ${shown === 1 ? "project" : "projects"}`;
+  return `${shown.toLocaleString()} ${kind} ${shown === 1 ? "project" : "projects"}. That's everything.`;
 }
 
 export interface KinWorkTimelineLine {

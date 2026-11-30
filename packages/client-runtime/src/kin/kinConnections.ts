@@ -1084,7 +1084,7 @@ export const KIN_CONNECTIONS_LIST = {
   /** Company mailboxes shown before "Show N more": about a screen's worth. */
   companyMailShown: 8,
   moreMail: (count: number) => `Show ${count} more ${count === 1 ? "mailbox" : "mailboxes"}`,
-  fewerMail: "Show fewer mailboxes",
+  fewerMail: "Show fewer",
   needsSignIn: "needs sign-in",
   mailWork: "What agents do with company mail",
   mailRulesDetail: "What agents do when certain mail arrives",

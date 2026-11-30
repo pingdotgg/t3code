@@ -254,7 +254,7 @@ describe("company mail", () => {
     expect(company.getByText("box8@ambermill.example").query()).toBeNull();
     await userEvent.click(company.getByRole("button", { name: "Show 2 more mailboxes" }));
     await expect.element(company.getByText("box8@ambermill.example")).toBeVisible();
-    await userEvent.click(company.getByRole("button", { name: "Show fewer mailboxes" }));
+    await userEvent.click(company.getByRole("button", { name: "Show fewer" }));
     expect(company.getByText("box8@ambermill.example").query()).toBeNull();
   });
 });

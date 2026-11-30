@@ -1219,10 +1219,10 @@ describe("the projects list's end", () => {
     expect(kinProjectsGroupCount(group(1), false)).toBeNull();
     expect(kinProjectsGroupCount(group(3), true)).toBeNull();
     expect(kinProjectsEnd({ view: "open", text: "" }, 14, false)).toBe(
-      "That's everything · 14 open projects",
+      "14 open projects. That's everything.",
     );
     expect(kinProjectsEnd({ view: "done", text: "" }, 1, false)).toBe(
-      "That's everything · 1 done project",
+      "1 done project. That's everything.",
     );
     expect(kinProjectsEnd({ view: "open", text: "" }, 50, true)).toBeNull();
     expect(kinProjectsEnd({ view: "open", text: "" }, 0, false)).toBeNull();

@@ -159,7 +159,7 @@ describe("billing sender groups", () => {
       ["a1", "a2"],
     ]);
     expect(folded.toggle).toBe("Show 4 more senders");
-    expect(kinBillSenderFold(groups, 5, true)).toEqual({ groups, toggle: "Show fewer senders" });
+    expect(kinBillSenderFold(groups, 5, true)).toEqual({ groups, toggle: "Show fewer" });
     expect(kinBillSenderFold(groups, 9, false)).toEqual({ groups, toggle: null });
     expect([KIN_BILL_SENDERS.more(4), KIN_BILL_SENDERS.more(1)]).toEqual([
       "Show 4 more senders",

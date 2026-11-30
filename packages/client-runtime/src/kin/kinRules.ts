@@ -42,7 +42,8 @@ export const KIN_RULES_COPY = {
   examples: "Examples",
   addExample: (rule: string) => `Add example: ${rule}`,
   search: "Search rules",
-  all: (count: number) => (count === 1 ? "That's the only rule" : `That's all ${count} rules`),
+  all: (count: number) =>
+    count === 1 ? "1 rule. That's everything." : `${count} rules. That's everything.`,
   matching: (shown: number, count: number) => `${shown} of ${count} rules match`,
   noMatch: "No rule has those words.",
   loading: "Loading your standing rules",
