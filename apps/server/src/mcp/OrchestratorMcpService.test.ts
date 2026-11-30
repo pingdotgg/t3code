@@ -758,6 +758,7 @@ describe("OrchestratorMcpService", () => {
         assert.notProperty(completed, "next");
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
+        assert.equal(waited.runStatus, "completed");
         assert.notProperty(waited, "next");
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
