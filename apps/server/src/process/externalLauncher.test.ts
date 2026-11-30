@@ -1872,3 +1872,31 @@ it.effect("names no app for the stock Windows file manager", () =>
     assert.equal(result.fileManager, undefined);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("offers a file manager on a headless machine only for a setting it would launch", () =>
+  Effect.gen(function* () {
+    const offered = (command: string) =>
+      Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        return {
+          offered: (yield* launcher.resolveAvailableEditors()).includes("file-manager"),
+          kind: yield* launcher.resolveFileManagerRevealKind(),
+          fileManager: yield* launcher.resolveFileManager(),
+        };
+      }).pipe(
+        Effect.provide(layerTest({ platform: "linux", env: {}, fileManagerSetting: { command } })),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+
+    assert.deepEqual(yield* offered("kitty"), {
+      offered: false,
+      kind: undefined,
+      fileManager: undefined,
+    });
+    assert.deepEqual(yield* offered("flea --gui"), {
+      offered: true,
+      kind: "files",
+      fileManager: { name: "flea", source: "setting" },
+    });
+  }),
+);

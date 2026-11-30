@@ -1163,11 +1163,19 @@ export const make = Effect.gen(function* () {
   );
 
   // Forwarders retain the underlying launcher and discovery spans.
+  // A setting the launcher would reject, such as a bare terminal, leaves detection in charge.
+  const readChosenFileManager = Effect.gen(function* () {
+    const setting = yield* readFileManagerSetting;
+    return setting === undefined
+      ? undefined
+      : fileManagerFromSetting(setting, yield* HostProcess.Platform);
+  });
+
   return ExternalLauncher.of({
     // Discovery is cached; the setting is read on every call so a change applies at once.
     resolveAvailableEditors: Effect.fnUntraced(function* () {
       const { editors } = yield* cachedEditorDiscovery;
-      if (editors.includes("file-manager") || (yield* readFileManagerSetting) === undefined) {
+      if (editors.includes("file-manager") || (yield* readChosenFileManager) === undefined) {
         return editors;
       }
       return EDITORS.flatMap((editor) =>
@@ -1176,16 +1184,12 @@ export const make = Effect.gen(function* () {
     }),
     resolveFileManagerRevealKind: Effect.fnUntraced(function* () {
       const kind = yield* cachedFileManagerRevealKind;
-      if (kind !== undefined || (yield* readFileManagerSetting) === undefined) return kind;
+      if (kind !== undefined || (yield* readChosenFileManager) === undefined) return kind;
       const platform = yield* HostProcess.Platform;
       return platform === "darwin" ? "finder" : platform === "win32" ? "file-explorer" : "files";
     }),
     resolveFileManager: Effect.fnUntraced(function* () {
-      const setting = yield* readFileManagerSetting;
-      const chosen =
-        setting === undefined
-          ? undefined
-          : fileManagerFromSetting(setting, yield* HostProcess.Platform);
+      const chosen = yield* readChosenFileManager;
       if (chosen !== undefined) return { name: chosen.name, source: chosen.source };
       return (yield* cachedEditorDiscovery).fileManager;
     }),
