@@ -544,7 +544,7 @@ const make = Effect.gen(function* () {
       return { askId, chatId: row.chatId, widget };
     }
     return yield* notFound;
-  }, transaction);
+  }, context);
 
   const ownerTap = Effect.fn("KinAsks.ownerTap")(function* (
     widget: KinWidget,

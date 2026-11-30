@@ -8,6 +8,7 @@ import {
   type EnvironmentAuthorizationError,
   type KinChatError,
   KinAgentId,
+  type KinAskId,
   KinPersonId,
   type KinRpcs,
   type KinWorkEvent,
@@ -185,6 +186,7 @@ const cases = (
   "kin.watches.log": { payload: { orgId }, member: true },
   "kin.org.get": { payload: { orgId }, member: true },
   "kin.leads.list": { payload: { orgId }, member: true },
+  "kin.asks.get": { payload: { askId: "ASK-999" satisfies KinAskId }, member: true },
 });
 
 /** An answer, or a stream's first frame. */
@@ -202,7 +204,18 @@ it.live("serves every routed method on a reader, for the owner and a teammate", 
     for (const [tag, one] of Object.entries(cases(orgId))) {
       const asking = one.member ? { owner, member } : { owner };
       for (const [who, handlers] of Object.entries(asking)) {
-        const { writer } = yield* onWriter(firstAnswer(tag, call(handlers, tag, one.payload)));
+        const read = firstAnswer(tag, call(handlers, tag, one.payload));
+        const { writer, value } = yield* onWriter(
+          tag === "kin.asks.get"
+            ? read.pipe(
+                Effect.match({
+                  onFailure: (error) => error,
+                  onSuccess: () => assert.fail("The fixture has no ask at this id"),
+                }),
+              )
+            : read,
+        );
+        if (tag === "kin.asks.get") assert.propertyVal(value, "reason", "not_found");
         if (writer.length > 0) onWriterBy[`${who} ${tag}`] = writer;
       }
     }
