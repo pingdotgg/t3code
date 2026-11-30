@@ -23742,6 +23742,126 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect(
+    "keeps a fork report written during the final transcript drain when Stop times out",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-fork-" });
+        const taskId = "task-fork-teardown";
+        const transcript = NodePath.join(
+          configDir,
+          "projects",
+          "-workspace",
+          WAKE_NATIVE_SESSION,
+          "subagents",
+          `agent-${taskId}.jsonl`,
+        );
+        yield* fileSystem.makeDirectory(NodePath.dirname(transcript), { recursive: true });
+        const closeRequested = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          close: () => Deferred.succeed(closeRequested, undefined).pipe(Effect.asVoid),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-fork-teardown"),
+            text: "/fork-probe go",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: taskId,
+            description: "/fork-probe",
+            task_type: "local_agent",
+            uuid: "00000000-0000-4000-8000-000000000d01",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000d02", result: "Working." }),
+        );
+        const turn = yield* Queue.take(harness.terminalReceipts);
+        const stop = yield* harness.runtime
+          .interruptTurn({
+            providerThread: harness.providerThread,
+            providerTurnId: turn.providerTurnId,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(closeRequested);
+        yield* TestClock.adjust("9750 millis");
+
+        const transcriptLine = (text: string, final: boolean) =>
+          JSON.stringify({
+            type: "assistant",
+            parent_tool_use_id: "forked-command-fork-probe",
+            message: {
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              id: final ? "final-reply" : "partial-reply",
+              stop_reason: final ? "end_turn" : "tool_use",
+              content: [{ type: "text", text }],
+            },
+            uuid: final
+              ? "00000000-0000-4000-8000-000000000d05"
+              : "00000000-0000-4000-8000-000000000d04",
+            session_id: WAKE_NATIVE_SESSION,
+          });
+        const partial = transcriptLine("Working on the report.", false);
+        yield* fileSystem.writeFileString(transcript, `${partial}\n`);
+        yield* harness
+          .offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_notification",
+              task_id: taskId,
+              status: "completed",
+              summary: "/fork-probe",
+              output_file: "",
+              uuid: "00000000-0000-4000-8000-000000000d03",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" && event.message.text === "Working on the report.",
+          ),
+        );
+        yield* TestClock.adjust("250 millis");
+        const report = "The complete fork report.";
+        yield* fileSystem.writeFileString(
+          transcript,
+          `${partial}\n${transcriptLine(report, true)}\n`,
+        );
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(stop);
+        const isCompleted = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          event.type === "subagent.updated" && event.subagent.status === "completed";
+        yield* harness.until(() => harness.events.some(isCompleted));
+        const completed = harness.events.find(isCompleted);
+        assert.equal(completed?.type === "subagent.updated" && completed.subagent.result, report);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("shows a forked skill's work from its transcript while it runs, once", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
