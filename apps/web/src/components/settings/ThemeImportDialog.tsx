@@ -407,6 +407,11 @@ function ThemeImportBody({
     else if (!error) onClose();
   };
 
+  const handleJsonChange = (nextJson: string) => {
+    setJson(nextJson);
+    setError(null);
+  };
+
   const handleSubmit = () => {
     const oversized = describeOversizedThemeFile(json.length);
     if (oversized) {
@@ -495,7 +500,7 @@ function ThemeImportBody({
                 <T>Theme JSON</T>
               </label>
             </div>
-            <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
+            <ThemeJsonEditor id="theme-json-editor" onChange={handleJsonChange} value={json} />
           </div>
         );
         if (conflicts) {

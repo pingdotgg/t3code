@@ -222,6 +222,18 @@ describe("commandProgramName", () => {
 
 describe("commandDisplayText with shell option terminators", () => {
   it.each([
+    ["sh -co errexit 'git status'", "git", "git status"],
+    ["bash -cO extglob 'pytest'", "pytest", "pytest"],
+    ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
+    ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
+    ["zsh -bc '-tool'", "-tool", "-tool"],
+    ["zsh +bc 'git status'", "git", "git status"],
+  ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
+    expect.soft(commandProgramName(input)).toBe(program);
+    expect.soft(commandDisplayText(input)).toBe(script);
+  });
+
+  it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
