@@ -645,6 +645,17 @@ export const layerWithOptions = (
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
+      const sessionStatus = yield* KeyedLock.make<ProviderSessionId>();
+      // Publication invalidates the preceding release even if the replacement then closes.
+      const pendingReleaseStatus = new Map<string, { scope: Scope.Closeable; retrying: boolean }>();
+      const forgetReleaseStatus = (entry: LiveSessionEntry, retryFinished = false) =>
+        Effect.sync(() => {
+          const key = sessionKey(entry.runtime.providerSessionId);
+          const pending = pendingReleaseStatus.get(key);
+          if (pending?.scope === entry.scope && (!pending.retrying || retryFinished)) {
+            pendingReleaseStatus.delete(key);
+          }
+        });
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1461,12 +1472,15 @@ export const layerWithOptions = (
         Effect.all(
           [
             Effect.exit(
-              Effect.gen(function* () {
-                const key = sessionKey(input.entry.runtime.providerSessionId);
-                if (!(yield* Ref.get(sessions)).has(key)) {
-                  yield* writeReleasedSessionEvents(input);
-                }
-              }),
+              sessionStatus.withLock(
+                input.entry.runtime.providerSessionId,
+                Effect.suspend(() => {
+                  const key = sessionKey(input.entry.runtime.providerSessionId);
+                  return pendingReleaseStatus.get(key)?.scope === input.entry.scope
+                    ? writeReleasedSessionEvents(input)
+                    : Effect.void;
+                }),
+              ),
             ),
             Effect.exit(
               writeReleasedRuntimeRequestEvents(input).pipe(
@@ -1484,9 +1498,7 @@ export const layerWithOptions = (
       const retryReleaseRecords = (input: Parameters<typeof writeReleaseRecords>[0]) => {
         const providerSessionId = input.entry.runtime.providerSessionId;
         const attempt = Effect.gen(function* () {
-          const exit = yield* Effect.exit(
-            sessionOpen.withLock(providerSessionId, writeReleaseRecords(input)),
-          );
+          const exit = yield* Effect.exit(writeReleaseRecords(input));
           if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return yield* exit;
           yield* Effect.logWarning("orchestration-v2.provider-session-release-records-failed", {
             providerSessionId,
@@ -1504,7 +1516,15 @@ export const layerWithOptions = (
             ),
           }),
           Effect.delay("1 second"),
+          Effect.ensuring(forgetReleaseStatus(input.entry, true)),
           FiberSet.run(releaseRecordRetries),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              const pending = pendingReleaseStatus.get(sessionKey(providerSessionId));
+              if (pending?.scope === input.entry.scope) pending.retrying = true;
+            }),
+          ),
+          Effect.uninterruptible,
         );
       };
 
@@ -1569,6 +1589,7 @@ export const layerWithOptions = (
                 }
                 const updated = new Map(current);
                 updated.delete(key);
+                pendingReleaseStatus.set(key, { scope: existing.scope, retrying: false });
                 return ["removed", updated] as const;
               }),
               DateTime.now,
@@ -1632,7 +1653,6 @@ export const layerWithOptions = (
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
-        readonly sessionOpenLocked?: true;
       }) =>
         Effect.acquireUseRelease(
           removeLiveEntry(input),
@@ -1687,14 +1707,7 @@ export const layerWithOptions = (
                     releasedAt,
                     ...detachedThread,
                   };
-                  // Closing the old process can overlap a reopen. Serialize the status
-                  // check and write with open, without holding the lock during scope close.
-                  const writeRecords = writeReleaseRecords(records);
-                  const recorded = yield* Effect.exit(
-                    input.sessionOpenLocked === true
-                      ? writeRecords
-                      : sessionOpen.withLock(input.providerSessionId, writeRecords),
-                  );
+                  const recorded = yield* Effect.exit(writeReleaseRecords(records));
                   if (Exit.isFailure(recorded)) {
                     yield* retryReleaseRecords(records);
                     return yield* recorded;
@@ -1739,6 +1752,7 @@ export const layerWithOptions = (
                       { discard: true },
                     ),
                   ),
+                  Effect.ensuring(forgetReleaseStatus(entry)),
                 ),
             }),
         ).pipe(
@@ -2589,7 +2603,6 @@ export const layerWithOptions = (
           providerSessionId,
           reason: "idle_timeout",
           detail: "Linked environments changed; reopening the provider session.",
-          sessionOpenLocked: true,
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
@@ -3527,39 +3540,49 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
               };
-              yield* Ref.update(sessions, (current) => {
-                const updated = new Map(current);
-                updated.set(key, entry);
-                return updated;
-              });
-              yield* dropReservation;
-              yield* withActivityError(
-                input.providerSessionId,
-                writeProviderSessionEvents({
-                  runtime,
-                  threadIds: [input.threadId],
-                  type: "provider-session.attached",
-                  payload: runtime.providerSession,
-                }),
-              ).pipe(
-                // Release on interruption too; no event pump or idle timer exists to clean up yet.
-                Effect.onError((cause) =>
-                  releaseEntry(
-                    Cause.hasInterruptsOnly(cause)
-                      ? {
-                          providerSessionId: input.providerSessionId,
-                          reason: "manual_shutdown",
-                          detail: "The provider session start was interrupted.",
-                          sessionOpenLocked: true,
-                        }
-                      : {
-                          providerSessionId: input.providerSessionId,
-                          reason: "runtime_error",
-                          detail: "Failed to persist the provider-session attachment.",
-                          sessionOpenLocked: true,
-                        },
-                  ).pipe(logReleaseFailure(input.providerSessionId)),
-                ),
+              yield* Effect.uninterruptibleMask((restore) =>
+                sessionStatus
+                  .withLock(
+                    input.providerSessionId,
+                    Ref.update(sessions, (current) => {
+                      const updated = new Map(current);
+                      updated.set(key, entry);
+                      pendingReleaseStatus.delete(key);
+                      return updated;
+                    }),
+                  )
+                  .pipe(
+                    Effect.andThen(dropReservation),
+                    Effect.andThen(
+                      restore(
+                        withActivityError(
+                          input.providerSessionId,
+                          writeProviderSessionEvents({
+                            runtime,
+                            threadIds: [input.threadId],
+                            type: "provider-session.attached",
+                            payload: runtime.providerSession,
+                          }),
+                        ),
+                      ),
+                    ),
+                    // An interrupted publication still owns its runtime until release.
+                    Effect.onError((cause) =>
+                      releaseEntry(
+                        Cause.hasInterruptsOnly(cause)
+                          ? {
+                              providerSessionId: input.providerSessionId,
+                              reason: "manual_shutdown",
+                              detail: "The provider session start was interrupted.",
+                            }
+                          : {
+                              providerSessionId: input.providerSessionId,
+                              reason: "runtime_error",
+                              detail: "Failed to persist the provider-session attachment.",
+                            },
+                      ).pipe(logReleaseFailure(input.providerSessionId)),
+                    ),
+                  ),
               );
               yield* startEventPump(entry, sessionClosed);
               yield* scheduleIdleRelease(input.providerSessionId);
