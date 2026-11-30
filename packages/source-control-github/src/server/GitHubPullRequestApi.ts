@@ -63,6 +63,7 @@ import {
   PullRequestActionState,
   PullRequestCore,
   PullRequestReadsGraphQLGroup,
+  PullRequestViewerStanding,
 } from "./pullRequestReads.graphql.ts";
 import { PullRequestReviewsGraphQLGroup } from "./pullRequestReviews.graphql.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -93,6 +94,7 @@ import {
   toPullRequestCommitStats,
   toPullRequestCheckContextsPage,
   toPullRequestCore,
+  type PullRequestViewerStandingFields,
   toPullRequestFilesViewedPage,
   toPullRequestFileStatsPage,
   toPullRequestHeads,
@@ -388,6 +390,11 @@ const toleratingMissingPullRef =
       ),
     );
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const decodePullRequestViewerStanding = Schema.decodeUnknownEffect(
+  PullRequestViewerStanding.result,
+);
+const STANDING_TTL_MS = 10 * 60_000;
+const isBehind = (behindBy: number | null | undefined) => (behindBy ?? 0) > 0;
 const decodePullRequestActionState = Schema.decodeUnknownEffect(PullRequestActionState.result);
 
 /** A large pull request can produce a multi-megabyte patch; past this it is truncated. */
@@ -1202,6 +1209,7 @@ export const make = Effect.gen(function* () {
       readonly host: string;
       readonly operation: string;
       readonly allowReserve?: boolean | undefined;
+      readonly readerChecked?: boolean | undefined;
     }) =>
     <A, E, R>(
       effect: Effect.Effect<A, E, R>,
@@ -1218,6 +1226,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           operation: input.operation,
           ...(input.allowReserve === true ? { allowReserve: true } : {}),
+          ...(input.readerChecked === true ? { readerChecked: true } : {}),
         }),
         Effect.mapError((error) =>
           isGraphQlClientError(error)
@@ -1580,7 +1589,12 @@ export const make = Effect.gen(function* () {
     first: NonNullable<ReturnType<typeof toPullRequestCheckContextsPage>>,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const target = { ...input, operation: "getPullRequestDetail", allowReserve };
+    const target = {
+      ...input,
+      operation: "getPullRequestDetail",
+      allowReserve,
+      readerChecked: true,
+    };
     const contexts = [...first.contexts];
     let after = first.nextCursor;
     for (let page = 1; after !== null && page < CHECK_CONTEXT_PAGES; page++) {
@@ -1633,6 +1647,45 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // The detail is the same for every reader, so a read App answers it; what this reader may do with
+  // it is read on their own credential, and kept while it ages out unless the branch moves between
+  // up to date and behind, which `viewerCanUpdateBranch` follows.
+  const standings = new Map<
+    string,
+    {
+      readonly at: number;
+      readonly behind: boolean;
+      readonly value: PullRequestViewerStandingFields;
+    }
+  >();
+  const readStanding = Effect.fn("GitHubPullRequestApi.readViewerStanding")(function* (
+    input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
+    key: string,
+    allowReserve: boolean,
+  ) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const { repository } = yield* client
+      .PullRequestViewerStanding({
+        owner,
+        name,
+        number: input.number,
+        headRef: `refs/pull/${input.number}/head`,
+      })
+      .pipe(
+        toleratingMissingPullRef(decodePullRequestViewerStanding),
+        graphql({ ...input, operation: "getPullRequestDetail", allowReserve }),
+      );
+    if (repository?.pullRequest == null) return null;
+    standings.delete(key);
+    if (standings.size >= 512) standings.delete(standings.keys().next().value!);
+    standings.set(key, {
+      at: yield* Clock.currentTimeMillis,
+      behind: isBehind(repository.pullRequest.baseRef?.compare?.behindBy),
+      value: repository,
+    });
+    return repository;
+  });
+
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
     const { owner, name } = parseRepositorySelector(input.repository);
     const operation = "getPullRequestDetail";
@@ -1648,12 +1701,37 @@ export const make = Effect.gen(function* () {
           mergeQueue: input.host.toLowerCase() === "github.com",
         })
         .pipe(toleratingMissingPullRef(decodePullRequestCore));
+    const readShared = Effect.fnUntraced(function* (allowReserve: boolean) {
+      const host = normalizeHost(input.host);
+      const { fingerprint } = yield* api.credential(host);
+      const key = `${fingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
+      const now = yield* Clock.currentTimeMillis;
+      const kept = standings.get(key);
+      const cached = kept !== undefined && now - kept.at < STANDING_TTL_MS ? kept : undefined;
+      // The App's answer is kept only when the reader's own read finds the pull request.
+      const [result, standing] = yield* Effect.all(
+        [
+          readRequestedReviewers(input, 100, read).pipe(
+            graphql({ ...input, operation, allowReserve, readerChecked: true }),
+          ),
+          cached === undefined
+            ? readStanding(input, key, allowReserve)
+            : Effect.succeed(cached.value),
+        ],
+        { concurrency: 2 },
+      );
+      const behind = isBehind(result.repository?.pullRequest?.baseRef?.compare?.behindBy);
+      const current =
+        cached !== undefined && cached.behind !== behind
+          ? yield* readStanding(input, key, allowReserve)
+          : standing;
+      return { result, core: current === null ? null : toPullRequestCore(result, current) };
+    });
     return SourceControlRateLimit.Interactive.pipe(
       Effect.flatMap((allowReserve) =>
-        readRequestedReviewers(input, 100, read).pipe(
-          graphql({ ...input, operation, allowReserve }),
-          Effect.flatMap((result) =>
-            found({ ...input, operation })(toPullRequestCore(result)).pipe(
+        readShared(allowReserve).pipe(
+          Effect.flatMap(({ result, core }) =>
+            found({ ...input, operation })(core).pipe(
               Effect.filterOrElse(
                 (core) => !core.checksTruncated,
                 (core) =>
