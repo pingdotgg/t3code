@@ -167,6 +167,12 @@ it.effect("keeps a fork report written during the final transcript drain when St
         output_tokens: 1,
         cache_creation_input_tokens: 0,
         cache_read_input_tokens: 0,
+        cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+        inference_geo: "",
+        iterations: [],
+        server_tool_use: { web_fetch_requests: 0, web_search_requests: 0 },
+        service_tier: "standard",
+        speed: "standard",
       },
       modelUsage: {},
       permission_denials: [],
@@ -174,7 +180,7 @@ it.effect("keeps a fork report written during the final transcript drain when St
       stop_reason: "end_turn",
       uuid: "00000000-0000-4000-8000-000000000002",
       session_id: sessionId,
-    } as SDKMessage);
+    } satisfies SDKMessage);
     const terminal = yield* runtime.events.pipe(
       Stream.filter((event) => event.type === "turn.terminal"),
       Stream.runHead,
@@ -232,9 +238,8 @@ it.effect("keeps a fork report written during the final transcript drain when St
     yield* TestClock.adjust("500 millis");
     yield* Fiber.join(stop);
     const completed = yield* runtime.events.pipe(
-      Stream.filter(
-        (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
-      ),
+      Stream.filter((event) => event.type === "subagent.updated"),
+      Stream.filter((event) => event.subagent.status === "completed"),
       Stream.runHead,
     );
     assert(completed._tag === "Some");

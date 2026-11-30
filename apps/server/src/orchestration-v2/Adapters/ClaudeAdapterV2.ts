@@ -10867,12 +10867,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
+        const closeForkedSkillTranscripts = Effect.fnUntraced(function* (
+          query: ClaudeLiveQueryContext,
+        ) {
+          // Claude does not stream the fork's final reply. Let readers with an outcome
+          // finish the transcript before teardown publishes the result.
+          for (const toolUseId of query.heldForkedSkillNotifications.keys()) {
+            const transcript = query.forkedSkillTranscripts.get(toolUseId);
+            if (transcript === undefined) continue;
+            yield* Deferred.succeed(transcript.finish, undefined);
+            yield* Fiber.await(transcript.fiber);
+          }
+          yield* Scope.close(query.forkedSkillTranscriptScope, Exit.void);
+        });
+
         // A query opened while this one was closing inherited the subagents it ran, so
         // nothing else ends them. Leave the live query's own turn, roster and subagents alone.
         const endSubagentsOfReplacedQuery = Effect.fnUntraced(function* (
           closedQuery: ClaudeLiveQueryContext,
         ) {
-          yield* Scope.close(closedQuery.forkedSkillTranscriptScope, Exit.void);
+          yield* closeForkedSkillTranscripts(closedQuery);
           const context = closedQuery.lastTurn;
           if (context === null) return;
           yield* endSubagentsOfClosedQuery({
@@ -10892,7 +10906,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           closedQuery: ClaudeLiveQueryContext,
           cause?: Cause.Cause<ClaudeAgentSdkQueryRunnerError>,
         ) {
-          yield* Scope.close(closedQuery.forkedSkillTranscriptScope, Exit.void);
+          yield* closeForkedSkillTranscripts(closedQuery);
           yield* reportCliGone;
           const current = yield* Ref.get(activeTurn);
           // A replacement query can reuse the native thread id; only this query's turn is ours.
@@ -13420,7 +13434,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const transcript = liveQuery.forkedSkillTranscripts.get(forkedSkillToolUseId);
               if (transcript !== undefined) {
                 yield* Deferred.succeed(transcript.finish, undefined);
-                yield* Fiber.join(transcript.fiber);
+                yield* Fiber.await(transcript.fiber);
               }
               return;
             }
@@ -14665,7 +14679,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return context;
           });
           if (replacedQuery !== null) {
-            yield* Scope.close(replacedQuery.forkedSkillTranscriptScope, Exit.void);
+            yield* closeForkedSkillTranscripts(replacedQuery);
           }
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
