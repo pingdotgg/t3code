@@ -413,17 +413,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     return { now, generation, resting };
   });
-  // How long until a route may be probed again when every usable route rests, otherwise 0.
-  const restingForMs = Effect.gen(function* () {
+  // How long until the first resting usable route may be probed again (0 when none rests).
+  const firstRouteWakesInMs = Effect.fnUntraced(function* (onlyWhenAllRest: boolean) {
     const { now, resting } = yield* restingRoutes;
     let wakesAt: bigint | undefined;
     for (const route of usableRoutes(yield* Ref.get(currentEntry))) {
       const until = resting.get(connectionRouteId(route.target));
-      if (until === undefined) return 0;
-      if (wakesAt === undefined || until < wakesAt) wakesAt = until;
+      if (until === undefined && onlyWhenAllRest) return 0;
+      if (until !== undefined && (wakesAt === undefined || until < wakesAt)) wakesAt = until;
     }
     return wakesAt === undefined ? 0 : Math.ceil(Number(wakesAt - now) / 1_000_000);
   });
+  const restingForMs = firstRouteWakesInMs(true);
 
   const attemptEntry = Effect.gen(function* () {
     const latest = yield* Ref.get(currentEntry);
@@ -1440,7 +1441,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
+        // A resting route was left out, so the refusal may not be the whole story once it wakes.
+        const wakesInMs = yield* firstRouteWakesInMs(false);
+        const applicationActivated =
+          wakesInMs > 0 ? yield* waitForRetrySignal(wakesInMs) : yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();
         }

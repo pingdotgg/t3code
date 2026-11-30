@@ -3287,6 +3287,40 @@ describe("EnvironmentSupervisor silent VPN routes", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("tries a resting tailnet route again after T3 Connect refuses the attempt", () =>
+    Effect.gen(function* () {
+      const probedAt: Array<number> = [];
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Effect.sleep("2500 millis").pipe(Effect.as("silent" as const))
+            : Effect.succeed("unchecked"),
+        prepare: (attempt, target) =>
+          target._tag === "RelayConnectionTarget"
+            ? Effect.fail(
+                new ConnectionBlockedError({
+                  reason: "permission",
+                  hop: "tunnel",
+                  failureCause: "tunnel_not_enabled",
+                  detail: "The host only publishes activity.",
+                }),
+              )
+            : silentPrepare(probedAt)(attempt, target),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(tailnetThenRelayEntry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      for (let second = 1; second <= 160; second += 1) {
+        yield* TestClock.adjust("1 second");
+      }
+
+      // Missed at 12.5 s and 27 s, rested until 147 s while only T3 Connect was tried.
+      expect(probedAt).toEqual([2_500, 17_000, 149_500]);
+      expect((yield* SubscriptionRef.get(supervisor.state)).phase).not.toBe("connected");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("checks a silent tailnet route rarely while connected over T3 Connect", () =>
     Effect.gen(function* () {
       const checkedAt: Array<number> = [];
