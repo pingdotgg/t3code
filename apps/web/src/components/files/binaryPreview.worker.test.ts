@@ -229,3 +229,50 @@ it("reads GNU base-256 TAR modification dates, including ones before 1970", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps TAR member names that differ only by a leading U+FEFF distinct", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const entries = [
+    { type: "0", path: "\uFEFFreport.txt", contents: "ONE" },
+    { type: "0", path: "report.txt", contents: "TWO" },
+    { type: "L", path: "././@LongLink", contents: "\uFEFFnotes.txt\0" },
+    { type: "0", path: "notes.txt", contents: "THREE" },
+  ];
+  const bytes = new Uint8Array(entries.length * 1024 + 1024);
+  entries.forEach((entry, index) => {
+    const offset = index * 1024;
+    const contents = encode(entry.contents);
+    bytes.set(encode(entry.path), offset);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode(entry.type), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(contents, offset + 512);
+  });
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "test.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "\uFEFFreport.txt",
+      "report.txt",
+      "\uFEFFnotes.txt",
+    ]);
+    const decoded = [];
+    for (const { path } of result.entries) {
+      const entry = await request({ type: "entry", path });
+      decoded.push(entry.type === "entry" ? new TextDecoder().decode(entry.bytes) : entry.type);
+    }
+    expect(decoded).toEqual(["ONE", "TWO", "THREE"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
