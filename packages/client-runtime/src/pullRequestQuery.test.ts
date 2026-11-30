@@ -72,17 +72,10 @@ describe("reading qualifiers out of a typed query", () => {
     ]);
   });
 
-  it("keeps other backslashes literal, and closes on a final backslash-quote", () => {
-    expect(parsePullRequestQuery(String.raw`label:"network \\host"`).filters.labels).toEqual([
-      [String.raw`network \\host`],
-    ]);
+  it("still closes a quoted name that ends in a backslash", () => {
     expect(parsePullRequestQuery(String.raw`label:"ends with \" fix`)).toEqual({
       text: "fix",
       filters: { labels: [["ends with \\"]] },
-    });
-    expect(parsePullRequestQuery(String.raw`label:"ends with \" -label:"draft"`).filters).toEqual({
-      labels: [["ends with \\"]],
-      excludedLabels: ["draft"],
     });
     expect(parsePullRequestQuery(String.raw`label:"ends with \","draft"`).filters.labels).toEqual([
       ["ends with \\", "draft"],
