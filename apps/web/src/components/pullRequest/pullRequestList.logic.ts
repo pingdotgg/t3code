@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -289,12 +290,11 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.normalize("NFC").trim().toLowerCase();
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
-  const haystack =
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-      .normalize("NFC")
-      .toLowerCase();
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 

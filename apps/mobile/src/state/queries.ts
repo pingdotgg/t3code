@@ -7,6 +7,7 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
@@ -181,17 +182,20 @@ export function useComposerPullRequestSearch(input: {
         limit: 20,
       });
     }
-    const words = (query ?? "").normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
     const found = [...(exactEntry ? [exactEntry] : []), ...(list.data?.entries ?? [])].filter(
-      (entry) =>
-        entry.projectId === input.projectId &&
-        entry.repository.toLowerCase() === input.repository?.toLowerCase() &&
-        words.every((word) =>
-          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`
-            .normalize("NFC")
-            .toLowerCase()
-            .includes(word),
-        ),
+      (entry) => {
+        if (
+          entry.projectId !== input.projectId ||
+          entry.repository.toLowerCase() !== input.repository?.toLowerCase()
+        ) {
+          return false;
+        }
+        const text = foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        );
+        return words.every((word) => text.includes(word));
+      },
     );
     const unique = new Map<string, (typeof found)[number]>();
     for (const entry of found) {
