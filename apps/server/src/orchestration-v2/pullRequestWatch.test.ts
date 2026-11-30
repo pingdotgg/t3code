@@ -1352,6 +1352,30 @@ Review triggered.
   });
 });
 
+describe("pullRequestWatchMessage", () => {
+  // A checks watch already returns its thread once checks finish and still wakes on reviews.
+  it("does not tell a checks watch to unwatch before handing back, so a review can still wake it", () => {
+    const green = detail({ checks: [check("lint", "success"), check("test", "success")] });
+    const message = (until?: "checks" | "merged") =>
+      pullRequestWatchMessage({
+        number: 1,
+        url: "https://github.com/o/r/pull/1",
+        baseBranch: "main",
+        headSha: green.headSha,
+        report: evaluatePullRequestWatch(
+          watch(until === undefined ? {} : { until }),
+          green,
+          noRemarks,
+        ),
+      }).text;
+
+    assert.include(message(), "All 2 checks passed");
+    assert.notInclude(message(), "unwatch_pull_request");
+    assert.notInclude(message("checks"), "unwatch_pull_request");
+    assert.include(message("merged"), "unwatch_pull_request");
+  });
+});
+
 describe("pullRequestWatchEndMessage", () => {
   const url = "https://git.cafe/pingdotgg/t3code/pull/7";
   const end = (overrides: Partial<Parameters<typeof pullRequestWatchEndMessage>[0]["detail"]>) =>
