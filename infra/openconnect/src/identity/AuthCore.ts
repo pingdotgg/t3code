@@ -2346,6 +2346,17 @@ export class AuthCore {
     const nowIso = new Date().toISOString();
 
     if (!existing) {
+      if (this.signupMode !== "open") {
+        const rejectHeaders = new Headers({ "cache-control": "no-store" });
+        rejectHeaders.append(
+          "set-cookie",
+          `${OAUTH_STATE_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=${provider === "apple" ? "None" : "Lax"}; Max-Age=0`,
+        );
+        return Response.json(
+          { error: "signup_restricted", signupMode: this.signupMode },
+          { status: 403, headers: rejectHeaders },
+        );
+      }
       await db
         .prepare(
           `INSERT INTO users_by_oidc (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)`,

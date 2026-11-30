@@ -559,7 +559,8 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
   });
 
   it("supports RFC 8628 Device Flow, Apple POST form_post with JWKS, Google OIDC, and GitHub OAuth 2.0", async () => {
-    const { env } = await createTestHarness();
+    const { env: baseEnv } = await createTestHarness();
+    const env = { ...baseEnv, OPENCONNECT_SIGNUP_MODE: "open" as const };
     const appleIdKp = await makeEcP256Pair();
     const appleIdJwk = await crypto.subtle.exportKey("jwk", appleIdKp.kp.publicKey);
     let lastAppleNonce = "";
@@ -1325,7 +1326,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
         `https://relay.example.com/v1/auth/oidc/github/callback?code=c&state=${ghState}`,
         { headers: { cookie: ghStateCookie } },
       ),
-      env,
+      { ...env, OPENCONNECT_SIGNUP_MODE: "open" },
     );
     const cookieB = ghCb.headers.get("set-cookie")!.split(",")[0]!.split(";")[0]!;
     const sessUrl = "https://relay.example.com/v1/auth/session";
@@ -1369,7 +1370,8 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
   });
 
   it("enforces OAuth client/redirect/PKCE validation, hosted /auth/login & /connect/device, atomic code consume, and DPoP binding (P0-4, P0-5, P0-7, P1-2, P1-3)", async () => {
-    const { env } = await createTestHarness();
+    const { env: baseEnv } = await createTestHarness();
+    const env = { ...baseEnv, OPENCONNECT_SIGNUP_MODE: "open" as const };
     const fakeFetch = (async (input: RequestInfo | URL) => {
       const u = typeof input === "string" ? input : input.toString();
       if (u.includes("github.com/login/oauth/access_token")) {
@@ -2631,5 +2633,164 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(edge.core.getPresence().e2eeSupported).toBe(true);
 
     await uplink.stop();
+  });
+
+  it("blocks uninvited OAuth social signups under restricted signup modes and replays held HEAD + POST webhooks without wedging HookInbox (SA-001, SA-002)", async () => {
+    const { env, edges, indexDb } = await createTestHarness();
+    const fakeFetch = (async (input: RequestInfo | URL) => {
+      const u = typeof input === "string" ? input : input.toString();
+      if (u.includes("github.com/login/oauth/access_token")) {
+        return Response.json({ access_token: "gho_blocked" });
+      }
+      if (u.includes("api.github.com/user/emails")) {
+        return Response.json([{ email: "stranger@example.com", primary: true, verified: true }]);
+      }
+      if (u.includes("api.github.com/user")) {
+        return Response.json({ id: 424242, login: "stranger", name: "Stranger" });
+      }
+      return new Response("unexpected", { status: 500 });
+    }) as typeof fetch;
+    const handler = createOpenConnectFetchHandler({ fetchImpl: fakeFetch });
+
+    // SA-001: owner_bootstrap_token (default) and invite_only reject unknown social OAuth accounts with 403
+    for (const mode of ["owner_bootstrap_token", "invite_only"] as const) {
+      const restrictedEnv = { ...env, OPENCONNECT_SIGNUP_MODE: mode };
+      const start = await handler(
+        new Request(
+          "https://relay.example.com/v1/auth/oidc/github/start?return_to=https://app.example.com/",
+        ),
+        restrictedEnv,
+      );
+      expect(start.status).toBe(302);
+      const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+      const stateCookie = start.headers.get("set-cookie")!.split(";")[0]!;
+      const cb = await handler(
+        new Request(
+          `https://relay.example.com/v1/auth/oidc/github/callback?code=c1&state=${state}`,
+          { headers: { cookie: stateCookie } },
+        ),
+        restrictedEnv,
+      );
+      expect(cb.status).toBe(403);
+      expect(await cb.json()).toEqual({ error: "signup_restricted", signupMode: mode });
+      expect(cb.headers.get("set-cookie")).toContain("Max-Age=0");
+      const created = await indexDb
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM users_by_oidc WHERE provider = 'github' AND subject = '424242'`,
+        )
+        .first<{ cnt: number }>();
+      expect(Number(created?.cnt ?? 0)).toBe(0);
+    }
+
+    // Existing OIDC users can still sign in cleanly even when OPENCONNECT_SIGNUP_MODE is restricted
+    await indexDb
+      .prepare(
+        `INSERT INTO users_by_oidc (provider, subject, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)`,
+      )
+      .bind("github", "424242", "usr_existing_oidc", "stranger@example.com", TEST_NOW_ISO)
+      .run();
+    const allowedStart = await handler(
+      new Request(
+        "https://relay.example.com/v1/auth/oidc/github/start?return_to=https://app.example.com/",
+      ),
+      env,
+    );
+    const allowedState = new URL(allowedStart.headers.get("location")!).searchParams.get("state")!;
+    const allowedStateCookie = allowedStart.headers.get("set-cookie")!.split(";")[0]!;
+    const allowedCb = await handler(
+      new Request(
+        `https://relay.example.com/v1/auth/oidc/github/callback?code=c2&state=${allowedState}`,
+        { headers: { cookie: allowedStateCookie } },
+      ),
+      env,
+    );
+    expect(allowedCb.status).toBe(302);
+    expect(allowedCb.headers.get("set-cookie")).toContain("__Host-oc-session=");
+
+    // SA-002: Offline HEAD webhook followed by POST webhook drains both cleanly without TypeError
+    const edgeStub = env.ENV_EDGE.get(env.ENV_EDGE.idFromName("env-head-hook"));
+    await edgeStub.fetch("https://edge.internal/internal/register", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openconnect-internal": "1" },
+      body: JSON.stringify({
+        userId: "usr_existing_oidc",
+        environmentId: "env-head-hook",
+        environmentPublicKey: "pk-head-hook",
+        endpointKey: "abcd1234abcd1234",
+        rawCredential: "oc_env_head_hook",
+        holdWebhooksWhileOffline: true,
+      }),
+    });
+    await indexDb
+      .prepare(
+        `INSERT INTO endpoints_by_key (endpoint_key, environment_id, user_id, provider_kind, hostname, environment_public_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        "abcd1234abcd1234",
+        "env-head-hook",
+        "usr_existing_oidc",
+        "t3_relay",
+        "abcd1234abcd1234.env.example.com",
+        "pk-head-hook",
+        TEST_NOW_ISO,
+      )
+      .run();
+
+    const headHeld = await handler(
+      new Request("https://relay.example.com/v1/hooks/abcd1234abcd1234/hook-1/tok-1", {
+        method: "HEAD",
+      }),
+      env,
+    );
+    expect(headHeld.status).toBe(202);
+    const postHeld = await handler(
+      new Request("https://relay.example.com/v1/hooks/abcd1234abcd1234/hook-2/tok-2", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ event: "push" }),
+      }),
+      env,
+    );
+    expect(postHeld.status).toBe(202);
+
+    const edge = edges.get("env-head-hook")!;
+    const uplink = new FakeWebSocket();
+    const seenMethods: string[] = [];
+    uplink.onPeerMessage = (raw) => {
+      if (typeof raw === "string") return;
+      const frame = decodeEdgeMuxFrame(new Uint8Array(raw));
+      if (frame.type === EdgeMuxFrameType.HTTP_REQ_START) {
+        const meta = decodeJsonPayload<{ method: string }>(frame.payload);
+        seenMethods.push(meta.method);
+        edge.core.handleWebSocketMessage(
+          uplink as unknown as WebSocket,
+          encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HTTP_RES_START,
+            flags: EdgeMuxFlags.NONE,
+            channelId: frame.channelId,
+            seq: 0,
+            payload: encodeJsonPayload({ status: 204, headers: {} }),
+          }).buffer as ArrayBuffer,
+        );
+        edge.core.handleWebSocketMessage(
+          uplink as unknown as WebSocket,
+          encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HTTP_RES_END,
+            flags: EdgeMuxFlags.NONE,
+            channelId: frame.channelId,
+            seq: 1,
+            payload: new Uint8Array(0),
+          }).buffer as ArrayBuffer,
+        );
+      }
+    };
+    edge.core.attachUplink(uplink as unknown as WebSocket);
+
+    const drained = await edge.core.drainDueWebhooks(TEST_NOW_MS + 60_000);
+    expect(drained.delivered).toBe(2);
+    expect(drained.remaining).toBe(0);
+    expect(seenMethods).toEqual(["HEAD", "POST"]);
   });
 });

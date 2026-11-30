@@ -1141,17 +1141,25 @@ export class EnvironmentEdgeCore {
         );
         continue;
       }
-      const headers = JSON.parse(String(row.headers_json)) as Record<string, string>;
-      const bin = globalThis.atob(String(row.body_base64));
-      const bodyBytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bodyBytes[i] = bin.charCodeAt(i);
-      const res = await this.proxyHttpOverUplink(
-        new Request(`https://hook.internal${String(row.path_with_search)}`, {
-          method: String(row.method),
-          headers,
-          body: String(row.method) === "GET" ? null : bodyBytes,
-        }),
-      );
+      const method = String(row.method).toUpperCase();
+      let res: Response;
+      try {
+        const headers = JSON.parse(String(row.headers_json)) as Record<string, string>;
+        const bin = globalThis.atob(String(row.body_base64));
+        const bodyBytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bodyBytes[i] = bin.charCodeAt(i);
+        res = await this.proxyHttpOverUplink(
+          new Request(`https://hook.internal${String(row.path_with_search)}`, {
+            method,
+            headers,
+            body: method === "GET" || method === "HEAD" ? null : bodyBytes,
+          }),
+        );
+      } catch {
+        // Drop malformed stored webhook rows so one bad entry cannot wedge subsequent queued deliveries.
+        this.sql.exec(`DELETE FROM held_hooks WHERE id = ?`, id);
+        continue;
+      }
       if (res.status < 500 && res.status !== 429) {
         this.sql.exec(`DELETE FROM held_hooks WHERE id = ?`, id);
         delivered += 1;

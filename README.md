@@ -1,9 +1,10 @@
 <h1 align="center">mncode</h1>
 
 <p align="center">
-  <strong>mncode</strong> (<code>v0.1.13-pr.16076.36</code>) is an unofficial fork of the MIT-licensed
+  <strong>mncode</strong> (<code>v0.1.13-pr.16076.37</code>) is an unofficial fork of the MIT-licensed
   <a href="https://github.com/pingdotgg/t3code">T3 Code</a> source code that adds
-  <strong>Bots</strong>, a local-first inference gateway (including Apple Silicon MLX),
+  <strong>Bots</strong>, <strong>OpenConnect</strong> (100% Cloudflare-native open-source relay &amp; Passkey/OAuth auth with zero Clerk),
+  a local-first inference gateway (including Apple Silicon MLX),
   in-app MLX fine-tuning, and multi-account rotation.<br />
   <em>Not affiliated with, endorsed by, or maintained by T3 Tools, Inc.</em>
 </p>
@@ -45,7 +46,8 @@ Persistent, workspace-aware agents integrated into mncode's server, web, desktop
 
 - **Multi-account rotation &amp; SSH resilience:** client-scoped account rotation for new threads (`Settings → Providers → Account rotation`, model-scoped quota windows, duplicate-login deduplication, and fallback model routing) and SSH server runtime upload (`scripts/mvn-build-remote-runtime.sh`) with fallback to already-installed runtimes.
 - **Web, Desktop &amp; Mobile `mncode` apps:** consistent `mncode` branding across web, Electron desktop, and React Native mobile (accepting `mncode://` alongside `t3code://` pairing links), Two-Tone Dark + OLED themes, and title-first sidebar cards with collapsible `Settled`.
-- **Security hardening, performance &amp; formal verification (`v0.1.13-pr.16076.36`):** hardened SSRF/IMDS checks, least-privilege bot factory and delegated-child lineage guards, read-only Hatch healthchecks, symlink-jailed cached memory, indexed SQLite bot stats, coalesced `BotEventRouter` cursoring, tightened Electron CSP, mobile WebView/URL confinement, 6 `everystate`-verified TLA+ specs (`specs/tla/`, `vp run verify:tla`), and deterministic property test suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
+- **OpenConnect Cloudflare Relay (`infra/openconnect`):** 100% Cloudflare-native open-source replacement for hosted T3 Connect and Clerk across web, desktop, and mobile — using Workers Free, D1, SQLite-backed Durable Objects (`UserVaultDO` + Hibernatable WS `EnvironmentEdgeDO`), Passkeys + OAuth 2.1 PKCE + Device Flow + DPoP, blind-relay `t3-rpc-v2` E2EE (`e2ee_v1:p256-hkdf-aes256gcm`), hibernatable Guest WebSockets (`/api/guest/ws` with SSE fallback), and 1st-level wildcard subdomain origin isolation (`*.<envDomain>`). See [infra/openconnect/README.md](./infra/openconnect/README.md).
+- **Security hardening, performance &amp; formal verification (`v0.1.13-pr.16076.37`):** full-project security audit across all layers (`SA-001`, `SA-002` + independent `gpt-6.2-sol` reviews), hardened SSRF/IMDS checks, least-privilege bot factory and delegated-child lineage guards, read-only Hatch healthchecks, symlink-jailed cached memory, indexed SQLite bot stats, coalesced `BotEventRouter` cursoring, tightened Electron CSP, mobile WebView/URL confinement, 6 `everystate`-verified TLA+ specs (`specs/tla/`, `vp run verify:tla`), and deterministic property test suites. See [CHANGELOG.md](./CHANGELOG.md) for the full release summary.
 
 ## Building and running from source
 
