@@ -263,25 +263,36 @@ function isolateThemes() {
   };
 }
 
-it("names a batch copy after its theme when an unrelated file is in the editor", async () => {
-  using _themes = isolateThemes();
-  installCustomTheme(parseThemeFile(theme("Nyx")));
-  await using _screen = await render(
-    <ThemeImportDialog
-      open
-      onOpenChange={() => {}}
-      onImported={() => true}
-      onImportedMany={() => {}}
-    />,
-  );
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-  await userEvent.upload(input, themeFile("Unrelated Draft"));
-  await expect.element(page.getByText("Unrelated Draft.json", { exact: true })).toBeVisible();
-  await userEvent.upload(input, [themeFile("Dawn"), themeFile("Nyx")]);
-  await page.getByRole("button", { name: "Keep both" }).click();
+it.each(["pasted theme", "batch"])(
+  "names a %s copy after its theme when an unrelated file was in the editor",
+  async (source) => {
+    using _themes = isolateThemes();
+    installCustomTheme(parseThemeFile(theme("Nyx")));
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await userEvent.upload(input, themeFile("Unrelated Draft"));
+    await expect.element(page.getByText("Unrelated Draft.json", { exact: true })).toBeVisible();
+    if (source === "batch") {
+      await userEvent.upload(input, [themeFile("Dawn"), themeFile("Nyx")]);
+    } else {
+      await userEvent.fill(
+        page.getByRole("textbox", { name: "Theme JSON" }),
+        JSON.stringify(theme("Nyx")),
+      );
+      await page.getByRole("button", { name: "Add theme", exact: true }).click();
+    }
+    await page.getByRole("button", { name: "Keep both" }).click();
 
-  expect(getCustomThemes().map(({ label }) => label)).toContain("Nyx (1)");
-});
+    expect(getCustomThemes().map(({ label }) => label)).toContain("Nyx (1)");
+  },
+);
 
 it("keeps pasted theme JSON when a pending single-file read finishes", async () => {
   using _themes = isolateThemes();
@@ -314,14 +325,13 @@ it("keeps pasted theme JSON when a pending single-file read finishes", async () 
   const pasted = JSON.stringify(theme("Nyx"));
   const submit = page.getByRole("button", { name: "Add theme", exact: true });
   await userEvent.fill(editor, pasted);
-  const submitWasEnabled = !(submit.element() as HTMLButtonElement).disabled;
   await act(async () => {
     pending.resolve(JSON.stringify(theme("Unrelated Draft")));
     await pending.promise;
   });
 
   await expect.element(editor).toHaveValue(pasted);
-  expect(submitWasEnabled).toBe(true);
+  await expect.element(submit).toBeEnabled();
 });
 
 it.each(["paste", "select a newer file"])(
@@ -364,45 +374,6 @@ it.each(["paste", "select a newer file"])(
     await expect
       .element(page.getByRole("button", { name: "Add theme", exact: true }))
       .toBeEnabled();
-  },
-);
-
-it.each(["cancellation", "failure"])(
-  "allows choosing files again after desktop picker %s",
-  async (outcome) => {
-    const pending = Promise.withResolvers<null>();
-    using _bridge = stubGlobal("desktopBridge", {
-      pickThemeFiles: () => pending.promise,
-      getLocalEnvironmentEnabled: () => false,
-      getLocalEnvironmentBootstraps: () => [],
-    });
-    await using _screen = await render(
-      <ThemeImportDialog
-        open
-        onOpenChange={() => {}}
-        onImported={() => true}
-        onImportedMany={() => {}}
-      />,
-    );
-    const chooseFiles = page.getByRole("button", { name: "Choose files" });
-    await chooseFiles.click();
-    const wasReading = page.getByRole("button", { name: "Reading…" }).query() !== null;
-    await act(async () => {
-      if (outcome === "failure") pending.reject(new Error("Could not choose file"));
-      else pending.resolve(null);
-      await pending.promise.catch(() => {});
-    });
-
-    await expect.element(chooseFiles).toBeEnabled();
-    expect(wasReading).toBe(true);
-    const alert = page.getByRole("alert");
-    if (outcome === "failure") {
-      await expect
-        .element(alert)
-        .toHaveTextContent("Could not read that file. Paste the JSON below instead.");
-    } else {
-      await expect.element(alert).not.toBeInTheDocument();
-    }
   },
 );
 

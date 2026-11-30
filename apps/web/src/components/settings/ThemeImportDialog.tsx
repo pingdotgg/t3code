@@ -332,10 +332,8 @@ function ThemeImportBody({
     const bridge = window.desktopBridge;
     if (bridge) {
       const requestId = ++importRequestRef.current;
-      setReading("file");
       void settlePromise(() => bridge.pickThemeFiles()).then((result) => {
         if (!isCurrentRequest(requestId)) return;
-        setReading(null);
         if (result._tag === "Failure") {
           setError(gt("Could not read that file. Paste the JSON below instead."));
           return;
@@ -420,7 +418,8 @@ function ThemeImportBody({
   };
 
   const handleJsonChange = (nextJson: string) => {
-    if (reading === "file") {
+    // Typed JSON supersedes a pending single-file read or picker reply; a batch still installs.
+    if (reading !== "batch") {
       ++importRequestRef.current;
       setReading(null);
     }
