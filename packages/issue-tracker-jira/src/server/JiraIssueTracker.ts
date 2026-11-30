@@ -50,15 +50,27 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
 };
 
 /**
+ * A site or server as its issue links name it: host and port, then the context path, since one host
+ * can serve several Data Center installations (`acme.test/jira-a`, `acme.test/jira-b`).
+ */
+const workspaceOf = (url: URL, contextPath: string) =>
+  `${url.host}${contextPath.replace(/\/+$/u, "")}`;
+
+/**
  * `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, or a Data Center server's, after its context
- * path. The host is the workspace; only an issue read through a connected account confirms it.
+ * path. Only an issue read through a connected account confirms the workspace is that account's.
  */
 export function parseJiraIssueUrl(url: URL) {
   if (JiraApi.serverOrigin(url.href) === null) return null;
   const match = /(?:^|\/)browse\/(([A-Z][A-Z0-9_]*)-[1-9][0-9]*)\/?$/.exec(url.pathname);
   if (match === null) return null;
   const [, key, scope] = match;
-  return { host: DESCRIPTOR.host, workspace: url.hostname.toLowerCase(), scope: scope!, key: key! };
+  return {
+    host: DESCRIPTOR.host,
+    workspace: workspaceOf(url, url.pathname.slice(0, match.index)),
+    scope: scope!,
+    key: key!,
+  };
 }
 
 /** No reactions or development panel: neither Jira Cloud's nor Data Center's API serves them. */
@@ -354,15 +366,18 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       probeCredential: (credential) =>
         // In order: `myself` checks a Data Center's version before any request carries the token.
         Effect.all([jira.myself(credential), jira.projects(credential)]).pipe(
-          Effect.map(([me, projects]) => ({
-            account: me.displayName?.trim() || me.emailAddress?.trim() || me.accountId,
-            workspace: URL.parse(JiraApi.credentialOrigin(credential) ?? "")?.hostname,
-            scopes: projects.flatMap((project) =>
-              project.key.trim() && project.name.trim()
-                ? [{ key: project.key, name: project.name }]
-                : [],
-            ),
-          })),
+          Effect.map(([me, projects]) => {
+            const origin = URL.parse(JiraApi.credentialOrigin(credential) ?? "");
+            return {
+              account: me.displayName?.trim() || me.emailAddress?.trim() || me.accountId,
+              workspace: origin === null ? undefined : workspaceOf(origin, origin.pathname),
+              scopes: projects.flatMap((project) =>
+                project.key.trim() && project.name.trim()
+                  ? [{ key: project.key, name: project.name }]
+                  : [],
+              ),
+            };
+          }),
         ),
 
       getViewer: () => jira.myself().pipe(Effect.map((me) => toActor(me).login)),

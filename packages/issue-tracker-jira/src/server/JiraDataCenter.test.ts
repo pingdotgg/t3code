@@ -124,10 +124,16 @@ describe("JiraIssueTracker on Data Center", () => {
       key: "PROJ-1",
     });
     expect(parse("https://acme.test:8443/jira/browse/PROJ-12?focusedCommentId=3")).toMatchObject({
-      workspace: "acme.test",
+      workspace: "acme.test:8443/jira",
       key: "PROJ-12",
     });
-    expect(parse("https://acme.atlassian.net/browse/ENG-7")).toMatchObject({ key: "ENG-7" });
+    // Two installations behind one host are different workspaces.
+    expect(parse("https://acme.test/jira-a/browse/PROJ-1")?.workspace).toBe("acme.test/jira-a");
+    expect(parse("https://acme.test/jira-b/browse/PROJ-1")?.workspace).toBe("acme.test/jira-b");
+    expect(parse("https://acme.atlassian.net/browse/ENG-7")).toMatchObject({
+      workspace: "acme.atlassian.net",
+      key: "ENG-7",
+    });
     expect(parse("http://jira.acme.test/browse/PROJ-1")).toBeNull();
     expect(parse("https://jira.acme.test/browse/PROJ-1/edit")).toBeNull();
   });
@@ -149,7 +155,7 @@ describe("JiraIssueTracker on Data Center", () => {
       });
       expect(probe).toEqual({
         account: "Julius",
-        workspace: "other.corp",
+        workspace: "other.corp:8443/jira",
         scopes: [
           { key: "PROJ", name: "Project" },
           { key: "OPS", name: "Operations" },
@@ -360,6 +366,10 @@ describe("JiraIssueTracker on Data Center", () => {
       });
       const api = yield* tracker;
       const detail = yield* api.getIssue({ ...target, key: "proj-7" });
+      // A link resolves only when the issue's own URL names the server the link does.
+      expect(JiraIssueTracker.parseJiraIssueUrl(new URL(detail.url))?.workspace).toBe(
+        "jira.corp/jira",
+      );
       expect(detail).toMatchObject({
         key: "PROJ-7",
         body: "## Why\nIt is **broken**.",
