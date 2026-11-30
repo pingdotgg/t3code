@@ -29,6 +29,11 @@ const access = async (path: string, mode: number) => {
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
     await NodeFSP.access(path, mode);
+    // X_OK passes on a searchable directory, which execve refuses with an errno that varies
+    // by kernel (EACCES or EISDIR); the native spawner reproduces whichever this one returns.
+    if (mode === NodeFS.constants.X_OK && (await NodeFSP.stat(path)).isDirectory()) {
+      return Object.assign(new Error(`access '${path}'`), { code: "EISDIR" });
+    }
     return undefined;
   } catch (error) {
     return error as NodeJS.ErrnoException;
@@ -122,6 +127,7 @@ const findExecutable = Effect.fnUntraced(function* (
       NodeFS.constants.X_OK,
     );
     const code = error?.code;
+    if (code === "EISDIR") return "native";
     // Any other errno is left for `env` to report through its exit code.
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
@@ -165,7 +171,12 @@ const make = Effect.gen(function* () {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
     }
-    yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
+    if (
+      (yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd)) ===
+      "native"
+    ) {
+      return input;
+    }
     return ChildProcess.make(trampoline.command, trampoline.args, options);
   });
 

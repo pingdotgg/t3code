@@ -57,6 +57,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.chmod(`${root}/${file}`, mode);
       }
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
+      yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
       const PATH = `${root}/stale:${root}/fresh`;
 
@@ -107,6 +108,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a non-executable command": ChildProcess.make("tool", [], {
           env: { PATH: `${root}/stale` },
         }),
+        "a directory in PATH": ChildProcess.make("tool", [], { env: { PATH: `${root}/dironly` } }),
+        "a directory before an executable in PATH": ChildProcess.make("tool", [], {
+          env: { PATH: `${root}/dironly:${root}/fresh` },
+        }),
+        "an explicit path to a directory": ChildProcess.make(`${root}/dironly/tool`, []),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),
