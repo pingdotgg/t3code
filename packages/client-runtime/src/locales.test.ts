@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { nativeLanguageName, resolveLocaleSelection, SYSTEM_LANGUAGE } from "./locales.ts";
+
+const supported = ["en", "tr", "zh", "pt-BR"];
+
+describe("resolveLocaleSelection", () => {
+  it("honors an explicit Turkish preference over the device languages", () => {
+    expect(resolveLocaleSelection("tr", ["en-US"], supported, "en")).toEqual({
+      catalogLocale: "tr",
+      formattingLocale: "tr",
+    });
+  });
+
+  it("keeps the first supported device region for formatting", () => {
+    expect(
+      resolveLocaleSelection(SYSTEM_LANGUAGE, ["zh-Hant", " tr_TR ", "en"], supported, "en"),
+    ).toEqual({ catalogLocale: "tr", formattingLocale: "tr-TR" });
+  });
+
+  it("recovers from an unsupported saved preference using the device language order", () => {
+    expect(resolveLocaleSelection("unknown", ["nl", "pt-br", "tr"], supported, "en")).toEqual({
+      catalogLocale: "pt-BR",
+      formattingLocale: "pt-br",
+    });
+  });
+
+  it("uses the fallback when no device language has a suitable catalog", () => {
+    expect(resolveLocaleSelection(SYSTEM_LANGUAGE, ["zh-TW", "nl"], supported, "en")).toEqual({
+      catalogLocale: "en",
+      formattingLocale: "en",
+    });
+  });
+});
+
+it("shows Türkçe in the language picker and preserves unrecognized locale codes", () => {
+  expect(nativeLanguageName("tr")).toBe("Türkçe");
+  expect(nativeLanguageName("nl")).toBe("nl");
+});

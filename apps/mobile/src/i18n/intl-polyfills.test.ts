@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const native = {
+  pluralRules: Object.getOwnPropertyDescriptor(Intl, "PluralRules"),
   localeCompare: String.prototype.localeCompare,
   toLocaleString: Date.prototype.toLocaleString,
   toLocaleDateString: Date.prototype.toLocaleDateString,
@@ -10,19 +11,28 @@ const native = {
 };
 const timeZone = process.env.TZ;
 
-describe("Android Date locale formatter cache", () => {
-  beforeAll(async () => {
-    await import("./intl-polyfills");
-  });
-  afterAll(() => {
-    String.prototype.localeCompare = native.localeCompare;
-    Date.prototype.toLocaleString = native.toLocaleString;
-    Date.prototype.toLocaleDateString = native.toLocaleDateString;
-    Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
-    if (timeZone === undefined) delete process.env.TZ;
-    else process.env.TZ = timeZone;
-  });
+beforeAll(async () => {
+  Reflect.deleteProperty(Intl, "PluralRules");
+  await import("./intl-polyfills");
+});
+afterAll(() => {
+  if (native.pluralRules) Object.defineProperty(Intl, "PluralRules", native.pluralRules);
+  else Reflect.deleteProperty(Intl, "PluralRules");
+  String.prototype.localeCompare = native.localeCompare;
+  Date.prototype.toLocaleString = native.toLocaleString;
+  Date.prototype.toLocaleDateString = native.toLocaleDateString;
+  Date.prototype.toLocaleTimeString = native.toLocaleTimeString;
+  if (timeZone === undefined) delete process.env.TZ;
+  else process.env.TZ = timeZone;
+});
 
+it("registers Turkish plural rules when Intl.PluralRules is missing", () => {
+  expect(Intl.PluralRules.supportedLocalesOf(["tr"])).toEqual(["tr"]);
+  const rules = new Intl.PluralRules("tr");
+  expect([0, 1, 2].map((count) => rules.select(count))).toEqual(["other", "one", "other"]);
+});
+
+describe("Android Date locale formatter cache", () => {
   it("keeps different Intl.Locale objects apart", () => {
     const date = new Date(Date.UTC(2026, 0, 31, 12));
     const options = { month: "long", timeZone: "UTC" } as const;
