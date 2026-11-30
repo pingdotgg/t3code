@@ -1272,7 +1272,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.isTrue(variable?.valueRedacted);
         assert.equal(variable?.value, "");
         yield* Deferred.succeed(releaseSecretRead, undefined);
-        assert.isTrue((yield* Fiber.join(oldRead)).snoozeThreadsUntilScheduledTask);
+        assert.isFalse((yield* Fiber.join(oldRead)).snoozeThreadsUntilScheduledTask);
       }).pipe(Effect.provide(layerSettings));
     }),
   );
@@ -3195,6 +3195,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps auto-settle off while settings.json cannot be parsed", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        '{"sidebarAutoSettleOnMerge": f',
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      assert.isNull(settings.sidebarAutoSettleAfterDays);
+      assert.isFalse(settings.sidebarAutoSettleOnMerge);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 });

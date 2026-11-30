@@ -1,12 +1,11 @@
 import { withUsageCopies } from "@t3tools/client-runtime/state/usage-archive";
-import type { UsageArchiveCopy } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
   type EnvironmentId,
   type UsageAccessRequest,
+  type UsageArchiveCopy,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
@@ -18,9 +17,11 @@ import {
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
-import { useCallback, useMemo } from "react";
+import { use, useCallback, useMemo } from "react";
 
+import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { keepMarked } from "../i18n/messages";
+import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
@@ -170,8 +171,11 @@ export function useUsage(
     ],
   );
   const messages = useMessages();
-  const markedEnvironments = useAtomValue(
+  // Reads each environment's config, which every provider check rewrites; a retained, hidden
+  // Usage tab holds its last value until shown.
+  const markedEnvironments = useAtomValueWhileVisible(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
+    use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const environments = useMemo(
     () =>

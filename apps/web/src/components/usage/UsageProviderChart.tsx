@@ -161,13 +161,20 @@ function areaPath(line: string) {
   return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
 }
 
-function niceScale(peak: number, count: number): { max: number; ticks: readonly number[] } {
+function niceScale(
+  peak: number,
+  count: number,
+  minStep: number,
+): { max: number; ticks: readonly number[] } {
   if (peak <= 0) return { max: 0, ticks: [0] };
 
   const rawStep = peak / count;
   const magnitude = 10 ** Math.floor(Math.log10(rawStep));
   const normalized = rawStep / magnitude;
-  const step = (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude;
+  const step = Math.max(
+    (normalized > 5 ? 10 : normalized > 2 ? 5 : normalized > 1 ? 2 : 1) * magnitude,
+    minStep,
+  );
 
   const max = Math.ceil(peak / step) * step;
   const ticks: number[] = [];
@@ -181,6 +188,7 @@ function chartScale(
   columns: readonly DayColumn[],
   loadingProviders: ReadonlySet<UsageProviderKind>,
   cumulative: boolean,
+  minStep: number,
 ) {
   // Layered series each start at zero; summing peaks would waste plot height.
   const peak = columns.reduce(
@@ -192,23 +200,24 @@ function chartScale(
   );
   return peak === 0 && loadingProviders.size > 0
     ? { max: TICK_COUNT, ticks: PLACEHOLDER_TICKS, labeled: false }
-    : { ...niceScale(peak, TICK_COUNT), labeled: true };
+    : { ...niceScale(peak, TICK_COUNT, minStep), labeled: true };
 }
 
 function valueToY(value: number, max: number) {
   return max === 0 ? VIEW_HEIGHT : VIEW_HEIGHT - (value / max) * (VIEW_HEIGHT - PLOT_TOP);
 }
 
-function buildChart(
+export function buildChart(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
   providers: readonly UsageProviderKind[],
   loadingProviders: ReadonlySet<UsageProviderKind>,
-  cumulative: boolean,
+  cumulative = false,
 ) {
   const columns = buildPeriodColumns(periods, byPeriod, metric, cumulative);
-  const scale = chartScale(columns, loadingProviders, cumulative);
+  // Labels show whole tokens or whole cents, so finer steps would repeat a label.
+  const scale = chartScale(columns, loadingProviders, cumulative, metric === "tokens" ? 1 : 0.01);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const bases = columns.map(() => 0);
   const paths = providers.map((provider) => {

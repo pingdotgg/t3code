@@ -191,34 +191,33 @@ export function pendingStoppedDelegatedTasks(input: {
   const attemptsByRun = new Map<OrchestrationV2Run["id"], Array<(typeof input.attempts)[number]>>();
   for (const attempt of input.attempts) {
     if (!completedAttemptIds.has(attempt.id)) continue;
-    const attempts = attemptsByRun.get(attempt.runId) ?? [];
+    const runId = attempt.runId;
+    const attempts = attemptsByRun.get(runId) ?? [];
     attempts.push(attempt);
-    attemptsByRun.set(attempt.runId, attempts);
+    attemptsByRun.set(runId, attempts);
   }
-  const toldRunRequests = input.runs
-    .filter((run) => {
-      if (run.providerThreadId !== input.providerThreadId || run.status === "rolled_back")
-        return false;
-      const attempts = attemptsByRun.get(run.id);
-      if (attempts === undefined) return false;
-      const resumed =
-        input.compactionMessageIds.size > 0 &&
-        attempts.some(
-          (attempt) =>
-            attempt.promptMessageId === undefined && attempt.reason !== "steering_restart",
-        )
-          ? unsentManualContinuationSource(run, input)
-          : undefined;
-      return attempts.some((attempt) => {
-        const messageId =
-          attempt.promptMessageId ??
-          (attempt.reason === "steering_restart"
-            ? run.userMessageId
-            : (resumed?.userMessageId ?? run.userMessageId));
-        return !input.compactionMessageIds.has(messageId);
-      });
-    })
-    .map((run) => DateTime.toEpochMillis(run.requestedAt));
+  let lastToldRequest = Number.NEGATIVE_INFINITY;
+  for (const run of input.runs) {
+    if (run.providerThreadId !== input.providerThreadId || run.status === "rolled_back") continue;
+    const attempts = attemptsByRun.get(run.id);
+    if (attempts === undefined) continue;
+    const resumed =
+      input.compactionMessageIds.size > 0 &&
+      attempts.some(
+        (attempt) => attempt.promptMessageId === undefined && attempt.reason !== "steering_restart",
+      )
+        ? unsentManualContinuationSource(run, input)
+        : undefined;
+    const told = attempts.some((attempt) => {
+      const messageId =
+        attempt.promptMessageId ??
+        (attempt.reason === "steering_restart"
+          ? run.userMessageId
+          : (resumed?.userMessageId ?? run.userMessageId));
+      return !input.compactionMessageIds.has(messageId);
+    });
+    if (told) lastToldRequest = Math.max(lastToldRequest, DateTime.toEpochMillis(run.requestedAt));
+  }
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
@@ -228,9 +227,7 @@ export function pendingStoppedDelegatedTasks(input: {
       task.cancelledRunId === undefined &&
       task.completionDelivery?.state === "disposed" &&
       task.completedAt !== null &&
-      !toldRunRequests.some(
-        (requestedAt) => requestedAt > DateTime.toEpochMillis(task.completedAt!),
-      ),
+      lastToldRequest <= DateTime.toEpochMillis(task.completedAt),
   );
 }
 
