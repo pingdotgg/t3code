@@ -55,7 +55,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
+import { PREVIEW_VIEWPORT_PRESETS, resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -128,6 +128,8 @@ const AGENT_CURSOR_CLICK_LEAD_MS = 40;
 const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
 /** A desktop page that keeps its size draws nothing on a resize, so the wait gives up. */
 const DESKTOP_RESIZE_WAIT_MS = 1000;
+const DESKTOP_RESIZE_UNDRAWN_NOTE =
+  "Saved, but the desktop has not drawn the page at this size yet. The page takes it when the T3 Code window next draws the tab, so do not resize again.";
 /** Answered only once the guest paints a frame; one pixel keeps it cheap. */
 const DESKTOP_PAINT_CAPTURE = {
   format: "jpeg",
@@ -515,7 +517,7 @@ interface ServerTab {
   desktopViewportChanges: number;
   /** Settles at the desktop page's next main-frame resize. */
   desktopResize: PromiseWithResolvers<void>;
-  /** The last resize failed undrawn, so the tab's setting is a size the page never took. */
+  /** The last resize went undrawn, so the tab's setting is a size the page had not taken. */
   desktopResizeUndrawn: boolean;
   loading: boolean;
   loadError: PreviewAutomationLoadError | undefined;
@@ -580,6 +582,13 @@ const pushBounded = <A>(
   buffer.push(entry);
   if (buffer.length > limit) buffer.splice(0, buffer.length - limit);
 };
+
+// A stored setting can name a preset preview_resize no longer takes; its size is what an agent can ask for.
+const offeredViewportSetting = (setting: PreviewViewportSetting): PreviewViewportSetting =>
+  setting._tag !== "preset" ||
+  PREVIEW_VIEWPORT_PRESETS.some((preset) => preset.id === setting.presetId)
+    ? setting
+    : { _tag: "freeform", width: setting.width, height: setting.height };
 
 const viewportSettingsEqual = (left: PreviewViewportSetting, right: PreviewViewportSetting) =>
   left._tag === right._tag &&
@@ -2374,7 +2383,7 @@ const make = Effect.gen(function* () {
       fileChooser: tab.fileChooser
         ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
         : null,
-      viewportSetting: tab.setting,
+      viewportSetting: offeredViewportSetting(tab.setting),
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
         .filter((candidate) => candidate.threadId === tab.threadId)
@@ -3102,24 +3111,20 @@ const make = Effect.gen(function* () {
         }
         const changes = tab.desktopViewportChanges;
         const measured = await within(measureDesktopViewport(tab), remainingMs());
-        // A window that does not paint, such as a minimized one, never draws the new size.
-        // Fill asks for no size, so only a fixed one can be missed.
+        // A window that is not painting, such as a minimized one, draws the new size late or
+        // never. The setting is saved either way, so this is no failure: one sent the agent
+        // back to repeat a resize that had worked. Fill asks for no size, so only a fixed one
+        // can be missed.
         tab.desktopResizeUndrawn =
           undrawn &&
           to !== null &&
           (measured?.width !== to.width || measured?.height !== to.height);
-        if (tab.desktopResizeUndrawn) {
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationExecutionError",
-            message:
-              "The desktop did not draw the page at the new size. Show or restore the T3 Code window and try again.",
-          });
-        }
         // Only a read after the draw, with no page resize or load during it, measures this resize.
         return {
           tabId: tab.tabId,
           setting,
           ...(measured && tab.desktopViewportChanges === changes ? { viewport: measured } : {}),
+          ...(tab.desktopResizeUndrawn ? { note: DESKTOP_RESIZE_UNDRAWN_NOTE } : {}),
         };
       }
       case "setColorScheme": {

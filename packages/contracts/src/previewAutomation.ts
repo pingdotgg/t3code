@@ -267,6 +267,9 @@ export const PreviewAutomationResizeResult = Schema.Struct({
   viewport: Schema.optional(PreviewRenderedViewportSize).annotate({
     description: "Viewport size after the resize. Omitted when it could not be measured.",
   }),
+  note: Schema.optional(Schema.String).annotate({
+    description: "Present when the setting is saved but the page has not drawn at that size yet.",
+  }),
 });
 export type PreviewAutomationResizeResult = typeof PreviewAutomationResizeResult.Type;
 

@@ -3531,6 +3531,54 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("status reports a stored preset the resize tool no longer offers as its size", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const events = yield* manager.subscribeEvents;
+      const stored = (presetId: "desktop-1440x900" | "ipad-mini", width: number, height: number) =>
+        Effect.gen(function* () {
+          yield* manager.resize({
+            threadId: scope.thread.threadId,
+            tabId,
+            viewport: { _tag: "preset", presetId, width, height },
+          });
+          let event = yield* PubSub.take(events);
+          while (event.type !== "resized" || event.tabId !== tabId) {
+            event = yield* PubSub.take(events);
+          }
+          const status = yield* broker.invoke<PreviewAutomationStatus>({
+            scope,
+            tabId,
+            operation: "status",
+            input: {},
+          });
+          return status.viewportSetting;
+        });
+
+      expect(yield* stored("desktop-1440x900", 1440, 900)).toEqual({
+        _tag: "freeform",
+        width: 1440,
+        height: 900,
+      });
+      expect(yield* stored("ipad-mini", 768, 1024)).toEqual({
+        _tag: "preset",
+        presetId: "ipad-mini",
+        width: 768,
+        height: 1024,
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3609,36 +3657,40 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
       }
       yield* TestClock.adjust("1 second");
       expect((yield* Fiber.join(kept)).viewport).toEqual({ width: 560, height: 760 });
-      // A desktop that never draws the new size, such as a minimized window, fails the resize.
-      const undrawn = yield* broker
-        .invoke<PreviewAutomationResizeResult>({
-          scope,
-          tabId,
-          operation: "resize",
-          input: { mode: "freeform", width: 1440, height: 900 },
-        })
-        .pipe(Effect.exit, Effect.forkScoped);
-      let undrawnEvent = yield* PubSub.take(events);
-      while (undrawnEvent.type !== "resized" || undrawnEvent.tabId !== tabId) {
-        undrawnEvent = yield* PubSub.take(events);
-      }
-      yield* TestClock.adjust("1 second");
-      expect(Exit.isFailure(yield* Fiber.join(undrawn))).toBe(true);
-      // The same size again still waits for a draw rather than reporting the old size.
-      const retried = yield* broker
-        .invoke<PreviewAutomationResizeResult>({
-          scope,
-          tabId,
-          operation: "resize",
-          input: { mode: "freeform", width: 1440, height: 900 },
-        })
-        .pipe(Effect.exit, Effect.forkScoped);
-      let retriedEvent = yield* PubSub.take(events);
-      while (retriedEvent.type !== "resized" || retriedEvent.tabId !== tabId) {
-        retriedEvent = yield* PubSub.take(events);
-      }
-      yield* TestClock.adjust("1 second");
-      expect(Exit.isFailure(yield* Fiber.join(retried))).toBe(true);
+      // A window that is not painting draws the new size late, so the resize saves it and says so.
+      const late = (width: number, height: number) =>
+        Effect.gen(function* () {
+          const result = yield* broker
+            .invoke<PreviewAutomationResizeResult>({
+              scope,
+              tabId,
+              operation: "resize",
+              input: { mode: "freeform", width, height },
+            })
+            .pipe(Effect.forkScoped);
+          let event = yield* PubSub.take(events);
+          while (event.type !== "resized" || event.tabId !== tabId) {
+            event = yield* PubSub.take(events);
+          }
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.join(result);
+        });
+      const undrawn = {
+        setting: { _tag: "freeform", width: 1440, height: 900 },
+        viewport: { width: 560, height: 760 },
+        note: expect.stringContaining("not drawn"),
+      };
+      expect(yield* late(1440, 900)).toMatchObject(undrawn);
+      // The same size again still waits for a draw rather than calling the old size drawn.
+      expect(yield* late(1440, 900)).toMatchObject(undrawn);
+      Object.assign(context.cssViewport, { width: 1440, height: 900 });
+      yield* Effect.promise(() => cdp.emitAsync("Page.frameResized"));
+      expect(yield* status).toEqual({ width: 1440, height: 900 });
+      expect(yield* late(1440, 900)).toEqual({
+        tabId,
+        setting: undrawn.setting,
+        viewport: { width: 1440, height: 900 },
+      });
       heldStill = null;
       unpainted.resolve();
       expect(yield* resize({ mode: "fill" }, 1234, 700)).toEqual({ width: 1234, height: 700 });
