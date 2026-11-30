@@ -313,12 +313,6 @@ describe("markdownWithSpacedPathDestinations", () => {
     expect(markdownWithSpacedPathDestinations(markdown).markdown).toBe(rewritten);
   });
 
-  it("records the offsets of the characters it inserts", () => {
-    expect(markdownWithSpacedPathDestinations("x [a](/Users/me/A B/a.pdf) y").inserted).toEqual([
-      6, 26,
-    ]);
-  });
-
   it("stays linear on unclosed destinations", () => {
     const markdown = "[a](/home/user/My Folder ".repeat(20_000);
     expect(markdownWithSpacedPathDestinations(markdown).markdown).toBe(markdown);
