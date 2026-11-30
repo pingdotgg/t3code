@@ -91,7 +91,7 @@ import {
 import { KIN_OWNER_LEVEL, viewerOfPeople } from "./teamView.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import { weeklyFigures } from "../pulse/weekly.ts";
-import { checkFields, listDef, presetList, proposalFor } from "./registers.ts";
+import { checkFields, defineProposed, listDef, presetList, proposalFor } from "./registers.ts";
 import { ensureBankList } from "./statements/bankList.ts";
 import { waitLine } from "./statements/passwordBudget.ts";
 import * as OwnerMoneyAnswers from "./ownerMoneyAnswers.ts";
@@ -1707,6 +1707,74 @@ describe("goals through the tools", () => {
 });
 
 describe("a list proposed again", () => {
+  it.effect("a newer list proposal closes the older card", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const sourceEventId = yield* turn(1, "Track invented dispatches");
+      const first = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Dock", type: "text" }],
+      });
+      const newer = yield* LeadMoney.define(scope, {
+        sourceEventId,
+        name: "Dispatches",
+        fields: [{ label: "Bay", type: "text" }],
+      });
+      assert.notStrictEqual(newer.proposal, first.proposal);
+      const oldWidget = cardOf(`kin-list:${first.proposal!}`);
+      const closed = yield* sql<{ closedAt: string | null; text: string }>`SELECT
+        closed_at AS "closedAt", json_extract(state_json, '$.outcome.text') AS text
+        FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${oldWidget}`;
+      assert.isNotNull(closed[0]!.closedAt);
+      assert.strictEqual(closed[0]!.text, "Replaced by a newer card.");
+      const [old] = yield* sql<{ definition: string }>`SELECT definition_json AS definition
+        FROM kin_list_proposals WHERE org_id = ${orgId} AND proposal_id = ${first.proposal!}`;
+      assert.strictEqual(
+        yield* defineProposed({
+          orgId,
+          agentId: lead,
+          proposalId: first.proposal!,
+          definition: old!.definition,
+          now: NOW,
+          by: ownerId,
+        }),
+        "Replaced by a newer card.",
+      );
+      const yes = yield* turn(2, "Yes, use the older proposal");
+      const stale = yield* LeadMoney.define(scope, {
+        sourceEventId: yes,
+        proposal: first.proposal!,
+      }).pipe(Effect.flip);
+      assert.include(stale, { message: "Replaced by a newer card." });
+      assert.isUndefined(yield* listDef(orgId, first.list!));
+      assert.strictEqual(
+        (yield* LeadMoney.define(scope, {
+          sourceEventId: yes,
+          proposal: newer.proposal!,
+        })).status,
+        "defined",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.unwrap(
+          Effect.map(SqlClient.SqlClient, (sql) =>
+            Layer.mock(KinChatService)({
+              closeReplaced: ({ orgId, widgetId, outcome }) =>
+                sql`UPDATE kin_widgets SET closed_at = ${at},
+              state_json = json_set(state_json, '$.outcome', json(${JSON.stringify(outcome)}))
+              WHERE org_id = ${orgId} AND widget_id = ${widgetId}`.pipe(
+                  Effect.asVoid,
+                  Effect.orDie,
+                ),
+            }),
+          ),
+        ).pipe(Layer.provideMerge(layer)),
+      ),
+    ),
+  );
+
   it.effect(
     "after a co-owner's yes is the same proposal and card; after a no it is a new one",
     () =>
