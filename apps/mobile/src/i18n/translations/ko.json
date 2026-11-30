@@ -5246,7 +5246,7 @@
   "ea4beda46b22b8b0": "처리된 토큰",
   "212d974007cacf3f": "* 전체 API 요율로 청구되는 경우",
   "45340a7dc1f89d51": "{count, plural, other {세션 {sessions}개 전체}}",
-  "2a57181a9d128463": "비용의 {share} · 토큰 {tokens}개",
+  "1f72a25fddc7ab59": "비용의 {share} · 토큰 {tokens}개",
   "d8a6a99fbdda0d3e": "토큰의 {share} · {cost}",
   "19a3f4f2ba09e787": "합계",
   "fcc03ac164ca00af": "활성 시간당 {tokens}",
@@ -5275,7 +5275,7 @@
   "acdde9c11660b3e7": "프리미엄 {cost}",
   "52eb4ae22e3de46b": "모델별",
   "0f806caee7d50d39": "토큰의 {share} · 알려진 요율 없음",
-  "fa8c94215417c702": "알려진 요율 없음 · 토큰 {tokens}개",
+  "dcd7939cdfa2b1d1": "알려진 요율 없음 · 토큰 {tokens}개",
   "77798cfa0f392e89": "가격 없음",
   "ab4208cfa3aa2c7c": [
     "같은 대화 기록 디렉터리를 공유하는 환경 간에는 한 번만 집계됨:",
