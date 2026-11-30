@@ -263,6 +263,7 @@ function layerTest(input: {
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
     readonly titleBarOverlay: boolean;
+    readonly transparent?: boolean;
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
@@ -327,10 +328,11 @@ function layerTest(input: {
     destroyAll: input.destroyAll ?? Effect.void,
     syncAllAppearance: (sync) =>
       input.appearanceWindows === undefined
-        ? sync(input.window, { titleBarOverlay: true })
+        ? sync(input.window, { titleBarOverlay: true, transparent: false })
         : Effect.forEach(
             input.appearanceWindows,
-            ({ window, titleBarOverlay }) => sync(window, { titleBarOverlay }),
+            ({ window, titleBarOverlay, transparent = false }) =>
+              sync(window, { titleBarOverlay, transparent }),
             { discard: true },
           ),
   } satisfies ElectronWindow.ElectronWindow["Service"]);
@@ -457,7 +459,9 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
       sendAll: () => Effect.void,
       destroyAll: Effect.void,
       syncAllAppearance: (sync) =>
-        fallbackWindow ? sync(fallbackWindow, { titleBarOverlay: true }) : Effect.void,
+        fallbackWindow
+          ? sync(fallbackWindow, { titleBarOverlay: true, transparent: false })
+          : Effect.void,
     } satisfies ElectronWindow.ElectronWindow["Service"];
 
     const layer = DesktopWindow.layer.pipe(
@@ -1374,6 +1378,30 @@ describe("DesktopWindow", () => {
       assert.lengthOf(vi.mocked(framed.window.setTitleBarOverlay).mock.calls, 0);
       assert.deepEqual(vi.mocked(overlay.window.setBackgroundColor).mock.calls, [["#ffffff"]]);
       assert.lengthOf(vi.mocked(overlay.window.setTitleBarOverlay).mock.calls, 1);
+    }),
+  );
+
+  it.effect("leaves the background of transparent windows alone", () =>
+    Effect.gen(function* () {
+      const opaque = makeFakeBrowserWindow();
+      const transparent = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: opaque.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        appearanceWindows: [
+          { window: opaque.window, titleBarOverlay: false },
+          { window: transparent.window, titleBarOverlay: false, transparent: true },
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.syncAppearance;
+      }).pipe(Effect.provide(layer));
+
+      assert.lengthOf(vi.mocked(opaque.window.setBackgroundColor).mock.calls, 1);
+      assert.lengthOf(vi.mocked(transparent.window.setBackgroundColor).mock.calls, 0);
     }),
   );
 

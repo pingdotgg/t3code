@@ -17162,6 +17162,9 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
+  "d0d41085feee3ef9": "Threads in der Notch",
+  "d2f11d994cd9c5aa": "Zeigt oben am Bildschirm, welche Threads arbeiten, auf dich warten oder fertig sind. Fahre darüber, um sie zu sehen, und klicke auf einen, um ihn zu öffnen.",
+  "f036ccdda29aae8e": "beta macos menüleiste notch dynamic island status überblick bildschirmrand",
   "ec7623deed751c05": [
     "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Erfordert T3 Connect: Melde dich an und verknüpfe diesen Rechner unter",
     " ",

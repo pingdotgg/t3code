@@ -526,6 +526,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "notch",
+    title: msg("Threads in the notch"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta macos menu bar dynamic island status glance top of screen")],
+    desktopOnly: true,
+    macOnly: true,
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

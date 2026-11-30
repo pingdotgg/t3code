@@ -16883,6 +16883,9 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
+  "d0d41085feee3ef9": "Threads in the notch",
+  "d2f11d994cd9c5aa": "Show which threads are working, waiting for you, or done at the top of the screen. Hover to see them, click one to open it.",
+  "f036ccdda29aae8e": "beta macos menu bar dynamic island status glance top of screen",
   "ec7623deed751c05": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
     " ",

@@ -39,6 +39,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        {window.desktopBridge?.getClientPlatform() === "darwin" ? <NotchRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
@@ -77,6 +78,29 @@ function BoringSidebarRow() {
         </div>
       ) : null}
     </SettingsRow>
+  );
+}
+
+function NotchRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("notch")}
+      devicePreference
+      description={gt(
+        "Show which threads are working, waiting for you, or done at the top of the screen. Hover to see them, click one to open it.",
+      )}
+      control={
+        <Switch
+          checked={settings.notchEnabled}
+          onCheckedChange={(checked) => updateSettings({ notchEnabled: Boolean(checked) })}
+          aria-label={gt("Threads in the notch")}
+        />
+      }
+    />
   );
 }
 
