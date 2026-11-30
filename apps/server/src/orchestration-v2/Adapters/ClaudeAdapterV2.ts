@@ -16031,17 +16031,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* liveQuery.query
                 .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
                 .pipe(
-                  Effect.mapError((error) =>
+                  Effect.mapError((error) => {
                     // Claude's raw reason may echo the pasted code, so only known reasons get their own text.
-                    error.cause instanceof Error &&
-                    error.cause.message.includes("client secret is invalid")
-                      ? fail(
-                          `${server} rejected the OAuth client secret in Claude's settings. Add ${server} again with the right secret, then sign in.`,
-                        )
-                      : fail(
-                          "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
-                        ),
-                  ),
+                    const reason = error.cause instanceof Error ? error.cause.message : "";
+                    if (reason.includes("client secret is invalid")) {
+                      return fail(
+                        `${server} rejected the OAuth client secret in Claude's settings. Add ${server} again with the right secret, then sign in.`,
+                      );
+                    }
+                    // Claude's own callback page ends the flow even when its token exchange fails, and keeps that error.
+                    if (reason.includes("No active OAuth flow")) {
+                      return fail(
+                        `This sign-in already ended in Claude, so that address can't finish it. If ${server} still needs a sign-in, try signing in with /mcp in a terminal, where Claude can show any errors.`,
+                      );
+                    }
+                    return fail(
+                      "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
+                    );
+                  }),
                 );
               // The CLI reconnects after its own callback page, but not after a pasted address.
               yield* liveQuery.query

@@ -7974,10 +7974,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Effect.fail(
               new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
                 method: "mcpSubmitOAuthCallbackUrl",
+                // Claude 2.1.332's verdicts, keyed by the pasted code.
                 cause: new Error(
-                  callbackUrl.includes("echoed-code")
-                    ? "invalid_grant: code echoed-code was already used"
-                    : "The provided client secret is invalid.",
+                  {
+                    "bad-secret": "The provided client secret is invalid.",
+                    "flow-ended": "No active OAuth flow for server: linear",
+                    "echoed-code": "invalid_grant: code echoed-code was already used",
+                  }[new URL(callbackUrl).searchParams.get("code") ?? ""],
                 ),
               }),
             ),
@@ -8028,22 +8031,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           { type: "provider_thread.updated" }
         > => event.type === "provider_thread.updated",
       )!.providerThread;
-      const failure = yield* Effect.flip(
-        harness.runtime.mcpSignIn!.complete({
-          providerThread,
-          server: "linear",
-          callbackUrl: "http://localhost:8765/callback?code=approved&state=pending",
-        }),
-      );
-      assert.include(failure.message, "rejected the OAuth client secret");
-      const echoed = yield* Effect.flip(
-        harness.runtime.mcpSignIn!.complete({
-          providerThread,
-          server: "linear",
-          callbackUrl: "http://localhost:8765/callback?code=echoed-code&state=pending",
-        }),
-      );
-      assert.notInclude(echoed.message, "echoed-code");
+      const signInFailure = (code: string) =>
+        Effect.flip(
+          harness.runtime.mcpSignIn!.complete({
+            providerThread,
+            server: "linear",
+            callbackUrl: `http://localhost:8765/callback?code=${code}&state=pending`,
+          }),
+        ).pipe(Effect.map((failure) => failure.message));
+      assert.include(yield* signInFailure("bad-secret"), "rejected the OAuth client secret");
+      assert.include(yield* signInFailure("flow-ended"), "signing in with /mcp in a terminal");
+      assert.notInclude(yield* signInFailure("echoed-code"), "echoed-code");
     }).pipe(
       Effect.scoped,
       Effect.provide(
