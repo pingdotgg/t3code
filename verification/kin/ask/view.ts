@@ -8,7 +8,7 @@ const ofA = (value: Value | undefined, a: number): Value | undefined =>
 export const title = "One ask: a card one person answers, and what its button runs";
 
 export const guide =
-  "Finance asks Meera (a co-owner) from the team chat while she is in her quiet hours, and may ask her or Rhea (the owner) or Zoya (a member) again from their own chat. An ask may carry a protected button (a payment correction) or an ordinary one (mark a task done), each sealed when the card is made. Meera taps from her phone or laptop, someone else may try, Meera may reply in words from an old phone, the record may change underneath, the owner may demote or remove someone, the bank credit for the same money may arrive, the agent may retry its call or withdraw, the ask may run out of time, and Kin may restart. Red boxes are where a rule below breaks.";
+  "Finance asks Meera (a co-owner), or the owner level (Rhea or Meera, whoever taps first), from the team chat while in quiet hours, and may ask Meera, Rhea (the owner), Zoya (a member) or the owner level again from their own chat. An ask may carry a protected button (a payment correction) or an ordinary one (mark a task done), each sealed when the card is made. Meera taps from her phone or laptop, someone else may try, Meera may reply in words from an old phone, the record may change underneath, the owner may demote or remove someone, the bank credit for the same money may arrive, the agent may retry its call or withdraw, the ask may run out of time, and Kin may restart. Red boxes are where a rule below breaks.";
 
 export const rules: Record<string, string> = {
   OneRecord:
@@ -18,7 +18,7 @@ export const rules: Record<string, string> = {
   ExactlyOneOutcome:
     "The agent that asked is told exactly one ending (answered, withdrawn, replaced, expired or no longer needed), even if Kin restarts between the ending and the telling, and no other agent is told instead.",
   WhoMayAnswer:
-    "Only the ask's own person answers it, checked against the roles as they are at the tap; a protected ask needs that person to be the owner or a co-owner at that moment and their own tap; nobody else ever reads a private ask's content.",
+    "A personal ask is answered only by its own person, and a protected one only if that person is the owner or a co-owner at the tap; an ask addressed to the owner level is answered by whoever is the owner or a co-owner at the tap, and records who that was; always by a person's own tap, checked against the roles as they are then; nobody who may not answer an ask ever reads its content.",
   StaleRunsNothing:
     "A button whose record changed since the card was made runs nothing: the tap is refused and the card says so.",
   NoAutoForMoneyOrMail:
@@ -63,6 +63,11 @@ export const variants = [
     what: "a tap on an answered card is not refused and the entry's run leaves the revision its own check reads, so a second tap runs again",
   },
   {
+    name: "owners-both-run",
+    breaks: "AtMostOneRun",
+    what: "Rhea's and Meera's taps on one owner-level ask are each checked before either commits, so both run",
+  },
+  {
     name: "deliver-unmarked",
     breaks: "ExactlyOneOutcome",
     what: "the outbox row is marked done after the agent's turn, in a step of its own, so a restart tells it twice",
@@ -96,6 +101,26 @@ export const variants = [
     name: "line-content",
     breaks: "WhoMayAnswer",
     what: "the team chat's line carries the question, not only who asked whom",
+  },
+  {
+    name: "teammate-taps-owners",
+    breaks: "WhoMayAnswer",
+    what: "a member's tap on an ask addressed to the owner level is accepted",
+  },
+  {
+    name: "teammate-reads-owners",
+    breaks: "WhoMayAnswer",
+    what: "a member reading an owner-level ask by its id gets the card",
+  },
+  {
+    name: "owners-at-card",
+    breaks: "WhoMayAnswer",
+    what: "an owner-level ask checks who was owner level when the card was made, so a co-owner demoted since is accepted",
+  },
+  {
+    name: "personal-by-owner-level",
+    breaks: "WhoMayAnswer",
+    what: "a personal protected ask (Meera's own mailbox mail) is answered by another owner-level person",
   },
   {
     name: "no-check",
@@ -169,7 +194,12 @@ export const bounds = {
   wide: { Troubles: "2", Askers: '{"fin", "cos"}' },
 };
 
-const WHO: Record<string, string> = { rhea: "Rhea", meera: "Meera", zoya: "Zoya" };
+const WHO: Record<string, string> = {
+  rhea: "Rhea",
+  meera: "Meera",
+  zoya: "Zoya",
+  owners: "the owner level (Rhea or Meera)",
+};
 const ENDING: Record<string, string> = {
   open: "open",
   answered: "answered",

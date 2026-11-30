@@ -1,5 +1,6 @@
 ------------------------------- MODULE Ask -------------------------------
-(* One ask: a record one person answers with a tap, and the catalogue action its protected button
+(* One ask: a record one person, or the company's owner level, answers with a tap, and the
+   catalogue action its protected button
    runs (prepare seals what the card shows, check compares it with the record now, run does it).
    Written before the code (one-ask packages C1, C2, F1, F2), as the rules that code may not break.
    Each action names the service operation it stands for; under apps/server/src/kin they will be
@@ -20,6 +21,7 @@ OwnerLevel == {"owner", "co"}
 Lead == "cos"               \* the group chat's first lead
 Records == {"pay", "task"}  \* what the protected and the ordinary entry read
 Ended == {"answered", "withdrawn", "replaced", "expired", "moot"}
+Owners == "owners"          \* an ask addressed to the owner level, not to one person
 Delay == 1                  \* due_at: the person's next working day
 Week == 1                   \* expires_at = due_at + 7 days
 Horizon == 2
@@ -38,13 +40,16 @@ VARIABLES
   banked,      \* the bank credit for that transfer was confirmed
   st,          \* kin_asks state: "none", "open", or an ending
   version,     \* "v1" an ask; "v0" a legacy question with a promised default (honoured to drain)
-  asker, person, where,
+  asker,
+  person,      \* who it is addressed to: one person, or Owners (a company-level entry only)
+  where,
   act,         \* the catalogue button it carries: "none", "prot", "ord" ("old": legacy plan)
   about,       \* the record it is about (replacement is per asker and about)
   shown,       \* the record revision prepare sealed onto the card
   key,         \* the request it was made for (a retry of that request is the same ask)
   askedAt,
   cardRole,    \* only in role-at-card: the person's role when the card was made
+  cardOwners,  \* only in owners-at-card: who was owner level when the card was made
   ring,        \* the push: "none", "held" (a ring row with notBefore), "lost"
   rings,
   msg,         \* the person wrote words in reply to it (an old phone's answer)
@@ -60,7 +65,7 @@ VARIABLES
   inflight     \* only in check-then-run: taps checked but not yet committed
 
 world == <<clock, up, troubles, role, rev, live, orig, banked>>
-shape == <<version, asker, person, where, act, about, shown, key, askedAt, cardRole>>
+shape == <<version, asker, person, where, act, about, shown, key, askedAt, cardRole, cardOwners>>
 answer == <<msg, runs, ranStale, via, byWho, byRole, leak>>
 outbox == <<ends, obDone, told, toldTo>>
 vars == <<world, st, shape, ring, rings, answer, outbox, mem, inflight>>
@@ -82,7 +87,7 @@ Init ==
     /\ act = [a \in Slots |-> IF legacy /\ a = 1 THEN "old" ELSE "none"]
     /\ about = [a \in Slots |-> IF legacy /\ a = 1 THEN "task" ELSE "pay"]
     /\ shown = Blank(0) /\ key = [a \in Slots |-> a] /\ askedAt = Blank(0)
-    /\ cardRole = Blank("-")
+    /\ cardRole = Blank("-") /\ cardOwners = Blank({})
     /\ ring = Blank("none") /\ rings = Blank(0)
     /\ msg = Blank(FALSE) /\ runs = Blank(0) /\ ranStale = Blank(FALSE)
     /\ via = Blank("-") /\ byWho = Blank("-") /\ byRole = Blank("-") /\ leak = Blank(FALSE)
@@ -117,21 +122,29 @@ Open(a, k, ag, p, w, x, ab, q) ==
   /\ shown' = [shown EXCEPT ![a] = IF x \in {"prot", "ord"} THEN rev[ab] ELSE 0]
   /\ key' = [key EXCEPT ![a] = k]
   /\ askedAt' = [askedAt EXCEPT ![a] = clock]
-  /\ cardRole' = [cardRole EXCEPT ![a] = IF Broken = "role-at-card" THEN role[p] ELSE "-"]
+  /\ cardRole' = [cardRole EXCEPT ![a] =
+       IF Broken = "role-at-card" /\ p \in People THEN role[p] ELSE "-"]
+  /\ cardOwners' = [cardOwners EXCEPT ![a] =
+       IF Broken = "owners-at-card" THEN {o \in People : role[o] \in OwnerLevel} ELSE {}]
   /\ mem' = mem \cup later \cup WakeMem(old)
             \cup (IF Broken = "dedupe-in-memory" THEN {<<"k", a>>} ELSE {})
             \cup (IF Broken = "timer-in-memory" THEN {<<"t", a>>} ELSE {})
             \cup (IF Broken = "hold-card" /\ q THEN {<<"c", a>>} ELSE {})
   /\ UNCHANGED <<world, version, answer, obDone, told, toldTo, inflight>>
 
-(* An agent (or Kin itself) asks. Refused, storing nothing, for a person no longer here, and for a
-   protected entry whose person is not owner level now. A protected entry reads the payment; the
+(* An agent (or Kin itself) asks one person, or (for a company-level entry) the owner level.
+   Refused, storing nothing, for a person no longer here, and for a protected entry whose person is
+   not owner level now. A protected entry reads the payment; the
    ordinary one (task.done) the task. *)
 Ask(a, ag, p, x, ab) ==
   /\ up /\ st[a] = "none" /\ (a > 1 => st[a - 1] # "none")
-  /\ a = 1 => p = "meera"   \* the first ask is Meera's: a co-owner the owner may demote
-  /\ role[p] # "gone"
-  /\ x = "prot" => (role[p] \in OwnerLevel /\ ab = "pay")
+  \* The first ask is Meera's (a co-owner the owner may demote) or the owner level's.
+  /\ a = 1 => p \in {"meera", Owners}
+  /\ p \in People => role[p] # "gone"
+  \* Only a company-level entry is addressed to the owner level; a protected entry addressed to
+  \* one person stands for a personal one (that person's own mailbox mail).
+  /\ p = Owners => x = "prot"
+  /\ x = "prot" => ((p \in People => role[p] \in OwnerLevel) /\ ab = "pay")
   /\ x = "ord" => ab = "task"
   /\ x = "none" => ab = "pay"   \* a plain question; about the payment, so a protected ask's replaceable
   /\ Room
@@ -165,6 +178,8 @@ EndOne(a, e, m) ==
   /\ ring' = Hush({a})
   /\ mem' = m \cup WakeMem({a})
 
+Role(p) == IF p \in People THEN role[p] ELSE "-"
+
 Stale(a) == act[a] \in {"prot", "ord"} /\ shown[a] # rev[about[a]]
 
 (* The catalogue entry's run, inside the answer's transaction. The protected entry is F2's payment
@@ -187,7 +202,7 @@ Answer(who, a, b, how, m) ==
   /\ st' = [st EXCEPT ![a] = "answered"]
   /\ via' = [via EXCEPT ![a] = how]
   /\ byWho' = [byWho EXCEPT ![a] = who]
-  /\ byRole' = [byRole EXCEPT ![a] = IF who \in People THEN role[who] ELSE "-"]
+  /\ byRole' = [byRole EXCEPT ![a] = Role(who)]
   /\ ends' = [ends EXCEPT ![a] = @ + 1]
   /\ ring' = Hush({a})
   /\ mem' = m \cup WakeMem({a}) \cup RunMem(a, b)
@@ -195,16 +210,22 @@ Answer(who, a, b, how, m) ==
   /\ UNCHANGED <<clock, up, troubles, role, banked, shape, rings, msg, leak,
                  obDone, told, toldTo>>
 
-(* Who may tap, read at the tap from the role table now: only the ask's person, never removed;
-   for a protected entry, owner level. A refused tap changes nothing (the card says who can). *)
+(* Who may tap, read at the tap from the role table now. A personal ask: only its person, never
+   removed, and owner level for a protected entry. An owner-level ask: anyone owner level now.
+   A refused tap changes nothing (the card says who can). *)
 MayTap(p, a) ==
-  LET r == IF Broken = "role-at-card" THEN cardRole[a] ELSE role[p] IN
-  /\ \/ p = person[a]
-     \/ Broken = "other-tapper" /\ where[a] = "group" /\ role[p] # "gone"
-  /\ r # "gone"
-  /\ act[a] = "prot" => r \in OwnerLevel
+  IF person[a] = Owners
+    THEN \/ IF Broken = "owners-at-card" THEN p \in cardOwners[a] ELSE role[p] \in OwnerLevel
+         \/ Broken = "teammate-taps-owners" /\ role[p] # "gone"
+    ELSE LET r == IF Broken = "role-at-card" THEN cardRole[a] ELSE role[p] IN
+         /\ \/ p = person[a]
+            \/ Broken = "other-tapper" /\ where[a] = "group" /\ role[p] # "gone"
+            \/ Broken = "personal-by-owner-level" /\ act[a] = "prot" /\ role[p] \in OwnerLevel
+         /\ r # "gone"
+         /\ act[a] = "prot" => r \in OwnerLevel
 
-(* kin.widgets.act on the ask's card, from either of the person's devices (or anyone's, refused).
+(* kin.widgets.act on the ask's card, from either of the person's devices (or anyone's, refused);
+   an owner-level ask's card, from any owner-level person's Waiting on you. The first tap wins.
    A tap on a closed ask or an old revision changes nothing. The catalogue's check runs first: a
    record changed since prepare refuses, runs nothing and ends the ask moot. *)
 Tap(p, d, a, b) ==
@@ -215,13 +236,15 @@ Tap(p, d, a, b) ==
   /\ IF b = "act" /\ Stale(a) /\ Broken # "no-check"
        THEN /\ EndOne(a, "moot", mem)
             /\ UNCHANGED <<world, shape, rings, answer, obDone, told, toldTo, inflight>>
-     ELSE IF b = "act" /\ Broken = "check-then-run"
-       THEN /\ <<d, a, p>> \notin inflight
+     ELSE IF b = "act" /\ (Broken = "check-then-run"
+                           \/ (Broken = "owners-both-run" /\ person[a] = Owners))
+       THEN /\ IF Broken = "check-then-run" THEN <<d, a, p>> \notin inflight
+               ELSE \A t \in inflight : t[2] = a => t[3] # p
             /\ inflight' = inflight \cup {<<d, a, p>>}
             /\ UNCHANGED <<world, st, shape, ring, rings, answer, outbox, mem>>
      ELSE Answer(p, a, b, "tap", mem) /\ UNCHANGED inflight
 
-(* Only in check-then-run: a checked tap commits later, without looking again. *)
+(* Only in check-then-run and owners-both-run: a checked tap commits later, without looking again. *)
 Commit(d, a, p) ==
   /\ up /\ <<d, a, p>> \in inflight
   /\ inflight' = inflight \ {<<d, a, p>>}
@@ -237,7 +260,7 @@ Words(a) ==
             /\ st' = [b \in Slots |-> IF b \in S THEN "answered" ELSE st[b]]
             /\ via' = [b \in Slots |-> IF b \in S THEN "words" ELSE via[b]]
             /\ byWho' = [b \in Slots |-> IF b \in S THEN person[a] ELSE byWho[b]]
-            /\ byRole' = [b \in Slots |-> IF b \in S THEN role[person[a]] ELSE byRole[b]]
+            /\ byRole' = [b \in Slots |-> IF b \in S THEN Role(person[a]) ELSE byRole[b]]
             /\ ends' = Bump(ends, S)
             /\ ring' = Hush(S)
             /\ mem' = mem \cup WakeMem(S)
@@ -270,10 +293,11 @@ Expire(a) ==
   /\ UNCHANGED <<world, shape, rings, msg, ranStale, via, byWho, byRole, leak, obDone, told, toldTo,
                  inflight>>
 
-(* The person was removed: their open asks end moot (the hook may run after the role write; until
-   it does, the tap check already refuses them). *)
+(* The person was removed: their open personal asks end moot (the hook may run after the role
+   write; until it does, the tap check already refuses them). An owner-level ask is never mooted by
+   one person leaving: the owner is always owner level. *)
 MootGone(a) ==
-  /\ up /\ st[a] = "open" /\ version[a] = "v1" /\ role[person[a]] = "gone"
+  /\ up /\ st[a] = "open" /\ version[a] = "v1" /\ person[a] \in People /\ role[person[a]] = "gone"
   /\ EndOne(a, "moot", mem)
   /\ UNCHANGED <<world, shape, rings, answer, obDone, told, toldTo, inflight>>
 
@@ -293,14 +317,21 @@ Migrate(a) ==
   /\ up /\ st[a] = "open" /\ version[a] = "v0"
   /\ version' = [version EXCEPT ![a] = "v1"]
   /\ act' = [act EXCEPT ![a] = "none"]
-  /\ UNCHANGED <<world, st, asker, person, where, about, shown, key, askedAt, cardRole, ring, rings,
+  /\ UNCHANGED <<world, st, asker, person, where, about, shown, key, askedAt, cardRole, cardOwners,
+                 ring, rings,
                  answer, outbox, mem, inflight>>
 
+(* Who may read an ask's content: a personal ask, its person; an owner-level ask, anyone owner
+   level at the read (from their own Waiting on you, never another person's chat). *)
+Readable(p, a) == IF person[a] = Owners THEN role[p] \in OwnerLevel ELSE p = person[a]
+
 (* kin.asks.get: the client asks for the card by id to draw it in place where the group line is.
-   Only its person gets it; anyone else gets not_found. *)
+   Only someone who may read it gets it; anyone else gets not_found. *)
 ReadById(p, a) ==
-  /\ up /\ st[a] # "none" /\ p # person[a] /\ role[p] # "gone"
-  /\ p = person[a] \/ (Broken = "read-by-membership" /\ where[a] = "group")
+  /\ up /\ st[a] # "none" /\ ~Readable(p, a) /\ role[p] # "gone"
+  /\ \/ Readable(p, a)
+     \/ Broken = "read-by-membership" /\ where[a] = "group" /\ person[a] # Owners
+     \/ Broken = "teammate-reads-owners" /\ person[a] = Owners
   /\ leak' = [leak EXCEPT ![a] = TRUE]
   /\ UNCHANGED <<world, st, shape, ring, rings, msg, runs, ranStale, via, byWho, byRole, outbox, mem,
                  inflight>>
@@ -309,7 +340,7 @@ ReadById(p, a) ==
    agent's read). The line names who asked whom and carries no content. *)
 ReadLine(p, a) ==
   /\ Broken = "line-content"
-  /\ up /\ st[a] # "none" /\ where[a] = "group" /\ p # person[a] /\ role[p] # "gone"
+  /\ up /\ st[a] # "none" /\ where[a] = "group" /\ ~Readable(p, a) /\ role[p] # "gone"
   /\ leak' = [leak EXCEPT ![a] = TRUE]
   /\ UNCHANGED <<world, st, shape, ring, rings, msg, runs, ranStale, via, byWho, byRole, outbox, mem,
                  inflight>>
@@ -323,6 +354,7 @@ Forget(a) ==
   /\ about' = [about EXCEPT ![a] = "pay"]
   /\ shown' = [shown EXCEPT ![a] = 0]
   /\ cardRole' = [cardRole EXCEPT ![a] = "-"]
+  /\ cardOwners' = [cardOwners EXCEPT ![a] = {}]
   /\ msg' = [msg EXCEPT ![a] = FALSE]
   /\ runs' = [runs EXCEPT ![a] = 0]
   /\ ranStale' = [ranStale EXCEPT ![a] = FALSE]
@@ -425,7 +457,7 @@ Start ==
                  rings, answer, outbox, mem, inflight>>
 
 Next ==
-  \/ \E a \in Slots, ag \in Askers, p \in People, x \in {"none", "prot", "ord"},
+  \/ \E a \in Slots, ag \in Askers, p \in People \cup {Owners}, x \in {"none", "prot", "ord"},
        ab \in Records : Ask(a, ag, p, x, ab)
   \/ \E a \in Slots : Retry(a) \/ ReplaceLater(a) \/ Words(a) \/ Withdraw(a) \/ Expire(a)
                       \/ MootGone(a) \/ TakeDefault(a) \/ Migrate(a) \/ Deliver(a) \/ MarkDone(a)
@@ -468,8 +500,10 @@ ExactlyOneOutcome ==
 WhoMayAnswer ==
   \A a \in Slots :
     /\ via[a] = "tap" =>
-         /\ byWho[a] = person[a] /\ byRole[a] # "gone"
-         /\ act[a] = "prot" => byRole[a] \in OwnerLevel
+         IF person[a] = Owners
+           THEN byWho[a] \in People /\ byRole[a] \in OwnerLevel
+           ELSE /\ byWho[a] = person[a] /\ byRole[a] # "gone"
+                /\ act[a] = "prot" => byRole[a] \in OwnerLevel
     /\ (act[a] = "prot" /\ st[a] = "answered") => via[a] = "tap"
     /\ ~leak[a]
 
