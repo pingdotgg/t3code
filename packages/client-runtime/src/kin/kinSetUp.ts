@@ -10,7 +10,7 @@ export const KIN_SET_UP = {
   /** Settings › Sections, owner level only. */
   title: "Your kind of company",
   detail:
-    "Your Chief of staff reads What we sell and suggests sections, lists and numbers that fit. Nothing changes until you confirm each one.",
+    "Your Chief of staff suggests sections, lists and numbers that fit what you sell. Nothing changes until you confirm each one.",
   action: "Set up for my kind of company…",
   noChief: "This needs a Chief of staff. Add one under Agents.",
   failed: "Couldn't open the chat with your Chief of staff.",

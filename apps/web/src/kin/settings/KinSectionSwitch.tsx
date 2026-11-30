@@ -211,8 +211,8 @@ function KinDocsDockSection(props: { readonly held: Held; readonly shell: KinShe
 
 /**
  * A section's switch alone, for the owner level only, on that section's own page (Settings ›
- * Deals): what turning it off does, that nothing is deleted, and that older phone apps keep the
- * place. Nothing shows to anyone else, or on an older host.
+ * Deals): what turning it off does, and that nothing is deleted. Nothing shows to anyone else,
+ * or on an older host.
  */
 export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitchableSection }) {
   const may = useKinSectionCanSet(props.environmentId);
@@ -227,14 +227,11 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
       ) : (
         <KinSectionRow id={props.id} held={held} shell={held.held} titled="sentence" />
       )}
-      <p className="text-pretty px-1 text-xs text-muted-foreground">
-        {KIN_SECTION_SWITCHES[props.id].olderPhones}
-      </p>
     </div>
   );
 }
 
-/** Clients' own name: "Call it…", and the way back to Kin's. */
+/** Clients' own name, as it reads now, with Rename and the way back to Kin's. */
 function KinSectionRenameRow(props: { readonly held: Held; readonly shell: KinShell }) {
   const words = KIN_SECTIONS_PAGE.rename;
   const renamed = kinSectionRenamed(props.shell);
@@ -254,11 +251,7 @@ function KinSectionRenameRow(props: { readonly held: Held; readonly shell: KinSh
       <KinSettingsRow
         title={words.title}
         wrap
-        detail={
-          renamed
-            ? `${kinSectionName(props.shell, "clients")}, one ${kinSectionNoun(props.shell, "clients")}`
-            : words.detail
-        }
+        detail={`${kinSectionName(props.shell, "clients")}, one ${kinSectionNoun(props.shell, "clients")}`}
         control={
           <>
             {renamed ? (
@@ -275,7 +268,7 @@ function KinSectionRenameRow(props: { readonly held: Held; readonly shell: KinSh
                 setEditing(true);
               }}
             >
-              {renamed ? "Change" : "Rename"}
+              {words.rename}
             </Button>
           </>
         }
@@ -400,9 +393,6 @@ export function KinSectionsSettings(props: KinWorkTarget) {
           <KinListSectionsSettings {...props} held={held} shell={shell} />
         </>
       )}
-      <p className="text-pretty px-1 text-xs text-muted-foreground">
-        {KIN_SECTIONS_PAGE.olderPhones}
-      </p>
     </>
   );
 }
