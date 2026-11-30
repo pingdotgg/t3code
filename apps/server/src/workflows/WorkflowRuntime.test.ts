@@ -530,6 +530,58 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("cancellation stops a linked turn whose launch is acknowledged late", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const reply = yield* Deferred.make<void>();
+    const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+      start: (input) =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(reply)),
+          Effect.as({ threadId: "thread", environment: "env-b", turnId: input.key }),
+        ),
+      result: () => Effect.never,
+      interrupt: (turn) =>
+        Effect.sync(() => {
+          stops.push(turn);
+          return "stopped" as const;
+        }),
+    });
+    yield* fileSystem.writeFileString(
+      at("helper.ts"),
+      `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p", environment: "env-b" })),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start(
+        "helper",
+        {},
+        { idempotencyKey: "late-launch-cancel" },
+      );
+      yield* Deferred.await(started);
+      yield* workflows.cancel(runId);
+      yield* Deferred.succeed(reply, undefined);
+      yield* workflows.watch.pipe(
+        Stream.mapEffect(() => workflows.get(runId)),
+        Stream.filter(({ steps }) => steps.some((step) => step.threadId === "thread")),
+        Stream.runHead,
+      );
+      yield* workflows.sweep;
+      assert.deepStrictEqual(stops, [
+        { threadId: "thread", environment: "env-b", turnId: `${runId}/work/0` },
+      ]);
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "workflows are off until turned on, and a run left waiting when they are turned off goes on once they are on again",
   () =>

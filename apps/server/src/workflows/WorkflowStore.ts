@@ -336,6 +336,7 @@ export class WorkflowStore extends Context.Service<
       runId: string,
       except: string,
       stopped: ReadonlyArray<string>,
+      closeUnstarted: boolean,
     ) => Effect.Effect<void>;
     /** Cancelled runs whose `onEnd` has not completed and may still be tried, with its tries. */
     readonly runsToEnd: (
@@ -1223,6 +1224,7 @@ export const make = Effect.gen(function* () {
       runId,
       except,
       stopped: ReadonlyArray<string>,
+      closeUnstarted: boolean,
     ) {
       const at = yield* now;
       yield* write(
@@ -1230,7 +1232,10 @@ export const make = Effect.gen(function* () {
         sql`
           UPDATE workflow_steps SET status = 'failed', detail = 'cancelled', ended_at = ${at}
           WHERE run_id = ${runId} AND status = 'running' AND name != ${except}
-            AND (thread_id IS NULL OR ${sql.in("name", stopped)})
+            AND (
+              (thread_id IS NULL AND (kind != 'agent' OR ${Number(closeUnstarted)} = 1))
+              OR ${sql.in("name", stopped)}
+            )
         `,
       );
     }),
