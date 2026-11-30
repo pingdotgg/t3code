@@ -5834,6 +5834,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* open(refused, "feature").pipe(Effect.flip)).message).toContain(
           "no local branch feature.",
         );
+        // A worktree moved by hand leaves its old path listed; another repository there is not it.
+        NodeFS.renameSync(siblingDir, `${siblingDir}-moved`);
+        yield* initRepo(siblingDir);
+        yield* runGit(siblingDir, ["checkout", "-b", "feature/sibling"]);
+        expect((yield* open(refused, "feature/sibling").pipe(Effect.flip)).message).toContain(
+          "is not a worktree of this repository now",
+        );
         expect(created(refused.providerCalls)).toEqual([]);
         expect(yield* remoteHead("feature/idle")).toBe("");
         expect(yield* remoteHead("feature/thread")).toBe("");

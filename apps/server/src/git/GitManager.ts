@@ -3269,24 +3269,45 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string,
   ) {
+    const fail = (detail: string) =>
+      new GitManagerError({ operation: "createPullRequest", cwd, detail });
     const refName = `refs/heads/${branch}`;
     const listed = yield* gitCore.execute({
       operation: "GitManager.worktreeOfBranch",
       cwd,
-      args: ["for-each-ref", "--format=%(refname) %(worktreepath)", refName],
+      args: ["for-each-ref", "--format=%(refname)%00%(worktreepath)%00", refName],
     });
-    // The pattern also matches refs under `<branch>/`.
-    const line = listed.stdout.split("\n").find((entry) => entry.startsWith(`${refName} `));
-    const worktree = line?.slice(refName.length + 1) ?? "";
-    if (worktree !== "") return worktree;
-    return yield* new GitManagerError({
-      operation: "createPullRequest",
-      cwd,
-      detail:
-        line === undefined
-          ? `This repository has no local branch ${branch}. Nothing was pushed.`
-          : `${branch} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`,
-    });
+    // The pattern also matches refs under `<branch>/`, and a path may hold a newline.
+    const fields = listed.stdout.split("\0").map((field) => field.replace(/^\n/, ""));
+    const index = fields.findIndex((field, at) => at % 2 === 0 && field === refName);
+    if (index === -1) {
+      return yield* fail(`This repository has no local branch ${branch}. Nothing was pushed.`);
+    }
+    const worktree = fields[index + 1] ?? "";
+    if (worktree === "") {
+      return yield* fail(
+        `${branch} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`,
+      );
+    }
+    // Git keeps the path of a worktree that was moved by hand, and anything may be there now.
+    const commonDir = (checkout: string) =>
+      gitCore
+        .execute({
+          operation: "GitManager.worktreeOfBranch.commonDir",
+          cwd: checkout,
+          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        })
+        .pipe(
+          Effect.flatMap((result) => fileSystem.realPath(result.stdout.replace(/\n$/, ""))),
+          Effect.orElseSucceed(() => null),
+        );
+    const own = yield* commonDir(cwd);
+    if (own === null || own !== (yield* commonDir(worktree))) {
+      return yield* fail(
+        `${worktree}, where Git lists ${branch}, is not a worktree of this repository now. Nothing was pushed. Run git worktree repair or prune, then try again.`,
+      );
+    }
+    return worktree;
   });
 
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
