@@ -230,8 +230,8 @@ export const seedCheckIns = Effect.fn("KinPulse.seedCheckIns")(function* (
       now,
     });
   }
-  yield* sql`INSERT INTO kin_pulse_seeds ${sql.insert(
-    SEED_BATCHES.map((seed) => ({ org_id: orgId, seed, seeded_at: now })),
-  )} ON CONFLICT (org_id, seed) DO NOTHING`;
+  yield* sql`INSERT INTO kin_pulse_seeds (org_id, seed, seeded_at)
+    VALUES (${orgId}, ${SEED_BATCHES[0]}, ${now}), (${orgId}, ${SEED_BATCHES[1]}, ${now})
+    ON CONFLICT (org_id, seed) DO NOTHING`;
   return true;
 });
