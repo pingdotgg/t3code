@@ -73,13 +73,18 @@ export interface IssueTarget extends IssueScopeTarget {
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
-export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope">;
+export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope"> & {
+  /** Set by cross-scope searches (`searchIssues`), where each row carries its own container. */
+  readonly scope?: string | undefined;
+};
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
   readonly items: ReadonlyArray<TrackerIssueSummary>;
   /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
   readonly nextCursor: string | null;
+  /** Total matching issues across all pages when the tracker reports it. */
+  readonly totalCount?: number | undefined;
 }
 
 export interface TrackerIssueDetail extends TrackerIssueSummary {
@@ -135,6 +140,17 @@ export interface IssueTrackerApi {
         readonly refresh?: boolean | undefined;
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
+
+  /** Only called when `capabilities.rawQuery` is true; each item names its own `scope`. */
+  readonly searchIssues?: (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly rawQuery: string;
+    readonly sort: IssueListSort;
+    readonly limit: number;
+    readonly cursor?: string | undefined;
+    readonly refresh?: boolean | undefined;
+  }) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;

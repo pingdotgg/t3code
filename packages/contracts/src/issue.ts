@@ -74,6 +74,32 @@ export type IssueInvolvement = typeof IssueInvolvement.Type;
 export const IssueListSort = Schema.Literals(["updated", "created"]);
 export type IssueListSort = typeof IssueListSort.Type;
 
+const RAW_QUERY_SORT_PATTERN = /(?:^|[\s(])sort:([^\s()]+)/i;
+
+/** Empties quoted strings, so nothing inside them reads as a qualifier or operator. */
+export function stripIssueRawQueryQuotes(rawQuery: string): string {
+  return rawQuery.replace(/"(?:\\.|[^"\\])*"/g, '""');
+}
+
+/** Extracts the `sort:` qualifier value from a raw tracker query (e.g. `"updated-desc"`), if any. */
+export function issueRawQuerySortQualifier(rawQuery: string): string | null {
+  return (
+    RAW_QUERY_SORT_PATTERN.exec(stripIssueRawQueryQuotes(rawQuery))?.[1]?.toLowerCase() ?? null
+  );
+}
+
+/** Maps a raw query's `sort:` qualifier to a known list sort, or `"preserve"` for custom orders. */
+export function issueRawQueryListSort(
+  rawQuery: string,
+  fallback: IssueListSort = "updated",
+): IssueListSort | "preserve" {
+  const qualifier = issueRawQuerySortQualifier(rawQuery);
+  if (qualifier === null) return fallback;
+  if (qualifier === "updated-desc") return "updated";
+  if (qualifier === "created-desc") return "created";
+  return "preserve";
+}
+
 export const IssueReactionContent = PullRequestReactionContent;
 export type IssueReactionContent = typeof IssueReactionContent.Type;
 
@@ -231,6 +257,8 @@ export const IssueCapabilities = Schema.Struct({
   events: Schema.Boolean,
   /** The tracker narrows a listing by free text itself. */
   search: Schema.Boolean,
+  /** The tracker can run a raw cross-scope search query (e.g. GitHub search syntax). */
+  rawQuery: Schema.optional(Schema.Boolean),
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
 });
@@ -254,7 +282,7 @@ export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
-  /** False for an issue outside every project's scope, which is read-only through this server. */
+  /** False for an issue outside every project's scope that the reader may only read here. */
   writable: Schema.Boolean,
   capabilities: IssueCapabilities,
   viewerPermissions: IssueViewerPermissions,
@@ -307,6 +335,7 @@ export const IssueListCursors = Schema.Record(
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
+export const ISSUE_LIST_RAW_QUERY_MAX_LENGTH = 500;
 
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
@@ -326,6 +355,13 @@ export const IssueListInput = Schema.Struct({
   refresh: Schema.optional(Schema.Boolean),
   /** Free text the trackers themselves are asked to match. */
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /**
+   * Raw tracker search query run across the host instead of narrowing to workspace scopes
+   * (for example GitHub's `is:issue state:open archived:false user:@me`).
+   */
+  rawQuery: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(ISSUE_LIST_RAW_QUERY_MAX_LENGTH)),
+  ),
   /** Label names an issue must carry, every one of them. */
   labels: Schema.optional(
     Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
@@ -344,6 +380,8 @@ export const IssueTrackerSummary = Schema.Struct({
   tracker: IssueTrackerKind,
   host: TrimmedNonEmptyString,
   projectCount: PositiveInt,
+  /** Total matching results reported by the tracker for a cross-scope search, when available. */
+  totalCount: Schema.optional(NonNegativeInt),
   capabilities: Schema.NullOr(IssueCapabilities),
   /** False when the tracker's tool or credentials are missing, with `detail` saying which. */
   configured: Schema.Boolean,
