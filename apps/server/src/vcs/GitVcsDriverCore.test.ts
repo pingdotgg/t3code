@@ -6963,6 +6963,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps background status fetches from adding SSH keys to the agent", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const tempDir = yield* makeTmpDir("git-vcs-driver-ssh-args-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const argsLogPath = pathService.join(tempDir, "ssh-args.txt");
+        const sshPath = pathService.join(tempDir, "ssh");
+        yield* fileSystem.writeFileString(
+          sshPath,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsLogPath}'\nexit 1\n`,
+        );
+        yield* fileSystem.chmod(sshPath, 0o755);
+
+        yield* git(cwd, ["config", "core.sshCommand", `'${sshPath}' -F user-config`]);
+        yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repo.git"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+        yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+
+        yield* (yield* GitVcsDriver.GitVcsDriver).statusDetails(cwd);
+
+        const args = (yield* fileSystem.readFileString(argsLogPath)).trim().split(/\r?\n/);
+        assert.deepEqual(args.slice(0, 4), ["-F", "user-config", "-o", "AddKeysToAgent=no"]);
+      }),
+    );
+
     it.effect("reuses the no-upstream fallback ahead count for default-branch delta", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

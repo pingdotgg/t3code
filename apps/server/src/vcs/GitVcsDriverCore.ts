@@ -156,6 +156,13 @@ const STATUS_UPSTREAM_REFRESH_ENV = Object.freeze({
   SSH_ASKPASS: "",
   SSH_ASKPASS_REQUIRE: "never",
 } satisfies NodeJS.ProcessEnv);
+// With `AddKeysToAgent`, every background fetch asks the agent to store the key, and gpg-agent
+// opens pinentry for it. A command-line `-o` beats ssh_config; only OpenSSH takes it.
+const withoutAddKeysToAgent = (sshCommand: string) => {
+  const program = /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(sshCommand);
+  const name = (program?.[1] ?? program?.[2] ?? program?.[3])?.split(/[\\/]/).at(-1)?.toLowerCase();
+  return name === "ssh" || name === "ssh.exe" ? `${sshCommand} -o AddKeysToAgent=no` : undefined;
+};
 const DEFAULT_BASE_BRANCH_CANDIDATES = ["main", "master"] as const;
 const GIT_LIST_BRANCHES_DEFAULT_LIMIT = 100;
 const NON_REPOSITORY_STATUS_DETAILS = Object.freeze<GitVcsDriver.GitStatusDetails>({
@@ -1928,10 +1935,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["--git-dir", gitCommonDir, "count-objects", "-v"],
         );
+        // Git's own order: GIT_SSH_COMMAND, core.sshCommand, GIT_SSH, then `ssh`.
+        const hostEnv = yield* HostProcess.Environment;
+        const configuredSshCommand =
+          hostEnv.GIT_SSH_COMMAND ||
+          trimAsciiWhitespace(
+            yield* runGitStdout(
+              "GitVcsDriver.fetchRemoteForStatus.sshCommand",
+              fetchCwd,
+              ["--git-dir", gitCommonDir, "config", "--get", "core.sshCommand"],
+              true,
+            ),
+          ) ||
+          (hostEnv.GIT_SSH ? `'${hostEnv.GIT_SSH.replaceAll("'", "'\\''")}'` : "ssh");
+        const sshCommand = withoutAddKeysToAgent(configuredSshCommand);
         const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
             ...STATUS_UPSTREAM_REFRESH_ENV,
+            ...(sshCommand !== undefined ? { GIT_SSH_COMMAND: sshCommand } : {}),
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
