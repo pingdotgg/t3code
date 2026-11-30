@@ -556,6 +556,29 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("runs each platform's own afterPack hook, signed or not", () =>
+    Effect.gen(function* () {
+      for (const [platform, target, hook] of [
+        ["mac", "dmg", "mac-after-pack.ts"],
+        ["linux", "AppImage", "linux-after-pack.ts"],
+        ["win", "nsis", "prepare-server-compile-cache.cjs"],
+      ] as const) {
+        for (const signed of platform === "mac" ? [false, true] : [false]) {
+          const config = yield* createBuildConfig(
+            platform,
+            target,
+            "1.2.3",
+            signed,
+            false,
+            undefined,
+            undefined,
+          );
+          assert.equal(NodePath.basename(config.afterPack as string), hook);
+        }
+      }
+    }),
+  );
+
   it.effect("unpacks web fonts and device models for macOS differential updates", () =>
     Effect.gen(function* () {
       for (const [platform, target] of [
