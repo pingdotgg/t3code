@@ -104,7 +104,7 @@ test("A proposed plan omits its underlined Summary heading", WEB, async ({ t3, a
     await t3.open({ threadId });
     await screen.getByText("Run a smoke check.", { exact: true }).waitFor();
     await app.screenshot("underlined-plan-summary");
-    expect(await screen.getByRole("heading", "Summary", { exact: true }).count()).toBe(0);
+    await expect(screen.getByRole("heading", "Summary", { exact: true })).toHaveCount(0);
   } finally {
     await runPromise(restoreSettings);
   }
