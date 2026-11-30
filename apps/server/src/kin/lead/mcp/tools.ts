@@ -329,7 +329,7 @@ export const KinLeadToolkit = turnEventToolkit(
   Tool.make("kin_schedule", {
     ...shared,
     description:
-      'Set up a recurring task, only when the owner\'s own message this turn asked: what (the instruction, in their terms), at (HH:MM in the owner\'s own time, as they said it; Kin keeps it at that hour through clock changes), days (0 Sunday to 6 Saturday) and chatId. Each run you get the instruction, do the work and post the results; a run missed by over 10 minutes is skipped. replaces swaps an existing task for this one. On its card, Edit means ask what to change, then call again with replaces; Delete means kin_cancel. One time only: kin_defer. A number to watch against a limit, or to fetch on a schedule: numbers_watch. A check-in is checkIn with around true; move one with replaces (Your check-ins lists their ids). A plain time is exact; "around" or "-ish" is around.',
+      'Set up a recurring task, only when the owner\'s own message this turn asked: what (the instruction, in their terms), at (HH:MM in the owner\'s own time, as they said it; Kin keeps it at that hour through clock changes), days (0 Sunday to 6 Saturday) and chatId. Each run you get the instruction, do the work and post the results; a run missed by over 10 minutes is skipped. replaces swaps an existing task for this one. Edit on its card: ask what to change, then call with replaces; Delete: kin_cancel. One time only: kin_defer. A number to watch against a limit, or to fetch on a schedule: numbers_watch. A check-in: checkIn with around true; move one with its id (Your check-ins) in replaces. A plain time is exact; "around" or "-ish" is around.',
     parameters: Lead.ScheduleInput,
     success: Lead.ItemResult,
   }).annotate(McpSchema.EnabledWhen, enabled),
