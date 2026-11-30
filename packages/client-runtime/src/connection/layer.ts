@@ -24,11 +24,13 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(discovery.state);
+          const registered = yield* SubscriptionRef.get(registry.entries);
           for (const entry of current.environments.values()) {
             const status = Option.getOrUndefined(entry.status);
             const environmentId = entry.environment.environmentId;
             if (
               status?.descriptor === undefined ||
+              !registered.has(environmentId) ||
               registry.hasSeenRelayCheck(environmentId, status)
             )
               continue;
