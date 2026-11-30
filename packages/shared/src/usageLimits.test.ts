@@ -1390,6 +1390,16 @@ describe("pooled account columns", () => {
     expect(pool!.windows[1]!.resets.map((reset) => reset.restoresPercent)).toEqual([40, 20]);
   });
 
+  // regression: #23916 accounts that share no limit keep full-width rows
+  it("gives a row to its only account when accounts share no limit", () => {
+    const monthly = { ...weekly, id: "monthly", kind: "monthly", label: "Monthly" } as const;
+    const [pool] = collectLimitPools(
+      [account("a", [window, weekly]), account("b", [monthly])],
+      now,
+    );
+    expect(keys(pool!)).toEqual([["a"], ["a"], ["b"]]);
+  });
+
   it("falls back to weekly resets when no account reports a session", () => {
     const [pool] = collectLimitPools(
       [
