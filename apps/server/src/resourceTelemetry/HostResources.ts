@@ -102,6 +102,8 @@ export interface PressureSample {
   readonly memorySome: number | null;
   readonly memoryFull: number | null;
   readonly agentsMemoryFull: number | null;
+  /** Linux MemAvailable over MemTotal. */
+  readonly memoryAvailableShare: number | null;
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   readonly darwinMemoryLevel: number | null;
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
@@ -128,6 +130,7 @@ const RANK = { none: 0, elevated: 1, severe: 2 } as const;
 // A level is left only well below where it was entered, so it does not flicker.
 const EXIT_RATIO = 0.4;
 const SATURATED_CPU_IDLE = 0.1;
+const SHORT_MEMORY_SHARE = 0.1;
 const GiB = 1024 ** 3;
 
 const worst = (levels: ReadonlyArray<HostPressureLevel>): HostPressureLevel =>
@@ -167,9 +170,9 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 }
 
 /**
- * `full` means every task waited. The agents slice is throttled first, so it
- * gets looser thresholds. A kind with nothing readable keeps its level: a
- * failed read is no evidence the pressure ended.
+ * `full` means every task waited. The agents slice is throttled first, so it gets looser
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so beside
+ * the slice it counts only while memory is short. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
   previous: PressureLevels,
@@ -180,10 +183,17 @@ export function nextPressureLevels(
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
     sample.darwinMemoryLevel !== null;
+  // No hysteresis: the memory level also follows the agents slice, so it cannot hold this gate open.
+  const hostMemoryCounts =
+    sample.agentsMemoryFull === null ||
+    sample.memoryAvailableShare === null ||
+    sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
   const memory = memoryRead
     ? worst([
-        grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY),
-        grade(previous.memory, sample.memoryFull, 2, 10),
+        hostMemoryCounts
+          ? grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY)
+          : "none",
+        hostMemoryCounts ? grade(previous.memory, sample.memoryFull, 2, 10) : "none",
         grade(previous.memory, sample.agentsMemoryFull, 5, 20),
         sample.darwinMemoryLevel === null
           ? "none"
@@ -326,6 +336,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
+    const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
+    const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+    const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
     const darwinMemoryLevel =
       platform === "darwin"
@@ -356,6 +369,10 @@ const make = Effect.fn("makeHostResources")(function* () {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
       memoryFull: psiAverage(memoryPsi, "full", "avg10"),
       agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
+      memoryAvailableShare:
+        memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
+          ? null
+          : Number(memoryAvailable) / Number(memoryTotal),
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
