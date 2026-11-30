@@ -5,15 +5,18 @@ import {
   type SlackContextRecord,
   ComposerContextId,
   EnvironmentId,
+  MessageId,
   SlackChannelId,
   SlackTs,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { responseContextRecord } from "../../lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
@@ -370,6 +373,12 @@ it.each([
     records: 2,
     reusesAttached: false,
   },
+  {
+    name: "an id that the pending reply already holds",
+    pasted: { contextId: "response_message-1", channelId: "C0000000002" },
+    records: 2,
+    reusesAttached: false,
+  },
 ])("imports Slack context pasted with $name", async ({ pasted, records, reusesAttached }) => {
   const target = DraftId.make(`slack-identity-${pasted.contextId}`);
   const store = useComposerDraftStore.getState();
@@ -391,6 +400,22 @@ it.each([
     contextId: ComposerContextId.make("thread_shared"),
   };
   store.addThreadContexts(target, [thread], { appendReference: false });
+  const reply = responseContextRecord({
+    citation: {
+      version: 1,
+      environmentId: EnvironmentId.make("clipboard-target"),
+      threadId: ThreadId.make("answered"),
+      messageId: MessageId.make("message-1"),
+      text: "Done.",
+      start: 0,
+      end: 5,
+      prefix: "",
+      suffix: "",
+    },
+    itemId: TurnItemId.make("item-1"),
+    subagents: [],
+  });
+  store.setReplyTo(target, reply);
   const incoming = {
     ...attached,
     contextId: ComposerContextId.make(pasted.contextId),
@@ -438,6 +463,6 @@ it.each([
     threadTs: attached.threadTs,
   });
   expect(mappedId === attached.contextId).toBe(reusesAttached);
-  const ids = [thread.contextId, ...slacks.map((slack) => slack.contextId)];
+  const ids = [thread.contextId, reply.contextId, ...slacks.map((slack) => slack.contextId)];
   expect(new Set(ids).size).toBe(ids.length);
 });

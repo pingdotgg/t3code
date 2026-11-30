@@ -72,7 +72,7 @@ export function SlackConversationActions({
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {mention}
       {link === null ? null : (
         <Button size="sm" variant="outline" render={link}>

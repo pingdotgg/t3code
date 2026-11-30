@@ -243,6 +243,25 @@ it("shows the full channel topic as one muted, truncated plain-text line below t
   );
 });
 
+it.each([320, 384, 520])(
+  "keeps the page title and topic on screen in a %ipx reader beside the actions",
+  async (width) => {
+    const { registry } = setup(
+      AsyncResult.success(conversation({ conversation: { ...topicSummary, topic: channelTopic } })),
+    );
+    const container = document.createElement("div");
+    container.style.width = `${width}px`;
+    await using screen = await render(reader(registry, { placement: "page" }), { container });
+    const heading = screen.getByRole("heading", { name: "#deploys" }).element();
+    const topic = screen.getByText(channelTopic, { exact: true }).element();
+    expect(heading.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(topic.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(topic.scrollWidth).toBeGreaterThan(topic.clientWidth);
+    const header = headerRow(heading);
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+  },
+);
+
 it("shows a one-character private channel topic in page placement", async () => {
   const { registry } = setup(
     AsyncResult.success(

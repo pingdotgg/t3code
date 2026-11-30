@@ -446,6 +446,7 @@ export function useComposerContextImport(input: {
             ...slacks.map((slack) => slack.contextId),
             ...(draft?.threadContexts ?? []).map((thread) => thread.contextId),
             ...(draft?.environmentContexts ?? []).map((machine) => machine.contextId),
+            ...(draft?.replyTo ? [draft.replyTo.contextId] : []),
           ]);
           const canonicalId = toKindScopedComposerContextId("slack", slackConversationKey(record));
           const imported =

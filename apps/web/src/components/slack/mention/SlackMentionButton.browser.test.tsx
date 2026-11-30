@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, RunId, SlackChannelId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -33,8 +34,13 @@ import {
   SlackConversationActions,
   type SlackConversationActionsPlacement,
 } from "../SlackConversationActions";
+import { projectionWithRequest } from "./slackMention.fixtures";
 
 const activeQueuedRunEditDraftId = vi.hoisted(() => vi.fn<() => DraftId | null>(() => null));
+const answering = vi.hoisted(() => ({
+  threadIds: new Set<string>(),
+  thread: null as EnvironmentThreadStructure | null,
+}));
 
 vi.mock(import("~/components/chat/useQueuedRunEdit"), () => ({ activeQueuedRunEditDraftId }));
 
@@ -43,6 +49,11 @@ vi.mock(import("~/state/threads"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
     ...actual,
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      quietThreadAtom: (ref: { readonly threadId: string }) =>
+        Atom.make(answering.threadIds.has(ref.threadId) ? answering.thread : null),
+    },
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       visibleThreadShellsAtom: Atom.make<ReadonlyArray<ThreadShell>>([]).pipe(Atom.keepAlive),
@@ -99,6 +110,11 @@ function setup({
   sortOrder?: SidebarThreadSortOrder;
 } = {}) {
   activeQueuedRunEditDraftId.mockImplementation(() => null);
+  answering.threadIds.clear();
+  answering.thread = {
+    environmentId,
+    projection: projectionWithRequest("user_input", "pending"),
+  };
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadSortOrder: sortOrder });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   const registry = AtomRegistry.make();
@@ -296,6 +312,29 @@ it.each(["empty", "ineligible"] as const)(
     expect(router.state.location.pathname).toBe("/slack");
   },
 );
+
+it.each([
+  { name: "the current thread", path: threadPath, seeded: false },
+  { name: "the latest thread from the Slack page", path: "/slack", seeded: true },
+])("refuses to mention into $name while the agent awaits an answer", async ({ path, seeded }) => {
+  const { app, router, seedThreads } = setup({ path, placement: "header" });
+  if (seeded) seedThreads([makeThreadFixture({ environmentId, id: threadId })]);
+  answering.threadIds.add(threadId);
+  // Both routes are defined to detect accidental navigation from the warning.
+  await using screen = await render(app, { router: false });
+  await screen.getByRole("button", { name: label }).click();
+  const message = page.getByText(
+    "Answer the agent's question before mentioning a Slack conversation",
+    {
+      exact: true,
+    },
+  );
+  await expect.element(message).toBeVisible();
+  expect(message.element().closest("[data-type]")?.getAttribute("data-type")).toBe("warning");
+  expect(useComposerDraftStore.getState().draftsByThreadKey).toEqual({});
+  expect(document.querySelectorAll('[data-type="success"]')).toHaveLength(0);
+  expect(router.state.location.pathname).toBe(path);
+});
 
 it.each(["header", "footer", "row"] as const)(
   "offers only Open in Slack in an unreadable %s",

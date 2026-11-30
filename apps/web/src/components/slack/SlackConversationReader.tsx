@@ -394,7 +394,7 @@ function SlackConversationReaderBody({
     >
       <div
         className={cn(
-          "flex h-11 shrink-0 items-center gap-1.5",
+          "flex min-h-11 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 py-1",
           placement === "page" ? "px-4" : "px-2",
         )}
       >
@@ -403,7 +403,7 @@ function SlackConversationReaderBody({
             <ArrowLeftIcon aria-hidden className="size-3.5" />
           </IconAction>
         ) : null}
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-24 flex-1 basis-0 flex-col">
           <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
             <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
@@ -419,7 +419,7 @@ function SlackConversationReaderBody({
             </Tooltip>
           ) : null}
         </div>
-        <span className="ms-auto flex shrink-0 items-center gap-1">
+        <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           {markUnseenAction}
           {placement === "panel" ? (
             permalink === null ? null : (

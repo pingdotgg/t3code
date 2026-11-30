@@ -52,20 +52,23 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
       },
     });
     const record = slackContextRecord({ ref: conversation, label, permalink });
-    if (routeTarget !== null) {
+    const refuseWhileAnswering = (threadRef: ReturnType<typeof scopeThreadRef>) => {
       if (
-        routeTarget.kind === "server" &&
-        isAnsweringQuestion(
-          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(routeTarget.threadRef))
-            ?.projection ?? null,
+        !isAnsweringQuestion(
+          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ??
+            null,
         )
       ) {
-        toastManager.add({
-          type: "warning",
-          title: gt("Answer the agent's question before mentioning a Slack conversation"),
-        });
-        return;
+        return false;
       }
+      toastManager.add({
+        type: "warning",
+        title: gt("Answer the agent's question before mentioning a Slack conversation"),
+      });
+      return true;
+    };
+    if (routeTarget !== null) {
+      if (routeTarget.kind === "server" && refuseWhileAnswering(routeTarget.threadRef)) return;
       addSlackContexts(
         mentionComposerTarget(
           routeTarget,
@@ -91,6 +94,7 @@ export function useMentionSlackInComposer(): (input: SlackMentionInput) => void 
     }
 
     const target = scopeThreadRef(thread.environmentId, thread.id);
+    if (refuseWhileAnswering(target)) return;
     addSlackContexts(
       mentionComposerTarget(
         { kind: "server", threadRef: target },
