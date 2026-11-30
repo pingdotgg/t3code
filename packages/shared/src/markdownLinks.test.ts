@@ -4,6 +4,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -459,6 +460,13 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
       "/Users/julius/project/file%20name.md",
     );
+  });
+
+  it("opens an explicit file URL to an extensionless file outside known roots", () => {
+    expect(resolveMarkdownFileLink("file:///nix/store/test/bin/tool#L10-L20")).toMatchObject({
+      targetPath: "/nix/store/test/bin/tool:10",
+      position: { path: "/nix/store/test/bin/tool", line: 10, endLine: 20 },
+    });
   });
 
   it("links a network path only inside the project's share", () => {
