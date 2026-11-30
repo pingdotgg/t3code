@@ -16017,6 +16017,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
 
+  it.effect("a turn waits for a settled model change still being applied", () =>
+    Effect.gen(function* () {
+      const flagsEntered = yield* Deferred.make<void>();
+      const releaseFlags = yield* Deferred.make<void>();
+      const nextTurnRouted = yield* Deferred.make<void>();
+      let gated = false;
+      let watchRouting = false;
+      const changesAtOffer: Array<number> = [];
+      const harness = yield* makeWakeHarnessWithOptions({
+        offer: () =>
+          Effect.sync(() => {
+            changesAtOffer.push(harness.liveSelectionChanges.length);
+          }),
+        routeModelCatalog: (catalog) =>
+          (watchRouting ? Deferred.succeed(nextTurnRouted, undefined) : Effect.void).pipe(
+            Effect.as(catalog),
+          ),
+        applyFlagSettings: () =>
+          Effect.suspend(() => {
+            if (gated) return Effect.void;
+            gated = true;
+            return Deferred.succeed(flagsEntered, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFlags)),
+            );
+          }),
+      });
+      yield* harness.runtime.startTurn(
+        yield* wakeModelChangeTurn(harness, "in-flight", 1, "claude-opus-5-5"),
+      );
+      yield* harness.runtime.applyModelSelection!({
+        providerThread: harness.providerThread,
+        modelSelection: {
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-sonnet-4-6",
+        },
+      });
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+      // The CLI already runs Sonnet; its effort reply is still outstanding.
+      yield* Deferred.await(flagsEntered);
+      watchRouting = true;
+      const nextTurn = yield* Effect.forkChild(
+        harness.runtime.startTurn(
+          yield* wakeModelChangeTurn(harness, "in-flight", 3, "claude-opus-5-5"),
+        ),
+      );
+      yield* Deferred.await(nextTurnRouted);
+      // Lets the next turn run on until it offers its prompt or waits for the apply.
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(releaseFlags, undefined);
+      yield* Fiber.join(nextTurn);
+      // The next prompt went out only after the CLI was moved back to Opus.
+      assert.equal(changesAtOffer.at(-1), 4);
+      assert.deepEqual(harness.liveSelectionChanges, [
+        { model: "claude-sonnet-4-6" },
+        { effortLevel: "high", fastMode: null, ultracode: null },
+        { model: "claude-opus-5-5" },
+        { effortLevel: "medium", fastMode: false, ultracode: null },
+      ]);
+    }).pipe(Effect.provide(wakeModelChangeLayer)),
+  );
+
   it.effect("a wake already running on the old model reports it and moves later wakes", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
