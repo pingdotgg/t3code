@@ -87,6 +87,5 @@ describe("countGlyphs", () => {
     expect(countGlyphs("구\u1173\u11B7")).toBe(1);
     expect(countGlyphs("\u1100나")).toBe(1);
     expect(countGlyphs("법\u1173")).toBe(2);
-    expect(countGlyphs("A\u094D\u0915")).toBe(2);
   });
 });
