@@ -406,6 +406,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       for (const thread of threads)
         if ((yield* projection(thread.id)).runs.length) yield* settled(thread.id);
     }),
+    createEmptyThread: (title: string) => create(title),
     delivered,
     waitForPendingInput: (threadId: ThreadId) =>
       until("a pending question", threadId, (value) =>
