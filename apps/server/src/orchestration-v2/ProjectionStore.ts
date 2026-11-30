@@ -589,6 +589,14 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  readonly listMessagesSentBy: (senderThreadId: ThreadId) => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly createdAt: DateTime.Utc;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -6924,6 +6932,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listMessagesSentBy: ProjectionStoreV2Shape["listMessagesSentBy"] = Effect.fn(
+      "ProjectionStore.listMessagesSentBy",
+    )((senderThreadId) =>
+      sql<{
+        readonly thread_id: string;
+        readonly message_id: string;
+        readonly created_at: string;
+      }>`SELECT thread_id, message_id, created_at
+        FROM orchestration_v2_projection_messages
+        WHERE json_valid(payload_json) AND json_extract(payload_json,'$.senderThreadId') = ${senderThreadId}
+        ORDER BY created_at, message_id`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            messageId: MessageId.make(row.message_id),
+            createdAt: DateTime.makeUnsafe(row.created_at),
+          })),
+        ),
+        Effect.mapError(controlReadError(senderThreadId)),
+      ),
+    );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -10256,6 +10285,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      listMessagesSentBy: readOnReader(listMessagesSentBy),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
