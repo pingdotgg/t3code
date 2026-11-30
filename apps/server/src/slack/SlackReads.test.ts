@@ -474,6 +474,7 @@ describe("SlackReads.listConversations threads", () => {
       const incidentReply = hit("CINCIDENTS", "201.000000", "Fixed it", mine, "200.000000");
       const { reads, localState, argsOf } = yield* setup({
         ...directoryHandlers,
+        slack_get_user_profile: () => Effect.fail(missingScope),
         slack_search: () =>
           Effect.succeed({ results: { messages: [incidentReply, deployReply, deployStart] } }),
         slack_get_thread_replies: ({ channel_id, oldest }) => {
@@ -499,6 +500,8 @@ describe("SlackReads.listConversations threads", () => {
                   ts: "102.000000",
                   thread_ts: "100.000000",
                   user: "UBEN",
+                  author_name: "  Ben Ortiz  ",
+                  bot_id: "BBEN",
                   text: "Shipped <@UADA|ada>",
                 },
               ],
@@ -537,7 +540,7 @@ describe("SlackReads.listConversations threads", () => {
           key: "CDEPLOYS@102.000000",
           ref: { channelId: "CDEPLOYS", threadTs: "100.000000" },
           conversation: { id: "CDEPLOYS", kind: "channel", name: "cdeploys" },
-          author: ben,
+          author: { id: "UBEN", name: "Ben Ortiz", isBot: true },
           ts: "102.000000",
           preview: "Shipped @ada",
           unread: true,
@@ -595,6 +598,7 @@ describe("SlackReads.listConversations threads", () => {
         ["CDEPLOYS@102.000000", false],
       ]);
       expect(argsOf("slack_get_thread_replies")).toHaveLength(3);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([]);
     }),
   );
 
@@ -834,6 +838,7 @@ describe("SlackReads.search", () => {
       expect(full.query).toBe("deploy in:#deploys");
       expect(full.nextCursor).toBe("page2");
       expect(full.hits.map((hit) => hit.text)).toStrictEqual([longText, "Deploy failed"]);
+      expect(full.hits.map(({ row }) => row.author)).toStrictEqual([ada, ben]);
       expect(full.hits[0]?.row.ref).toStrictEqual({
         channelId: "CDEPLOYS",
         threadTs: "40.000000",
@@ -844,6 +849,7 @@ describe("SlackReads.search", () => {
       const summary = yield* reads.search({ query: "deploy" });
       expect(summary.hits).toHaveLength(2);
       for (const searchHit of summary.hits) expect(searchHit).not.toHaveProperty("text");
+      expect(argsOf("slack_get_user_profile")).toStrictEqual([]);
       expect(argsOf("slack_search")).toStrictEqual([
         {
           query: "deploy in:#deploys",
@@ -949,15 +955,36 @@ describe("SlackReads.readConversation", () => {
 
   it.effect("returns a channel oldest first with resolved authors and the older-page cursor", () =>
     Effect.gen(function* () {
-      const { reads, argsOf } = yield* setup(readHandlers);
+      const { reads, argsOf } = yield* setup({
+        ...readHandlers,
+        slack_get_channel_history: () =>
+          Effect.succeed({
+            messages: [
+              { ts: "30.000000", user: "UBEN", author_name: "  Ben Ortiz  ", text: "third" },
+              { ts: "20.000000", user: "UGHOST", text: "second" },
+              { ts: "10.000000", user: "UADA", text: "first" },
+            ],
+            has_more: true,
+            response_metadata: { next_cursor: "older" },
+          }),
+        slack_get_user_profile: ({ user_id }) =>
+          user_id === "UADA"
+            ? Effect.succeed({ profile: { display_name: "Ada Park", real_name: "Ada Legal" } })
+            : Effect.fail(missingScope),
+      });
       const page = yield* reads.readConversation({ channelId: deploys, limit: 3, cursor: "c1" });
       expect(page).toStrictEqual({
         ref: { channelId: "CDEPLOYS" },
         conversation: { id: "CDEPLOYS", kind: "channel", name: "deploys" },
         messages: [
           { ts: "10.000000", author: ada, text: "first", files: [] },
-          { ts: "20.000000", author: ada, text: "second", files: [] },
-          { ts: "30.000000", author: ada, text: "third", files: [] },
+          {
+            ts: "20.000000",
+            author: { id: "UGHOST", name: null, isBot: false },
+            text: "second",
+            files: [],
+          },
+          { ts: "30.000000", author: ben, text: "third", files: [] },
         ],
         nextCursor: "older",
         unread: true,
@@ -967,6 +994,74 @@ describe("SlackReads.readConversation", () => {
       expect(argsOf("slack_get_channel_history")).toStrictEqual([
         { channel_id: "CDEPLOYS", limit: 3, resolve_names: true, cursor: "c1" },
       ]);
+      expect(argsOf("slack_get_user_profile")).toHaveLength(2);
+      expect(argsOf("slack_get_user_profile")).toContainEqual({ user_id: "UADA" });
+      expect(argsOf("slack_get_user_profile")).toContainEqual({ user_id: "UGHOST" });
+    }),
+  );
+
+  it.effect.each([
+    {
+      label: "a one-character inline name without a user id",
+      message: { author_name: "Q", bot_id: "BBOT" },
+      author: { name: "Q", isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "an inline name with a malformed user id",
+      message: { author_name: "  Guest  ", user: "invalid" },
+      author: { name: "Guest", isBot: false },
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name with a user id",
+      message: { author_name: "", user: "UADA" },
+      author: { id: "UADA", name: "Ada Legal", isBot: false },
+      profileCalls: [{ user_id: "UADA" }],
+    },
+    {
+      label: "a whitespace-only inline name with a user id",
+      message: { author_name: " \t\n", user: "UADA" },
+      author: { id: "UADA", name: "Ada Legal", isBot: false },
+      profileCalls: [{ user_id: "UADA" }],
+    },
+    {
+      label: "a bot id without a user id or inline name",
+      message: { bot_id: "BBOT" },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "a bot id with a whitespace-only name and an empty user id",
+      message: { author_name: " \t", user: "", bot_id: "BBOT" },
+      author: { name: null, isBot: true },
+      profileCalls: [],
+    },
+    {
+      label: "no author fields",
+      message: {},
+      author: null,
+      profileCalls: [],
+    },
+    {
+      label: "an empty inline name and a malformed user id",
+      message: { author_name: "", user: "invalid" },
+      author: null,
+      profileCalls: [],
+    },
+  ])("returns the author for $label", ({ message, author, profileCalls }) =>
+    Effect.gen(function* () {
+      const { reads, argsOf } = yield* setup({
+        ...readHandlers,
+        slack_get_channel_history: () =>
+          Effect.succeed({ messages: [{ ts: "10.000000", ...message }] }),
+        slack_get_user_profile: () =>
+          Effect.succeed({ profile: { display_name: " ", real_name: "Ada Legal" } }),
+      });
+      const page = yield* reads.readConversation({ channelId: deploys });
+
+      expect(page.messages.map((message) => message.author)).toStrictEqual([author]);
+      expect(argsOf("slack_get_user_profile")).toStrictEqual(profileCalls);
     }),
   );
 

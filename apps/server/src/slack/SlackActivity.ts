@@ -8,7 +8,6 @@ import {
   type SlackError,
   type SlackListTab,
   type SlackMarkSeenInput,
-  type SlackPerson,
   type SlackRow,
   type SlackStreamEvent,
   type SlackTeamId,
@@ -411,11 +410,13 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
     readonly name: string | undefined;
     readonly isBot: boolean;
   }) {
-    const userId = decodeUserId(input.userId);
-    if (Option.isSome(userId)) return yield* directory.person(userId.value);
-    if (!input.isBot && input.name === undefined) return null;
-    const person: SlackPerson = { name: input.name ?? null, isBot: input.isBot };
-    return person;
+    const id = Option.getOrUndefined(decodeUserId(input.userId));
+    const name = input.name?.trim();
+    if (name) {
+      return { ...(id === undefined ? {} : { id }), name, isBot: input.isBot };
+    }
+    if (id !== undefined) return yield* directory.person(id);
+    return input.isBot ? { name: null, isBot: true } : null;
   });
 
   const conversationInfo = (channelId: SlackChannelId) =>

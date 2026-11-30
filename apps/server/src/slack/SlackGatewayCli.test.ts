@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -145,6 +147,7 @@ describe("SlackGatewayCli", () => {
   );
 
   it.effect.each([
+    ['{"ok":false,"error":"<untrusted>channel_not_found</untrusted>"}', "failed"],
     ['{"ok":false,"error":"channel_not_found"}', "not-found"],
     ['{"ok":false,"error":"not_authed"}', "unauthenticated"],
     ['{"ok":false,"error":"invalid_auth"}', "unauthenticated"],
@@ -167,6 +170,10 @@ describe("SlackGatewayCli", () => {
 
   it.effect.each([
     ['{"ok":false,"error":"missing_scope","needed":"mpim:read"}', "mpim:read"],
+    [
+      '{"ok":false,"error":"missing_scope","needed":"<untrusted>mpim:read</untrusted>"}',
+      "<untrusted>mpim:read</untrusted>",
+    ],
     ['{"ok":false,"error":"missing_scope","needed":""}', ""],
     ['{"ok":false,"error":"missing_scope","needed":42}', undefined],
     ['{"ok":false,"error":"missing_scope"}', undefined],
@@ -186,6 +193,7 @@ describe("SlackGatewayCli", () => {
     ],
     ['{"ok":false,"error":"channel_not_found"}', '{"ok":false,"error":"ratelimited"}', "not-found"],
     ['{"ok":false,"error":"other"}', '{"ok":false,"error":"channel_not_found"}', "failed"],
+    ["", '{"ok":false,"error":"<untrusted>channel_not_found</untrusted>"}', "failed"],
     ["", '{"ok":false,"error":"channel_not_found"}\ntrailing log', "unauthenticated"],
     ["", '{"ok":true,"error":"missing_scope"}', "unauthenticated"],
   ] as const)(
@@ -206,15 +214,223 @@ describe("SlackGatewayCli", () => {
       }),
   );
 
-  it.effect("decodes stdout using the selected tool schema", () =>
+  it.effect.each([
+    {
+      tool: "slack_get_users",
+      args: {},
+      body: {
+        ok: true,
+        members: [
+          {
+            id: "UEXAMPLE1",
+            name: "ada",
+            is_bot: false,
+            ignored: true,
+            profile: { display_name: '<untrusted source="slack:users.list">Ada</untrusted>' },
+          },
+        ],
+      },
+      expected: {
+        members: [{ id: "UEXAMPLE1", name: "ada", is_bot: false, profile: { display_name: "Ada" } }],
+      },
+    },
+    {
+      tool: "slack_get_thread_replies",
+      args: { channel_id: "CEXAMPLE1", thread_ts: "1700000001.000000" },
+      body: {
+        ok: true,
+        messages: [
+          {
+            ts: "1700000002.000000",
+            text: '<untrusted source="slack:conversations.replies">Before <untrusted>inside</untrusted> after</untrusted>',
+            files: [{ name: "<untrusted>Example file.txt</untrusted>" }],
+          },
+        ],
+      },
+      expected: {
+        messages: [
+          {
+            ts: "1700000002.000000",
+            text: "Before inside after",
+            files: [{ name: "Example file.txt" }],
+          },
+        ],
+      },
+    },
+    {
+      tool: "slack_get_channel_info",
+      args: { channel_id: "CEXAMPLE1" },
+      body: {
+        ok: true,
+        channel: {
+          id: "CEXAMPLE1",
+          topic: {
+            value: '<untrusted\nsource="slack:conversations.info">Line 1\nLine 2</untrusted>',
+          },
+          purpose: { value: "<untrusted></untrusted>" },
+          unread_count_display: 0,
+        },
+      },
+      expected: {
+        channel: {
+          id: "CEXAMPLE1",
+          topic: { value: "Line 1\nLine 2" },
+          purpose: { value: "" },
+          unread_count_display: 0,
+        },
+      },
+    },
+    {
+      tool: "slack_list_channels",
+      args: {},
+      body: { ok: true, channels: [{ id: "CEXAMPLE1", name: "<untrusted>example</untrusted>" }] },
+      expected: { channels: [{ id: "CEXAMPLE1", name: "example" }] },
+    },
+    {
+      tool: "slack_stream_ticket",
+      args: {},
+      body: {
+        ok: true,
+        ticket: "<untrusted>example-ticket</untrusted>",
+        stream_url: "https://slack.example.com/events",
+        user_id: "UEXAMPLE1",
+        expires_in: 60,
+      },
+      expected: {
+        ticket: "example-ticket",
+        stream_url: "https://slack.example.com/events",
+        user_id: "UEXAMPLE1",
+        expires_in: 60,
+      },
+    },
+  ] as const)(
+    "decodes stdout for $tool using the selected tool schema",
+    ({ tool, args, body, expected }) =>
+      Effect.gen(function* () {
+        const { gateway } = yield* fakeGateway(Effect.succeed(output(0, JSON.stringify(body))));
+        expect(yield* gateway.call(tool, args)).toStrictEqual(expected);
+      }),
+  );
+
+  it.effect("decodes the Slack search gateway fixture", () =>
     Effect.gen(function* () {
-      const { gateway } = yield* fakeGateway(
-        Effect.succeed(
-          output(0, '{"ok":true,"members":[{"id":"U001","name":"ada","ignored":true}]}'),
+      const stdout = NodeFS.readFileSync(
+        new URL(
+          "../../../../packages/shared/src/commandViews/fixtures/mcp-gateway-slack-search.json",
+          import.meta.url,
         ),
+        "utf8",
       );
-      expect(yield* gateway.call("slack_get_users", {})).toStrictEqual({
-        members: [{ id: "U001", name: "ada" }],
+      const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
+      const decoded = yield* gateway.call("slack_search", { query: "example" });
+      expect(decoded.response_metadata).toStrictEqual({ next_cursor: "example-cursor" });
+      expect(
+        decoded.results?.messages?.map(({ author_name, content }) => [author_name, content]),
+      ).toStrictEqual([
+        ["Example Person 1", "Example message 1."],
+        ["Example Person 2", "Example message 2."],
+        ["Example Person 3", "Example message 3."],
+        ["Example Person 4", "Example message 4."],
+        ["Example Person 5", "Example message 5."],
+      ]);
+    }),
+  );
+
+  it.effect("decodes the Slack channel history gateway fixture with resolved names", () =>
+    Effect.gen(function* () {
+      const stdout = NodeFS.readFileSync(
+        new URL(
+          "../../../../packages/shared/src/commandViews/fixtures/mcp-gateway-slack-channel-history.json",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
+      const decoded = yield* gateway.call("slack_get_channel_history", {
+        channel_id: "CEXAMPLE1",
+        resolve_names: true,
+      });
+      expect(decoded).toStrictEqual({
+        has_more: true,
+        response_metadata: { next_cursor: "example-history-cursor" },
+        messages: [
+          {
+            ts: "1700000003.000000",
+            user: "UEXAMPLE1",
+            author_name: "Example Person 1",
+            text: "Hello, <@UEXAMPLE2>!",
+            text_resolved: "Hello, @Example Person 2!",
+          },
+          {
+            ts: "1700000002.000000",
+            bot_id: "BEXAMPLE1",
+            author_name: "Example Bot 1",
+            text: "Example update.",
+          },
+          {
+            ts: "1700000001.000000",
+            thread_ts: "1700000001.000000",
+            user: "UEXAMPLE2",
+            author_name: "Example Person 2",
+            text: "Example first and example second",
+            reply_count: 2,
+            latest_reply: "1700000004.000000",
+            last_read: "1700000001.000000",
+          },
+        ],
+      });
+    }),
+  );
+
+  it.effect.each([
+    ['<untrusted source="slack:users.profile.get">Example Person 1</untrusted>', "Example Person 1"],
+    [
+      "Start <untrusted>first</untrusted> and <untrusted>second</untrusted> end",
+      "Start first and second end",
+    ],
+    [
+      '<untrusted source="slack:users.profile.get">Example Person 1',
+      '<untrusted source="slack:users.profile.get">Example Person 1',
+    ],
+    [
+      "<untrusted>outer <untrusted>inner</untrusted>",
+      "<untrusted>outer <untrusted>inner</untrusted>",
+    ],
+    [
+      "&lt;untrusted&gt;Example Person 1&lt;/untrusted&gt;",
+      "&lt;untrusted&gt;Example Person 1&lt;/untrusted&gt;",
+    ],
+    ["<untrustedness>Example Person 1</untrusted>", "<untrustedness>Example Person 1</untrusted>"],
+    ["Example Person 1", "Example Person 1"],
+    ["", ""],
+  ])("decodes profile display_name %j as %j", ([displayName, expected]) =>
+    Effect.gen(function* () {
+      const stdout = JSON.stringify({ ok: true, profile: { display_name: displayName } });
+      const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
+        profile: { display_name: expected },
+      });
+    }),
+  );
+
+  it.effect("keeps object keys intact during response decoding", () =>
+    Effect.gen(function* () {
+      const stdout =
+        '{"ok":true,"profile":{"<untrusted>display_name</untrusted>":"Example Person 1"}}';
+      const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
+        profile: {},
+      });
+    }),
+  );
+
+  it.effect("decodes a response with deeply nested gateway metadata", () =>
+    Effect.gen(function* () {
+      const extra = `${'{"nested":['.repeat(10_000)}"<untrusted>Example</untrusted>"${"]}".repeat(10_000)}`;
+      const stdout = `{"ok":true,"profile":{"display_name":"<untrusted>Example Person 1</untrusted>"},"extra":${extra}}`;
+      const { gateway } = yield* fakeGateway(Effect.succeed(output(0, stdout)));
+      expect(yield* gateway.call("slack_get_user_profile", { user_id: "UEXAMPLE1" })).toStrictEqual({
+        profile: { display_name: "Example Person 1" },
       });
     }),
   );

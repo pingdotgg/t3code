@@ -310,7 +310,12 @@ function SlackConversationReaderBody({
       />
     );
   const retryButton = (
-    <Button size="sm" variant="outline" disabled={reader.isPending} onClick={reader.retry}>
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={reader.isPending && !reader.slow}
+      onClick={reader.retry}
+    >
       {gt("Try again")}
     </Button>
   );
@@ -351,7 +356,13 @@ function SlackConversationReaderBody({
   };
 
   const messageBody = (): ReactNode => {
-    if (conversation === null) return <MessageSkeleton />;
+    if (conversation === null) {
+      return reader.slow ? (
+        <ReaderMessage title={gt("Slack is busy. Try again in a moment.")} action={retryButton} />
+      ) : (
+        <MessageSkeleton />
+      );
+    }
     if (messages.length === 0) {
       return <ReaderMessage title={gt("No messages yet")} />;
     }

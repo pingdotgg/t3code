@@ -236,14 +236,13 @@ export const make = Effect.gen(function* () {
 
   const historyAuthor = (message: HistoryMessage): Effect.Effect<SlackPerson | null> => {
     const id = Option.getOrUndefined(decodeUserId(message.user));
-    if (id !== undefined) return directory.person(id);
-    if (message.bot_id === undefined && message.author_name === undefined) {
-      return Effect.succeed(null);
+    const name = message.author_name?.trim();
+    const isBot = message.bot_id !== undefined;
+    if (name) {
+      return Effect.succeed({ ...(id === undefined ? {} : { id }), name, isBot });
     }
-    return Effect.succeed({
-      name: message.author_name ?? null,
-      isBot: message.bot_id !== undefined,
-    });
+    if (id !== undefined) return directory.person(id);
+    return Effect.succeed(isBot ? { name: null, isBot } : null);
   };
 
   const readThreadSummary = Effect.fn("SlackReads.readThreadSummary")(
