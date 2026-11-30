@@ -23,6 +23,9 @@ beforeEach(async () => {
   );
   cwd = NodePath.join(directory, "project");
   await exec("git", ["init", "-b", "main", cwd]);
+  // Git for Windows checks out CRLF and refuses paths over 260 characters by default.
+  await git("config", "core.autocrlf", "false");
+  await git("config", "core.longpaths", "true");
   await git("config", "user.name", "Branch test");
   await git("config", "user.email", "branch-test@example.com");
   await NodeFSP.writeFile(NodePath.join(cwd, "file.txt"), "main\n");
@@ -77,14 +80,15 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
           current: head.trim() === `refs/heads/${name}`,
           isDefault: name === "main",
           isRemote: false,
-          worktreePath: path || null,
+          worktreePath: path ? NodePath.normalize(path) : null,
           ...(upstreamRef ? { upstreamRef } : {}),
         };
       })
       .filter((ref) => ref.name.includes(input.query ?? ""));
     const cursor = input.cursor ?? 0;
     return {
-      isAtRepositoryRoot: (await NodeFSP.realpath(input.cwd)) === rootPath.trim(),
+      isAtRepositoryRoot:
+        NodePath.relative(rootPath.trim(), await NodeFSP.realpath(input.cwd)) === "",
       refs: refs.slice(cursor, cursor + REF_PAGE_SIZE),
       isRepo: true,
       hasPrimaryRemote: false,
