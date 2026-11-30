@@ -3,7 +3,7 @@
 use conn_state::{PanelOwner, PanelSurface};
 use gpui_kit::Context;
 
-use super::{ConnApp, NO_PROJECT_FILES, NO_PROJECT_MCP, PanelOrigin, PanelReply, agent_panel_tab};
+use super::{ConnApp, NO_PROJECT_FILES, PanelOrigin, PanelReply, agent_panel_tab};
 
 impl ConnApp {
     /// Dispatches one agent panel request received on `conn-client`'s auto-resubscribed
@@ -295,8 +295,7 @@ impl ConnApp {
 
         let target_tab = agent_panel_tab(request.panel, request.addon_id.as_deref());
 
-        // A thread without a project opens Tasks in place of Files or MCP, so there is no MCP
-        // panel to run a server or a call in.
+        // A thread without a project opens Tasks in place of Files.
         let redirected = this
             .update(cx, |app, cx| {
                 let redirected = target_tab != app.tab_for_shown_thread(target_tab.clone());
@@ -305,10 +304,6 @@ impl ConnApp {
             })
             .unwrap_or(false);
         if redirected {
-            if request.mcp_server.is_some() || request.mcp_call.is_some() {
-                resp.ok = false;
-                resp.error = Some(NO_PROJECT_MCP.to_owned());
-            }
             return resp;
         }
 

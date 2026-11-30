@@ -138,13 +138,11 @@ fn a_background_database_query_waits_for_its_thread_and_connections(cx: &mut Tes
     );
 }
 
-/// A thread without a project (General) has no Files, MCP or API: the `+` menu and the tab strip
-/// leave them out, Database stays, and a request to open one opens Tasks instead. A single file
-/// (a chat link) still opens, as in Conn's web app.
+/// A thread without a project (General) has no Files: the `+` menu and the tab strip leave it
+/// out and a request to open it opens Tasks instead. MCP, API and Database work in every thread
+/// (Nick, 2026-11-30). A single file (a chat link) still opens, as in Conn's web app.
 #[gpui_kit::test]
-fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead(
-    cx: &mut TestAppContext,
-) {
+fn a_thread_without_a_project_offers_no_files_and_opens_tasks_instead(cx: &mut TestAppContext) {
     use conn_state::{PanelSurface, RightPanelTab};
     let tasks = PanelSurface::Kind(RightPanelTab::Tasks);
     let (window, app) = mount_two_thread_app(cx);
@@ -156,8 +154,8 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
         })
     });
     render_frames(cx, window);
-    let project_gated = [
-        RightPanelTab::Files,
+    let project_gated = [RightPanelTab::Files];
+    let everywhere = [
         #[cfg(feature = "panel-mcp")]
         RightPanelTab::Mcp,
         #[cfg(feature = "panel-api")]
@@ -177,18 +175,19 @@ fn a_thread_without_a_project_offers_no_files_mcp_or_api_and_opens_tasks_instead
         for tab in &project_gated {
             assert!(!offered.contains(tab), "General does not offer {tab:?}");
         }
+        for tab in &everywhere {
+            assert!(offered.contains(tab), "General offers {tab:?}");
+        }
         #[cfg(feature = "panel-database")]
         assert!(offered.contains(&RightPanelTab::Database));
         assert!(offered.contains(&RightPanelTab::Tasks));
     });
-    // Every way in: the menu and its keys, the palette and agent requests (select), and the
-    // panel's own events (select).
-    for open in 0..3 {
+    // Every way in to Files: the menu and its keys, and the palette and agent requests (select).
+    for open in 0..2 {
         cx.update(|cx| {
             app.update(cx, |app, cx| match open {
                 0 => app.add_right_panel_tab(RightPanelTab::Files, cx),
-                1 => app.select_right_panel_tab(RightPanelTab::Mcp, cx),
-                _ => app.select_right_panel_tab(RightPanelTab::Api, cx),
+                _ => app.select_right_panel_tab(RightPanelTab::Files, cx),
             })
         });
         render_frames(cx, window);

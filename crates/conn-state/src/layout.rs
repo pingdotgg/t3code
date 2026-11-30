@@ -182,12 +182,13 @@ impl RightPanelTab {
         Self::Device,
     ];
 
-    /// Whether the surface belongs to a project, so a thread without one never offers it
-    /// (`needsProject` in the lab's `Panel.tsx`): the Files tree, MCP and API. A single file
-    /// opened from a chat link shows on any thread, as in Conn's web app.
+    /// Whether the surface belongs to a project, so a thread without one never offers it: the
+    /// Files tree. MCP and API work in every thread (Nick, 2026-11-30): their servers and requests
+    /// are the app's, not a project's. A single file opened from a chat link shows on any thread,
+    /// as in Conn's web app.
     #[must_use]
     pub const fn needs_project(&self) -> bool {
-        matches!(self, Self::Files | Self::Mcp | Self::Api)
+        matches!(self, Self::Files)
     }
 
     /// The kind that shows in place of this one on a thread without a project: Tasks.

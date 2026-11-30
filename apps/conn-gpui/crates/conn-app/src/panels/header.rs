@@ -193,7 +193,7 @@ pub(crate) fn panel_menu_items(
     let mut items: Vec<PanelMenuItem> = RightPanelTab::MENU_ORDER
         .into_iter()
         .filter(super::is_tab_enabled)
-        // A thread without a project leaves Files, MCP and API out of the list.
+        // A thread without a project leaves Files out of the list.
         .filter(|tab| has_project || !tab.needs_project())
         .map(|tab| {
             let label = panel_tab_label(&tab, addons).to_owned();
@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_leaves_out_files_mcp_and_api_without_a_project() {
+    fn menu_leaves_out_only_files_without_a_project() {
         let all = RightPanelTab::MENU_ORDER;
         let labels = |has_project| -> Vec<String> {
             panel_menu_items(&all, &[], has_project)
@@ -1254,16 +1254,19 @@ mod tests {
         };
         let with = labels(true);
         let without = labels(false);
-        let project_gated = [
-            "Files",
+        let project_gated = ["Files"];
+        for label in project_gated {
+            assert!(with.iter().any(|l| l == label), "{label}");
+            assert!(!without.iter().any(|l| l == label), "{label}");
+        }
+        // MCP and API work in every thread (Nick, 2026-11-30).
+        for label in [
             #[cfg(feature = "panel-mcp")]
             "MCP",
             #[cfg(feature = "panel-api")]
             "API",
-        ];
-        for label in project_gated {
-            assert!(with.iter().any(|l| l == label), "{label}");
-            assert!(!without.iter().any(|l| l == label), "{label}");
+        ] {
+            assert!(without.iter().any(|l| l == label), "{label}");
         }
         #[cfg(feature = "panel-database")]
         assert!(without.iter().any(|l| l == "Database"));

@@ -221,11 +221,6 @@ fn draft_workspace_strategy(draft: &DraftThreadState) -> serde_json::Value {
 pub(crate) const PRIMARY_NOT_READY: &str =
     "Conn is still connecting to this server, so it did not open the panel. Try again in a moment.";
 
-/// Why an agent's MCP request did not run on a thread without a project: that thread has no MCP
-/// panel, so Tasks opened instead.
-const NO_PROJECT_MCP: &str =
-    "This thread has no project, so it has no MCP panel. The Tasks panel opened instead.";
-
 /// Why an agent's Files request (`files_reveal`, `files_selection`) did not run on a thread
 /// without a project: that thread has no Files panel to reveal in or read a selection from.
 const NO_PROJECT_FILES: &str = "Files isn't available on threads without a project.";

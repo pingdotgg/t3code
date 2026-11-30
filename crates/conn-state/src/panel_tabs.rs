@@ -623,7 +623,7 @@ mod tests {
 
     /// A file opened from a chat link stays: it reads one file, not the project tree.
     #[test]
-    fn a_thread_without_a_project_hides_files_mcp_and_api_but_keeps_database() {
+    fn a_thread_without_a_project_hides_files_but_keeps_mcp_api_and_database() {
         let mut tabs = RightPanelTabs::default();
         for tab in [
             RightPanelTab::Files,
@@ -640,6 +640,8 @@ mod tests {
         assert_eq!(
             kinds(tabs.visible(false)),
             [
+                RightPanelTab::Mcp,
+                RightPanelTab::Api,
                 RightPanelTab::Database,
                 RightPanelTab::Tasks,
                 RightPanelTab::File
@@ -667,11 +669,11 @@ mod tests {
 
     #[test]
     fn project_surfaces_fall_back_to_tasks() {
-        for tab in [RightPanelTab::Files, RightPanelTab::Mcp, RightPanelTab::Api] {
-            assert!(tab.needs_project(), "{tab:?}");
-            assert_eq!(tab.without_project(), RightPanelTab::Tasks);
-        }
+        assert!(RightPanelTab::Files.needs_project());
+        assert_eq!(RightPanelTab::Files.without_project(), RightPanelTab::Tasks);
         for tab in [
+            RightPanelTab::Mcp,
+            RightPanelTab::Api,
             RightPanelTab::File,
             RightPanelTab::Database,
             RightPanelTab::Browser,

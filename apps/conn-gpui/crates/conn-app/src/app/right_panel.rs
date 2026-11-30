@@ -880,7 +880,7 @@ impl ConnApp {
     /// Surfaces the add menu enables, by Conn's rules (`SURFACE_DISABLED_REASONS`): Browser and
     /// Tasks are always available; project/thread surfaces (including Pull request and Linked
     /// items, which render Conn's link/empty states when no PR is attached yet) need a thread.
-    /// A thread without a project also lacks Files, MCP and API.
+    /// A thread without a project also lacks Files (MCP and API work in every thread).
     pub(super) fn available_right_panel_tabs(&self) -> Vec<RightPanelTab> {
         let thread = self.layout.selected_thread_id.is_some();
         let has_project = self.shown_thread_has_project();
