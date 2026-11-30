@@ -132,6 +132,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 
 import { shouldHandleComposerAttachmentPaste } from "../components/chat/composerAttachmentFiles";
@@ -209,6 +210,21 @@ import { useKinStopLine } from "./useKinStop";
 import { openKinSettings } from "./kinSettingsAddress";
 import { useKinProfiles } from "./kinPictures";
 import { kinDraftAtom, kinDraftKey, restoreDraft } from "./kinDraft";
+import { kinWaiting } from "./kinWaiting";
+import { KinSendChoiceMenu, KinWaitingRows } from "./KinWaitingRows";
+import {
+  KIN_WAITING_COPY,
+  KIN_WAITING_DEFAULT,
+  kinWaitingChat,
+  type KinSendChoice,
+  type KinWaitingChat,
+} from "@t3tools/client-runtime/kin/kinWaiting";
+import {
+  useKinWaiting,
+  type KinWaitingSendResult,
+} from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { kinPickPhotosAtom } from "@t3tools/client-runtime/kin/kinDraft";
 import { KIN_CHAT_PHOTO_MAX_EDGE } from "@t3tools/client-runtime/kin/kinPhotoFit";
 import { Skeleton } from "../components/ui/skeleton";
@@ -491,6 +507,7 @@ export function KinChatView(props: {
           setsUp={screen.setsUp}
           members={group?.members ?? summary?.members ?? []}
           direct={summary?.kind === "direct"}
+          waitingChat={kinWaitingChat(summary)}
           teamRoomId={teamRoomId}
           ownsLead={ownedAgentId !== null}
           about={screen.about}
@@ -681,6 +698,8 @@ function KinChatFeed(props: {
   /** A group's leads, which the composer offers on `@`. */
   readonly mentionable: ReadonlyArray<KinMentionCandidate>;
   readonly direct: boolean;
+  /** A direct chat's agent, which messages can wait on; null until the chat is known. */
+  readonly waitingChat: KinWaitingChat;
   /** The org's Team room, where a discussion's outcome links to. */
   readonly teamRoomId: KinChatId | null;
   readonly ownsLead: boolean;
@@ -777,12 +796,29 @@ function KinChatFeed(props: {
   const [markDone, setMarkDone] = useState<string | null>(null);
 
   const { stopLead } = props;
+  const waiting = useKinWaiting(kinWaiting, {
+    key:
+      props.viewer.personId === null
+        ? null
+        : {
+            environmentId: props.environmentId,
+            personId: props.viewer.personId,
+            chatId: props.chatId,
+          },
+    chat: props.waitingChat,
+    live: props.connected && props.chat.live,
+    presence: props.presence,
+    messages: props.chat.value.messages,
+    send: (body) => sendBody(body),
+  });
   const setStopState = (wakeupId: string, state: KinStopState) =>
     setStops((current) => new Map(current).set(wakeupId, state));
   const onStop =
     stopLead === null
       ? null
       : (wakeupId: string) => {
+          // What waits behind it is held before the Stop goes anywhere.
+          waiting.stopped(wakeupId);
           if (stops.get(wakeupId) === "stopping") return;
           setStopState(wakeupId, "stopping");
           // Stopping holds until the wake-up's presence clears.
@@ -980,7 +1016,14 @@ function KinChatFeed(props: {
     attachments: ReadonlyArray<KinAttachment> = [],
     images: ReadonlyArray<Blob> = [],
     refs: ReadonlyArray<KinMessageRef> = [],
-  ) => {
+  ) => (await sendBody(body, attachments, images, refs)) === "queued";
+
+  const sendBody = async (
+    body: string,
+    attachments: ReadonlyArray<KinAttachment> = [],
+    images: ReadonlyArray<Blob> = [],
+    refs: ReadonlyArray<KinMessageRef> = [],
+  ): Promise<KinWaitingSendResult> => {
     const queued = await kinOutbox.enqueue({
       environmentId: props.environmentId,
       chatId: props.chatId,
@@ -990,7 +1033,7 @@ function KinChatFeed(props: {
       mentions: kinMentionsIn(body, props.mentionable),
       ...(refs.length > 0 ? { refs } : {}),
     });
-    if (queued._tag !== "queued") return false;
+    if (queued._tag !== "queued") return queued._tag;
     setSentAt(kinNowMs());
     kinLocalPreviews.remember(
       queued.entry.clientMessageId,
@@ -998,7 +1041,7 @@ function KinChatFeed(props: {
     );
     jumpToEnd();
     void deliverKinOutbox();
-    return true;
+    return "queued";
   };
 
   const renderMessage = (
@@ -1339,28 +1382,32 @@ function KinChatFeed(props: {
             {props.readOnly}
           </p>
         ) : (
-          <KinComposer
-            draftKey={draftKey}
-            environmentId={props.environmentId}
-            pendingRefKey={kinPendingRefKey(props.environmentId, props.chatId)}
-            recipient={props.title}
-            textareaRef={composerRef}
-            onSend={sendText}
-            mentionable={props.mentionable}
-            sentAt={sentAt}
-            stop={
-              // Offline a Stop can't reach the host, and the working state may be stale.
-              onStop === null || !props.connected
-                ? null
-                : {
-                    presence: props.presence,
-                    mayStop: props.mayStop,
-                    stops,
-                    agentNames: props.viewer.agentNames,
-                    onStop,
-                  }
-            }
-          />
+          <>
+            <KinWaitingRows waiting={waiting} onEdit={(body) => restoreDraft(draftKey, body)} />
+            <KinComposer
+              waiting={waiting.offered ? waiting : null}
+              draftKey={draftKey}
+              environmentId={props.environmentId}
+              pendingRefKey={kinPendingRefKey(props.environmentId, props.chatId)}
+              recipient={props.title}
+              textareaRef={composerRef}
+              onSend={sendText}
+              mentionable={props.mentionable}
+              sentAt={sentAt}
+              stop={
+                // Offline a Stop can't reach the host, and the working state may be stale.
+                onStop === null || !props.connected
+                  ? null
+                  : {
+                      presence: props.presence,
+                      mayStop: props.mayStop,
+                      stops,
+                      agentNames: props.viewer.agentNames,
+                      onStop,
+                    }
+              }
+            />
+          </>
         )}
       </div>
       <ExpandedImageDialogHost threadKey={previewKey} />
@@ -1570,8 +1617,14 @@ function KinComposer(props: {
   readonly sentAt: number | null;
   /** What an empty composer's Stop can end; null where this person can stop nothing here. */
   readonly stop: KinComposerStopProps | null;
+  /** While a direct chat's agent works: a message can wait for its reply instead. */
+  readonly waiting: { readonly add: (body: string) => boolean } | null;
 }) {
   const { draftKey, environmentId, recipient, textareaRef, onSend } = props;
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const waitShortcut = { context: { composerFocus: true, turnRunning: true } };
+  // The text a wait was refused for: said until the box changes.
+  const [onlyText, setOnlyText] = useState<string | null>(null);
   // Where the caret is, and the text the suggestions were last dismissed for.
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -1608,12 +1661,22 @@ function KinComposer(props: {
     : full
       ? KIN_COMPOSER_COPY.tooMany
       : files.blockReason;
-  const notice = hint ?? files.refusal;
+  const notice = hint ?? files.refusal ?? (onlyText === text ? KIN_WAITING_COPY.onlyText : null);
 
-  const send = async () => {
+  const send = async (choice: KinSendChoice = KIN_WAITING_DEFAULT) => {
     const drafted = appAtomRegistry.get(atom);
     const body = drafted.trim();
     if (body.length > KIN_MESSAGE_MAX_LENGTH) return;
+    if (choice === "wait" && props.waiting !== null) {
+      // A kept message is text only: uploads and doc links are the host's, not this device's.
+      if (files.count > 0 || appAtomRegistry.get(pendingAtom) !== null) return setOnlyText(drafted);
+      if (body.length === 0) return;
+      if (props.waiting.add(body)) {
+        const typed = appAtomRegistry.get(atom);
+        appAtomRegistry.set(atom, typed.startsWith(drafted) ? typed.slice(drafted.length) : typed);
+        return;
+      }
+    }
     setSending(true);
     // `deliver` rejects only if a rejection escapes the outbox; the button must come back either way.
     await deliver(drafted, body).catch(() => undefined);
@@ -1687,6 +1750,15 @@ function KinComposer(props: {
         pickMention(mention.matches[activeMention]!.name);
         return;
       }
+    }
+    if (
+      props.waiting !== null &&
+      !event.nativeEvent.isComposing &&
+      resolveShortcutCommand(event, keybindings, waitShortcut) === "composer.sendAlternate"
+    ) {
+      event.preventDefault();
+      if (canSend) void send(KIN_WAITING_DEFAULT === "now" ? "wait" : "now");
+      return;
     }
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -1814,20 +1886,44 @@ function KinComposer(props: {
                 {action.kind === "stop" && props.stop !== null ? (
                   <KinComposerStop action={action} stop={props.stop} />
                 ) : (
-                  <ComposerPrimaryActions
-                    compact={false}
-                    canOperateThread
-                    pendingAction={null}
-                    isRunning={false}
-                    canInterrupt={false}
-                    isSendBusy={sending}
-                    sendDisabledReason={hint}
-                    isEnvironmentUnavailable={false}
-                    isPreparingWorktree={false}
-                    hasSendableContent={hasContent}
-                    onPreviousPendingQuestion={noop}
-                    onInterrupt={noop}
-                  />
+                  <div className="flex items-center gap-1">
+                    {props.waiting === null || !hasContent ? null : (
+                      <KinSendChoiceMenu
+                        disabled={!canSend}
+                        shortcut={shortcutLabelForCommand(
+                          keybindings,
+                          "composer.sendAlternate",
+                          waitShortcut,
+                        )}
+                        onChoose={(choice) => void send(choice)}
+                      />
+                    )}
+                    <ComposerPrimaryActions
+                      compact={false}
+                      canOperateThread
+                      pendingAction={null}
+                      isRunning={false}
+                      canInterrupt={false}
+                      isSendBusy={sending}
+                      sendDisabledReason={hint}
+                      isEnvironmentUnavailable={false}
+                      isPreparingWorktree={false}
+                      hasSendableContent={hasContent}
+                      onPreviousPendingQuestion={noop}
+                      onInterrupt={noop}
+                      {...(props.waiting === null
+                        ? {}
+                        : {
+                            onSubmitMessage: (event: MouseEvent<HTMLButtonElement>) => {
+                              // As in a coding thread: a modifier-click does the other.
+                              if (!event.metaKey && !event.ctrlKey) return;
+                              event.preventDefault();
+                              if (canSend)
+                                void send(KIN_WAITING_DEFAULT === "now" ? "wait" : "now");
+                            },
+                          })}
+                    />
+                  </div>
                 )}
               </div>
             </form>

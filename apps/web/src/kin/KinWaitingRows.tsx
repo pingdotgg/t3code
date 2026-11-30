@@ -1,0 +1,139 @@
+import { kinFold } from "@t3tools/client-runtime/kin/kinFold";
+import {
+  KIN_WAITING_COPY,
+  KIN_WAITING_DEFAULT,
+  KIN_WAITING_ROWS,
+  type KinSendChoice,
+} from "@t3tools/client-runtime/kin/kinWaiting";
+import type { KinWaitingControls } from "@t3tools/client-runtime/kin/react/kinWaitingHooks";
+import { ArrowUpIcon, ChevronUpIcon, PencilIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+
+import { Button } from "../components/ui/button";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuShortcut,
+  MenuTrigger,
+} from "../components/ui/menu";
+import { cn } from "../lib/utils";
+
+/**
+ * Messages waiting for the agent's reply, between the working lines and the composer: the first
+ * line of each, whether it waits or why it is held, and the person's three actions.
+ */
+export function KinWaitingRows(props: {
+  readonly waiting: KinWaitingControls;
+  readonly onEdit: (body: string) => void;
+}) {
+  const { waiting } = props;
+  const [open, setOpen] = useState(false);
+  const folded = kinFold(waiting.rows, KIN_WAITING_ROWS, open, KIN_WAITING_COPY);
+  if (waiting.rows.length === 0) return null;
+  return (
+    <section aria-label={KIN_WAITING_COPY.listLabel} className="flex flex-col gap-1 pb-2">
+      <ol className="flex flex-col gap-1">
+        {folded.rows.map((row) => (
+          <li
+            key={row.id}
+            className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-card/60 py-1 ps-3 pe-1"
+          >
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm text-foreground">{row.line}</span>
+              {row.error === null ? null : (
+                <span role="alert" className="text-xs text-destructive-foreground">
+                  {row.error}
+                </span>
+              )}
+            </div>
+            <span
+              className={cn(
+                "shrink-0 text-xs",
+                row.waiting ? "text-muted-foreground" : "text-warning-foreground",
+              )}
+            >
+              {row.status}
+            </span>
+            <Button size="xs" variant="ghost-muted" onClick={() => void waiting.sendNow(row.id)}>
+              <ArrowUpIcon />
+              {KIN_WAITING_COPY.sendNow}
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`${KIN_WAITING_COPY.edit}: ${row.line}`}
+              onClick={() => {
+                const body = waiting.take(row.id);
+                if (body !== null) props.onEdit(body);
+              }}
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`${KIN_WAITING_COPY.remove}: ${row.line}`}
+              onClick={() => waiting.remove(row.id)}
+            >
+              <XIcon />
+            </Button>
+          </li>
+        ))}
+      </ol>
+      {folded.toggle === null && waiting.rows.length < 2 ? null : (
+        <div className="flex items-center justify-end gap-1">
+          {folded.toggle === null ? null : (
+            <Button size="xs" variant="ghost-muted" onClick={() => setOpen(!open)}>
+              {folded.toggle}
+            </Button>
+          )}
+          {waiting.rows.length < 2 ? null : (
+            <Button size="xs" variant="ghost-muted" onClick={() => void waiting.sendAll()}>
+              {KIN_WAITING_COPY.sendAll}
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The other way to send, beside Send while the agent works; the shortcut does the same. */
+export function KinSendChoiceMenu(props: {
+  readonly disabled: boolean;
+  readonly shortcut: string | null;
+  readonly onChoose: (choice: KinSendChoice) => void;
+}) {
+  const other: KinSendChoice = KIN_WAITING_DEFAULT === "now" ? "wait" : "now";
+  const choices: ReadonlyArray<KinSendChoice> = [KIN_WAITING_DEFAULT, other];
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={KIN_WAITING_COPY.choose}
+            disabled={props.disabled}
+          />
+        }
+      >
+        <ChevronUpIcon />
+      </MenuTrigger>
+      <MenuPopup side="top" align="end">
+        {choices.map((choice) => (
+          <MenuItem key={choice} onClick={() => props.onChoose(choice)}>
+            <MenuItemLabel>
+              {choice === "now" ? KIN_WAITING_COPY.sendNow : KIN_WAITING_COPY.wait}
+            </MenuItemLabel>
+            {choice === other && props.shortcut !== null ? (
+              <MenuShortcut>{props.shortcut}</MenuShortcut>
+            ) : null}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
