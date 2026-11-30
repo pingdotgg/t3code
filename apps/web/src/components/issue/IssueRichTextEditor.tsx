@@ -3,6 +3,7 @@ import {
   issueEditorExpand,
   sanitizeIssueEditorHtml,
 } from "@t3tools/client-runtime/issue-editor";
+import { spaceVoiceTranscript } from "@t3tools/client-runtime/voice-input";
 import { ISSUE_BODY_MAX_LENGTH, ISSUE_HTML_BODY_MAX_LENGTH } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -22,7 +23,28 @@ import { Button } from "../ui/button";
 export interface IssueRichTextEditorHandle {
   read: () => string | null;
   clear: () => void;
-  insert: (text: string) => void;
+  insertTranscript: (text: string) => void;
+}
+
+function spaceTranscriptAtCaret(field: HTMLElement, selection: Selection | null, text: string) {
+  if (!selection?.rangeCount || !selection.isCollapsed || !field.contains(selection.anchorNode)) {
+    return text;
+  }
+  const range = selection.getRangeAt(0);
+  const node = range.startContainer;
+  const element = node instanceof Element ? node : node.parentElement;
+  const block = element?.closest("div,p,li,blockquote,pre,th,td,summary,h1,h2,h3,h4,h5,h6");
+  const container = block && field.contains(block) ? block : field;
+  const before = range.cloneRange();
+  const after = range.cloneRange();
+  before.setStart(container, 0);
+  after.setEnd(container, container.childNodes.length);
+  return spaceVoiceTranscript(
+    text,
+    before.toString().slice(-2),
+    after.toString().slice(0, 2),
+    "auto",
+  );
 }
 
 export function IssueRichTextEditor({
@@ -93,7 +115,7 @@ export function IssueRichTextEditor({
       );
     }
   };
-  const apply = (command: string, value?: string) => {
+  const apply = (command: string, value?: string, dictated = false) => {
     const element = field.current;
     if (!element || !element.isContentEditable) return;
     const restoreSelection = element.ownerDocument.activeElement !== element;
@@ -105,7 +127,11 @@ export function IssueRichTextEditor({
       active?.addRange(range);
     }
     // The native editing command retains the DOM selection and joins the browser's undo history.
-    element.ownerDocument.execCommand(command, false, value);
+    element.ownerDocument.execCommand(
+      command,
+      false,
+      dictated && value !== undefined ? spaceTranscriptAtCaret(element, active, value) : value,
+    );
     if (command === "insertHTML") {
       element.querySelectorAll('summary[contenteditable="false"]').forEach((summary) => {
         summary.removeAttribute("contenteditable");
@@ -123,7 +149,7 @@ export function IssueRichTextEditor({
       selection.current = null;
       publish(element);
     },
-    insert: (text) => apply("insertText", text),
+    insertTranscript: (text) => apply("insertText", text, true),
   }));
 
   return (
