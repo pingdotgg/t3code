@@ -737,6 +737,13 @@ export interface AcpAdapterV2Flavor {
     toolCall: AcpToolCallState,
   ) => AcpAdapterV2SubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
+  /**
+   * True when a `tool_call` / `tool_call_update` / `tool_call_content_chunk` arriving on the root
+   * session belongs to a concurrent child conversation (for example, Antigravity forwarding
+   * `<childConversationId>:<toolCallId>` on the parent stream), so it does not split open unnamed
+   * text segments on the root thread or mark a root reply open.
+   */
+  readonly isChildSessionToolCall?: (toolCallId: string, rootSessionId: string) => boolean;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
@@ -6372,6 +6379,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
 
+          const isChildSessionTool =
+            flavor.isChildSessionToolCall?.(toolCall.toolCallId, context.nativeThreadId) === true;
+
           // Monitor TaskOutput resembles subagent hydration; do not invent a subagent.
           const subagentUpdate = hydratedRegisteredMonitor
             ? undefined
@@ -6383,6 +6393,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ? context.subagentsBySessionId.get(subagentUpdate.childSessionId)
                 : undefined);
             if (
+              !isChildSessionTool &&
               existingSubagent === undefined &&
               !(subagentUpdate.prompt === "" && subagentUpdate.title === null) &&
               subagentUpdate.suppressNormalTool !== false
@@ -6422,7 +6433,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             toolStatus(toolCall.status);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
-          if (!context.itemOrdinals.has(nativeItemId)) {
+          if (!context.itemOrdinals.has(nativeItemId) && !isChildSessionTool) {
             yield* closeTextStreamsForNewTool(context);
           }
           const ordinal = yield* resolveItemOrdinal(context, nativeItemId);
@@ -7485,6 +7496,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
             );
 
+        const isChildSessionToolUpdate = (
+          notification: EffectAcpSchema.SessionNotification,
+        ): boolean => {
+          const update = notification.update;
+          return (
+            (update.sessionUpdate === "tool_call" ||
+              update.sessionUpdate === "tool_call_update" ||
+              update.sessionUpdate === "tool_call_content_chunk") &&
+            flavor.isChildSessionToolCall?.(update.toolCallId, notification.sessionId) === true
+          );
+        };
+
         const recordLoadedHistory = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           live: boolean,
@@ -7551,6 +7574,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             update.sessionUpdate === "plan_update" ||
             update.sessionUpdate === "plan_removed"
           ) {
+            if (isChildSessionToolUpdate(notification)) {
+              return;
+            }
             yield* Ref.update(snapshot, (current) => ({
               ...current,
               loadingRole: null,
@@ -7599,9 +7625,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
+                if (context.promptSettled && !context.finalized) {
+                  yield* closeTextStreams(context);
+                }
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
-              } else if (acpRootSessionUpdateIngestsOutput(notification)) {
+              } else if (
+                acpRootSessionUpdateIngestsOutput(notification) &&
+                !isChildSessionToolUpdate(notification)
+              ) {
                 context.replyOpen = true;
               }
             }

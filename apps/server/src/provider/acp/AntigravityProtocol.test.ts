@@ -7,10 +7,12 @@ import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  antigravityChildToolSessionId,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
+  makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
@@ -1104,5 +1106,64 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+
+  it("identifies forwarded child-session tool call ids without matching root calls", () => {
+    const rootId = "11111111-2222-4333-8444-555555555555";
+    const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    expect(antigravityChildToolSessionId(`${childId}:call_12345`, rootId)).toBe(childId);
+    expect(antigravityChildToolSessionId(`${childId}:42`, rootId)).toBe(childId);
+    expect(antigravityChildToolSessionId(`${childId.toUpperCase()}:call_12345`, rootId)).toBe(
+      childId.toUpperCase(),
+    );
+
+    expect(antigravityChildToolSessionId("call_12345", rootId)).toBeUndefined();
+    expect(antigravityChildToolSessionId("interaction_1", rootId)).toBeUndefined();
+    expect(antigravityChildToolSessionId("trajectory:4", rootId)).toBeUndefined();
+    expect(antigravityChildToolSessionId("acp-compaction:1", rootId)).toBeUndefined();
+    expect(antigravityChildToolSessionId(`${rootId}:4`, rootId)).toBeUndefined();
+    expect(
+      antigravityChildToolSessionId(`${rootId.toUpperCase()}:call_12345`, rootId),
+    ).toBeUndefined();
+    expect(antigravityChildToolSessionId(`${childId}:`, rootId)).toBeUndefined();
+    expect(antigravityChildToolSessionId(`${childId}:   `, rootId)).toBeUndefined();
+  });
+
+  it("leaves child-session update_steps tool calls untouched instead of emitting a root plan", () => {
+    const plans = makeAntigravityUpdateStepsPlans();
+    const rootId = "11111111-2222-4333-8444-555555555555";
+    const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const childSteps: EffectAcpSchema.SessionNotification = {
+      sessionId: rootId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: `${childId}:call_steps_1`,
+        title: "Run update_steps",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { steps: [{ title: "Child work", status: "in_progress" }] },
+      },
+    };
+    const rootSteps: EffectAcpSchema.SessionNotification = {
+      sessionId: rootId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_steps_2",
+        title: "Run update_steps",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { steps: [{ title: "Root work", status: "in_progress" }] },
+      },
+    };
+
+    expect(plans(childSteps)).toEqual(childSteps);
+    expect(plans(rootSteps)).toEqual({
+      sessionId: rootId,
+      update: {
+        sessionUpdate: "plan",
+        entries: [{ content: "Root work", priority: "medium", status: "in_progress" }],
+      },
+    });
   });
 });

@@ -646,6 +646,28 @@ function antigravityUpdateSteps(
   );
 }
 
+const ANTIGRAVITY_CONVERSATION_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `agy acp` forwards concurrent child subagent tool calls on the root session with
+ * `<childConversationId>:<toolCallId>`. Returns that child conversation id when the prefix is a
+ * conversation UUID distinct from `rootSessionId`.
+ */
+export function antigravityChildToolSessionId(
+  toolCallId: string,
+  rootSessionId: string,
+): string | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0) return undefined;
+  const suffix = toolCallId.slice(separator + 1);
+  if (suffix.trim().length === 0) return undefined;
+  const prefix = toolCallId.slice(0, separator);
+  if (!ANTIGRAVITY_CONVERSATION_UUID_RE.test(prefix)) return undefined;
+  if (prefix.toLowerCase() === rootSessionId.trim().toLowerCase()) return undefined;
+  return prefix;
+}
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
@@ -657,6 +679,9 @@ export function makeAntigravityUpdateStepsPlans() {
   ): EffectAcpSchema.SessionNotification | undefined => {
     const update = notification.update;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return notification;
+    }
+    if (antigravityChildToolSessionId(update.toolCallId, notification.sessionId) !== undefined) {
       return notification;
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;

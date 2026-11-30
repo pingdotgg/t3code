@@ -6345,3 +6345,162 @@ describe("AntigravityAdapterV2 command exits", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 child-session tool interleaving", () => {
+  it.effect(
+    "keeps streaming reasoning and Markdown intact across forwarded child tools, closes on usage_update, and still splits on root tools",
+    () =>
+      Effect.gen(function* () {
+        const childConversationId = "11111111-2222-4333-8444-555555555555";
+        const { command, usage, scheduledFinalizes, send, startTurn, until, throughPromptSettled } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            undefined,
+            {},
+          );
+        yield* startTurn(1, false);
+        yield* throughPromptSettled;
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+
+        // Interleaved child tool while reasoning streams keeps reasoning in one item.
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Checking the child " },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_read`,
+          kind: "read",
+          title: "Read worker.ts",
+          status: "in_progress",
+        });
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "routing rules." },
+        });
+
+        // Interleaved child file edit and child update_steps mid-bold must not split the reply.
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: "Fair catch — from here on **every",
+          },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_edit`,
+          kind: "edit",
+          title: "Edit scripts/helper.sh",
+          status: "completed",
+          locations: [{ path: "/workspace/scripts/helper.sh" }],
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_steps`,
+          kind: "other",
+          title: "Run update_steps",
+          status: "in_progress",
+          rawInput: { steps: [{ title: "Child step", status: "in_progress" }] },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: {
+            type: "text",
+            text: " delegated worker uses the primary model**.",
+          },
+        });
+        yield* send(usage);
+
+        // A child tool arriving after usage_update must not keep replyOpen stuck open, and
+        // a later reply starts a separate bubble instead of concatenating onto the finished one.
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_after`,
+          kind: "edit",
+          title: "Edit src/worker.ts",
+          status: "completed",
+          locations: [{ path: "/workspace/src/worker.ts" }],
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Checking the final status." },
+        });
+
+        // A genuine root tool call still splits preamble -> root tool -> follow-up reply.
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_root_verify",
+          kind: "execute",
+          title: "npm test",
+          status: "in_progress",
+          rawInput: { CommandLine: "npm test" },
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_root_verify",
+          status: "completed",
+          rawOutput: { combinedOutput: "ok\n", exitCode: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "All checks passed." },
+        });
+        yield* send(usage);
+
+        // Another child tool after the final usage_update still settles within the 3s debounce.
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_tail`,
+          kind: "read",
+          title: "Read summary.md",
+          status: "completed",
+        });
+        assert.equal((yield* Queue.takeAll(scheduledFinalizes)).at(-1), "3000 millis");
+
+        yield* TestClock.adjust("3 seconds");
+        const events = yield* until((event) => event.type === "turn.terminal");
+
+        const latestById = new Map<
+          string,
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
+        >();
+        for (const event of events) {
+          if (event.type === "turn_item.updated") {
+            latestById.set(String(event.turnItem.id), event.turnItem);
+          }
+        }
+        const ordered = [...latestById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+        const reasonings = ordered.filter((item) => item.type === "reasoning");
+        const assistants = ordered.filter((item) => item.type === "assistant_message");
+        const rootTool = ordered.find(
+          (item) => item.nativeItemRef?.nativeId === "call_root_verify",
+        );
+        const rootPlans = events.filter((event) => event.type === "plan.updated");
+
+        assert.deepEqual(
+          reasonings.map((item) => item.text),
+          ["Checking the child routing rules."],
+        );
+        assert.deepEqual(
+          assistants.map((item) => item.text),
+          [
+            "Fair catch — from here on **every delegated worker uses the primary model**.",
+            "Checking the final status.",
+            "All checks passed.",
+          ],
+        );
+        assert.isDefined(rootTool);
+        assert.isBelow(assistants[1]!.ordinal, rootTool!.ordinal);
+        assert.isBelow(rootTool!.ordinal, assistants[2]!.ordinal);
+        assert.lengthOf(rootPlans, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});

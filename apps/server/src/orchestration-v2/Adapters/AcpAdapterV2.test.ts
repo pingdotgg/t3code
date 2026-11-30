@@ -10515,6 +10515,113 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "session/load replay keeps unnamed messages intact across forwarded child tools and still splits on root tools",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            isChildSessionToolCall: (toolCallId, rootSessionId) =>
+              toolCallId.startsWith("child-1:") && rootSessionId !== "child-1",
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              }),
+            }),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-load-replay-child-tool");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-load-replay-child-tool"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isDefined(sessionUpdateHandler, "session update handler must be wired");
+
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "From here on **every" },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "child-1:call_edit",
+            title: "Edit helper.sh",
+            kind: "edit",
+            status: "completed",
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: " worker uses the primary model**." },
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "root-tool-1",
+            title: "Read config.json",
+            kind: "read",
+            status: "completed",
+          },
+        });
+        yield* sessionUpdateHandler!({
+          sessionId: "mock-session-1",
+          _meta: { isReplay: true },
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Done." },
+          },
+        });
+        yield* Effect.yieldNow;
+
+        const snapshot = yield* runtime.readThreadSnapshot({ providerThread });
+        assert.deepEqual(
+          snapshot.messages.map((message) => message.text),
+          ["From here on **every worker uses the primary model**.", "Done."],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
