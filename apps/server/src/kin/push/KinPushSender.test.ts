@@ -21,6 +21,7 @@ import {
 import * as Arbitrary from "effect/Arbitrary";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1296,6 +1297,65 @@ describe("KinPushSender", () => {
         yield* Fiber.interrupt(watching);
         yield* notify({ _tag: "message", orgId, messageId: yield* mention() });
         assert.isDefined(alerts(apns.sent)[0]);
+      }).pipe(Effect.provide(build(apns)));
+    },
+  );
+
+  it.effect(
+    "a new trouble notice rings after an agent rang within the ration; a redraw does not",
+    () => {
+      const apns = makeApns();
+      return Effect.gen(function* () {
+        const { notify, sql } = yield* seed;
+        const sounds = () =>
+          apns.sent.map((push) => (push.payload as { aps: { sound?: string } }).aps.sound);
+        const agent = yield* postMessage(sql, { agentMemberId: "m_fin_dm" }, "posted", {
+          chatId: "chat_dm",
+        });
+        yield* notify({ _tag: "message", orgId, messageId: agent });
+        assert.deepStrictEqual(sounds(), ["default", "default"]);
+        apns.sent.length = 0;
+
+        const body = "Dispatch stopped being read.";
+        const messageId = yield* postMessage(sql, "system", "posted", {
+          chatId: "chat_dm",
+          body,
+          kind: "system",
+        });
+        yield* sql`INSERT INTO kin_troubles (org_id, trouble_id, cause, opened_at, told_at)
+        VALUES (${orgId}, ${messageId}, 'connection', ${NOW}, ${NOW})`;
+        const widgetId = KinWidgetId.make(messageId);
+        yield* sql`INSERT INTO kin_widgets (widget_id, org_id, chat_id, message_id, widget_class, type,
+          revision, state_json, awaiting_json, updated_at)
+        VALUES (${widgetId}, ${orgId}, 'chat_dm', ${messageId}, 'native', 'host_trouble', 1, '{}', '[]', ${T})`;
+        yield* notify({ _tag: "message", orgId, messageId });
+        assert.deepStrictEqual(
+          alerts(apns.sent).map((alert) => alert?.body),
+          [body, body],
+        );
+        assert.deepStrictEqual(sounds(), ["default", "default"]);
+
+        apns.sent.length = 0;
+        yield* sql`UPDATE kin_widgets SET revision = 2 WHERE org_id = ${orgId} AND widget_id = ${widgetId}`;
+        assert.strictEqual((yield* notify({ _tag: "widget", orgId, widgetId })).sent, 0);
+        assert.deepStrictEqual(apns.sent, []);
+
+        yield* TestClock.adjust("27 hours");
+        const nextDay = yield* Clock.currentTimeMillis;
+        yield* sql`UPDATE kin_troubles SET closed_at = ${NOW} WHERE trouble_id = ${messageId}`;
+        const quiet = yield* postMessage(sql, "system", "posted", {
+          chatId: "chat_dm",
+          body,
+          kind: "system",
+        });
+        yield* sql`INSERT INTO kin_troubles (org_id, trouble_id, cause, opened_at, told_at)
+          VALUES (${orgId}, ${quiet}, 'connection', ${nextDay}, ${nextDay})`;
+        yield* notify({ _tag: "message", orgId, messageId: quiet });
+        assert.deepStrictEqual(
+          alerts(apns.sent).map((alert) => alert?.body),
+          [body, body],
+        );
+        assert.deepStrictEqual(sounds(), [undefined, undefined]);
       }).pipe(Effect.provide(build(apns)));
     },
   );
