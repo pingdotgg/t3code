@@ -183,16 +183,20 @@ export function pendingStoppedDelegatedTasks(input: {
       .filter((turn) => turn.status === "completed")
       .map((turn) => turn.runAttemptId),
   );
-  const toldRunRequests = input.runs
-    .filter(
-      (run) =>
-        run.providerThreadId === input.providerThreadId &&
-        !input.compactionMessageIds.has(run.userMessageId) &&
-        input.attempts.some(
-          (attempt) => attempt.runId === run.id && completedAttemptIds.has(attempt.id),
-        ),
-    )
-    .map((run) => DateTime.toEpochMillis(run.requestedAt));
+  const completedRunIds = new Set<OrchestrationV2Run["id"]>();
+  for (const attempt of input.attempts) {
+    if (completedAttemptIds.has(attempt.id)) completedRunIds.add(attempt.runId);
+  }
+  let lastToldRequest = Number.NEGATIVE_INFINITY;
+  for (const run of input.runs) {
+    if (
+      run.providerThreadId === input.providerThreadId &&
+      !input.compactionMessageIds.has(run.userMessageId) &&
+      completedRunIds.has(run.id)
+    ) {
+      lastToldRequest = Math.max(lastToldRequest, DateTime.toEpochMillis(run.requestedAt));
+    }
+  }
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
@@ -202,9 +206,7 @@ export function pendingStoppedDelegatedTasks(input: {
       task.cancelledRunId === undefined &&
       task.completionDelivery?.state === "disposed" &&
       task.completedAt !== null &&
-      !toldRunRequests.some(
-        (requestedAt) => requestedAt > DateTime.toEpochMillis(task.completedAt!),
-      ),
+      lastToldRequest <= DateTime.toEpochMillis(task.completedAt),
   );
 }
 
