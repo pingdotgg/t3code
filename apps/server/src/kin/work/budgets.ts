@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 import { homeCurrency } from "./companyProfile.ts";
-import { aboutInHome, recordedRate } from "./recordedRate.ts";
+import { aboutInHome, ratesWords, recordedRate } from "./recordedRate.ts";
 import {
   addUp,
   dayIn,
@@ -222,8 +222,6 @@ export const budgetsView = Effect.fn("KinBudgets.view")(function* (
 });
 export type BudgetsView = Effect.Success<ReturnType<typeof budgetsView>>;
 
-const andList = new Intl.ListFormat("en");
-
 /** The budgets as an agent quotes them: every figure formatted by code. */
 export const budgetsAnswer = (view: BudgetsView) => ({
   month: view.month,
@@ -258,7 +256,7 @@ export const budgetsAnswer = (view: BudgetsView) => ({
       ...(one.about === undefined
         ? {}
         : {
-            about: `about ${formatMoneyPlain(one.about.total)} in all, approximate, at rates the company was paid at on ${andList.format(one.about.rateDays)}`,
+            about: `about ${formatMoneyPlain(one.about.total)} in all, approximate, at ${ratesWords(one.about)}`,
           }),
     };
   }),

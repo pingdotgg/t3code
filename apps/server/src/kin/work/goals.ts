@@ -27,7 +27,7 @@ import { homeCurrency, recordingCurrency } from "./companyProfile.ts";
 import { dayIn, formatMoney, formatMoneyPlain, parseAmount, roundToWhole } from "./money.ts";
 import { inList, ownerWriter, theOwner } from "./ownerWork.ts";
 import { playbookThreshold } from "./playbooks.ts";
-import { aboutInHome } from "./recordedRate.ts";
+import { aboutInHome, ratesWords } from "./recordedRate.ts";
 import { countedPayment, endOfDay, ownerZone, startOfDay } from "./recordRows.ts";
 
 /**
@@ -328,7 +328,7 @@ export const goalLine = (goal: KinGoal) =>
       : `plus ${andList.format(goal.notCounted.map((one) => formatMoney(one.received)))} received in other currencies that this goal doesn't count`,
     goal.about === undefined
       ? null
-      : `about ${formatMoneyPlain(goal.about.total)} in all (approximate, at rates the company was paid at on ${andList.format(goal.about.rateDays)})`,
+      : `about ${formatMoneyPlain(goal.about.total)} in all (approximate, at ${ratesWords(goal.about)})`,
   ]
     .filter((part) => part !== null)
     .join(", ");

@@ -54,6 +54,28 @@ export const recordedRate = Effect.fn("KinRecordedRate.read")(function* (
  * Totals in `home` at the newest settled rate for each currency, else the day's reference rate. A
  * rate a person typed is no evidence here: it still wins over the reference, so neither is used.
  */
+const andList = new Intl.ListFormat("en");
+const plural = (days: ReadonlyArray<string>, one: string, many: string) =>
+  `${days.length === 1 ? one : many} ${andList.format(days)}`;
+
+/** The rates an estimate used, each source with its days, as an agent says them. */
+export const ratesWords = (about: {
+  readonly rateDays: ReadonlyArray<string>;
+  readonly typedDays?: ReadonlyArray<string> | undefined;
+  readonly referenceDays?: ReadonlyArray<string> | undefined;
+}) =>
+  andList.format([
+    ...(about.rateDays.length === 0
+      ? []
+      : [`rates the company was paid at on ${andList.format(about.rateDays)}`]),
+    ...(about.typedDays === undefined
+      ? []
+      : [plural(about.typedDays, "a rate the owner typed as of", "rates the owner typed as of")]),
+    ...(about.referenceDays === undefined
+      ? []
+      : [plural(about.referenceDays, "a reference rate of", "reference rates of")]),
+  ]);
+
 export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   orgId: KinOrgId,
   totals: ReadonlyArray<KinMoney>,
@@ -64,6 +86,8 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   const currencies = new Set(totals.map((money) => money.currency));
   if (currencies.size < 2) return undefined;
   const rates = [];
+  const rateDays = new Set<string>();
+  const referenceDays = new Set<string>();
   let day: string | undefined;
   for (const currency of currencies) {
     if (currency === home) continue;
@@ -74,17 +98,21 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
       found.receivedCurrency === home
     ) {
       rates.push({ currency, rate: found.rate, asOf: found.day });
+      rateDays.add(found.day);
       continue;
     }
     day ??= dayIn(asOf, yield* ownerZone(orgId));
     const reference = yield* effectiveRate(orgId, currency, home, day);
     if (reference?.basis !== "reference") return undefined;
     rates.push({ currency, rate: reference.rate, asOf: reference.asOf });
+    referenceDays.add(reference.asOf);
   }
   const estimate = aboutTotal(totals, home, rates);
   if (estimate === undefined || estimate.missing.length > 0) return undefined;
+  // `rateDays` are only days the company was paid at; a reference day is never one of them.
   return {
     total: estimate.total,
-    rateDays: [...new Set(rates.map((one) => one.asOf))].sort(),
+    rateDays: [...rateDays].sort(),
+    ...(referenceDays.size === 0 ? {} : { referenceDays: [...referenceDays].sort() }),
   };
 });

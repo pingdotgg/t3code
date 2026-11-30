@@ -758,6 +758,19 @@ const shown = (totals: ReadonlyArray<KinMoney>) =>
   totals.length === 0 ? "none" : totals.map(formatMoney).join(" + ");
 const SECTION_CLIENTS = 5;
 
+/** Whose rates an estimate used, and the reference day; nothing names them before the host has any. */
+const ratesUsed = ({ basis, asOf }: KinMoneyAbout) =>
+  basis === undefined
+    ? {}
+    : {
+        rates:
+          basis === "mine"
+            ? "rates the owner typed"
+            : basis === "reference"
+              ? `a reference rate of ${asOf}`
+              : `rates the owner typed, and a reference rate of ${asOf} for the rest`,
+      };
+
 /** The summary's estimates as an agent quotes them; absent when every figure is one currency. */
 const aboutSection = (summary: KinMoneySummary) => {
   const about = summary.about ?? {};
@@ -768,6 +781,7 @@ const aboutSection = (summary: KinMoneySummary) => {
           home: one.home,
           total: formatMoneyPlain(one.total),
           ...(one.missing.length === 0 ? {} : { missing: one.missing }),
+          ...ratesUsed(one),
         };
   const months = (thisMonth: KinMoneyAbout | undefined, lastMonth: KinMoneyAbout | undefined) =>
     thisMonth === undefined && lastMonth === undefined

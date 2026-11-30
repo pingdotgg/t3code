@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { KinCompanyProfile, KinOrgId, KinPersonId } from "@t3tools/contracts";
+import { KinCompanyProfile, KinOrgId, KinPersonId, KinRecordId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -17,8 +17,11 @@ import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import * as EgressGuard from "../connections/EgressGuard.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
+import { budgetsAnswer } from "./budgets.ts";
 import { readProfile, setProfile } from "./companyProfile.ts";
-import { moneySummary } from "./moneyViews.ts";
+import { goalLine } from "./goals.ts";
+import { KinWorkToolkit } from "./mcp/tools.ts";
+import { moneySection, moneySummary } from "./moneyViews.ts";
 import * as OwnerMoney from "./ownerMoney.ts";
 import { aboutInHome } from "./recordedRate.ts";
 import * as ReferenceRates from "./referenceRates.ts";
@@ -120,8 +123,9 @@ const withTimer = <A, E, R>(
     const logged = (text: string) =>
       Queue.take(logs).pipe(
         Effect.repeat({ until: (line) => line.includes(STORED) || line.includes(FAILED) }),
-        Effect.flatMap((line) =>
-          line.includes(text) ? Effect.succeed(line) : Effect.die(new Error(`Logged "${line}"`)),
+        Effect.filterOrElse(
+          (line) => line.includes(text),
+          (line) => Effect.die(new Error(`Logged "${line}"`)),
         ),
       );
     return yield* Effect.gen(function* () {
@@ -249,7 +253,8 @@ describe("reference rates", () => {
       yield* stored(YESTERDAY, FETCHED_YESTERDAY, [["GBP", "0.8000"]]);
       assert.deepStrictEqual(yield* aboutInHome(orgId, totals, "INR", NOW), {
         total: { minor: 12_313_00, currency: "INR" },
-        rateDays: [YESTERDAY],
+        rateDays: [],
+        referenceDays: [YESTERDAY],
       });
       assert.isUndefined(
         yield* aboutInHome(orgId, [...totals, { minor: 100_00, currency: "EUR" }], "INR", NOW),
@@ -306,6 +311,94 @@ describe("reference rates", () => {
           },
         );
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an estimate carries its source and its day wherever it is read", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* invoice("INV-1", 1_000_00, "INR");
+      yield* invoice("INV-2", 100_00, "EUR");
+      yield* invoice("INV-3", 100_00, "USD");
+      yield* stored(YESTERDAY, FETCHED_YESTERDAY, YESTERDAYS);
+      // The owner's prompt and the agent's money tool read this section.
+      const owedToUs = Effect.map(
+        moneySummary(orgId, NOW, KIN_OWNER_LEVEL),
+        (summary) => moneySection(summary, summary.timeZone)?.about?.owedToUs,
+      );
+      // ₹1,000, €100 at ₹90.50 and $100 at ₹86.190476, all from yesterday's file.
+      assert.deepStrictEqual(yield* owedToUs, {
+        home: "INR",
+        total: "₹18,669",
+        rates: `a reference rate of ${YESTERDAY}`,
+      });
+      const euros = { currency: "EUR", rate: "80", asOf: "2026-11-20" };
+      yield* setProfile(orgId, byOwner, { rates: [euros] }, undefined);
+      assert.deepStrictEqual(yield* owedToUs, {
+        home: "INR",
+        total: "₹17,619",
+        rates: `rates the owner typed, and a reference rate of ${YESTERDAY} for the rest`,
+      });
+      const dollars = { currency: "USD", rate: "85", asOf: "2026-11-20" };
+      yield* setProfile(orgId, byOwner, { rates: [euros, dollars] }, undefined);
+      assert.deepStrictEqual(yield* owedToUs, {
+        home: "INR",
+        total: "₹17,500",
+        rates: "rates the owner typed",
+      });
+      const tool = KinWorkToolkit.tools.money_summary.description ?? "";
+      assert.notInclude(tool, "the owner's rates");
+      assert.include(tool, "a reference rate of that date");
+      // A budget's and a goal's estimate name each source with its days; payment days stay apart.
+      const about = {
+        total: { minor: 12_313_00, currency: "INR" },
+        rateDays: ["2026-11-12"],
+        typedDays: ["2026-11-20"],
+        referenceDays: [YESTERDAY],
+      };
+      const [budget] = budgetsAnswer({
+        month: "2026-11",
+        budgets: [
+          {
+            budgetId: "b",
+            category: "travel",
+            projectId: null,
+            projectKey: null,
+            projectTitle: null,
+            currency: "INR",
+            limitMinor: 20_000_00,
+            spent: 1_000_00n,
+            expenses: 1,
+            status: "ok",
+            notCounted: [],
+            about,
+          },
+        ],
+      }).budgets;
+      const said =
+        "rates the company was paid at on 2026-11-12, a rate the owner typed as of 2026-11-20, " +
+        `and a reference rate of ${YESTERDAY}`;
+      assert.strictEqual(budget?.about, `about ₹12,313 in all, approximate, at ${said}`);
+      const goal = goalLine({
+        recordId: KinRecordId.make("goal"),
+        key: "G-1",
+        title: "Invented revenue",
+        rev: 1,
+        state: "open",
+        measure: "revenue_received",
+        currency: "INR",
+        current: 1_000_00,
+        target: 40_000_00,
+        expected: 1_000_00,
+        startsOn: "2026-11-01",
+        dueOn: null,
+        behind: false,
+        about: { ...about, rateDays: [] },
+      });
+      assert.include(
+        goal,
+        `about ₹12,313 in all (approximate, at a rate the owner typed as of 2026-11-20 and a reference rate of ${YESTERDAY})`,
+      );
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("a later fetch changes no closed month and no payment", () =>
