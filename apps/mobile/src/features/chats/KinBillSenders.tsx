@@ -3,6 +3,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { KIN_OFFLINE_PAGE } from "@t3tools/client-runtime/kin/kinAnswers";
 import {
   KIN_BILL_SENDERS,
+  KIN_BILL_SENDER_LIST as LIST,
   kinBillSenderAddInput,
   kinBillSenderConfirm,
   kinBillSenderGroups,
@@ -17,8 +18,8 @@ import {
 import { KIN_COMPANY } from "@t3tools/client-runtime/kin/kinCompanyProfile";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
 import { kinNow } from "@t3tools/client-runtime/kin/kinNow";
-import { Fragment, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Fragment, useRef, useState, type ReactNode } from "react";
+import { View, type TextInputInstance } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -26,6 +27,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { SearchField } from "../../components/ui/SearchField";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { Notice } from "../../components/ui/Notice";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -92,6 +96,9 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [said, setSaid] = useState<string | null>(null);
   const [now] = useState(() => kinNow().getTime());
   const moneyOn = useKinSectionOn(environmentId, "money");
+  const [query, setQuery] = useState("");
+  const [notReadingOpen, setNotReadingOpen] = useState(false);
+  const searchRef = useRef<TextInputInstance | null>(null);
 
   if (!permissions.visible || state._tag === "refused") return null;
 
@@ -121,7 +128,10 @@ export function KinBillSendersSection(props: KinWorkTarget) {
       />,
     );
 
-  const groups = kinBillSenderGroups(state.value.rows, { now });
+  const total = state.value.rows.length;
+  const searching = query.trim() !== "";
+  const groups = kinBillSenderGroups(state.value.rows, { now, query });
+  const shown = groups.reduce((sum, group) => sum + group.rows.length, 0);
 
   const act = async (action: KinBillSenderAction, address: string) => {
     setBusy(address);
@@ -164,33 +174,83 @@ export function KinBillSendersSection(props: KinWorkTarget) {
           </Text>
         </View>
       )}
-      {groups.length === 0 ? (
+      {total < LIST.searchFrom ? null : (
+        <View className="px-4 pt-3">
+          <SearchField
+            inputRef={searchRef}
+            accessibilityLabel={LIST.search}
+            clearAccessibilityLabel="Clear search"
+            placeholder={LIST.search}
+            value={query}
+            onChangeText={setQuery}
+          />
+        </View>
+      )}
+      {total === 0 ? (
         <View className="px-4 py-3">
           <Text textRole="footnote" className="text-foreground-muted">
             {KIN_BILL_SENDERS.empty}
           </Text>
         </View>
       ) : (
-        groups.map((group) => (
-          <Fragment key={group.state}>
-            <View className="px-4 pt-3">
-              <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {group.title}
-              </Text>
-            </View>
-            {group.rows.map((row) => (
-              <BillSenderMobileRow
-                key={row.address}
-                row={row}
-                can={permissions.can}
-                busy={busy !== null}
-                onAct={(action) => ask(action, row.address)}
-                target={props}
-                moneyOn={moneyOn}
-              />
-            ))}
-          </Fragment>
-        ))
+        groups.map((group) => {
+          // Senders Kin doesn't read fold at the end, opened from their own row.
+          const folds = group.state === "declined";
+          const open = !folds || notReadingOpen || (searching && groups.length === 1);
+          return (
+            <Fragment key={group.state}>
+              {folds ? (
+                <RowPressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  onPress={() => setNotReadingOpen(!open)}
+                >
+                  <ListRowLayout
+                    label={`${group.title} · ${group.rows.length}`}
+                    accessory={
+                      <SymbolView
+                        name={open ? "chevron.up" : "chevron.down"}
+                        size={13}
+                        tintColorClassName="accent-icon-muted"
+                        type="monochrome"
+                      />
+                    }
+                  />
+                </RowPressable>
+              ) : (
+                <View className="px-4 pt-3">
+                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                    {`${group.title} · ${group.rows.length}`}
+                  </Text>
+                </View>
+              )}
+              {!open
+                ? null
+                : group.rows.map((row) => (
+                    <BillSenderMobileRow
+                      key={row.address}
+                      row={row}
+                      can={permissions.can}
+                      busy={busy !== null}
+                      onAct={(action) => ask(action, row.address)}
+                      target={props}
+                      moneyOn={moneyOn}
+                    />
+                  ))}
+            </Fragment>
+          );
+        })
+      )}
+      {total === 0 ? null : (
+        <View className="px-4 py-3">
+          <Text textRole="footnote" className="text-foreground-muted">
+            {searching
+              ? shown === 0
+                ? LIST.noMatch(query.trim())
+                : LIST.matched(shown, total)
+              : LIST.end(total)}
+          </Text>
+        </View>
       )}
       {permissions.can("add") ? (
         <ListActionRow
@@ -320,7 +380,12 @@ function ReadSince(props: {
           </View>
         </>
       )}
-      {result === null ? null : (
+      {reading ? (
+        <Text textRole="footnote" accessibilityLiveRegion="polite" className="text-foreground">
+          {KIN_BILL_SENDERS.readSince.reading}
+        </Text>
+      ) : null}
+      {result === null || reading ? null : (
         <Text
           textRole="footnote"
           accessibilityLiveRegion="polite"
