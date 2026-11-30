@@ -24,7 +24,8 @@ BUNDLE_ID="com.nckrtl.conn-server"
 NAME="Conn Server"
 IDENTITY="${CONN_SIGN_IDENTITY:-Developer ID Application: Nick Retel (9SVJ4SYB9B)}"
 here="$(cd "$(dirname "$0")/.." && pwd)"
-icon_png="$here/../../assets/conn/prod/conn-prod-macos-1024.png"
+# The Mac and iPhone apps share one icon (apps/conn-gpui/scripts/make-icon.sh renders it).
+icon_icns="$here/../conn-gpui/icons/Conn.icns"
 
 fail() { echo "macos-app: $*" >&2; exit 1; }
 from="" out="" build="" commit=""
@@ -41,7 +42,7 @@ done
 [[ "$(uname -s)" == Darwin ]] || fail "builds on macOS only"
 [[ -x "$from/conn-server" ]] || fail "no conn-server in $from"
 [[ -f "$from/sdk-host/index.mjs" ]] || fail "no sdk-host/index.mjs in $from"
-[[ -f "$icon_png" ]] || fail "no icon at $icon_png"
+[[ -f "$icon_icns" ]] || fail "no icon at $icon_icns"
 
 version="$("$from/conn-server" --version | awk '{print $2}')"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || fail "unexpected --version output: $version"
@@ -56,12 +57,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 ditto "$from/conn-server" "$app/Contents/MacOS/conn-server"
 ditto "$from/sdk-host" "$app/Contents/Resources/sdk-host"
 
-iconset="$work/AppIcon.iconset"; mkdir "$iconset"
-for size in 16 32 128 256 512; do
-  sips -z $size $size "$icon_png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  sips -z $((size * 2)) $((size * 2)) "$icon_png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp "$icon_icns" "$app/Contents/Resources/AppIcon.icns"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

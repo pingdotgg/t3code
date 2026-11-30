@@ -127,7 +127,7 @@ jobs:
         with:
           sparse-checkout: |
             /apps/conn-server/
-            /assets/conn/prod/conn-prod-macos-1024.png
+            /apps/conn-gpui/icons/Conn.icns
           sparse-checkout-cone-mode: false
 
       # rustup on the runner installs the toolchain that rust-toolchain.toml pins; Node 24 from
