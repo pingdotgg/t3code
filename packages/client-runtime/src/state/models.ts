@@ -292,6 +292,20 @@ export function resolveDelegatedChildActivity(thread: OrchestrationV2ThreadShell
   return resolveThreadActivityStatus(shellRuntime(thread), thread.blockedOnThreadWait);
 }
 
+// An async question outlives the subagent's run, but once that run ends the
+// parent is no longer waiting on the answer, so it stops counting as input.
+// The activity run stays set when a follow-up is queued behind a blocked run;
+// older servers omit it, so fall back to the latest run's status.
+export const isChildRunLive = (
+  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
+) =>
+  thread.activityRunStatus !== undefined
+    ? thread.activityRunStatus !== null
+    : thread.status === "preparing" ||
+      thread.status === "starting" ||
+      thread.status === "running" ||
+      thread.status === "waiting";
+
 /** What a remote task's child thread is doing now, resolved from its live shell. */
 export type RemoteSubagentLiveStatus =
   | "preparing"
@@ -323,12 +337,14 @@ export function resolveRemoteSubagentLiveStatus(
   }
   const activity = resolveDelegatedChildActivity(child.source);
   const status = child.source.activityRunStatus ?? child.source.status;
-  // A request left on a finished run no longer holds the task.
   if (activity !== null) {
-    if (child.hasPendingApprovals || child.pendingSubagentRequest === "approval") {
+    // A request left on the child's finished run no longer holds the task;
+    // pendingSubagentRequest is already checked against its own runs.
+    const live = isChildRunLive(child.source);
+    if (child.pendingSubagentRequest === "approval" || (live && child.hasPendingApprovals)) {
       return "approval";
     }
-    if (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input") {
+    if (child.pendingSubagentRequest === "user_input" || (live && child.hasPendingUserInput)) {
       return "input";
     }
     if (activity === "waiting") return "waiting";
