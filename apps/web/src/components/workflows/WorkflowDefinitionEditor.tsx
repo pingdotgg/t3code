@@ -363,26 +363,31 @@ export default function WorkflowDefinitionEditor({
   });
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
+  const editorFile = query.data ? file : null;
+  const [session, setSession] = useState({ file: editorFile });
+  if (session.file !== editorFile) setSession({ file: editorFile });
   const [refusal, setRefusal] = useState<{
-    readonly at: string;
+    readonly session: typeof session;
     readonly problems: ReadonlyArray<WorkflowDefinitionProblem>;
   } | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<ReadonlyArray<WorkflowDefinitionProblem>>([]);
-  const openFile = useRef<{ file: string | null; deleted: boolean; onOpen: typeof onOpen } | null>(
-    null,
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delete replies need the committed selection before navigating
+  const openEditor = useRef<{
+    session: typeof session;
+    deleted: boolean;
+    onOpen: typeof onOpen;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- delete replies need the committed session before navigating
   useLayoutEffect(() => {
-    openFile.current = {
-      file,
-      deleted: openFile.current?.file === file && openFile.current.deleted,
+    openEditor.current = {
+      session,
+      deleted: openEditor.current?.session === session && openEditor.current.deleted,
       onOpen,
     };
-  }, [file, onOpen]);
+  }, [session, onOpen]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replies from an unmounted environment must not navigate
   useLayoutEffect(
     () => () => {
-      openFile.current = null;
+      openEditor.current = null;
     },
     [],
   );
@@ -428,12 +433,13 @@ export default function WorkflowDefinitionEditor({
     ) ?? Promise.resolve(false));
     if (!confirmed) return;
     const result = await remove({ environmentId, input: { name: target } });
-    const current = openFile.current;
+    const current = openEditor.current;
     if (current === null) return;
+    const sameSession = current.session === session;
     if (result._tag === "Failure") {
-      if (current.file === target && !isAtomCommandInterrupted(result)) {
+      if (sameSession && !isAtomCommandInterrupted(result)) {
         setRefusal({
-          at: target,
+          session,
           problems: [{ message: String(squashAtomCommandFailure(result)) }],
         });
       }
@@ -441,17 +447,17 @@ export default function WorkflowDefinitionEditor({
     }
     const { changed, problems } = result.value;
     if (changed) {
-      if (problems.length > 0 || current.file === target) setDeleteWarning(problems);
-      if (current.file === target) {
+      if (problems.length > 0 || sameSession) setDeleteWarning(problems);
+      if (sameSession) {
         current.deleted = true;
         setRefusal(null);
         current.onOpen(null);
       }
-    } else if (current.file === target) {
-      setRefusal(problems.length === 0 ? null : { at: target, problems });
+    } else if (sameSession) {
+      setRefusal(problems.length === 0 ? null : { session, problems });
     }
   };
-  const refused = refusal?.at === file ? refusal : null;
+  const refused = refusal?.session === session ? refusal : null;
   const warning = file === null && deleteWarning.length > 0 ? deleteWarning : null;
   const between = (
     <>
@@ -500,7 +506,7 @@ export default function WorkflowDefinitionEditor({
             {...(shown === null ? { draft: NEW_FILE } : {})}
             offline={away !== null}
             onDelete={single || shown === null ? undefined : () => removeFile(file)}
-            isDeleted={() => openFile.current?.file === file && openFile.current.deleted}
+            isDeleted={() => openEditor.current?.session === session && openEditor.current.deleted}
             actions={actions}
           />
         </DiffWorkerPoolProvider>
