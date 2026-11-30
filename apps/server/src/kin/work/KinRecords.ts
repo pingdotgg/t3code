@@ -2921,13 +2921,16 @@ const make = Effect.gen(function* () {
             message: settles ? KIN_OWN_REFUSAL.payment : KIN_OWN_REFUSAL.number,
           });
         // In an agent's turn money is marked received only by the owner's tap on a payment card:
-        // no Paid with money still owed, and no void or restore that makes payments count or not.
+        // no Paid with money still owed, and no void, restore or reopen with payments that count.
         if (
           writer.actor._tag === "agent" &&
           row.takesPayments === 1 &&
           !isSuggestion(row) &&
           wanted !== row.state &&
-          (wanted === "dropped" || row.state === "dropped" || wanted === "done")
+          (wanted === "dropped" ||
+            row.state === "dropped" ||
+            wanted === "done" ||
+            row.state === "done")
         ) {
           const total = patch.amount ?? amount;
           const owedNow = total === null ? 0 : total.minor - row.paid;
@@ -2946,13 +2949,16 @@ const make = Effect.gen(function* () {
                 stateLabel(def, "done"),
               ),
             });
+          const voidingOrRestoring = wanted === "dropped" || row.state === "dropped";
           if (
-            (wanted === "dropped" || row.state === "dropped") &&
+            (voidingOrRestoring || row.state === "done") &&
             (yield* sql`SELECT 1 FROM kin_record_payments WHERE org_id = ${orgId}
               AND record_id = ${row.recordId} AND voided_at IS NULL LIMIT 1`).length > 0
           )
             return yield* notAllowed(
-              `Nothing was changed: ${row.key} has payments recorded on it, so the owner voids or restores it on the invoice in Money.`,
+              voidingOrRestoring
+                ? `Nothing was changed: ${row.key} has payments recorded on it, so the owner voids or restores it on the invoice in Money.`
+                : `Nothing was changed: ${row.key} is Paid and its payments still count. To reopen it, take the payment back with payment_record void; the owner's tap on that card reopens it.`,
             );
         }
         // An agent never issues or settles an invoice by its state: Issue gives it its number.
@@ -2980,13 +2986,16 @@ const make = Effect.gen(function* () {
                 ORDER BY asked_at, question_id LIMIT 1`
             : [];
         const state = unissued ? row.state : carded !== undefined ? "waiting" : wanted;
-        // Only who may keep one keeps a suggestion, and only an owner-level person takes it back;
-        // anyone else's `confirmed` changes nothing, so an agent's slip ack stays only that.
+        // Only who may keep one keeps a suggestion, and only an owner-level person takes it back.
         const keeping =
           patch.confirmed === true &&
           isSuggestion(row) &&
           (!agentExpense || state === "dropped") &&
           (yield* mayKeep(orgId, writer));
+        if (agentExpense && patch.confirmed === true && isSuggestion(row) && !keeping)
+          return yield* invalid(
+            "Nothing was kept: an agent doesn't keep a suggested expense. The owner or a co-owner keeps it in Money → Bills added → Keep.",
+          );
         const unkeeping =
           patch.confirmed === false &&
           !isSuggestion(row) &&
