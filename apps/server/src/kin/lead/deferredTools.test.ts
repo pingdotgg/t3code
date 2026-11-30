@@ -4,6 +4,7 @@ import { Tool, Toolkit } from "effect/ai";
 
 import { advertisedJsonSchema } from "../../mcp/advertisedJsonSchema.ts";
 import { KinConnectionsToolkit } from "../connections/mcp.ts";
+import { KinPlaceToolkit } from "../featureMap/placeTool.ts";
 import { KinDocumentToolkit } from "../gendocs/mcp.ts";
 import { inputPropertyPaths } from "../mcp/inputPropertyPaths.testHelper.ts";
 import { KinChatToolkit } from "../mcp/KinChatToolkit.ts";
@@ -24,6 +25,7 @@ const kinTools = [
   KinChatToolkit,
   KinLeadToolkit,
   KinWorkToolkit,
+  KinPlaceToolkit,
   KinStatementToolkit,
   KinBillToolkit,
   KinDocsToolkit,

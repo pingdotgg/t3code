@@ -136,6 +136,7 @@ export const OUTSIDE_TOOLS = {
   // Outside text could move an agent onto a costlier model.
   agent_update: "refused",
   kin_computer: "allowed",
+  kin_place: "allowed",
   people_read: "allowed",
   // Outside text could rename someone or move their hours.
   people_update: "refused",
