@@ -108,6 +108,8 @@ export function parsePullRequestQuery(raw: string): {
       }
       // GitHub's own search qualifiers, not labels: the list sets scope and order itself.
       case "is":
+        if (value.toLowerCase() === "draft") draft = negated ? "hide" : "only";
+        continue;
       case "archived":
       case "state":
       case "repo":
