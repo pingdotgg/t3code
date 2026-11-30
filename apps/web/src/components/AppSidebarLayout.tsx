@@ -499,9 +499,10 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
+        {/* Before the content so Tab moves from the panel's browser toolbar straight to the page. */}
+        <SidebarControl showSidebar={showSidebar} />
         {children}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
