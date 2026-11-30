@@ -672,8 +672,10 @@ export function useComposerStash(input: {
         takeStashEntry(entryId);
         return;
       }
+      // Another edit may own the composer by now; its prompt and cursor are not ours to reset.
+      const stillOpen = isComposerDraftTargetOpen(composerTargetKey(stashTarget));
 
-      promptRef.current = "";
+      if (stillOpen) promptRef.current = "";
       clearComposerDraftPromptAndImages(stashTarget);
       clearComposerDraftTerminalContexts(stashTarget);
       setComposerDraftThreadContexts(stashTarget, []);
@@ -690,8 +692,10 @@ export function useComposerStash(input: {
       for (const image of images) {
         releaseAttachmentUpload(image.id);
       }
-      setComposerCursor(0);
-      setComposerTrigger(null);
+      if (stillOpen) {
+        setComposerCursor(0);
+        setComposerTrigger(null);
+      }
       pulseStashBadge();
 
       // Images are re-encoded for the stash rather than stored verbatim: the
