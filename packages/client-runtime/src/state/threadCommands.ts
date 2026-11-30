@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
-import type { EnvironmentShellStatus } from "./shell.ts";
+import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as DateTime from "effect/DateTime";
 
@@ -127,6 +127,9 @@ export function createThreadEnvironmentAtoms<R, E>(
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   /** Offline settle and snooze are sent once this reports a synchronized shell. */
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
+  commandHistoryAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -571,7 +574,29 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
     }),
   });
-  const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
+  const captureCommandHistory = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => {
+    const history = commandHistoryAtom(environmentId);
+    const initial = registry.get(history);
+    const connection = AsyncResult.getOrElse(
+      registry.get(environmentConnectionAtom(runtime, environmentId)),
+      () => null,
+    );
+    const session =
+      connection === null ? initial?.synchronizedSession : Option.getOrUndefined(connection[1]);
+    return Atom.make((get) => {
+      const current = get(history);
+      return (
+        current?.rewindGeneration !== initial?.rewindGeneration ||
+        (current?.synchronizedSession !== undefined &&
+          current.synchronizedSession !== initial?.synchronizedSession &&
+          current.synchronizedSession !== session)
+      );
+    });
+  };
+  const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, captureCommandHistory);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -593,18 +618,22 @@ export function createThreadEnvironmentAtoms<R, E>(
       registry: AtomRegistry.AtomRegistry,
       target: { readonly environmentId: EnvironmentId; readonly input: { threadId: ThreadId } },
     ) =>
-      commands.armTitleRegeneration.run(registry, target).pipe(
-        Effect.flatMap((armed) =>
-          waitForTitleRegenerationOutcome(
-            registry,
-            {
-              snapshot: snapshotAtom(target.environmentId),
-              disconnected: disconnectedAtom(target.environmentId),
-            },
-            { threadId: target.input.threadId, ...armed },
+      Effect.suspend(() => {
+        const historyInvalidated = captureCommandHistory(registry, target.environmentId);
+        return commands.armTitleRegeneration.run(registry, target).pipe(
+          Effect.flatMap((armed) =>
+            waitForTitleRegenerationOutcome(
+              registry,
+              {
+                snapshot: snapshotAtom(target.environmentId),
+                disconnected: disconnectedAtom(target.environmentId),
+                historyInvalidated,
+              },
+              { threadId: target.input.threadId, ...armed },
+            ),
           ),
-        ),
-      ),
+        );
+      }),
   };
   return {
     ...commands,

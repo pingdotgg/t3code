@@ -7,7 +7,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { Atom } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
 
@@ -21,6 +21,10 @@ export function createOptimisticThreadLifecycle(
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  captureCommandHistory: (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<boolean>,
 ) {
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
@@ -78,6 +82,8 @@ export function createOptimisticThreadLifecycle(
           const now = DateTime.nowUnsafe();
           const pending = pendingAtom(target.environmentId);
           const source = sourceSnapshotAtom(target.environmentId);
+          const historyInvalidated = captureCommandHistory(registry, target.environmentId);
+          let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
           const update: PendingThreadUpdate = {
             threadId: target.input.threadId,
             apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
@@ -89,21 +95,24 @@ export function createOptimisticThreadLifecycle(
           const confirm = (sequence: number) => {
             update.sequence = sequence;
             registry.update(pending, (current) => [...current]);
-            let latestSequence = -Infinity;
-            const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
+            const reconcile = () => {
+              const snapshot = registry.get(source);
               if (
+                registry.get(historyInvalidated) ||
                 snapshot === null ||
                 snapshot.snapshotSequence >= sequence ||
                 snapshot.snapshotSequence < latestSequence
               ) {
                 remove();
-                unsubscribe();
+                unsubscribeSource();
+                unsubscribeHistory();
               } else {
                 latestSequence = snapshot.snapshotSequence;
               }
             };
-            const unsubscribe = registry.subscribe(source, reconcile);
-            reconcile(registry.get(source));
+            const unsubscribeSource = registry.subscribe(source, reconcile);
+            const unsubscribeHistory = registry.subscribe(historyInvalidated, reconcile);
+            reconcile();
           };
           registry.update(pending, (current) => [...current, update]);
           return command

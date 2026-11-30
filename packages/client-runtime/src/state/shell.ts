@@ -60,6 +60,10 @@ export interface EnvironmentShellState {
    * so they are read again.
    */
   readonly generation: number;
+  readonly commandHistory?: {
+    readonly rewindGeneration?: number;
+    readonly synchronizedSession?: RpcSession;
+  };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
@@ -316,6 +320,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     identity: ShellOriginIdentity | null,
     /** Set for an HTTP snapshot: the rows that still wait for their pull request links. */
     pendingLinkIds?: ReadonlySet<ThreadId>,
+    session?: RpcSession,
   ) {
     const initial = yield* SubscriptionRef.get(state);
     // No socket has confirmed an HTTP snapshot, so it never makes the shell live.
@@ -386,6 +391,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
+            ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
+              ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
+              : {}),
           };
         }
         continue;
@@ -399,12 +407,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
       if (authoritative) receivedAuthoritativeSnapshot = true;
+      const generation = authoritative ? ++lastShellGeneration : next.generation;
+      const rewound =
+        authoritative &&
+        Option.isSome(next.snapshot) &&
+        nextSnapshot.snapshotSequence <= next.snapshot.value.snapshotSequence;
       next = {
+        ...next,
+        ...(rewound
+          ? { commandHistory: { ...next.commandHistory, rewindGeneration: generation } }
+          : {}),
         snapshot: Option.some(nextSnapshot),
         status:
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
         error: Option.none(),
-        generation: authoritative ? ++lastShellGeneration : next.generation,
+        generation,
         removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
       };
     }
@@ -449,6 +466,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     yield* applyLocked(
       entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
       subscription?.identity ?? null,
+      undefined,
+      subscription?.session,
     );
   }, snapshotWriteLock.withPermit);
 
@@ -908,6 +927,9 @@ export function createEnvironmentShellAtoms<R, E>(
   return {
     stateAtom,
     stateValueAtom,
+    commandHistoryAtom: Atom.family((id: EnvironmentId) =>
+      Atom.make((get) => get(stateValueAtom(id)).commandHistory),
+    ),
     statusAtom,
     hasSnapshotAtom,
   };
