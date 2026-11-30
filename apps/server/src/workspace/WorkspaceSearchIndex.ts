@@ -37,6 +37,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
+import * as LeadingTrailingRefresh from "../background/LeadingTrailingRefresh.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
 
@@ -63,7 +64,10 @@ const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 100;
 const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
-const SYMLINK_SCAN_CONCURRENCY = 16;
+// readdir, realpath and stat share Node's (normally four-thread) libuv pool with
+// foreground filesystem requests. Limit the background work across all indexes.
+const SYMLINK_SCAN_CONCURRENCY = 2;
+const symlinkScanPermits = Semaphore.makeUnsafe(SYMLINK_SCAN_CONCURRENCY);
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
 // A rescan that outlasts this leaves the read on the previous scan.
@@ -1130,7 +1134,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const directories = yield* listIndexedDirectories();
     const scanned = yield* Effect.forEach(
       ["", ...directories],
-      (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
+      (directory) =>
+        symlinkScanPermits.withPermit(scanDirectory(fileSystem, path, cwd, root, directory)),
       { concurrency: SYMLINK_SCAN_CONCURRENCY },
     );
     const candidates = scanned.flatMap((directory) => directory.links);
@@ -1303,10 +1308,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
   const refreshPermit = yield* Semaphore.make(1);
   let lastRefreshStartedAt: number | undefined;
-  const refresh: WorkspaceSearchIndex["Service"]["refresh"] = Effect.fn(
-    "WorkspaceSearchIndex.refresh",
-  )(
-    function* (mode) {
+  const refreshCore = Effect.fn("WorkspaceSearchIndex.refreshCore")(
+    function* (mode?: "passive") {
       const now = yield* Clock.currentTimeMillis;
       if (mode === "passive") {
         if (
@@ -1355,6 +1358,18 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         ? refreshPermit.withPermitsIfAvailable(1)(effect).pipe(Effect.asVoid)
         : refreshPermit.withPermit(effect),
   );
+
+  // Explicit refreshes need a fresh scan after their request. Passive refreshes
+  // keep their existing best-effort cooldown and must not queue extra work.
+  const explicitRefreshes = yield* LeadingTrailingRefresh.make(indexScope, (_: string) =>
+    refreshCore(undefined),
+  );
+  const refresh: WorkspaceSearchIndex["Service"]["refresh"] = Effect.fn(
+    "WorkspaceSearchIndex.refresh",
+  )(function* (mode) {
+    if (mode === "passive") return yield* refreshCore(mode);
+    return yield* explicitRefreshes.request(cwd);
+  });
 
   const list: WorkspaceSearchIndex["Service"]["list"] = Effect.fn("WorkspaceSearchIndex.list")(
     function* () {

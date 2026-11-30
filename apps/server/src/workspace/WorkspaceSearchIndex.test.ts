@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -734,8 +735,10 @@ function fakeSymlinkFinder(
     type: entry.kind,
     item: { relativePath: entry.path, fileName: entry.path.split("/").at(-1) },
   }));
+  const scanFilesAsync = vi.fn(async () => ({ ok: true as const, value: undefined }));
   const finder = {
     destroy: vi.fn(),
+    scanFilesAsync,
     waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
     // fff's isScanning waits on the picker lock on the JS thread.
     isScanning: () => {
@@ -770,6 +773,7 @@ function fakeSymlinkFinder(
   vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
   return {
     directorySearch,
+    scanFilesAsync,
     notifyWatchers: (events: ReadonlyArray<WatchEvent>) =>
       watchers.forEach((watcher) => watcher(events)),
   };
@@ -777,6 +781,78 @@ function fakeSymlinkFinder(
 
 const listedPaths = (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) =>
   searchIndex.list().pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
+
+it.effect("coalesces ten explicit refreshes and drops overlapping passive refreshes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-refresh-coalesce-" });
+    const { scanFilesAsync } = fakeSymlinkFinder([]);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<{ ok: true; value: undefined }>();
+    scanFilesAsync.mockImplementationOnce(() => {
+      started.resolve();
+      return release.promise;
+    });
+    const index = yield* WorkspaceSearchIndex.make(cwd);
+    const first = yield* index.refresh().pipe(Effect.forkScoped);
+    yield* Effect.promise(() => started.promise);
+    const trailing = yield* Effect.forEach(Array.from({ length: 9 }), () =>
+      index.refresh().pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* index.refresh("passive");
+    expect(scanFilesAsync).toHaveBeenCalledTimes(1);
+    release.resolve({ ok: true, value: undefined });
+    yield* Fiber.join(first);
+    yield* Effect.forEach(trailing, Fiber.join);
+    expect(scanFilesAsync).toHaveBeenCalledTimes(2);
+    yield* index.refresh("passive");
+    expect(scanFilesAsync).toHaveBeenCalledTimes(2);
+    yield* index.refresh();
+    expect(scanFilesAsync).toHaveBeenCalledTimes(3);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("bounds simultaneous directory scans across workspace indexes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirs = Array.from({ length: 8 }, (_, i) => `dir${i}`);
+      const roots = yield* Effect.forEach([0, 1], () =>
+        fileSystem.makeTempDirectoryScoped({ prefix: "t3code-symlink-concurrency-" }),
+      );
+      for (const root of roots) {
+        for (const dir of dirs) yield* fileSystem.makeDirectory(path.join(root, dir));
+        fakeSymlinkFinder(dirs);
+      }
+      const indexes = yield* Effect.forEach(roots, (root) => WorkspaceSearchIndex.make(root));
+      let active = 0;
+      let peak = 0;
+      let scans = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          if (options.name === "WorkspaceSearchIndex.scanDirectory") {
+            scans++;
+            peak = Math.max(peak, ++active);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              active--;
+              end(endTime, exit);
+            };
+          }
+          return span;
+        },
+      });
+      yield* Effect.forEach(indexes, listedPaths, { concurrency: "unbounded" }).pipe(
+        Effect.withTracer(tracer),
+      );
+      expect(scans).toBe(2 * (dirs.length + 1));
+      expect(peak).toBeLessThanOrEqual(2);
+      expect(active).toBe(0);
+    }),
+  ).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("reads symlinks again after the watcher reports a change", () =>
   Effect.scoped(

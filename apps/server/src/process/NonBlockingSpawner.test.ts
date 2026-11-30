@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,7 +38,9 @@ const outcome = (command: ChildProcess.Command) =>
     ),
   );
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpawner", () => {
+const canWrap = HostProcess.Platform.defaultValue() === "linux" && (await supportsEnvChdir());
+
+describe.skipIf(!canWrap)("NonBlockingSpawner", () => {
   it.live("gives callers what the native spawner gives them", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -177,6 +180,53 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         Array.from({ length: 6 }, () => ["/usr/bin/env", undefined]),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("shares overlapping identical access checks but checks again after completion", () =>
+    Effect.gen(function* () {
+      const allArrived = yield* Deferred.make<void>();
+      let arrivals = 0;
+      const arrivalPath = Layer.effect(
+        Path.Path,
+        Effect.map(Path.Path, (path) => ({
+          ...path,
+          resolve: (...segments: ReadonlyArray<string>) => {
+            if (++arrivals === 10) setImmediate(() => Deferred.doneUnsafe(allArrived, Effect.void));
+            return path.resolve(...segments);
+          },
+        })),
+      );
+      let calls = 0;
+      let release: (() => void) | undefined;
+      let releasing = false;
+      using _access = vi.spyOn(NodeFSP, "access").mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            calls++;
+            const fail = () => reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+            if (releasing) fail();
+            else release = fail;
+          }),
+      );
+      const spawn = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+        spawner.exitCode(ChildProcess.make("true", [], { cwd: "/t3code-hung/shared" })),
+      ).pipe(Effect.flip);
+      const layer = NonBlockingSpawner.layer.pipe(
+        Layer.provide(arrivalPath),
+        Layer.provide(NodeServices.layer),
+      );
+      const spawns = yield* Effect.forEach(Array.from({ length: 10 }), () => spawn, {
+        concurrency: "unbounded",
+      }).pipe(Effect.provide(layer), Effect.forkChild);
+      yield* Deferred.await(allArrived);
+      expect(calls).toBe(1);
+      releasing = true;
+      release?.();
+      yield* Fiber.join(spawns);
+      expect(calls).toBe(1);
+      yield* spawn.pipe(Effect.provide(layer));
+      expect(calls).toBe(2);
+    }),
   );
 
   it.live("checks at most two paths at once, however many directories hang", () =>
