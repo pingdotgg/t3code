@@ -350,9 +350,34 @@ export function useProjectPathSearch(
     resolve,
   );
   const hasTarget = searchTarget !== null;
+  // A new query keeps showing the last entries from the same folder until its answer arrives.
+  const sourceKey =
+    searchTarget === null
+      ? null
+      : JSON.stringify([
+          searchTarget.environmentId,
+          searchTarget.input.cwd,
+          debouncedTarget.kind ?? null,
+          debouncedTarget.imageOnly === true,
+        ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+    readonly target: typeof debouncedTarget;
+  } | null>(null);
+  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data, target: debouncedTarget });
+  }
+  const kept =
+    result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
+      ? settled
+      : null;
+  const shownData = kept?.data ?? result.data;
+  // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
+  const shownTarget = kept?.target ?? debouncedTarget;
 
   return {
-    entries: result.data?.entries ?? EMPTY_PROJECT_ENTRIES,
+    entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
     error:
       !hasTarget || fileAccess.isPending
         ? null
@@ -362,9 +387,9 @@ export function useProjectPathSearch(
     isPending:
       !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
       (hasTarget && (fileAccess.isPending || result.isPending)),
-    searchedTarget: debouncedTarget,
-    searchedQuery: debouncedTarget.query ?? "",
-    truncated: result.data?.truncated ?? false,
+    searchedTarget: shownTarget,
+    searchedQuery: shownTarget.query ?? "",
+    truncated: shownData?.truncated ?? false,
     refresh: result.refresh,
   };
 }
@@ -425,6 +450,24 @@ export function useProjectContentSearch(
       : null,
     resolve,
   );
+  // A longer query keeps showing the last matches for the same folder and options until it answers.
+  const sourceKey = JSON.stringify([
+    target.environmentId,
+    target.cwd,
+    target.caseSensitive,
+    target.wholeWord,
+    target.useRegex,
+  ]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: NonNullable<typeof result.data>;
+  } | null>(null);
+  if (result.data !== null && settled?.data !== result.data) {
+    setSettled({ sourceKey, data: result.data });
+  }
+  const shownData =
+    result.data ??
+    (result.isPending && !result.error && settled?.sourceKey === sourceKey ? settled.data : null);
   // Only once the timeout has come back: a refresh restarts a search still in flight.
   const settledScanTimeout =
     !result.isPending &&
@@ -445,7 +488,7 @@ export function useProjectContentSearch(
   return {
     canReadFiles,
     isCheckingAccess,
-    matches: result.data?.matches ?? EMPTY_CONTENT_MATCHES,
+    matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
     error:
       !hasTarget || isCheckingAccess
         ? null
@@ -462,8 +505,8 @@ export function useProjectContentSearch(
       isCheckingAccess ||
       (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
     hasQuery,
-    truncated: result.data?.truncated ?? false,
-    invalidRegex: target.useRegex && result.data?.regexFallbackError !== undefined,
+    truncated: shownData?.truncated ?? false,
+    invalidRegex: target.useRegex && shownData?.regexFallbackError !== undefined,
   };
 }
 
