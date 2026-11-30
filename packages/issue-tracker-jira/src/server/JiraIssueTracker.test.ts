@@ -158,6 +158,29 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("does not silently drop projects past the first pages of a large site", () =>
+    Effect.gen(function* () {
+      const all = Array.from({ length: 600 }, (_, index) => {
+        const key = `P${String(index + 1).padStart(3, "0")}`;
+        return { key, name: `Project ${key}` };
+      });
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/project/search": (seen) => {
+          const startAt = Number(seen.query.get("startAt") ?? 0);
+          const maxResults = Number(seen.query.get("maxResults") ?? 50);
+          const values = all.slice(startAt, startAt + maxResults);
+          return { values, isLast: startAt + values.length >= all.length };
+        },
+      });
+      const probe = yield* (yield* tracker).probeCredential(STORED);
+
+      const listed = probe.scopes.some((scope) => scope.key === "P550");
+      const saysTruncated = "truncated" in probe && probe.truncated === true;
+      expect(listed || saysTruncated).toBe(true);
+    }),
+  );
+
   it.effect("lists a project's issues with every filter in the query", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
