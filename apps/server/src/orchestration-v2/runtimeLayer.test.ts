@@ -2351,17 +2351,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     threadId: ThreadId,
     runId: RunId | null,
     responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    key = "",
   ) {
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
-    const requestId = RuntimeRequestId.make(`${threadId}:request`);
-    const nodeId = NodeId.make(`${threadId}:node`);
-    const itemId = TurnItemId.make(`${threadId}:item`);
+    const requestId = RuntimeRequestId.make(`${threadId}:request${key}`);
+    const nodeId = NodeId.make(`${threadId}:node${key}`);
+    const itemId = TurnItemId.make(`${threadId}:item${key}`);
     yield* eventSink.write({
-      commandId: CommandId.make(`${threadId}:seed`),
+      commandId: CommandId.make(`${threadId}:seed${key}`),
       events: [
         {
-          id: EventId.make(`${threadId}:node-event`),
+          id: EventId.make(`${threadId}:node-event${key}`),
           type: "node.updated",
           threadId,
           nodeId,
@@ -2385,7 +2386,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:request-event`),
+          id: EventId.make(`${threadId}:request-event${key}`),
           type: "runtime-request.updated",
           threadId,
           nodeId,
@@ -2403,7 +2404,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:item-event`),
+          id: EventId.make(`${threadId}:item-event${key}`),
           type: "turn-item.updated",
           threadId,
           nodeId,
@@ -2823,6 +2824,52 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           "pending",
         );
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("steers a second async answer into the first answer's run while it starts", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-two-answers");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-two-answers-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-two-answers-project"),
+        title: "Two async questions",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const first = yield* seedPendingQuestion(threadId, null, { type: "message" }, ":first");
+      const second = yield* seedPendingQuestion(threadId, null, { type: "message" }, ":second");
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-two-answers-first"),
+        threadId,
+        requestId: first.requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`async-answer:${first.requestId}`),
+      );
+      assert.isDefined(firstRun);
+      // The first answer's turn start has not reached the provider yet.
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-two-answers-second"),
+        threadId,
+        requestId: second.requestId,
+        answers: { color: "Red", sizes: [], note: "" },
+      });
+      const secondRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`async-answer:${second.requestId}`),
+      );
+      assert.equal(secondRun?.steerWhenReadyRunId, firstRun?.id);
+    }),
   );
 
   it.effect("sends an async answer's files as attachments on the answer message", () =>
