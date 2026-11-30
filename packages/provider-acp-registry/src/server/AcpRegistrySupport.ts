@@ -263,6 +263,13 @@ function resolveAcpRegistryPlatformTargetCandidates(
   if (platformTarget === "windows-aarch64") {
     return ["windows-aarch64", "windows-x86_64"];
   }
+  // Agents often publish static Linux binaries only under the glibc target.
+  if (platformTarget === "linux-aarch64-musl" || platformTarget === "linux-x86_64-musl") {
+    return [
+      platformTarget,
+      platformTarget === "linux-aarch64-musl" ? "linux-aarch64" : "linux-x86_64",
+    ];
+  }
   return [platformTarget];
 }
 
@@ -444,11 +451,9 @@ export function resolveAcpRegistryDistribution(input: {
   readonly agent: AcpRegistryAgent;
   readonly preference: AcpRegistryDistributionPreference;
   readonly platformTarget: AcpRegistryPlatformTarget | undefined;
-  readonly commandOverride?: boolean;
 }): ResolvedAcpRegistryDistribution | undefined {
   const { agent, platformTarget } = input;
   const binary = resolveAcpRegistryPlatformTargetCandidates(platformTarget)
-    .flatMap((target) => (input.commandOverride ? [target, target.replace("-musl", "")] : [target]))
     .map((candidate) => agent.distribution.binary?.[candidate])
     .find((entry) => entry !== undefined);
   const candidates: ReadonlyArray<AcpRegistryDistributionKind> =
@@ -1948,13 +1953,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const compatibleDistribution = Effect.fn("AcpRegistryCatalog.compatibleDistribution")(function* (
     agent: AcpRegistryAgent,
     preference: AcpRegistryDistributionPreference,
-    commandOverride = "",
   ) {
     const distribution = resolveAcpRegistryDistribution({
       agent,
       preference,
       platformTarget,
-      commandOverride: commandOverride.trim() !== "",
     });
     if (distribution === undefined) {
       return yield* new AcpRegistryError({
@@ -2079,7 +2082,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         agent,
         preference: settings.distribution,
         platformTarget,
-        commandOverride: settings.commandPath.trim() !== "",
       });
       if (distribution === undefined) {
         return { status: "unsupported", agentId, version: agent.version } as const;
@@ -2193,11 +2195,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       });
     }
     const agent = yield* findAgent(registry, agentId);
-    const distribution = yield* compatibleDistribution(
-      agent,
-      settings.distribution,
-      settings.commandPath,
-    );
+    const distribution = yield* compatibleDistribution(agent, settings.distribution);
 
     let command: string;
     let args: ReadonlyArray<string>;
