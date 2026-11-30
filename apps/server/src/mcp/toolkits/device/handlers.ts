@@ -8,11 +8,13 @@ import {
   type DeviceSummary,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -217,6 +219,50 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
+/**
+ * agent-device refuses a device another session holds, and a thread keeps its session after its
+ * run ends. Closes the device for threads that are no longer running and returns the rest, which
+ * may still be using it.
+ */
+const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
+  readonly threadId: ThreadId;
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+}) {
+  const devices = yield* DeviceService.DeviceService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const holders: Array<string> = [];
+  for (const claim of yield* devices.agentClaims(opened)) {
+    // An unreadable thread is treated as running: only a thread known to be idle loses the device.
+    const shell = yield* threads.getThreadShell(claim.threadId).pipe(Effect.option);
+    const thread = Option.getOrUndefined(shell);
+    const idle =
+      Option.isSome(shell) &&
+      (!thread ||
+        thread.archivedAt !== null ||
+        // Work the thread resumes after keeps the device; a dev server left running does not.
+        (thread.activeRunId === null &&
+          !thread.pendingBackgroundTasks?.some(
+            (task) => task.kind === "subagent" || task.awaited,
+          )));
+    const released =
+      idle &&
+      (yield* devices
+        .close({ threadId: claim.threadId, hostId: claim.hostId, deviceId: claim.deviceId })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not release an idle thread's device claim", { cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        ));
+    if (!released)
+      holders.push(thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId);
+  }
+  return holders;
+});
+
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
 const handlers = {
@@ -292,6 +338,7 @@ const handlers = {
         hostId: session.hostId,
         deviceId: session.deviceId,
       };
+      const holders = yield* settleClaims(opened);
       const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
       const targetArgs = [
@@ -311,19 +358,26 @@ const handlers = {
       return {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
-        quickStart: agentDeviceQuickStart(
-          device,
-          [],
-          command,
-          hostKind === "simlock"
-            ? {
-                kind: "simlock",
-                ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
-              }
-            : hostKind === "eas"
-              ? { kind: "eas" }
-              : undefined,
-        ),
+        quickStart: [
+          ...(holders.length > 0
+            ? [
+                `Thread ${holders.join(", ")} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`,
+              ]
+            : []),
+          agentDeviceQuickStart(
+            device,
+            [],
+            command,
+            hostKind === "simlock"
+              ? {
+                  kind: "simlock",
+                  ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
+                }
+              : hostKind === "eas"
+                ? { kind: "eas" }
+                : undefined,
+          ),
+        ].join("\n"),
       };
     }).pipe(Effect.mapError(toolError)),
   ),

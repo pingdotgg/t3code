@@ -4,6 +4,7 @@ import {
   DeviceHostUnavailableError,
   DeviceId,
   EnvironmentId,
+  type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -14,6 +15,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -126,6 +128,7 @@ const layerDeviceServiceMock = Layer.mock(DeviceService.DeviceService)({
     }),
 
   sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
+  agentClaims: () => Effect.succeed([]),
   locateSession: (input) =>
     Effect.succeed(
       input.threadId === threadId && input.deviceId === openSession.deviceId
@@ -400,6 +403,9 @@ describe("device targeting across hosts", () => {
       ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpErrorBase, McpServer.McpServer>;
     }) => Effect.Effect<A, E, McpServer.McpServer>,
     overrides: Partial<DeviceService.DeviceService["Service"]> = {},
+    shell: (
+      id: ThreadId,
+    ) => OrchestrationV2ThreadShell | null = McpToolAccessTestkit.liveThreadShell,
   ) => {
     const opened: Array<{ hostId: string; deviceId: string }> = [];
     const closed: Array<{ hostId?: string | undefined; deviceId?: string | undefined }> = [];
@@ -413,6 +419,7 @@ describe("device targeting across hosts", () => {
           return session(input.hostId ?? "local", input.deviceId, input.platform);
         }),
       sessionsForThread: () => Effect.succeed(sessions),
+      agentClaims: () => Effect.succeed([]),
       locateDevice: (input) =>
         Effect.succeed(
           Option.fromUndefinedOr(
@@ -465,7 +472,11 @@ describe("device targeting across hosts", () => {
       Effect.provide(
         McpHttpServer.layerDeviceToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provideMerge(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(shell(id)),
+            }),
+          ),
           Layer.provide(layerDevices),
           Layer.provide(layerProjectsMock),
           Layer.provide(
@@ -516,6 +527,62 @@ describe("device targeting across hosts", () => {
           { hostId: "mac-mini", deviceId: "MAC-UDID" },
           { hostId: "mac-mini", deviceId: "MAC-UDID" },
         ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "frees a device from a thread that stopped running and names one that is still running",
+    () => {
+      const idle = ThreadId.make("thread-idle");
+      const gone = ThreadId.make("thread-deleted");
+      const running = ThreadId.make("thread-running");
+      const released: Array<string> = [];
+      return run(
+        [],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_open", { deviceId: "MAC-UDID" });
+            expect(result.isError).toBe(false);
+            expect(released).toEqual([idle, gone]);
+            const { quickStart } = result.structuredContent as { quickStart: string };
+            expect(quickStart.split("\n")[0]).toBe(
+              "Thread 'Fix login' (thread-running) also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.",
+            );
+          }),
+        {
+          agentClaims: (opened) =>
+            Effect.succeed(
+              [idle, gone, running].map((holder) => ({
+                ...session(opened.hostId, opened.deviceId, "ios"),
+                threadId: holder,
+              })),
+            ),
+          close: (input) => Effect.sync(() => void released.push(input.threadId)),
+        },
+        (id) =>
+          id === gone
+            ? null
+            : id === idle
+              ? {
+                  ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+                  status: "idle" as const,
+                  // A dev server left running does not keep the device.
+                  pendingBackgroundTasks: [
+                    { kind: "command" as const, taskId: "task-1", description: "vp run dev" },
+                  ],
+                }
+              : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
+      );
+    },
+  );
+
+  it.effect("opens a device with no note when no other thread holds it", () =>
+    run([], ({ call }) =>
+      Effect.gen(function* () {
+        const result = yield* call("device_open", { deviceId: "MAC-UDID" });
+        const { quickStart } = result.structuredContent as { quickStart: string };
+        expect(quickStart.startsWith("The user is watching")).toBe(true);
       }),
     ),
   );

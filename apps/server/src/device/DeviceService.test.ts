@@ -1370,7 +1370,13 @@ it.effect.each(["shutdown", "close"] as const)(
         return yield* agentDeviceSession(open.threadId, LOCAL_DEVICE_HOST_ID, deviceId);
       }, Effect.provide(NodeCrypto.layer));
       const session = yield* bind(input);
+      // A thread that only has the device in its panel has no agent-device session to claim it.
+      yield* service.open(other);
+      expect(yield* service.agentClaims(target(threadId))).toEqual([]);
       yield* bind(other);
+      expect((yield* service.agentClaims(target(threadId))).map((claim) => claim.threadId)).toEqual(
+        [other.threadId],
+      );
       expect(capture).toBe(1);
       expect(launchers.size).toBe(2);
       if (operation === "shutdown") yield* service.shutdown(input);
@@ -1514,6 +1520,9 @@ it.effect("leaves a session its host leases to every thread open when one thread
       expect(agent.session).toBe("lease-session");
       yield* service.agentLauncher({ ...target, targetArgs: agent.args });
     }
+    expect(
+      yield* service.agentClaims({ threadId: threads[0]!, hostId: LOCAL_DEVICE_HOST_ID, deviceId }),
+    ).toEqual([]);
     yield* service.close({ threadId: threads[0]! });
     expect(released).toEqual([]);
   }).pipe(
