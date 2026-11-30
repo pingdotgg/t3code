@@ -179,6 +179,18 @@ function hasExplicitExtension(args: ReadonlyArray<string>, extensionPath: string
   return false;
 }
 
+// Pi leaves a flag-shaped token after these options for the next option to read.
+const PI_ARGUMENTS_WITHOUT_FLAG_VALUES = new Set(["--tui-mode", "--use-theme"]);
+
+function piOptionValue(args: ReadonlyArray<string>, index: number): string | undefined {
+  const option = args[index];
+  const value = args[index + 1];
+  if (option === undefined || value === undefined || !PI_ARGUMENTS_WITH_VALUES.has(option)) {
+    return undefined;
+  }
+  return PI_ARGUMENTS_WITHOUT_FLAG_VALUES.has(option) && value.startsWith("-") ? undefined : value;
+}
+
 function withoutExplicitExtensions(args: ReadonlyArray<string>): ReadonlyArray<string> {
   const filtered: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -189,6 +201,12 @@ function withoutExplicitExtensions(args: ReadonlyArray<string>): ReadonlyArray<s
       continue;
     }
     if (arg.startsWith("--extension=") || arg.startsWith("-e=")) continue;
+    const value = piOptionValue(args, index);
+    if (value !== undefined) {
+      filtered.push(arg, value);
+      index += 1;
+      continue;
+    }
     filtered.push(arg);
   }
   return filtered;
@@ -213,6 +231,12 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
       arg.startsWith("--exclude-tools=") ||
       arg.startsWith("-xt=")
     ) {
+      continue;
+    }
+    const value = piOptionValue(args, index);
+    if (value !== undefined) {
+      filtered.push(arg, value);
+      index += 1;
       continue;
     }
     filtered.push(arg);
