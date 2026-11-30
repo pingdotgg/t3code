@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPeriodColumns } from "./UsageProviderChart";
+import { buildPeriodColumns, niceScale } from "./UsageProviderChart";
 
 describe("buildPeriodColumns", () => {
   const days = ["2026-08-01", "2026-08-02", "2026-08-03"];
@@ -43,5 +43,18 @@ describe("buildPeriodColumns", () => {
       { provider: "pi", value: 5 },
       { provider: "muse", value: 7 },
     ]);
+  });
+});
+
+describe("niceScale", () => {
+  it("keeps ticks finite when rounding a huge finite peak up would overflow", () => {
+    const scale = niceScale(1.7e308, 4);
+
+    expect(scale.ticks).toEqual([0, 5e307, 1e308, 1.5e308, Number.MAX_VALUE]);
+    expect(scale.max).toBe(Number.MAX_VALUE);
+  });
+
+  it("leaves the axis unlabeled for an infinite peak", () => {
+    expect(niceScale(Infinity, 4).ticks).toEqual([]);
   });
 });
