@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      npm_only:
+        description: "Publish only the npm launcher for an existing release tag"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -45,6 +50,7 @@ jobs:
         env:
           RAW_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
           GH_TOKEN: ${{ github.token }}
+          NPM_ONLY: ${{ inputs.npm_only == true }}
         run: |
           set -euo pipefail
           version="${RAW_VERSION#v}"
@@ -67,6 +73,10 @@ jobs:
               echo "Could not verify whether $tag already exists; refusing to release." >&2
               exit 1
             fi
+            if [[ "$NPM_ONLY" == true ]]; then
+              echo "Cannot publish the npm launcher: tag $tag does not exist." >&2
+              exit 1
+            fi
             echo "Tag $tag does not exist yet; it will be created at $ref."
           else
             tag_object_sha="$(jq -r '.object.sha' <<<"$tag_ref_json")"
@@ -75,7 +85,9 @@ jobs:
             if [[ "$tag_object_type" == "tag" ]]; then
               tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
             fi
-            if [[ "$tag_commit" != "$ref" ]]; then
+            if [[ "$NPM_ONLY" == true ]]; then
+              ref="$tag_commit"
+            elif [[ "$tag_commit" != "$ref" ]]; then
               echo "Refusing to release $tag: the tag already exists at $tag_commit, but this run builds $ref." >&2
               echo "Choose a version whose tag does not exist yet, or move the tag deliberately before releasing." >&2
               exit 1
@@ -83,12 +95,22 @@ jobs:
             echo "Tag $tag already exists at this run's commit."
           fi
 
+          if [[ "$NPM_ONLY" == true ]]; then
+            assets="$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets --jq 'if .isDraft then empty else .assets[].name end')"
+            for asset in SHA256SUMS "t3-$version-linux-x64.tar.gz" "t3-$version-win32-x64.zip"; do
+              if ! grep -Fxq "$asset" <<< "$assets"; then
+                echo "Cannot publish the npm launcher: published release $tag is missing $asset." >&2
+                exit 1
+              fi
+            done
+          fi
+
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   build_bundle:
-    name: Build JS bundle
+    name: ${{ inputs.npm_only && 'Build npm launcher' || 'Build JS bundle' }}
     needs: [prepare]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -105,18 +127,21 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=simplycode... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: ${{ inputs.npm_only && '--filter=@t3tools/scripts...' || '--filter=simplycode... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...' }}
 
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ needs.prepare.outputs.version }}"
 
       - name: Exercise release packaging helpers
+        if: ${{ !inputs.npm_only }}
         run: node scripts/release-smoke.ts
 
       - name: Build server, web, and desktop bundles
+        if: ${{ !inputs.npm_only }}
         run: vp run build:desktop:bundle
 
       - name: Upload JS bundle
+        if: ${{ !inputs.npm_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-bundle
@@ -139,6 +164,7 @@ jobs:
 
   cli_linux_x64:
     name: Build Linux x64
+    if: ${{ !inputs.npm_only }}
     needs: [prepare, build_bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -215,6 +241,7 @@ jobs:
 
   desktop_mac:
     name: Desktop macOS ${{ matrix.arch }}
+    if: ${{ !inputs.npm_only }}
     needs: [prepare, build_bundle]
     strategy:
       fail-fast: false
@@ -268,6 +295,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    if: ${{ !inputs.npm_only }}
     needs: [prepare, build_bundle, cli_linux_x64, desktop_mac, desktop_win_x64]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -509,8 +537,11 @@ jobs:
 
   publish_npm:
     name: Publish npm launcher
-    if: ${{ !inputs.dry_run }}
-    needs: [prepare, release]
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run &&
+        needs.prepare.result == 'success' && needs.build_bundle.result == 'success' &&
+        (inputs.npm_only || needs.release.result == 'success') }}
+    needs: [prepare, build_bundle, release]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

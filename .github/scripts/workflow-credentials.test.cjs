@@ -206,6 +206,84 @@ test("the release refuses a version tag that points at another commit", () => {
   assert.ok(prepare.includes("Could not verify whether $tag already exists"));
 });
 
+test("npm-only builds use the tag commit of a release with CLI assets", () => {
+  const prepare = jobs("workflows/release.yml").prepare;
+  const cwd = mkdtempSync(join(tmpdir(), "simplycode-npm-only-"));
+  const output = join(cwd, "output");
+  try {
+    const run = ({ tagExists = true, missingAsset = "" } = {}) => {
+      const script = `gh() {
+        if [[ "$1" == release ]]; then
+          for asset in SHA256SUMS t3-0.1.12-linux-x64.tar.gz t3-0.1.12-win32-x64.zip; do
+            if [[ "$asset" != "$MISSING_ASSET" ]]; then echo "$asset"; fi
+          done
+          return
+        fi
+        if [[ "$TAG_EXISTS" == false ]]; then
+          echo 'gh: Not Found (HTTP 404)' >&2
+          return 1
+        fi
+        echo '{"object":{"sha":"tagged-commit","type":"commit"}}'
+      }
+      jq() {
+        case "$2" in
+          .object.sha) echo tagged-commit ;;
+          .object.type) echo commit ;;
+          *) return 1 ;;
+        esac
+      }
+      ${stepScript(prepare, "Resolve version")}`;
+      const result = spawnSync("bash", ["-c", script], {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: "test/repo",
+          GITHUB_SHA: "dispatch-commit",
+          GITHUB_OUTPUT: output,
+          RAW_VERSION: "0.1.12",
+          NPM_ONLY: "true",
+          TAG_EXISTS: String(tagExists),
+          MISSING_ASSET: missingAsset,
+        },
+      });
+      assert.ifError(result.error);
+      return result;
+    };
+
+    const missing = run({ tagExists: false });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /tag v0\.1\.12 does not exist/);
+    const incomplete = run({ missingAsset: "t3-0.1.12-linux-x64.tar.gz" });
+    assert.equal(incomplete.status, 1);
+    assert.match(
+      incomplete.stderr,
+      /published release v0\.1\.12 is missing t3-0\.1\.12-linux-x64\.tar\.gz/,
+    );
+    const existing = run();
+    assert.equal(existing.status, 0, existing.stderr);
+    assert.equal(readFileSync(output, "utf8"), "version=0.1.12\ntag=v0.1.12\nref=tagged-commit\n");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("npm-only publication does not need platform builds or GitHub Release writes", () => {
+  const all = jobs("workflows/release.yml");
+  for (const job of ["cli_linux_x64", "desktop_mac", "release"]) {
+    assert.match(all[job], /^    if: \$\{\{ !inputs\.npm_only \}\}$/m);
+  }
+  assert.match(all.desktop_win_x64, /needs: \[prepare, build_bundle, cli_linux_x64\]/);
+  assert.match(all.update_readme_checksums, /needs: \[prepare, release\]/);
+  const build = steps(all.build_bundle).find((step) =>
+    step.startsWith("name: Build server, web, and desktop bundles\n"),
+  );
+  assert.match(build, /if: \$\{\{ !inputs\.npm_only \}\}/);
+  assert.match(all.publish_npm, /!cancelled\(\) && !inputs\.dry_run/);
+  assert.match(all.publish_npm, /needs\.build_bundle\.result == 'success'/);
+  assert.match(all.publish_npm, /inputs\.npm_only \|\| needs\.release\.result == 'success'/);
+});
+
 test("macOS release builds use standard runners without signing secrets", () => {
   const mac = jobs("workflows/release.yml").desktop_mac;
   assert.match(mac, /runner: macos-26/);

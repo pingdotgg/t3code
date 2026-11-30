@@ -46,6 +46,21 @@ release pipeline yet.
    - the release contains `latest.yml`, `SHA256SUMS`, the Windows installer,
      the selected macOS DMGs, and both CLI archives.
 
+## Publishing only to npm
+
+If the GitHub release already has its Windows and Linux CLI archives and
+`SHA256SUMS` but the npm launcher is missing, dispatch **Release** from `main`
+with `npm_only` enabled:
+
+```sh
+gh workflow run release.yml -R kodji7202-code/simplycode --ref main -f version=0.1.12 -F npm_only=true
+npm view simplycode@0.1.12 version
+```
+
+The workflow builds the launcher from the existing version tag and skips all
+platform builds, GitHub Release updates, and README checksum updates. Set
+`dry_run=true` to build the launcher without publishing it.
+
 ## npm credentials
 
 npm publishing uses Trusted Publishing (OIDC): the `publish_npm` job of
