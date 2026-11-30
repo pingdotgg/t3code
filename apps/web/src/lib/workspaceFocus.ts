@@ -321,7 +321,7 @@ export function createWorkspaceFocusController(doc: Document) {
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
-        !lost.isConnected && list?.isConnected
+        !lost.isConnected && list?.isConnected && recoveryArea === areaName
           ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
               .filter(
                 (element) =>

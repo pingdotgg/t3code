@@ -270,7 +270,14 @@ describe("workspace area focus", () => {
     const control = document.createElement("button");
     control.id = "pending-request";
     control.textContent = "Submit";
-    area.element.append(control);
+    if (source === "conversation") {
+      // Timeline prompts sit in the scrolling timeline among other controls.
+      const timeline = conversationScroller(50);
+      const other = document.createElement("button");
+      other.style.cssText = "display: block; height: 100px";
+      timeline.append(control, other);
+      area.element.append(timeline);
+    } else area.element.append(control);
     control.focus();
     if (change === "disabled") control.disabled = true;
     else control.remove();
