@@ -249,12 +249,11 @@ export function parseElicitationForm(
     parsedFields.push({ id, property, options: parsed.options });
   }
   // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
-  // single choice `<id>`: ask them as one question and send custom text to the companion, or,
-  // as a note beside a pick, both. Multi-select keeps both fields, since it can answer with
-  // options and text.
+  // choice `<id>`: ask them as one question and send custom text to the companion, or, as a
+  // note beside the picks, both.
   const companions = new Map<string, string>();
   for (const [id, field] of fields) {
-    if (field.kind !== "choice" || required.has(id)) continue;
+    if ((field.kind !== "choice" && field.kind !== "multiChoice") || required.has(id)) continue;
     const companionId = [`${id}__other`, `${id}_other`].find(
       (candidate) => fields.get(candidate)?.kind === "text" && !required.has(candidate),
     );
@@ -300,6 +299,25 @@ export function parseElicitationForm(
         const note = Object.hasOwn(notesByQuestionId ?? {}, id)
           ? notesByQuestionId?.[id]
           : undefined;
+        if (field.kind === "multiChoice" && companionId !== undefined) {
+          // Typed text and attachment references appended to the picks go to the companion.
+          const values =
+            typeof answer === "string" ? [answer] : Array.isArray(answer) ? answer : [];
+          const extra = values.filter(
+            (value): value is string => typeof value === "string" && !field.values.has(value),
+          );
+          const picks =
+            answer === undefined
+              ? undefined
+              : typedAnswer(
+                  field,
+                  values.filter((value) => !extra.includes(value)),
+                );
+          const other = [...extra, ...(note === undefined ? [] : [note])].join("\n");
+          if (Array.isArray(picks) && (picks.length > 0 || other === "")) entries.push([id, picks]);
+          if (other !== "") entries.push([companionId, other]);
+          continue;
+        }
         if (typed !== undefined && companionId !== undefined && note !== undefined) {
           entries.push([id, typed], [companionId, note]);
         } else if (typed !== undefined) entries.push([id, typed]);

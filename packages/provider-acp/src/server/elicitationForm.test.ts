@@ -110,7 +110,7 @@ describe("parseElicitationForm", () => {
       q0_other: "Only on Fridays",
     });
 
-    // A multi-select answer can carry options and free text together, so both fields stay.
+    // A multi-select folds its companion too: picks go to the field, text and notes beside them.
     const multi = parseElicitationForm(
       {
         type: "object",
@@ -123,16 +123,14 @@ describe("parseElicitationForm", () => {
     );
     assert(multi !== undefined);
     assert.deepStrictEqual(
-      multi.questions.map((question) => [question.id, question.required]),
-      [
-        ["q0", undefined],
-        ["q0__other", false],
-      ],
+      multi.questions.map(({ id, multiSelect, supportsNote }) => [id, multiSelect, supportsNote]),
+      [["q0", true, true]],
     );
-    assert.deepStrictEqual(multi.content({ q0: ["Postgres"], q0__other: "SQLite" }), {
+    assert.deepStrictEqual(multi.content({ q0: ["Postgres"] }, { q0: "and SQLite for tests" }), {
       q0: ["Postgres"],
-      q0__other: "SQLite",
+      q0__other: "and SQLite for tests",
     });
+    assert.deepStrictEqual(multi.content({ q0: "SQLite" }), { q0__other: "SQLite" });
   });
 
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {

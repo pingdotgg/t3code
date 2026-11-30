@@ -377,21 +377,16 @@ describe("Antigravity permissions and questions", () => {
     });
 
     expect(
-      form?.questions.map(({ id, header, question, allowCustomAnswer }) => ({
+      form?.questions.map(({ id, header, question, supportsNote }) => ({
         id,
         header,
         question,
-        allowCustomAnswer,
+        supportsNote,
       })),
     ).toEqual([
-      { id: "q1", header: "Question 1", question: singleChoiceField.title },
-      {
-        id: "q2",
-        header: "Question 2",
-        question: multiChoiceField.title,
-        allowCustomAnswer: true,
-      },
-      { id: "q10", header: "Question 3", question: "Ship it?" },
+      { id: "q1", header: "Question 1", question: singleChoiceField.title, supportsNote: true },
+      { id: "q2", header: "Question 2", question: multiChoiceField.title, supportsNote: true },
+      { id: "q10", header: "Question 3", question: "Ship it?", supportsNote: true },
     ]);
     expect(form?.respond({ q1: "2", q2: ["1", "3"], q10: "1" })).toEqual({
       action: "accept",
@@ -406,6 +401,10 @@ describe("Antigravity permissions and questions", () => {
     expect(form?.respond({ q2: ["1", "3", fileRef] })).toEqual({
       action: "accept",
       content: { q2: ["1", "3"], q2_other: fileRef },
+    });
+    expect(form?.respond({ q2: ["1", "3"] }, { q2: "skip fuzzing on CI" })).toEqual({
+      action: "accept",
+      content: { q2: ["1", "3"], q2_other: "skip fuzzing on CI" },
     });
   });
 });

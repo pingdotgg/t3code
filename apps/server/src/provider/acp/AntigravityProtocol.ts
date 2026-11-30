@@ -183,9 +183,6 @@ const isAskQuestionForm = Schema.is(
 const isAskQuestionField = Schema.is(
   Schema.Struct({ title: Schema.String, description: Schema.optional(Schema.String) }),
 );
-const isOtherField = Schema.is(
-  Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other") }),
-);
 const ASK_QUESTION_ID = /^q\d+$/;
 
 /**
@@ -200,23 +197,10 @@ export const extractAntigravityElicitationForm: NonNullable<
   const form = parseElicitationForm(request.requestedSchema, request.message);
   if (form === undefined) return undefined;
   const { properties } = request.requestedSchema;
-  // The shared parser folds a single choice's `qN_other`; fold a multi-select's here too.
-  const multiSelectValues = new Map(
-    form.questions.flatMap((question) =>
-      question.multiSelect && isOtherField(properties[`${question.id}_other`])
-        ? [[question.id, new Set(question.options.map((option) => option.value ?? option.label))]]
-        : [],
-    ),
-  );
-  const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
-  const visible = form.questions.filter((question) => !folded.has(question.id));
-  const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
-    ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
-    : visible;
-  const questions = ordered.map((parsed, index) => {
-    const question = multiSelectValues.has(parsed.id)
-      ? { ...parsed, allowCustomAnswer: true }
-      : parsed;
+  const ordered = form.questions.every((question) => ASK_QUESTION_ID.test(question.id))
+    ? form.questions.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
+    : form.questions;
+  const questions = ordered.map((question, index) => {
     const field = properties[question.id];
     if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
       return question;
@@ -226,22 +210,7 @@ export const extractAntigravityElicitationForm: NonNullable<
   return {
     questions,
     respond: (answers, notesByQuestionId) => {
-      // Typed text and attachment references (appended to the selection) go to `qN_other`.
-      const prepared: Record<string, unknown> = { ...answers };
-      for (const [id, values] of multiSelectValues) {
-        const answer = answers[id];
-        const extra =
-          typeof answer === "string"
-            ? [answer]
-            : Array.isArray(answer)
-              ? answer.filter((item) => !values.has(item))
-              : [];
-        if (extra.length === 0) continue;
-        const selected = Array.isArray(answer) ? answer.filter((item) => values.has(item)) : [];
-        prepared[id] = selected.length > 0 ? selected : undefined;
-        prepared[`${id}_other`] = extra.join("\n");
-      }
-      const content = form.content(prepared, notesByQuestionId);
+      const content = form.content(answers, notesByQuestionId);
       return content === undefined ? { action: "cancel" } : { action: "accept", content };
     },
   };
