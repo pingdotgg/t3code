@@ -89,7 +89,7 @@ export function useSlackConversation(
 
   const conversation = query.data;
   const deadline = useSlackLoadDeadline({
-    waiting: conversation === null && query.error === null && query.isPending,
+    waiting: conversation === null && query.isPending,
     refresh: query.refresh,
   });
   if (conversation !== null && openingMarker === null) {

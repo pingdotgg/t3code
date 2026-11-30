@@ -153,17 +153,25 @@ function SlackPageQueryRetry({
 export function SlackPageQueryBody<A>({
   query,
   failedTitle,
-  pending,
   children,
 }: {
   readonly query: EnvironmentQueryView<A>;
   readonly failedTitle: string;
-  readonly pending?: ReactNode;
   readonly children: (data: A) => ReactNode;
 }) {
   const gt = useGT();
+  const { expired, retry } = useSlackLoadDeadline({
+    waiting: query.data === null && query.isPending,
+    refresh: query.refresh,
+  });
   if (query.data !== null) return <>{children(query.data)}</>;
-  if (query.error === null && query.isPending) return <>{pending ?? <SlackPageRowsSkeleton />}</>;
+  if (query.error === null && query.isPending) {
+    return expired ? (
+      <SlackPageQueryRetry title={gt("Slack is busy. Try again in a moment.")} onRetry={retry} />
+    ) : (
+      <SlackPageRowsSkeleton />
+    );
+  }
   const busy = slackRateLimit(query.failure);
   return (
     <SlackPageQueryRetry
@@ -176,26 +184,9 @@ export function SlackPageQueryBody<A>({
                 count: busy.retryAfterSeconds,
               })
       }
-      disabled={query.isPending}
-      onRetry={query.refresh}
+      disabled={query.isPending && !expired}
+      onRetry={retry}
     />
-  );
-}
-
-function SlackPagePendingList({
-  query,
-}: {
-  readonly query: EnvironmentQueryView<SlackConversationList>;
-}) {
-  const gt = useGT();
-  const { expired, retry } = useSlackLoadDeadline({
-    waiting: query.data === null && query.error === null && query.isPending,
-    refresh: query.refresh,
-  });
-  return expired ? (
-    <SlackPageQueryRetry title={gt("Slack is busy. Try again in a moment.")} onRetry={retry} />
-  ) : (
-    <SlackPageRowsSkeleton />
   );
 }
 
@@ -232,11 +223,7 @@ function SlackPageList({
       />
     );
   return (
-    <SlackPageQueryBody
-      query={query}
-      failedTitle={gt("Couldn't load conversations")}
-      pending={<SlackPagePendingList query={query} />}
-    >
+    <SlackPageQueryBody query={query} failedTitle={gt("Couldn't load conversations")}>
       {(list) => (
         <>
           {list.stale && list.rows.length > 0 ? (

@@ -476,7 +476,7 @@ export const make = Effect.gen(function* () {
   const listConversations = Effect.fn("SlackReads.listConversations")(function* ({
     tab,
   }: SlackListInput) {
-    const { cache, stale, epoch, team, prepared } = yield* locks[tab].withPermits(1)(
+    const { cache, stale, epoch, prepared } = yield* locks[tab].withPermits(1)(
       Effect.gen(function* () {
         const loaded = yield* loadCache(tab);
         const { cache, team } = loaded;
@@ -509,7 +509,7 @@ export const make = Effect.gen(function* () {
       { concurrency: INFO_CONCURRENCY },
     );
     const current = yield* Ref.get(state);
-    if (current.epoch !== epoch || current.current?.teamId !== team) return yield* identityChanged;
+    if (current.epoch !== epoch) return yield* identityChanged;
     return {
       tab,
       rows: rows.sort((a, b) => compareSlackTs(b.ts, a.ts)),

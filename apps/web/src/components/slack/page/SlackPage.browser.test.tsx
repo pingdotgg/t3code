@@ -598,10 +598,15 @@ it("gives another pending tab its own deadline and surfaces a Slack error after 
   await expect.element(busyView).not.toBeInTheDocument();
   const retry = screen.getByRole("button", { name: "Try again" });
   await expect.element(retry).toBeEnabled();
-  state.lists.threads = AsyncResult.initial(true);
+  state.lists.threads = AsyncResult.waiting(busy(12));
   await userEvent.click(retry);
-  expect(skeletons(screen)).toBe(12);
   expect(state.listReads).toEqual(["dms", "threads", "threads", "threads"]);
+  await expect.element(retry).toBeDisabled();
+  await act(() => vi.advanceTimersByTime(29_999));
+  await expect.element(retry).toBeDisabled();
+  await act(() => vi.advanceTimersByTime(1));
+  await expect.element(retry).toBeEnabled();
+  await expect.element(screen.getByText("Slack is busy. Try again in 12 seconds.")).toBeVisible();
 });
 
 it("marks a stale list as possibly out of date", async () => {

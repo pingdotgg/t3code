@@ -491,9 +491,52 @@ describe("SlackReads.listConversations cache", () => {
       }),
   );
 
-  it.effect.each(["search", "channel info"] as const)(
-    "discards a list when the account changes during %s",
-    (stage) =>
+  it.effect.each([
+    {
+      name: "another account",
+      stage: "search",
+      from: ident,
+      to: { userId: otherUser, teamId: otherTeam },
+      discarded: true,
+    },
+    {
+      name: "another account",
+      stage: "channel info",
+      from: ident,
+      to: { userId: otherUser, teamId: otherTeam },
+      discarded: true,
+    },
+    {
+      name: "the team becoming known for the same user",
+      stage: "search",
+      from: { userId: me, teamId: undefined },
+      to: ident,
+      discarded: false,
+    },
+    {
+      name: "the team becoming known for the same user",
+      stage: "channel info",
+      from: { userId: me, teamId: undefined },
+      to: ident,
+      discarded: false,
+    },
+    {
+      name: "the team becoming unknown for the same user",
+      stage: "search",
+      from: ident,
+      to: { userId: me, teamId: undefined },
+      discarded: false,
+    },
+    {
+      name: "the team becoming unknown for the same user",
+      stage: "channel info",
+      from: ident,
+      to: { userId: me, teamId: undefined },
+      discarded: false,
+    },
+  ] as const)(
+    "a list during $stage with $name is discarded: $discarded",
+    ({ stage, from, to, discarded }) =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -512,15 +555,28 @@ describe("SlackReads.listConversations cache", () => {
               Effect.as({ channel: { id: "DADA", is_im: true } }),
             ),
         });
-        yield* reads.setIdentity(ident);
+        yield* reads.setIdentity(from);
         const pending = yield* reads
           .listConversations({ tab: "dms" })
           .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(started);
+        if (!discarded) {
+          yield* reads.setIdentity(to);
+          yield* Deferred.succeed(release, undefined);
+          const result = yield* Fiber.join(pending);
+          expect(result._tag === "Success" ? result.success.rows : undefined).toMatchObject([
+            {
+              key: "DADA@20.000000",
+              preview: "Lunch @me?",
+              conversation: from.teamId === undefined ? { id: "DADA" } : { teamId: team },
+            },
+          ]);
+          return;
+        }
         const queued = yield* reads
           .listConversations({ tab: "dms" })
           .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* reads.setIdentity({ userId: otherUser, teamId: otherTeam });
+        yield* reads.setIdentity(to);
         switched = true;
         yield* Deferred.succeed(release, undefined);
         expect(yield* Fiber.join(pending)).toMatchObject({

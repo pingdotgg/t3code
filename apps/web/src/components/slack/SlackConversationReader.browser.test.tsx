@@ -621,12 +621,22 @@ it.each(["settlement", "unmount"] as const)("clears the pending deadline on %s",
 it.each(["unavailable", "failed"] as const)(
   "shows Couldn't load for %s, and Try again settles on the same error",
   async (reason) => {
-    const { registry } = setup(slackFailure(reason));
+    const { registry, setConversation } = setup(slackFailure(reason));
     await using screen = await render(reader(registry));
     await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await expect.element(retry).toBeEnabled();
+
+    using _timers = fakeTimers();
+    await setConversation(AsyncResult.waiting(slackFailure(reason)));
+    await expect.element(retry).toBeDisabled();
+    await act(() => vi.advanceTimersByTime(29_999));
+    await expect.element(retry).toBeDisabled();
+    await act(() => vi.advanceTimersByTime(1));
+    await expect.element(retry).toBeEnabled();
+    await expect.element(screen.getByText("Couldn't load this conversation")).toBeVisible();
   },
 );
 
