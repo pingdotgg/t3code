@@ -181,7 +181,7 @@ function GitHubSection(props: {
           connectLabel === null ? null : (
             <Button
               size="xs"
-              variant="outline"
+              variant={row?.action === "connect" ? "default" : "outline"}
               onClick={() => {
                 setProblem(null);
                 setSheet(true);
@@ -546,7 +546,7 @@ function AppSetUp(props: {
                   {view.canCreate ? (
                     <Button
                       size="xs"
-                      variant="outline"
+                      variant="ghost"
                       onClick={() => {
                         setCreating({ started: null, problem: null });
                         void actions

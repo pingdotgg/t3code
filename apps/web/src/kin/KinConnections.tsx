@@ -367,9 +367,35 @@ function ConnectionsBody(
     })
     .toSorted((a, b) => a.fine - b.fine);
 
+  const providerSection = ({ preset, list }: (typeof byProvider)[number], index: number) => (
+    <KinSettingsSection
+      key={preset}
+      title={MAIL.providerAccounts(preset)}
+      // With several company mailboxes and no rule yet, a search for mail rules lands here.
+      {...(index === 0 ? { searchId: searchableSetting("kin-mail-rules").id } : {})}
+    >
+      {list.map((account) => {
+        const address = account.accountLabel ?? account.label;
+        const label =
+          account.label === address || account.label === kinConnectionProvider(account)
+            ? undefined
+            : account.label;
+        return openRow(
+          account,
+          address,
+          label === undefined ? MINE.companys : `${label} · ${MINE.companys}`,
+        );
+      })}
+    </KinSettingsSection>
+  );
+  // An account that needs signing in comes before everything else on the page.
+  const needing = byProvider.filter((group) => group.fine === 0);
+  const fine = byProvider.filter((group) => group.fine !== 0);
+
   return (
     <KinSettingsPage purpose={COPY.purpose}>
       <div className="flex flex-col gap-5">
+        {needing.map(providerSection)}
         <KinMyMailbox environmentId={environmentId} orgId={orgId} />
         <KinPeopleMailboxes
           environmentId={environmentId}
@@ -422,6 +448,7 @@ function ConnectionsBody(
                   key={one.permission}
                   wrap
                   title={one.title}
+                  detail={one.row.value === null ? MAIL.differsByAccount : undefined}
                   control={
                     <KinSettingsChoice
                       label={`${one.title}, every account`}
@@ -436,27 +463,7 @@ function ConnectionsBody(
             )
           )}
         </KinSettingsSection>
-        {byProvider.map(({ preset, list }, index) => (
-          <KinSettingsSection
-            key={preset}
-            title={MAIL.providerAccounts(preset)}
-            // With several company mailboxes and no rule yet, a search for mail rules lands here.
-            {...(index === 0 ? { searchId: searchableSetting("kin-mail-rules").id } : {})}
-          >
-            {list.map((account) => {
-              const address = account.accountLabel ?? account.label;
-              const label =
-                account.label === address || account.label === kinConnectionProvider(account)
-                  ? undefined
-                  : account.label;
-              return openRow(
-                account,
-                address,
-                label === undefined ? MINE.companys : `${label} · ${MINE.companys}`,
-              );
-            })}
-          </KinSettingsSection>
-        ))}
+        {fine.map((group, index) => providerSection(group, needing.length + index))}
       </div>
       <KinGitHubConnect
         environmentId={environmentId}
@@ -664,7 +671,7 @@ function AddDialog(props: {
                 </div>
               ) : null}
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor={ids.name}>{COPY.nameLabel}</Label>
+                <Label htmlFor={ids.name}>{custom ? COPY.nameLabel : COPY.nameOptional}</Label>
                 <Input
                   id={ids.name}
                   value={draft.label}
@@ -831,7 +838,11 @@ function AddDialog(props: {
               {KIN_SETTINGS_COPY.cancel}
             </Button>
             {setup || waiting !== null ? null : (
-              <Button type="submit" disabled={busy} aria-busy={busy}>
+              <Button
+                type="submit"
+                disabled={busy || (!signIn && !custom && draft.key.trim() === "")}
+                aria-busy={busy}
+              >
                 {busy ? COPY.connecting : signIn ? COPY.signIn : COPY.connect}
               </Button>
             )}

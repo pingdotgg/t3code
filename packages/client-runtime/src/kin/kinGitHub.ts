@@ -27,7 +27,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinFailureText } from "./kinAnswers.ts";
-import type { KinConnectionTone } from "./kinConnections.ts";
+import { KIN_KEY_KEPT, type KinConnectionTone } from "./kinConnections.ts";
 import { kinCount } from "./kinCount.ts";
 
 /**
@@ -38,7 +38,7 @@ export const KIN_GITHUB_COPY = {
   title: "GitHub",
   intro:
     "Your own GitHub login. Kin watches your repositories with it, and agents can clone, push and open pull requests wherever your account can.",
-  purpose: "Your GitHub login, the repositories Kin watches, and who agents work as there.",
+  purpose: "Your GitHub login, and who agents work as there.",
   open: "Open",
   accountTitle: "Your account",
   disconnectRow: "Disconnect GitHub",
@@ -62,8 +62,7 @@ export const KIN_GITHUB_COPY = {
   codeInstead: "Sign in with a code instead",
   tokenLabel: "Personal access token (classic)",
   tokenPlaceholder: "ghp_…",
-  tokenHint:
-    "Make one in GitHub under Settings → Developer settings → Tokens (classic), with repo, read:org and workflow. It goes to your Kin and is never shown again.",
+  tokenHint: `Make one in GitHub under Settings → Developer settings → Tokens (classic), with repo, read:org and workflow. ${KIN_KEY_KEPT}`,
   tokenConnect: "Connect with token",
   connecting: "Connecting…",
   disconnectTitle: "Disconnect GitHub?",
@@ -850,10 +849,13 @@ export function kinGitHubAgentsView(
   };
   if (agents.as === "owner")
     return {
-      headline: `Agents work on GitHub as ${you}.`,
+      headline:
+        ownerLogin === null
+          ? "Once you connect, agents work on GitHub as you."
+          : `Agents work on GitHub as ${you}.`,
       detail:
         agents.problem ??
-        "Kin has no GitHub App yet, so their commits, pull requests and reviews carry your name, signed with the agent's.",
+        "Kin has no GitHub App yet, so their commits, pull requests and reviews carry your name, with the agent's name added.",
       installUrl: null,
       ...extras,
       uses,
@@ -871,7 +873,7 @@ export function kinGitHubAgentsView(
           : `Agents work on GitHub as ${app} on ${agents.installed} of ${agents.watched} watched repos.`;
   const detail =
     agents.watched > 0 && agents.installed === 0
-      ? `Their commits, pull requests and reviews there carry your name, signed with the agent's. Once ${app} is on a repo, its work there shows the App as the author.`
+      ? `Their commits, pull requests and reviews there carry your name, with the agent's name added. Once ${app} is on a repo, its work there shows the App as the author.`
       : missing > 0
         ? `On ${repoList(agents.without, missing)}, their work goes out as ${you}. An agent also works as you, one command at a time, when the App can't do something or you ask it to.`
         : "Their commits, pull requests and reviews show the App as the author. An agent works as you, one command at a time, only when the App can't do something or you ask it to.";

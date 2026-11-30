@@ -6,6 +6,7 @@ import {
   kinAddableServices,
   kinConnectionChange,
   kinConnectionDraft,
+  kinIsMailConnection,
   kinIsOwnerClientService,
   kinServiceNote,
   type KinConnectionDraft,
@@ -258,6 +259,7 @@ function AddForm(props: {
                       </View>
                     ))}
                     <ListActionRow
+                      tone="accent"
                       label={`${COPY.copy}: ${COPY.redirectLabel}`}
                       onPress={() =>
                         void tryCopyTextWithHaptic(view.signInAddress, { target: "address" })
@@ -290,6 +292,7 @@ function AddForm(props: {
                   </Field>
                   <ListSection>
                     <ListActionRow
+                      tone="accent"
                       label={COPY.saveClient}
                       loading={busy}
                       onPress={() => void saveClient()}
@@ -299,11 +302,16 @@ function AddForm(props: {
               ) : signIn && clientSetup !== null && !ownClient ? (
                 <ListSection>
                   <ListActionRow
+                    tone="accent"
                     label={clientSetup.changeClient}
                     onPress={() => setChangingClient(true)}
                   />
                   {accountClient === null ? null : (
-                    <ListActionRow label={accountClient.label} onPress={() => setOwnClient(true)} />
+                    <ListActionRow
+                      tone="accent"
+                      label={accountClient.label}
+                      onPress={() => setOwnClient(true)}
+                    />
                   )}
                 </ListSection>
               ) : null}
@@ -338,6 +346,7 @@ function AddForm(props: {
                   </Field>
                   <ListSection>
                     <ListActionRow
+                      tone="accent"
                       label={COPY.usualClient}
                       onPress={() => {
                         setOwnClient(false);
@@ -365,7 +374,11 @@ export function KinConnectionEditScreen({ route }: StaticScreenProps<KinConnecti
   const connectionId = decodeConnectionId(route.params);
   const edit = route.params.edit;
   const title =
-    edit === "rename" ? COPY.renameTitle : edit === "note" ? COPY.noteTitle : COPY.replaceKeyTitle;
+    edit === "rename"
+      ? COPY.renameTitle(true)
+      : edit === "note"
+        ? COPY.noteTitle
+        : COPY.replaceKeyTitle;
   return target === null || connectionId === null ? (
     <KinConnectionsMissing title={title} sheet />
   ) : edit === "note" ? (
@@ -497,7 +510,11 @@ function EditForm(props: {
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <AppBar
-        title={props.rename ? COPY.renameTitle : COPY.replaceKeyTitle}
+        title={
+          props.rename
+            ? COPY.renameTitle(detail === null || kinIsMailConnection(detail.connection))
+            : COPY.replaceKeyTitle
+        }
         onClose={() => navigation.goBack()}
         confirm={{
           label: COPY.save,
@@ -515,7 +532,13 @@ function EditForm(props: {
         >
           {problem === null ? null : <ErrorBanner message={problem} />}
           {props.rename ? (
-            <Field input={nameInput} label={COPY.nameLabel}>
+            <Field
+              input={nameInput}
+              label={COPY.nameLabel}
+              {...(detail !== null && kinIsMailConnection(detail.connection)
+                ? { hint: COPY.renameHint }
+                : {})}
+            >
               <TextInput
                 ref={nameInput}
                 accessibilityLabel={COPY.nameLabel}

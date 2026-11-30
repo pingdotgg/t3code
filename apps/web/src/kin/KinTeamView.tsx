@@ -256,18 +256,16 @@ function KinTeamBody(props: KinTeamTarget) {
       </KinSettingsSubpage>
     );
   return (
-    <KinSettingsPage
-      purpose={KIN_TEAM_PAGE.purpose}
-      action={
-        <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-          <PlusIcon />
-          {KIN_TEAM_ADD}
-        </Button>
-      }
-    >
-      <KinTalkToSection environmentId={environmentId} orgId={orgId} />
+    <KinSettingsPage purpose={KIN_TEAM_PAGE.purpose}>
       <KinSettingsSection
         title={KIN_TEAM_PAGE.people}
+        action={
+          // Alone, adding someone is the one thing to do here.
+          <Button size="xs" variant={alone ? "default" : "outline"} onClick={() => setAdding(true)}>
+            <PlusIcon />
+            {KIN_TEAM_ADD}
+          </Button>
+        }
         {...(reachNone
           ? { description: KIN_TEAM_PAGE.reachNone, searchId: "kin-who-can-message" }
           : {})}
@@ -308,6 +306,8 @@ function KinTeamBody(props: KinTeamTarget) {
         )}
       </KinSettingsSection>
       {reachList ? <KinReachList environmentId={environmentId} orgId={orgId} /> : null}
+      {/* Agents everyone can use mean nothing until there is someone besides you. */}
+      {alone ? null : <KinTalkToSection environmentId={environmentId} orgId={orgId} />}
       {inviteDialog}
     </KinSettingsPage>
   );

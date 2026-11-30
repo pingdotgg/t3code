@@ -72,7 +72,7 @@ export const KIN_COMPANY = {
 /** Web Settings → Company details, said to whoever runs the company. */
 export const KIN_COMPANY_SETTINGS = {
   purpose:
-    "Your company on paper, as invoices and receipts show it, seen only by you and your co-owners.",
+    "Your company's details for invoices and receipts. Only you and your co-owners see them.",
   company: "Company",
   companyDetail: "Agents read these only for work that needs them, like an invoice.",
   bank: "Bank account",
@@ -80,6 +80,8 @@ export const KIN_COMPANY_SETTINGS = {
   legalName: "Name and address",
   notSet: "Not set",
   editTitle: "Edit company details",
+  /** The first time, while nothing is filled in. */
+  add: "Add company details",
   save: "Save details",
   countryHelp: "Type a country's name or code, such as India or GB.",
   exportRow: "Download everything",

@@ -367,17 +367,19 @@ function ConnectDialog(props: {
                     onChange={(event) => setKey(event.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
+                    {view.service.setup}{" "}
+                    <a
+                      className="font-medium text-primary underline-offset-2 hover:underline"
+                      href={view.service.keyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {COPY.openService(view.service.label)}
+                    </a>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
                     {COPY.keyHint(view.service.label)}
                   </p>
-                  <p className="text-xs text-muted-foreground">{view.service.setup}</p>
-                  <a
-                    className="self-start text-xs font-medium text-primary underline-offset-2 hover:underline"
-                    href={view.service.keyUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {COPY.openService(view.service.label)}
-                  </a>
                 </div>
               </>
             ) : (

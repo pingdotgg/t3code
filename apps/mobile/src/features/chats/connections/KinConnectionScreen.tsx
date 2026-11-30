@@ -209,6 +209,7 @@ function ConnectionRecord(props: {
           {connection.kind === "builtin" ? (
             <ListSection title={COPY.accountTitle} footer={COPY.noteHint}>
               <ListActionRow
+                tone="accent"
                 label={connection.note ?? COPY.noteAdd}
                 description={connection.note == null ? COPY.noteNone : COPY.noteEdit}
                 onPress={() =>
@@ -239,6 +240,7 @@ function ConnectionRecord(props: {
           <ListSection title={COPY.toolsTitle} footer={COPY.toolsDetail}>
             {changed.length > 1 ? (
               <ListActionRow
+                tone="accent"
                 label={COPY.acceptAll}
                 loading={busy === "accept"}
                 disabled={busy !== null}
@@ -251,6 +253,7 @@ function ConnectionRecord(props: {
             ) : null}
             {suggested.length > 0 ? (
               <ListActionRow
+                tone="accent"
                 label={`${COPY.suggested} (${suggested.length})`}
                 loading={busy === "suggested"}
                 disabled={busy !== null}
@@ -308,6 +311,7 @@ function ConnectionRecord(props: {
                         ) : null}
                       </View>
                       <ListActionRow
+                        tone="accent"
                         label={COPY.accept}
                         loading={busy === `accept:${row.name}`}
                         disabled={busy !== null}
@@ -326,6 +330,7 @@ function ConnectionRecord(props: {
               ))
             )}
             <ListActionRow
+              tone="accent"
               label={busy === "refresh" ? COPY.refreshing : COPY.refresh}
               loading={busy === "refresh"}
               disabled={busy !== null}
@@ -380,6 +385,7 @@ function ConnectionRecord(props: {
               : {})}
           >
             <ListActionRow
+              tone="accent"
               label={COPY.rename}
               onPress={() =>
                 navigation.navigate("KinConnectionEdit", { ...props.params, edit: "rename" })
@@ -387,6 +393,7 @@ function ConnectionRecord(props: {
             />
             {connection.auth === "oauth" ? (
               <ListActionRow
+                tone="accent"
                 label={COPY.signInAgain}
                 loading={busy === "signIn"}
                 disabled={busy !== null}
@@ -395,6 +402,7 @@ function ConnectionRecord(props: {
             ) : null}
             {connection.auth === "key" ? (
               <ListActionRow
+                tone="accent"
                 label={COPY.replaceKey}
                 onPress={() =>
                   navigation.navigate("KinConnectionEdit", { ...props.params, edit: "key" })
@@ -402,6 +410,7 @@ function ConnectionRecord(props: {
               />
             ) : null}
             <ListActionRow
+              tone="accent"
               label={connection.paused ? COPY.resume : COPY.pause}
               loading={busy === "pause"}
               disabled={busy !== null}
@@ -412,7 +421,12 @@ function ConnectionRecord(props: {
               }
             />
             {canMove && takes && kinIsMailConnection(connection) ? (
-              <ListActionRow label={MINE.makeMine} disabled={busy !== null} onPress={confirmTake} />
+              <ListActionRow
+                tone="accent"
+                label={MINE.makeMine}
+                disabled={busy !== null}
+                onPress={confirmTake}
+              />
             ) : null}
             <ListActionRow
               tone="danger"

@@ -175,7 +175,7 @@ function KinTeamBody(target: KinTeamTarget) {
                   </View>
                 ))}
                 <View className="border-t border-border-subtle">
-                  <ListActionRow label={KIN_TEAM_ADD} icon="plus" onPress={add} />
+                  <ListActionRow tone="accent" label={KIN_TEAM_ADD} icon="plus" onPress={add} />
                 </View>
               </ListSection>
               <KinReachListSection environmentId={environmentId} orgId={orgId} />
