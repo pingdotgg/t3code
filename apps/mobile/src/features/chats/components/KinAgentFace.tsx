@@ -13,7 +13,6 @@ import Animated, {
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSequence,
   withTiming,
 } from "react-native-reanimated";
@@ -98,6 +97,10 @@ const EASE = Easing.bezier(0.45, 0, 0.55, 1);
 const SWAY = Easing.inOut(Easing.ease);
 const SETTLE = Easing.bezier(0.22, 1, 0.36, 1);
 const BEAT = { none: 0, tilt: 1, breath: 2 } as const;
+const WORKING: ReadonlySet<Pose> = new Set(["thinking", "reading", "writing"]);
+/** A working face moves for this long, then holds its pose until the next beat. */
+const WORK_BEAT_MS = 400;
+const WORK_EVERY_MS = 2400;
 
 function LiveFace(props: {
   readonly seed: string;
@@ -112,25 +115,35 @@ function LiveFace(props: {
   const lid = useSharedValue(0);
   const resting = pose === "idle";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pose's one Reanimated loop or finite move; Reanimated lives outside React
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- plays the pose's beats or its one finite move; Reanimated lives outside React
   useEffect(() => {
     loop.set(0);
-    if (pose === "thinking")
-      loop.set(withRepeat(withTiming(1, { duration: 2400, easing: SWAY }), -1, true));
-    else if (pose === "reading")
-      loop.set(withRepeat(withTiming(1, { duration: 1300, easing: SWAY }), -1, true));
-    else if (pose === "writing")
-      loop.set(withRepeat(withTiming(1, { duration: 450, easing: SWAY }), -1, true));
-    else if (pose === "done") loop.set(withTiming(1, { duration: 620, easing: SETTLE }));
+    if (pose === "done") loop.set(withTiming(1, { duration: 620, easing: SETTLE }));
     else if (pose === "failed") loop.set(withTiming(1, { duration: 520, easing: SETTLE }));
-    return () => cancelAnimation(loop);
+    if (!WORKING.has(pose)) return () => cancelAnimation(loop);
+    // Working is a short beat then stillness, not a loop: every animated frame here is a layout
+    // commit, and the still pose already says thinking, reading or writing between beats.
+    const nod = () =>
+      loop.set(
+        withSequence(
+          withTiming(1, { duration: WORK_BEAT_MS / 2, easing: SWAY }),
+          withTiming(0, { duration: WORK_BEAT_MS / 2, easing: SWAY }),
+        ),
+      );
+    nod();
+    const timer = setInterval(nod, WORK_EVERY_MS);
+    return () => {
+      clearInterval(timer);
+      cancelAnimation(loop);
+      loop.set(0);
+    };
   }, [pose, loop]);
 
   const [shownAt] = useState(() => Date.now());
   const quietSince = props.quietSince === null ? shownAt : Date.parse(props.quietSince);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the resting face's beat timer: one JS timer between beats, none while it cannot move
   useEffect(() => {
-    const beats = createKinFaceBeats((next) => playBeat(next, { beat, beatKind, lid }));
+    const beats = createKinFaceBeats("phone", (next) => playBeat(next, { beat, beatKind, lid }));
     beats.update({ moving: resting, quietSince });
     return beats.dispose;
   }, [resting, quietSince, beat, beatKind, lid]);
@@ -142,7 +155,7 @@ function LiveFace(props: {
     let translateY = 0;
     let scaleX = 1;
     let scaleY = 1;
-    if (pose === "thinking") rotate = interpolate(t, [0, 1], [-5, 5]);
+    if (pose === "thinking") rotate = -5 * t;
     else if (pose === "reading") {
       rotate = 4 * t;
       translateY = (0.75 / 24) * size * t;

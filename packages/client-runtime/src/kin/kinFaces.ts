@@ -236,6 +236,15 @@ const DOZING: ReadonlyArray<readonly [KinFaceBeat, number]> = [
   ["breath", 21_000],
 ];
 
+/** Where a face plays: each client weighs its beats by what a frame of motion costs there. */
+export type KinFaceClient = "web" | "phone";
+
+/**
+ * On the phone every animated frame is a full layout commit, so its costly beats (tilt, breath)
+ * come one in this many awake beats, alternating; the rest are blinks, a cheap cross-fade.
+ */
+const PHONE_COSTLY_EVERY = 8;
+
 /**
  * The `index`th beat of a resting face and how long to wait before it. Awake, a beat every few
  * seconds; after `KIN_FACE_DOZE_AFTER_MS` of quiet, eyes shut and a slow breath now and then.
@@ -243,10 +252,15 @@ const DOZING: ReadonlyArray<readonly [KinFaceBeat, number]> = [
 export function kinFaceBeat(
   index: number,
   quietMs: number,
+  client: KinFaceClient,
 ): { readonly beat: KinFaceBeat; readonly waitMs: number } {
-  const beats = kinFaceDozing(quietMs) ? DOZING : AWAKE;
-  const [beat, waitMs] = beats[Math.abs(Math.trunc(index)) % beats.length]!;
-  return { beat, waitMs };
+  const at = Math.abs(Math.trunc(index));
+  const dozing = kinFaceDozing(quietMs);
+  const beats = dozing ? DOZING : AWAKE;
+  const [beat, waitMs] = beats[at % beats.length]!;
+  if (client === "web" || dozing) return { beat, waitMs };
+  if (at % PHONE_COSTLY_EVERY !== PHONE_COSTLY_EVERY - 1) return { beat: "blink", waitMs };
+  return { beat: Math.trunc(at / PHONE_COSTLY_EVERY) % 2 === 0 ? "tilt" : "breath", waitMs };
 }
 
 const kinFaceDozing = (quietMs: number) => quietMs >= KIN_FACE_DOZE_AFTER_MS;
