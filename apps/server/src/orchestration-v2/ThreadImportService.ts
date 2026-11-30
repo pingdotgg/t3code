@@ -58,26 +58,10 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
   }
 }
 
-/**
- * The thread was imported, but its continuation prompt could not start a run.
- * `rejection` is the orchestrator's own reason when it refused the message.
- */
-export class ThreadImportContinuationError extends Schema.TaggedError<ThreadImportContinuationError>()(
-  "ThreadImportContinuationError",
-  { threadId: ThreadId, rejection: Schema.optional(Schema.String), cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return this.rejection === undefined
-      ? "The thread was imported, but its first message could not start."
-      : `The thread was imported, but its first message could not start: ${this.rejection}`;
-  }
-}
-
 export type ThreadImportError =
   | ThreadImportWriteError
   | ThreadImportOtherLinkError
-  | ThreadImportProjectMismatchError
-  | ThreadImportContinuationError;
+  | ThreadImportProjectMismatchError;
 
 /**
  * Creates a thread here from another environment's conversation. Its history is run-less and
@@ -219,7 +203,7 @@ const make = Effect.gen(function* () {
   const startContinuation = (
     threadId: ThreadId,
     input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
-  ): Effect.Effect<RunId | null, ThreadImportContinuationError> =>
+  ): Effect.Effect<RunId | null> =>
     input.continuationPrompt === undefined
       ? Effect.succeed(null)
       : threads
@@ -248,19 +232,11 @@ const make = Effect.gen(function* () {
                   (run) => run.userMessageId === MessageId.make(`${threadId}:continue`),
                 )?.id ?? null,
             ),
-            Effect.mapError(
-              (cause) =>
-                new ThreadImportContinuationError({
-                  threadId,
-                  // Decider refusals are public; storage and other causes are not.
-                  ...((cause._tag === "OrchestratorDispatchError" ||
-                    cause._tag === "OrchestratorCommandRejectedError") &&
-                  typeof cause.cause === "string" &&
-                  cause.cause.length > 0
-                    ? { rejection: Array.from(cause.cause).slice(0, 1000).join("") }
-                    : {}),
-                  cause,
-                }),
+            // The thread already exists. Confirm the import even if its first run could not start.
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-import.continuation-failed", { threadId, cause }).pipe(
+                Effect.as(null),
+              ),
             ),
           );
 

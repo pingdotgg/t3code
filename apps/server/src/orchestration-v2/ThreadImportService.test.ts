@@ -15,6 +15,7 @@ import * as Ref from "effect/Ref";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -57,7 +58,7 @@ const stores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
-const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>) =>
+const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) =>
   ThreadImportService.layer.pipe(
     Layer.provide(
       Layer.unwrap(
@@ -67,7 +68,17 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>) =>
             getThreadShell: (threadId) => projections.getThreadShell(threadId).pipe(Effect.orDie),
             dispatch: (command) =>
               Ref.update(dispatched, (seen) => [...seen, command.commandId]).pipe(
-                Effect.as({} as never),
+                Effect.andThen(
+                  rejectContinuation
+                    ? Effect.fail(
+                        new OrchestratorDispatchError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          cause: "The model is unavailable.",
+                        }),
+                      )
+                    : Effect.succeed({} as never),
+                ),
               ),
             getThreadRecords: (threadId) =>
               Effect.succeed({
@@ -137,5 +148,19 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
     }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a continuation failure still confirms the imported thread", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const first = yield* imports.importThread(request);
+      assert.isTrue(first.created);
+      assert.isNull(first.runId);
+      const retried = yield* imports.importThread(request);
+      assert.deepEqual(retried, { ...first, created: false });
+    }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
 );
