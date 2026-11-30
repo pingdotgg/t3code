@@ -9,7 +9,23 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { threadRelationshipStatusDotClass } from "./ThreadRelationshipIcon.logic";
+
+// Matches the sidebar status pills so a remote child's approval or input state reads the same.
+function threadRelationshipStatusDotClass(status: string | null): string {
+  if (
+    status === "running" ||
+    status === "in_progress" ||
+    status === "pending" ||
+    status === "waiting"
+  ) {
+    return "bg-info";
+  }
+  if (status === "failed" || status === "error") return "bg-destructive";
+  if (status === "completed") return "bg-success";
+  if (status === "approval") return "bg-amber-500 dark:bg-amber-300/90";
+  if (status === "input") return "bg-indigo-500 dark:bg-indigo-300/90";
+  return "bg-muted-foreground/45";
+}
 
 export function threadRelationshipStatusLabel(
   status: string | null,
