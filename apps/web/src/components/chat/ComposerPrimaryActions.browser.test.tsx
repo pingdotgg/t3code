@@ -194,3 +194,15 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await screen.rerender(collapsed({ canInterrupt: false }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
 });
+
+it("keeps Stop next to Send while a turn runs and the composer has a draft", async () => {
+  const props = setup();
+  await using screen = await render(<ComposerPrimaryActions {...props} hasSendableContent />);
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await act(() =>
+    (
+      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+    ).click(),
+  );
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+});
