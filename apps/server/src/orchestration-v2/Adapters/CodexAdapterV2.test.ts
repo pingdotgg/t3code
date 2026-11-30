@@ -8378,6 +8378,77 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  // Codex persisted the command's result, but its live item/completed never reached T3.
+  it.effect("reconciles a command still running after resume with Codex's persisted result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-bg-resume-missed-completion",
+          entries: [
+            ...backgroundExecTranscript.entries.slice(0, -1),
+            ...backgroundTerminalLive(4),
+            {
+              type: "expect_outbound",
+              label: "thread/resume",
+              frame: {
+                id: 5,
+                method: "thread/resume",
+                params: {
+                  threadId: BG_NATIVE_THREAD,
+                  excludeTurns: true,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "thread/resume",
+              frame: {
+                id: 5,
+                result: { thread: { id: BG_NATIVE_THREAD, updatedAt: 1782622470 }, turns: [] },
+              },
+            },
+            // A fix fetches the outstanding item's persisted state here, without full history.
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-bg-resume-missed-completion"),
+          text: BG_PROMPT,
+        }),
+      );
+      yield* harness.firstTerminal;
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const statuses = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId === BG_COMMAND_ITEM
+          ? [event.turnItem.status]
+          : [],
+      );
+      assert.notEqual(statuses.at(-1), "running");
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("settles a command Codex never completed once its terminal is gone", () =>
     Effect.gen(function* () {
       const settled = yield* Deferred.make<void>();
