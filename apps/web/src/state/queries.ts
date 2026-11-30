@@ -228,11 +228,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   const refs = new Map<string, VcsRef>();
   for (const value of values) {
     for (const ref of value.refs) {
-      const previous = refs.get(ref.name);
-      // Checkout resolves a shared short name to the local branch.
-      if (!ref.isRemote || previous === undefined || previous.isRemote) {
-        refs.set(ref.name, ref);
-      }
+      refs.set(ref.name, ref);
     }
   }
   const first = values[0] ?? null;
