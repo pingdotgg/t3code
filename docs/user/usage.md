@@ -14,6 +14,8 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 - **Codey**: Includes saved terminal, sandbox RPC, and Local ACP sessions, separately from Pi. For ordinary Codey history, the scanner also honors the Codey provider's directory settings, `CODEY_CODING_AGENT_DIR` / `CODEY_CODING_AGENT_SESSION_DIR`, and `sessionDir` in Codey's user settings. Use absolute or `~/` paths for custom session locations.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) and Grok turns without a saved completed-turn record are not included.
 
+The `≈ … tok/s` readout in an active thread estimates how quickly the assistant's visible reply is streaming. It excludes hidden reasoning and tool output, disappears when text stops streaming, and is not used for the token totals or costs in Usage.
+
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.

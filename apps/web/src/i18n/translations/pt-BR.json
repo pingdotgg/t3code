@@ -3713,6 +3713,7 @@
   "03c1eb603c112f47": "Não enviar",
   "653405e4ed498d9f": "Enviar",
   "76cf478e5674fd12": "{count, plural, one {{count} correspondência} other {{count} correspondências}}",
+  "316c7ec15f89c75b": "Estimativa de tokens de saída por segundo",
   "262955d6eb632f9b": "A API da área de transferência não está disponível ao copiar o link de convidado.",
   "f1a4f2b04cdbb4ef": "Falha ao copiar o link de convidado para a área de transferência.",
   "cf3490a604e44d31": "Não foi possível criar um link de convidado.",

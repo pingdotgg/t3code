@@ -14,7 +14,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -28,7 +28,7 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -131,6 +131,91 @@ describe("sameThreadStructure", () => {
 
   it("sees changes outside the turn items", () => {
     expect(sameThreadStructure(before, { ...before, runs: [] })).toBe(false);
+  });
+});
+
+describe("generationSpeedAtom", () => {
+  function meter() {
+    const projection = withItem(assistant);
+    const source = Atom.make(
+      AsyncResult.success<EnvironmentThreadState>({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(projection),
+        status: "live",
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => source);
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
+    const registry = AtomRegistry.make();
+    const speed = details.generationSpeedAtom(ref, RunId.make("run-1"));
+    registry.mount(speed);
+    return {
+      read: () => registry.get(speed),
+      push: (items: OrchestrationV2TurnItem[], status: "live" | "synchronizing" = "live") =>
+        registry.set(
+          source,
+          AsyncResult.success({
+            ...EMPTY_ENVIRONMENT_THREAD_STATE,
+            data: Option.some({ ...projection, turnItems: items }),
+            status,
+          }),
+        ),
+      dispose: () => registry.dispose(),
+    };
+  }
+
+  it("smooths only visible text growth from its run and clears when it goes quiet", () => {
+    vi.useFakeTimers({ now: 0 });
+    const sample = meter();
+    try {
+      const other = { ...assistant, runId: RunId.make("other-run"), text: "other".repeat(300) };
+      const text = assistant.text + "write ".repeat(20);
+      expect(sample.read()).toBeNull();
+      sample.push([{ ...assistant, text }, other]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(30);
+      sample.push([{ ...assistant, text: text + "速度".repeat(10) }, other]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(22.5);
+      vi.advanceTimersByTime(4_000);
+      expect(sample.read()).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      sample.push([{ ...assistant, text: text + "速度".repeat(10) + "more".repeat(12) }, other]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(12);
+    } finally {
+      sample.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not count message rewrites, reconnect catch-up, or terminal bodies", () => {
+    vi.useFakeTimers({ now: 0 });
+    const sample = meter();
+    try {
+      const first = assistant.text + "next".repeat(10);
+      sample.push([{ ...assistant, text: first }]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(10);
+      sample.push([{ ...assistant, text: "" }]);
+      expect(sample.read()).toBeNull();
+      sample.push([{ ...assistant, text: first }]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(10.8);
+      const caughtUp = { ...assistant, text: "replacement".repeat(300) };
+      sample.push([caughtUp], "synchronizing");
+      sample.push([caughtUp]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBeNull();
+      sample.push([{ ...caughtUp, text: caughtUp.text + "more".repeat(12) }]);
+      vi.advanceTimersByTime(1_000);
+      expect(sample.read()).toBe(12);
+      sample.push([{ ...caughtUp, streaming: false, text: "final".repeat(300) }]);
+      expect(sample.read()).toBeNull();
+    } finally {
+      sample.dispose();
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -320,6 +320,7 @@ import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ActiveStepsBar } from "./chat/ActiveStepsBar";
+import { GenerationSpeedBadge } from "./chat/GenerationSpeedBadge";
 import { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -2169,18 +2170,19 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  const workingRunId = isWorking
+    ? (activeRunningTurnId ??
+      (activeActivityRun && ACTIVE_RUN_STATUSES.has(activeActivityRun.status)
+        ? activeActivityRun.runId
+        : null))
+    : null;
   const activeSteps = isDraftHeroState
     ? null
-    : deriveActiveSteps(
-        serverVisibleTurnItems,
-        isWorking
-          ? (activeRunningTurnId ??
-              (activeActivityRun && ACTIVE_RUN_STATUSES.has(activeActivityRun.status)
-                ? activeActivityRun.runId
-                : null))
-          : null,
-        serverProjection?.runs ?? [],
-      );
+    : deriveActiveSteps(serverVisibleTurnItems, workingRunId, serverProjection?.runs ?? []);
+  const generation =
+    routeThreadDetailRef && workingRunId
+      ? { thread: routeThreadDetailRef, runId: workingRunId }
+      : null;
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -3654,6 +3656,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              generation={activeSteps?.isWorking ? null : generation}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -3713,7 +3716,15 @@ export default function ChatView(props: ChatViewProps) {
                     progress={activeSteps}
                     activeWorkStartedAt={activeWorkStartedAt}
                     environmentId={activeThread.environmentId}
+                    generation={generation}
                   />
+                ) : null}
+                {embedded && generation && !activeSteps?.isWorking ? (
+                  <div className="chat-composer-lane shrink-0">
+                    <div className="chat-content-lane flex justify-end">
+                      <GenerationSpeedBadge {...generation} className="mt-2" />
+                    </div>
+                  </div>
                 ) : null}
                 <ThreadTimeline
                   pendingApprovals={pendingApprovals}

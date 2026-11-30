@@ -134,7 +134,7 @@ export function ActiveTaskSteps({ progress }: { readonly progress: ActiveTaskPro
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: cardBorder,
         borderTopColor: stockDark ? "rgba(194, 173, 255, 0.33)" : cardBorder,
-        backgroundColor: stockDark ? undefined : colors["--color-card"],
+        backgroundColor: colors["--color-card"],
         boxShadow: dark ? "0 -3px 14px rgba(4, 3, 12, 0.35)" : "0 -2px 10px rgba(33, 22, 47, 0.07)",
       }}
     >
