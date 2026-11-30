@@ -2490,11 +2490,18 @@ describe("question answer paths", () => {
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
               '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame ooo:display="printer"><draw:text-box><text:p>Printed handout only</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="PrintOnly"><draw:text-box><text:p>Print-only layer</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="layout"><draw:text-box><text:p>Layout layer</text:p></draw:text-box></draw:frame>' +
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",
+            "styles.xml":
+              '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set>' +
+              '<draw:layer draw:name="layout"/><draw:layer draw:name="PrintOnly" draw:display="printer"/>' +
+              "</draw:layer-set></office:master-styles></office:document-styles>",
           },
           expected: [],
-          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
+          exact: "## Slide 1\nVisible slide text\nScreen-only text\nLayout layer\nForeign display",
         },
         {
           ext: "ods",
