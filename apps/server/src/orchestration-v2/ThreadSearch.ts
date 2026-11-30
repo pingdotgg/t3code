@@ -44,7 +44,12 @@ import {
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import { messageAuthor, pickerAnswerHitsQuery, userAuthoredFirst } from "./ForkFleetSearch.ts"; // fork: fleet-search
+import {
+  mergeRankedMatches,
+  messageAuthor,
+  pickerAnswerHitsQuery,
+  userAuthoredFirst,
+} from "./ForkFleetSearch.ts"; // fork: fleet-search
 
 // When the user last wrote in the thread aliased `threads`, as the clients
 // rank recency; agent notices in the user role do not count.
@@ -679,6 +684,25 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  // fork: fleet-search. A bot searches by topic, often a bot's name, so a thread whose title
+  // matches still gives its messages when the titles leave room. A read of its own keeps a busy
+  // titled thread from crowding the others out of the hit limit.
+  const titledThreadMessages = Effect.fn("ThreadSearch.titledThreadMessages")(function* (
+    input: { readonly query: string; readonly projectId?: ProjectId | undefined },
+    titled: ReadonlySet<ThreadId>,
+    room: boolean,
+  ) {
+    if (!room || titled.size === 0) return [];
+    const { matches } = yield* searchMessages({
+      query: input.query,
+      limit: 50,
+      projectIds: input.projectId === undefined ? null : [input.projectId],
+      picks: false,
+      fleet: true,
+    });
+    return matches.filter((match) => titled.has(match.threadId));
+  });
+
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
   )(function* (input) {
@@ -729,7 +753,9 @@ export const make = Effect.gen(function* () {
       picks: false,
       fleet: true, // fork: fleet-search
     });
-    const messageHits = matches
+    // fork: fleet-search
+    const titledMatches = yield* titledThreadMessages(input, shown, titleHits.length < limit);
+    const messageHits = mergeRankedMatches(matches, titledMatches)
       .filter((match) => subjectById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
         ...match,
@@ -737,7 +763,8 @@ export const make = Effect.gen(function* () {
       }));
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
-    const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
+    const untitled = messageHits.filter((match) => !shown.has(match.threadId)).length; // fork: fleet-search
+    const messageSlots = Math.min(untitled, Math.floor(limit / 5));
     return {
       matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
     };

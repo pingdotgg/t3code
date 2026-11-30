@@ -127,3 +127,31 @@ export const userAuthoredFirst = <
       Number(right.quality >= MESSAGE_PREFIX) - Number(left.quality >= MESSAGE_PREFIX) ||
       Number(right.row.author === "user") - Number(left.row.author === "user"),
   );
+
+/**
+ * Two ranked lists of message hits as one, each keeping its own order: at each step the better
+ * head goes first, a word match over a weaker one, then the user's words, then the newer.
+ */
+export const mergeRankedMatches = <
+  T extends {
+    readonly quality: number;
+    readonly author: ForkThreadSearchAuthor;
+    readonly messageCreatedAt: string | null;
+  },
+>(
+  left: ReadonlyArray<T>,
+  right: ReadonlyArray<T>,
+) => {
+  const before = (a: T, b: T) =>
+    Number(b.quality >= MESSAGE_PREFIX) - Number(a.quality >= MESSAGE_PREFIX) ||
+    Number(b.author === "user") - Number(a.author === "user") ||
+    (b.messageCreatedAt ?? "").localeCompare(a.messageCreatedAt ?? "");
+  const merged: T[] = [];
+  let l = 0;
+  let r = 0;
+  while (l < left.length || r < right.length) {
+    const takeRight = l === left.length || (r < right.length && before(right[r]!, left[l]!) < 0);
+    merged.push(takeRight ? right[r++]! : left[l++]!);
+  }
+  return merged;
+};

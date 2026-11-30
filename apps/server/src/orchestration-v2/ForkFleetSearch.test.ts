@@ -56,7 +56,11 @@ const createProject = (projectId: ProjectId) =>
 const thread = (
   threadId: ThreadId,
   projectId: ProjectId,
-  overrides: { readonly archivedAt?: DateTime.Utc; readonly settledAt?: DateTime.Utc } = {},
+  overrides: {
+    readonly archivedAt?: DateTime.Utc;
+    readonly settledAt?: DateTime.Utc;
+    readonly title?: string;
+  } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
   type: "thread.created",
@@ -68,7 +72,7 @@ const thread = (
     creationSource: "web",
     id: threadId,
     projectId,
-    title: "Untitled",
+    title: overrides.title ?? "Untitled",
     providerInstanceId,
     modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
     runtimeMode: "full-access",
@@ -166,6 +170,35 @@ it.layer(layerTest)("fork fleet search", (it) => {
         [[bot, "user", "bot-sent", DateTime.formatIso(at(2))]],
       );
       assert.deepStrictEqual((yield* search.search({ query: "lighthouse" })).matches, []);
+    }),
+  );
+
+  it.effect("still reads the messages of a thread whose title matches, ranked with the rest", () =>
+    Effect.gen(function* () {
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:titled");
+      const bot = ThreadId.make("thread:scheduler-bot");
+      const other = ThreadId.make("thread:scheduler-other");
+      yield* createProject(project);
+      yield* apply([
+        thread(bot, project, { title: "Scheduler" }),
+        message(bot, "scheduler-rule", "user", "the scheduler never books before 9am", {
+          minute: 2,
+        }),
+        thread(other, project),
+        message(other, "scheduler-ask", "assistant", "asked the scheduler for a slot", {
+          minute: 3,
+        }),
+      ]);
+      const { matches } = yield* search.searchThreads({ query: "scheduler", projectId: project });
+      assert.deepStrictEqual(
+        matches.map((match) => [match.threadId, match.source, match.author]),
+        [
+          [bot, "title", undefined],
+          [bot, "user", "user"],
+          [other, "assistant", "agent"],
+        ],
+      );
     }),
   );
 
