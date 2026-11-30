@@ -274,17 +274,18 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord, sourcePath?: string, transcriptPath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const sessions = this.#options.sessions;
     if (sessions !== undefined) {
-      const inWindow = sessions
-        .get(input.sessionId)
-        ?.some(
-          (window) =>
-            window.startMs <= input.timestampMs &&
-            (window.endMs === null || input.timestampMs < window.endMs),
-        );
+      const sessionWindows =
+        sessions.get(input.sessionId) ??
+        (transcriptPath === undefined ? undefined : sessions.get(transcriptPath));
+      const inWindow = sessionWindows?.some(
+        (window) =>
+          window.startMs <= input.timestampMs &&
+          (window.endMs === null || input.timestampMs < window.endMs),
+      );
       if (inWindow !== true) return false;
     }
     const record = this.#mapModel(input);

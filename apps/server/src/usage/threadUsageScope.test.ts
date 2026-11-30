@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   MessageId,
   NodeId,
   ProviderInstanceId,
@@ -747,7 +748,7 @@ it.effect("counts remote tasks without adding a remote session window", () =>
     const parentRun = makeRun(root, "remote-parent", "remote-root-provider", 10, 20);
     const remoteTask = makeTask(root, "remote-task", parentRun.id, null, {
       remoteChild: {
-        environmentId: "environment:remote",
+        environmentId: EnvironmentId.make("environment:remote"),
         threadId: threadId("remote-target"),
         label: "remote",
       },

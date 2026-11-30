@@ -121,6 +121,28 @@ describe("UsageAggregator", () => {
     expect(summary.buckets.at(-1)?.sourcePath).toBe("inside.jsonl");
   });
 
+  it("matches thread sessions by transcript path when the record session ID differs", () => {
+    const transcriptPath = "/x/s.jsonl";
+    const timestampMs = Date.parse("2026-08-08T12:00:00Z");
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      sessions: new Map([[transcriptPath, [{ startMs: timestampMs, endMs: null }]]]),
+    });
+
+    expect(
+      aggregator.add(
+        record({ sessionId: "transcript-uuid", timestampMs }),
+        undefined,
+        transcriptPath,
+      ),
+    ).toBe(true);
+    expect(aggregator.add(record({ sessionId: "transcript-uuid", timestampMs }))).toBe(false);
+    expect(aggregator.finish().buckets.reduce((sum, bucket) => sum + bucket.records, 0)).toBe(1);
+  });
+
   it("merges partial copies of a key by channel maximum in the first copy's bucket", () => {
     const zeroTotals = {
       uncachedInputTokens: 0,

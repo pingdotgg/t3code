@@ -112,6 +112,7 @@ interface TranscriptSource {
   readonly provider: UsageProviderKind;
   readonly format: TranscriptUsageFormat<unknown>;
   readonly dir: string;
+  readonly sourceDir?: string;
   readonly volumeId: string;
   readonly physicalSourceId?: string;
   readonly fileName?: string;
@@ -474,8 +475,9 @@ export const make = Effect.gen(function* () {
         yield* usageInstances(driver, settings),
         (instance) => reader.directories(instance, { awaitRefresh }),
       );
-      for (const { dir: directory, fileName, refreshing } of directories.flat()) {
+      for (const { dir: directory, sourceDir, fileName, refreshing } of directories.flat()) {
         if (refreshing) {
+          if (sourceDir !== undefined) continue;
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -487,6 +489,10 @@ export const make = Effect.gen(function* () {
         const dir = yield* fileSystem
           .realPath(directory)
           .pipe(Effect.orElseSucceed(() => previous?.dir ?? directory));
+        const resolvedSourceDir =
+          sourceDir === undefined
+            ? undefined
+            : yield* fileSystem.realPath(sourceDir).pipe(Effect.orElseSucceed(() => sourceDir));
         const currentVolumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
         const hasRetainedHistory = fileCache
           .entries()
@@ -514,6 +520,7 @@ export const make = Effect.gen(function* () {
           provider,
           format,
           dir,
+          ...(resolvedSourceDir === undefined ? {} : { sourceDir: resolvedSourceDir }),
           volumeId,
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
@@ -754,6 +761,7 @@ export const make = Effect.gen(function* () {
   interface ScannedDir {
     readonly provider: UsageProviderKind;
     readonly dir: string;
+    readonly sourceDir?: string;
     readonly volumeId: string;
     readonly physicalSourceId?: string;
     readonly hostId?: string;
@@ -776,10 +784,11 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
+    const { provider, format, dir, sourceDir, volumeId, physicalSourceId, fileName } = source;
     const identity = {
       provider,
       dir,
+      ...(sourceDir === undefined ? {} : { sourceDir }),
       volumeId,
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
     };
@@ -1164,35 +1173,33 @@ export const make = Effect.gen(function* () {
     }
     const crossFileSessions = sharedSessions(filesByDir.flat());
 
-    for (const [
-      index,
-      {
-        provider,
-        dir,
-        volumeId,
-        physicalSourceId,
-        files,
-        status,
-        message,
-        refreshing,
-        hostId: sourceHostId,
-      },
-    ] of scannedDirs.entries()) {
-      let scannedFiles = 0;
-      let skippedFiles = 0;
-      let malformedRecords = 0;
-      // Distinct per directory. Buckets carry per-cell session counts, but a
-      // session spans days and models, so clients total this figure instead.
-      const sessionIds = new Set<string>();
-      let counted = false;
+    const sourceStats = scannedDirs.map(({ files, status, message, refreshing }) => ({
+      files,
+      status,
+      messages: message === undefined ? [] : [message],
+      refreshing,
+      scannedFiles: 0,
+      skippedFiles: 0,
+      malformedRecords: 0,
+      sessionIds: new Set<string>(),
+      counted: false,
+    }));
+    const sourceIndexes = new Map<string, number>();
+    for (const [index, { provider, dir }] of scannedDirs.entries()) {
+      const key = `${provider}\0${dir}`;
+      if (!sourceIndexes.has(key)) sourceIndexes.set(key, index);
+    }
+
+    for (const [index, { provider, dir, sourceDir }] of scannedDirs.entries()) {
+      const stats = sourceStats[index]!;
 
       for (const file of filesByDir[index] ?? []) {
-        malformedRecords += file.malformedRecords.length;
+        stats.malformedRecords += file.malformedRecords.length;
         if (file.records.length === 0) {
-          skippedFiles += 1;
+          stats.skippedFiles += 1;
           continue;
         }
-        scannedFiles += 1;
+        stats.scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of file.records) {
           const record = correctedRecord(rawRecord);
@@ -1213,15 +1220,38 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
-            counted = true;
-            if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+          if (aggregator.add(usageRecord, sourceDir ?? dir, file.path)) {
+            stats.counted = true;
+            if (record.sessionId.length > 0) stats.sessionIds.add(record.sessionId);
           }
         }
       }
 
+      if (sourceDir === undefined) continue;
+      const targetIndex = sourceIndexes.get(`${provider}\0${sourceDir}`);
+      if (targetIndex === undefined) continue;
+      const target = sourceStats[targetIndex]!;
+      target.scannedFiles += stats.scannedFiles;
+      target.skippedFiles += stats.skippedFiles;
+      target.malformedRecords += stats.malformedRecords;
+      target.counted ||= stats.counted;
+      target.refreshing ||= stats.refreshing;
+      for (const sessionId of stats.sessionIds) target.sessionIds.add(sessionId);
+      if (stats.status === "failed" || stats.status === "partial") target.status = stats.status;
+      target.messages.push(...stats.messages);
+    }
+
+    for (const [
+      index,
+      { provider, dir, volumeId, physicalSourceId, hostId: sourceHostId, sourceDir },
+    ] of scannedDirs.entries()) {
+      if (sourceDir !== undefined) continue;
+      const stats = sourceStats[index]!;
       const sourceMessage =
-        message ?? (files === null ? "No transcript directory on this environment." : null);
+        [...new Set(stats.messages)].join(" ") ||
+        (stats.files === null && stats.scannedFiles === 0
+          ? "No transcript directory on this environment."
+          : null);
       sources.push({
         fingerprint: {
           hostId: sourceHostId ?? hostId,
@@ -1231,26 +1261,26 @@ export const make = Effect.gen(function* () {
           ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
         },
         status:
-          files === null && scannedFiles === 0
+          stats.files === null && stats.scannedFiles === 0
             ? "missing"
-            : malformedRecords > 0
-              ? status === undefined || status === "ok"
+            : stats.malformedRecords > 0
+              ? stats.status === undefined || stats.status === "ok"
                 ? "partial"
-                : status
-              : (status ?? "ok"),
-        scannedFiles,
-        skippedFiles,
-        malformedRecords,
-        distinctSessions: sessionIds.size,
+                : stats.status
+              : (stats.status ?? "ok"),
+        scannedFiles: stats.scannedFiles,
+        skippedFiles: stats.skippedFiles,
+        malformedRecords: stats.malformedRecords,
+        distinctSessions: stats.sessionIds.size,
         message:
-          malformedRecords > 0
-            ? [sourceMessage, formatMalformedUsageWarning(malformedRecords)]
+          stats.malformedRecords > 0
+            ? [sourceMessage, formatMalformedUsageWarning(stats.malformedRecords)]
                 .filter(Boolean)
                 .join(" ")
             : sourceMessage,
         // A saved answer misses what changed since its scan, so the client must ask again. An
         // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        ...(stats.refreshing || (fromMemory && stats.counted && transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
       });
@@ -1353,7 +1383,16 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-    const sessions = threadScope?.sessions;
+    let sessions = threadScope?.sessions;
+    if (sessions !== undefined) {
+      const aliasedSessions = new Map(sessions);
+      for (const [sessionId, windows] of sessions) {
+        if (!path.isAbsolute(sessionId)) continue;
+        const realPath = yield* fileSystem.realPath(sessionId).pipe(Effect.option);
+        if (Option.isSome(realPath)) aliasedSessions.set(realPath.value, windows);
+      }
+      sessions = aliasedSessions;
+    }
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
