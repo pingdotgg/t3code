@@ -1,11 +1,10 @@
 /**
  * GitCafe's issues over its REST API, read-only. GitCafe pages issues by an opaque `next` token,
- * handed out as the cursor unchanged, and filters labels by id, so names are resolved first.
- * Comments only page forward from the oldest, so the detail walks to the newest page and its
- * cursor carries the start of every earlier page to step back through.
+ * handed out as the cursor unchanged. Comments only page forward from the oldest, so the detail
+ * walks to the newest page and its cursor carries the start of every earlier page to step back
+ * through.
  */
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
@@ -51,9 +50,8 @@ const READ_ONLY: IssueViewerPermissions = {
   assignees: false,
 };
 
-/** GitCafe's ceiling on a page of issues, comments or labels. */
+/** GitCafe's ceiling on a page of issues or comments. */
 const PAGE_SIZE = 100;
-const MAX_LABEL_PAGES = 10;
 /** The walk to the newest comment stops here, at 3,000 comments. */
 const MAX_COMMENT_PAGES = 30;
 const CURSOR = /^[A-Za-z0-9_-]{1,8192}$/u;
@@ -280,41 +278,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
       return { comments: newest.comments, count, commentsCursor: back };
     });
 
-    /** Only an exhausted listing can establish that a requested label is absent. */
-    const labelIds = Effect.fn("GitCafeIssueTracker.labelIds")(function* (
-      target: IssueScopeTarget,
-      base: string,
-      names: ReadonlyArray<string>,
-    ) {
-      const ids = new Map<string, string>();
-      let after: string | null = null;
-      for (let page = 0; page < MAX_LABEL_PAGES; page++) {
-        const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
-        if (after !== null) query.set("after", after);
-        const labels: typeof Json.GitCafeLabels.Type = yield* read(
-          "listIssues",
-          target.host,
-          `${base}/labels?${query}`,
-          Json.GitCafeLabels,
-        );
-        for (const label of labels.items) {
-          const name = names.find((wanted) => sameName(wanted, label.name));
-          if (name !== undefined) ids.set(name.toLowerCase(), label.id);
-        }
-        if (names.every((name) => ids.has(name.toLowerCase()))) {
-          return Option.some(names.map((name) => ids.get(name.toLowerCase())!));
-        }
-        if (labels.next === null) return Option.none();
-        if (labels.next === after) break;
-        after = labels.next;
-      }
-      return yield* failure(
-        "listIssues",
-        "failed",
-        "Could not finish looking up GitCafe issue labels.",
-      );
-    });
-
     return {
       kind: KIND,
       capabilities: CAPABILITIES,
@@ -340,20 +303,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           const viewer = yield* principal("listIssues", input.host);
           query.set(input.involvement === "authored" ? "author" : "assignee", viewer.actorId);
         }
-        const labels = input.labels ?? [];
-        if (labels.length > 0) {
-          const ids = yield* labelIds(input, base, labels);
-          if (Option.isNone(ids)) return EMPTY_PAGE;
-          // Several labels match an issue carrying any of them, so one narrows and every one is
-          // checked on the rows.
-          query.set("labels", ids.value[0]!);
-        }
         if (input.cursor !== undefined) query.set("after", input.cursor);
 
         const page = yield* read("listIssues", input.host, `${base}/issues/?${query}`, IssuePage);
-        // GitCafe filters assignees by actor id, and no complete route turns a login into every
-        // actor shown under it, so the login is matched on the rows. A page may come back empty
-        // with a cursor still to follow.
+        // GitCafe filters labels and assignees by id, so names and logins are matched on the rows.
+        // A page may come back empty with a cursor still to follow.
+        const labels = input.labels ?? [];
         const assignee = input.assignee ?? null;
         return {
           items: page.items
@@ -370,33 +325,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
 
       getIssue: Effect.fn("GitCafeIssueTracker.getIssue")(function* (input) {
         const path = yield* issuePath("getIssue", input);
-        // A refused or unreadable conversation leaves the issue itself readable.
-        const comments = newestComments(input, path).pipe(
-          Effect.asSome,
-          Effect.catch((error) =>
-            Effect.logWarning("GitCafe issue comments could not be read", {
-              reason: error.reason,
-            }).pipe(Effect.as(Option.none())),
-          ),
-        );
         const [issue, conversation] = yield* Effect.all(
-          [read("getIssue", input.host, path, Issue), comments],
+          [read("getIssue", input.host, path, Issue), newestComments(input, path)],
           { concurrency: 2 },
         );
         return {
           ...toSummary(issue, input),
-          commentCount: Option.isSome(conversation) ? conversation.value.count : 0,
+          commentCount: conversation.count,
           body: issue.description ?? "",
           viewer: null,
           viewerPermissions: READ_ONLY,
           // Empty: nothing here moves an issue between states.
           states: [],
-          ...(Option.isSome(conversation)
-            ? {
-                comments: conversation.value.comments,
-                commentsCursor: conversation.value.commentsCursor,
-              }
-            : { comments: [], commentsCursor: null, commentsUnavailable: true }),
+          comments: conversation.comments,
+          commentsCursor: conversation.commentsCursor,
           events: [],
           linkedPullRequests: [],
         };
@@ -417,6 +359,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
           comments: page.comments,
           nextCursor: starts.length === 0 ? null : commentsCursor(starts.slice(0, -1)),
         };
+      }),
+
+      // Only the issue itself, so linking needs no access to its comments.
+      getIssueLink: Effect.fn("GitCafeIssueTracker.getIssueLink")(function* (input) {
+        const path = yield* issuePath("getIssue", input);
+        const issue = yield* read("getIssue", input.host, path, Issue);
+        const { displayKey, title, url } = toSummary(issue, input);
+        return { displayKey, title, url };
       }),
     };
   },
