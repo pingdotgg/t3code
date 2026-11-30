@@ -306,3 +306,35 @@ it("keeps TAR member names that differ only by a leading U+FEFF distinct", async
     vi.unstubAllGlobals();
   }
 });
+
+it("opens a plain TAR whose first member name starts with 0x1F", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const path = "\x1fhello.txt";
+  const contents = encode("hi\n");
+  const bytes = new Uint8Array(512 * 2 + 1024);
+  bytes.set(encode(path), 0);
+  bytes.set(encode("000644 \0"), 100);
+  bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), 124);
+  bytes.set(encode("00000000000\0"), 136);
+  bytes.fill(32, 148, 156);
+  bytes.set(encode("0"), 156);
+  bytes.set(encode("ustar\x0000"), 257);
+  const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+  bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+  bytes.set(contents, 512);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({ type: "open", kind: "archive", name: "sample.tar", bytes: bytes.buffer }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path, size: 3, directory: false, modified: "1970-01-01T00:00:00.000Z" }],
+    });
+    const entry = await request({ type: "entry", path });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect([...entry.bytes]).toEqual([0x68, 0x69, 0x0a]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
