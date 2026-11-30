@@ -567,14 +567,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "The project was not found.",
           });
-        if (input.worktreePath !== undefined)
-          yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
-        // As a launch does: below full access, the model's options may not pick an agent mode.
-        // The project's own provider config can add models and their options.
-        const provider = OrchestrationMcp.withWorkspaceModels(
-          yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
-          project.workspaceRoot,
-        ).find((candidate) => candidate.instanceId === input.modelSelection.instanceId);
+        const worktreePath =
+          input.worktreePath === undefined
+            ? undefined
+            : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+        const cwd = worktreePath ?? project.workspaceRoot;
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        const { instanceId, options } = input.modelSelection;
+        let providers = yield* registry.getProviders;
+        const workspaceSnapshot = providers
+          .find((candidate) => candidate.instanceId === instanceId)
+          ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+        if (runtimeMode !== "full-access" && options?.length && workspaceSnapshot === undefined) {
+          const scanCwd = yield* projects.workspaceScanDirectory(cwd);
+          providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
+        }
+        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+          (candidate) => candidate.instanceId === instanceId,
+        );
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
           picked: input.modelSelection.options,
@@ -588,7 +598,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         return yield* imports
-          .importThread({ ...input, runtimeMode: offeredMode, interactionMode, linkOrigin })
+          .importThread({
+            ...input,
+            ...(worktreePath === undefined ? {} : { worktreePath }),
+            runtimeMode: offeredMode,
+            interactionMode,
+            linkOrigin,
+          })
           .pipe(
             Effect.mapError(
               (error) =>
