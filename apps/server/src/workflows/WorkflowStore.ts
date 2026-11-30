@@ -417,8 +417,8 @@ export class WorkflowStore extends Context.Service<
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
-    /** The run a workflow was started as under `key`, of whichever version. */
     readonly openedRunSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
+    /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
