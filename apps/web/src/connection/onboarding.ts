@@ -14,20 +14,32 @@ import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
 
-const linkedEnvironmentConnections = new Map<EnvironmentId, Promise<LinkedEnvironmentConnection>>();
+const linkedEnvironmentConnections = new Map<
+  EnvironmentId,
+  { viaEnvironmentId: EnvironmentId; result: Promise<LinkedEnvironmentConnection> }
+>();
 
-/** Share code issuance and redemption while a linked destination is being connected. */
-export function connectToLinkedEnvironment(
+/** Share pending pairing by destination. A failure only settles callers using that peer. */
+export async function connectToLinkedEnvironment(
   environmentId: EnvironmentId,
-  options: Parameters<typeof connectLinkedEnvironment>[0],
+  options: Parameters<typeof connectLinkedEnvironment>[0] & {
+    readonly viaEnvironmentId: EnvironmentId;
+  },
 ) {
-  const pending = linkedEnvironmentConnections.get(environmentId);
-  if (pending !== undefined) return pending;
-  const connection = connectLinkedEnvironment(options).finally(() => {
+  const { viaEnvironmentId } = options;
+  let pending = linkedEnvironmentConnections.get(environmentId);
+  while (pending !== undefined) {
+    const outcome = await pending.result;
+    if (outcome.type === "connected" || pending.viaEnvironmentId === viaEnvironmentId) {
+      return outcome;
+    }
+    pending = linkedEnvironmentConnections.get(environmentId);
+  }
+  const result = connectLinkedEnvironment(options).finally(() => {
     linkedEnvironmentConnections.delete(environmentId);
   });
-  linkedEnvironmentConnections.set(environmentId, connection);
-  return connection;
+  linkedEnvironmentConnections.set(environmentId, { viaEnvironmentId, result });
+  return result;
 }
 
 export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {

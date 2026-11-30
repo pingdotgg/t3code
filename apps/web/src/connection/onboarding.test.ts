@@ -7,16 +7,17 @@ import { connectToLinkedEnvironment } from "./onboarding";
 const host = "https://destination.example";
 const environmentId = EnvironmentId.make("destination");
 
-function pairingOptions(id = environmentId) {
+function pairingOptions(peer = "peer-a") {
   const pairing: PeerLinkClientPairingResult = {
     type: "credential",
     credential: "one-time-code",
-    environmentId: id,
+    environmentId,
     label: "Destination",
     urls: [host],
     expiresAt: DateTime.makeUnsafe(0),
   };
   return {
+    viaEnvironmentId: EnvironmentId.make(peer),
     label: pairing.label,
     requestPairing: vi.fn(async () => pairing),
     reaches: vi.fn(async () => true),
@@ -52,4 +53,31 @@ describe("connectToLinkedEnvironment", () => {
       expect(options.pair).toHaveBeenCalledTimes(1);
     }
   });
+
+  it.each([
+    { reachable: true, outcome: "connected" },
+    { reachable: false, outcome: "unreachable" },
+  ])(
+    "shares a $outcome attempt with another peer when possible",
+    async ({ reachable, outcome }) => {
+      const probe = Promise.withResolvers<boolean>();
+      const peerA = pairingOptions();
+      const peerB = pairingOptions("peer-b");
+      peerA.reaches.mockImplementationOnce(() => probe.promise);
+
+      const first = connectToLinkedEnvironment(environmentId, peerA);
+      const second = connectToLinkedEnvironment(environmentId, peerB);
+      const third = connectToLinkedEnvironment(environmentId, peerB);
+      expect(peerB.requestPairing).not.toHaveBeenCalled();
+      probe.resolve(reachable);
+
+      await expect(Promise.all([first, second, third])).resolves.toEqual([
+        expect.objectContaining({ type: outcome }),
+        { type: "connected" },
+        { type: "connected" },
+      ]);
+      expect(peerB.requestPairing).toHaveBeenCalledTimes(reachable ? 0 : 1);
+      expect(peerB.pair).toHaveBeenCalledTimes(reachable ? 0 : 1);
+    },
+  );
 });

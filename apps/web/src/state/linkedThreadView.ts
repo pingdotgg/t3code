@@ -226,6 +226,7 @@ export function useConnectLinkedEnvironment(
     const stayed = () => !tabClosed && router.state.location.href === startedOn;
     const pairing = mayPair
       ? connectToLinkedEnvironment(surface.environmentId, {
+          viaEnvironmentId: surface.viaEnvironmentId,
           label: surface.label,
           requestPairing: async () => {
             const result = await requestPairing({
