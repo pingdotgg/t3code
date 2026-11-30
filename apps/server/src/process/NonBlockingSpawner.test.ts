@@ -234,4 +234,73 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       expect(mostRunning).toBe(2);
     }),
   );
+
+  it.live("skips the check of a launch canceled behind a hung check in its directory", () =>
+    Effect.gen(function* () {
+      const access = yield* holdAccess(["/t3code-hung/dir/first"]);
+      yield* launch("/t3code-hung/dir/first");
+      yield* access.started("/t3code-hung/dir/first");
+      yield* Fiber.interrupt(yield* launch("/t3code-hung/dir/canceled"));
+      access.release("/t3code-hung/dir/first");
+      yield* Fiber.join(yield* launch("/t3code-hung/dir/next"));
+      expect(access.checked).toEqual(["/t3code-hung/dir/first", "/t3code-hung/dir/next"]);
+    }).pipe(Effect.scoped, Effect.provide(wrapped)),
+  );
+
+  it.live("a launch canceled while waiting for a check slot passes the slot on", () =>
+    Effect.gen(function* () {
+      const hung = ["/t3code-hung/a/tool", "/t3code-hung/b/tool", "/t3code-hung/canceled/tool"];
+      const access = yield* holdAccess(hung);
+      for (const path of hung.slice(0, 2)) {
+        yield* launch(path);
+        yield* access.started(path);
+      }
+      const canceled = yield* launch("/t3code-hung/canceled/tool");
+      // The launch has queued its check by now; one microtask later it waits for a slot.
+      yield* Effect.promise(() => Promise.resolve());
+      yield* Fiber.interrupt(canceled);
+      const healthy = yield* launch("/bin/echo", ["ready"]);
+      access.release("/t3code-hung/a/tool");
+      const result = yield* Fiber.join(healthy).pipe(
+        Effect.raceFirst(
+          access.started("/t3code-hung/canceled/tool").pipe(Effect.as("canceled launch checked")),
+        ),
+      );
+      expect(result).toEqual({ output: "ready\n" });
+    }).pipe(Effect.scoped, Effect.provide(wrapped)),
+  );
 });
+
+/** Starts a command in the background, as a launch a caller can cancel. */
+const launch = (command: string, args: ReadonlyArray<string> = []) =>
+  outcome(ChildProcess.make(command, args)).pipe(Effect.forkChild({ startImmediately: true }));
+
+/** Holds `access` on each of `paths` until released or the scope closes; other paths pass. */
+const holdAccess = (paths: ReadonlyArray<string>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const holds = new Map(
+        paths.map((path) => [
+          path,
+          { started: Promise.withResolvers<void>(), released: Promise.withResolvers<void>() },
+        ]),
+      );
+      const checked: Array<string> = [];
+      const spy = vi.spyOn(NodeFSP, "access").mockImplementation(async (path) => {
+        checked.push(String(path));
+        const hold = holds.get(String(path));
+        hold?.started.resolve();
+        await hold?.released.promise;
+      });
+      return {
+        checked,
+        started: (path: string) => Effect.promise(async () => holds.get(path)?.started.promise),
+        release: (path: string) => holds.get(path)?.released.resolve(),
+        restore: () => {
+          for (const hold of holds.values()) hold.released.resolve();
+          spy.mockRestore();
+        },
+      };
+    }),
+    (access) => Effect.sync(access.restore),
+  );
