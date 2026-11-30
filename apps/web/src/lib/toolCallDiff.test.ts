@@ -232,6 +232,38 @@ describe("toolCallDiff", () => {
     expect(patch).toBe(diffStr);
   });
 
+  it("keeps both files of a multi-file add whose first path has a control character", () => {
+    const diffStr = [
+      'diff --git "a//w/odd\\aname.txt" "b//w/odd\\aname.txt"',
+      "--- /dev/null",
+      '+++ "b//w/odd\\aname.txt"',
+      "@@ -0,0 +1,1 @@",
+      "+hello",
+      'diff --git "a//w/z-normal.txt" "b//w/z-normal.txt"',
+      "--- /dev/null",
+      '+++ "b//w/z-normal.txt"',
+      "@@ -0,0 +1,1 @@",
+      "+hello",
+      "",
+    ].join("\n");
+    const { patch } = toolCallDiff(
+      {
+        fileName: "/w/odd\u0007name.txt",
+        diffStr,
+        status: "completed",
+        changes: [
+          { operation: "add", path: "/w/odd\u0007name.txt" },
+          { operation: "add", path: "/w/z-normal.txt" },
+        ],
+      },
+      "/w",
+    );
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["odd\u0007name.txt", "z-normal.txt"]);
+    expect(rendered.files.map((file) => file.additionLines)).toEqual([["hello\n"], ["hello\n"]]);
+  });
+
   it("wraps one added file whose content repeats its own hunk-less header", () => {
     const diffStr = ["diff --git a/a.patch b/a.patch", "diff --git a/a.patch b/a.patch", ""].join(
       "\n",

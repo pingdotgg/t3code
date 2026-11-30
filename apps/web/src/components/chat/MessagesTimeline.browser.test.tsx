@@ -2287,6 +2287,19 @@ describe("MessagesTimeline agent messages", () => {
       body.getBoundingClientRect().bottom,
     );
   });
+
+  it("shows file names instead of raw file links in folded agent headers", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message("[definition.ts](/abs/path/definition.ts) has the bug\n\nFull details below.", {
+        createdBy: "agent",
+        senderThreadId: SENDER_THREAD_ID,
+      }),
+    ]);
+    const row = screen.button(/^Agent/);
+    expect(row.textContent).toContain("definition.ts has the bug");
+    expect(row.textContent).not.toContain("/abs/path/definition.ts");
+  });
 });
 
 describe("MessagesTimeline attachments", () => {

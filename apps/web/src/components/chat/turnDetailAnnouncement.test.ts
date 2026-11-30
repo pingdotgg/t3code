@@ -157,6 +157,16 @@ describe("turnDetail", () => {
     expect(turnDetail([prompt, edit], undefined, null).activity).not.toMatch(/[\uD800-\uDFFF]/u);
   });
 
+  it("cuts a long step at a word break without a space before the ellipsis", () => {
+    const edit = work("edit", {
+      itemType: "file_change",
+      changedFiles: [`${"a".repeat(111)} word`],
+    });
+    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(111)}…`,
+    );
+  });
+
   it("cuts a long step without splitting a combining mark from its base", () => {
     const accented = work("edit", {
       itemType: "file_change",
