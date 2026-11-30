@@ -164,6 +164,15 @@ export class ProjectTrackedFolderEmptyError extends Schema.TaggedError<ProjectTr
   }
 }
 
+export class ProjectPathEmptyError extends Schema.TaggedError<ProjectPathEmptyError>()(
+  "ProjectPathEmptyError",
+  { operation: Schema.Literal("addProject") },
+) {
+  override get message(): string {
+    return "Project path cannot be empty.";
+  }
+}
+
 export const ProjectCommandError = Schema.Union([
   ProjectCommandIdGenerationError,
   ProjectLiveServerDeclaredResponseError,
@@ -174,6 +183,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectAlreadyExistsError,
   ProjectTooManyTrackedFoldersError,
   ProjectTrackedFolderEmptyError,
+  ProjectPathEmptyError,
 ]);
 export type ProjectCommandError = typeof ProjectCommandError.Type;
 
@@ -400,6 +410,10 @@ const projectAddCommand = Command.make("add", {
 }).pipe(
   Command.withDescription("Add a project."),
   Command.withHandler((flags) => {
+    // path.resolve("") is the current folder, which the user did not name.
+    if (flags.workspaceRoot.trim().length === 0) {
+      return Effect.fail(new ProjectPathEmptyError({ operation: "addProject" }));
+    }
     if (flags.track.some((folder) => folder.trim().length === 0)) {
       return Effect.fail(new ProjectTrackedFolderEmptyError({ operation: "addProject" }));
     }

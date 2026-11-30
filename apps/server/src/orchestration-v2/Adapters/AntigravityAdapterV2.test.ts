@@ -3500,6 +3500,48 @@ describe("AntigravityAdapterV2 executed model", () => {
   );
 });
 
+describe("AntigravityAdapterV2 Stop-hook continuations", () => {
+  // agy ends a turn with a reply that has no tool call. A Stop hook that returns
+  // `decision: "continue"` makes it think and reply again inside the same prompt, so the
+  // reply written before the hook must stay visible once the run folds, as Claude's does.
+  it.effect("keeps the reply written before a Stop-hook continuation as a final answer", () =>
+    Effect.gen(function* () {
+      const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
+            {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "The Stop hook asks me to check X first." },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const run = yield* throughTerminal;
+      const replies = new Map<string, { readonly text: string; readonly phase: unknown }>();
+      for (const event of run) {
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+          continue;
+        }
+        replies.set(event.turnItem.id, {
+          text: event.turnItem.text,
+          phase: event.turnItem.phase,
+        });
+      }
+      const [preHook, postHook] = [...replies.values()];
+      assert.equal(replies.size, 2);
+      assert.equal(preHook?.text, answer);
+      assert.equal(postHook?.text, "I'll render once the fetch finishes.");
+      assert.equal(preHook?.phase, "final_answer");
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 subagent reads", () => {
   it.effect("completes a read T3 served when the agent later fails it with a step error", () =>
     Effect.gen(function* () {
