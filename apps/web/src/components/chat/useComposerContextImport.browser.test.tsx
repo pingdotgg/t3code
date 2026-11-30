@@ -2,15 +2,21 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { useEffect } from "react";
 import {
   type ComposerContextRecord,
+  type SlackContextRecord,
   ComposerContextId,
   EnvironmentId,
+  MessageId,
+  SlackChannelId,
+  SlackTs,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { responseContextRecord } from "../../lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
@@ -274,3 +280,189 @@ it.each(["same", "other-environment"] as const)(
     expect(store.getComposerDraft(target)!.threadContexts).toEqual(records);
   },
 );
+
+it.each([
+  { mode: "local paste", foreign: false, question: false },
+  { mode: "remote paste", foreign: true, question: false },
+  { mode: "question answer", foreign: false, question: true },
+  { mode: "stash restore", foreign: false, question: false },
+])("imports Slack context once for $mode", async ({ mode, foreign, question }) => {
+  const target = DraftId.make(`slack-${mode}`);
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  store.setPrompt(target, "Review");
+  const environmentId = EnvironmentId.make("clipboard-target");
+  const slack = {
+    version: 1,
+    kind: "slack",
+    contextId: ComposerContextId.make("slack_C0000000001"),
+    label: "#deploys",
+    channelId: SlackChannelId.make("C0000000001"),
+  } as const;
+  const source = {
+    environmentId: foreign ? EnvironmentId.make("clipboard-source") : environmentId,
+  };
+  let importer!: Importer;
+  const input: ImportInput = {
+    environmentId,
+    linkedEnvironments: new Map(),
+    activeThread: undefined,
+    activeThreadId: null,
+    composerDraftTarget: target,
+    attachmentDraftTarget: target,
+    attachmentTargetKey: target,
+    attachmentTargetKeyRef: { current: target },
+    questionAttachmentTarget: question ? target : null,
+    pendingUserInputs: [],
+    composerContextRecords: new Map(),
+    composerImages: [],
+    composerFilesRef: { current: [] },
+    pendingThreadImportsRef: { current: new Map() },
+    promptRef: { current: "Review" },
+    addComposerFilesToDraft: () => [],
+  };
+  const ready = (value: Importer) => {
+    importer = value;
+  };
+  await using screen = await render(<Harness input={input} ready={ready} />);
+  const importRecord = (record: SlackContextRecord) =>
+    mode === "stash restore"
+      ? importer.importContextRecords([record], null, target)
+      : importer.importContextFragment({ version: 1, source, records: [record] });
+  const expected = question ? [] : [["slack_C0000000001", "slack_C0000000001"]];
+  await act(() => expect([...importRecord(slack)]).toEqual(expected));
+  expect(store.getComposerDraft(target)).toMatchObject({
+    prompt: "Review",
+    slackContexts: question ? [] : [slack],
+  });
+  if (!question) {
+    await screen.rerender(
+      <Harness
+        input={{
+          ...input,
+          composerContextRecords: new Map([[slack.contextId, { kind: "slack", record: slack }]]),
+        }}
+        ready={ready}
+      />,
+    );
+    await act(() => expect([...importRecord(slack)]).toEqual(expected));
+    await act(() => expect([...importRecord({ ...slack, label: "Renamed" })]).toEqual(expected));
+    expect(store.getComposerDraft(target)).toMatchObject({
+      prompt: "Review",
+      slackContexts: [slack],
+    });
+  }
+});
+
+it.each([
+  {
+    name: "an id that another channel already holds",
+    pasted: { contextId: "slack_attached", channelId: "C0000000002" },
+    records: 2,
+    reusesAttached: false,
+  },
+  {
+    name: "the same conversation under a different id",
+    pasted: { contextId: "slack_other_id", channelId: "C0000000001" },
+    records: 1,
+    reusesAttached: true,
+  },
+  {
+    name: "an id that an attached thread already holds",
+    pasted: { contextId: "thread_shared", channelId: "C0000000002" },
+    records: 2,
+    reusesAttached: false,
+  },
+  {
+    name: "an id that the pending reply already holds",
+    pasted: { contextId: "response_message-1", channelId: "C0000000002" },
+    records: 2,
+    reusesAttached: false,
+  },
+])("imports Slack context pasted with $name", async ({ pasted, records, reusesAttached }) => {
+  const target = DraftId.make(`slack-identity-${pasted.contextId}`);
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const attached = {
+    version: 1,
+    kind: "slack",
+    contextId: ComposerContextId.make("slack_attached"),
+    label: "#deploys",
+    channelId: SlackChannelId.make("C0000000001"),
+    threadTs: SlackTs.make("1764400000.123456"),
+  } as const;
+  store.addSlackContexts(target, [attached]);
+  const thread = {
+    ...threadContextRecord(
+      { environmentId: EnvironmentId.make("clipboard-target"), threadId: ThreadId.make("held") },
+      "Held",
+    ),
+    contextId: ComposerContextId.make("thread_shared"),
+  };
+  store.addThreadContexts(target, [thread], { appendReference: false });
+  const reply = responseContextRecord({
+    citation: {
+      version: 1,
+      environmentId: EnvironmentId.make("clipboard-target"),
+      threadId: ThreadId.make("answered"),
+      messageId: MessageId.make("message-1"),
+      text: "Done.",
+      start: 0,
+      end: 5,
+      prefix: "",
+      suffix: "",
+    },
+    itemId: TurnItemId.make("item-1"),
+    subagents: [],
+  });
+  store.setReplyTo(target, reply);
+  const incoming = {
+    ...attached,
+    contextId: ComposerContextId.make(pasted.contextId),
+    channelId: SlackChannelId.make(pasted.channelId),
+  } satisfies SlackContextRecord;
+  const environmentId = EnvironmentId.make("clipboard-target");
+  let importer!: Importer;
+  await using _screen = await render(
+    <Harness
+      input={{
+        environmentId,
+        linkedEnvironments: new Map(),
+        activeThread: undefined,
+        activeThreadId: null,
+        composerDraftTarget: target,
+        attachmentDraftTarget: target,
+        attachmentTargetKey: target,
+        attachmentTargetKeyRef: { current: target },
+        questionAttachmentTarget: null,
+        pendingUserInputs: [],
+        composerContextRecords: new Map(),
+        composerImages: [],
+        composerFilesRef: { current: [] },
+        pendingThreadImportsRef: { current: new Map() },
+        promptRef: { current: "" },
+        addComposerFilesToDraft: () => [],
+      }}
+      ready={(value) => {
+        importer = value;
+      }}
+    />,
+  );
+
+  let mappedId: string | undefined;
+  await act(() => {
+    mappedId = importer.importContextRecords([incoming], null, target).get(incoming.contextId);
+  });
+
+  const slacks = store.getComposerDraft(target)!.slackContexts;
+  expect(slacks).toHaveLength(records);
+  expect(slacks[0]).toEqual(attached);
+  const resolved = slacks.find((slack) => slack.contextId === mappedId);
+  expect(resolved).toMatchObject({
+    channelId: incoming.channelId,
+    threadTs: attached.threadTs,
+  });
+  expect(mappedId === attached.contextId).toBe(reusesAttached);
+  const ids = [thread.contextId, reply.contextId, ...slacks.map((slack) => slack.contextId)];
+  expect(new Set(ids).size).toBe(ids.length);
+});

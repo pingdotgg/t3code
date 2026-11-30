@@ -12,6 +12,7 @@ import {
   type ComposerContextRecord,
   type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  slackConversationKey,
 } from "@t3tools/contracts";
 import {
   type ComposerFileAttachment,
@@ -124,6 +125,7 @@ export function useComposerContextImport(input: {
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
   );
+  const addComposerDraftSlackContexts = useComposerDraftStore((store) => store.addSlackContexts);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   const loadThreadTranscript = useAtomCommand(orchestrationEnvironment.threadTranscript, {
     reportFailure: false,
@@ -426,6 +428,41 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, record.contextId);
+          break;
+        }
+        case "slack": {
+          // Kept from any source machine; an answer to an agent's question carries none.
+          if (questionAttachmentTarget !== null) break;
+          // A conversation keeps one chip, and a pasted reference must resolve to the
+          // conversation it was copied from, whatever id the source gave it.
+          const draft = getComposerDraft(composerDraftTarget);
+          const slacks = draft?.slackContexts ?? [];
+          const attached = slacks.find(
+            (slack) => slack.channelId === record.channelId && slack.threadTs === record.threadTs,
+          );
+          const takenIds = new Set<string>([
+            ...composerContextRecords.keys(),
+            ...rewritten.values(),
+            ...slacks.map((slack) => slack.contextId),
+            ...(draft?.threadContexts ?? []).map((thread) => thread.contextId),
+            ...(draft?.environmentContexts ?? []).map((machine) => machine.contextId),
+            ...(draft?.replyTo ? [draft.replyTo.contextId] : []),
+          ]);
+          const canonicalId = toKindScopedComposerContextId("slack", slackConversationKey(record));
+          const imported =
+            attached ??
+            (takenIds.has(record.contextId)
+              ? {
+                  ...record,
+                  contextId: takenIds.has(canonicalId)
+                    ? toKindScopedComposerContextId("slack", randomUUID())
+                    : canonicalId,
+                }
+              : record);
+          addComposerDraftSlackContexts(composerDraftTarget, [imported], {
+            appendReference: false,
+          });
+          rewritten.set(record.contextId, imported.contextId);
           break;
         }
         case "image":
