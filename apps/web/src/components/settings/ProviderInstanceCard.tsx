@@ -66,6 +66,8 @@ import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -127,6 +129,15 @@ function makeEnvironmentDraftRow(
     sensitive: variable.sensitive,
     ...(variable.valueRedacted !== undefined ? { valueRedacted: variable.valueRedacted } : {}),
   };
+}
+
+// A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
+function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+  const name = row.name.trim();
+  if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
+  return (
+    name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
+  );
 }
 
 const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
@@ -439,18 +450,9 @@ export function ProviderEnvironmentSection(props: {
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
     for (const row of nextRows) {
+      if (environmentRowBlocksPublish(row)) return;
       const name = row.name.trim();
-      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) {
-        if (
-          name.length > 0 ||
-          row.value !== "" ||
-          row.sensitive !== true ||
-          row.valueRedacted !== undefined
-        ) {
-          return;
-        }
-        continue;
-      }
+      if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
       const { id: _id, ...rest } = row;
       published.push({ ...rest, name });
     }
@@ -536,6 +538,10 @@ export function ProviderEnvironmentSection(props: {
                 placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
                 spellCheck={false}
                 aria-label={gt("Environment variable name {number}", { number: index + 1 })}
+                aria-invalid={
+                  (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                  undefined
+                }
               />
             );
             const removeButton = (
@@ -990,6 +996,12 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
+  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
+    (presentation) => presentation.driverKind === instance.driver,
+  );
+  const updateUsageAccess = (allowed: boolean) =>
+    onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
+
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
     const { accentColor: _omit, ...rest } = instance;
@@ -1441,6 +1453,20 @@ export function ProviderInstanceCard({
             </div>
           }
         />
+        {readsUsage ? (
+          <SettingsRow
+            title={gt("Usage access")}
+            description={<UsageAccessReads driver={instance.driver} />}
+            control={
+              <Switch
+                checked={instance.usageAccess === "allowed"}
+                disabled={readOnly}
+                onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
+                aria-label={gt("Usage access for {provider}", { provider: displayName })}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       {setup || environmentFields.length > 0 ? (

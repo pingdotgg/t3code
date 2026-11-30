@@ -17,7 +17,7 @@ import { icon } from "./icon.ts";
 
 export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 
-/** Every web page and clone URL names the owner with a leading `@`, as `/@TanStack/router`. */
+/** Web pages name the owner with a leading `@`, as `/@TanStack/router`; clone URLs may omit it. */
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
@@ -107,10 +107,12 @@ export const definition = defineSourceControl({
     isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
   parseCommitUrl: (url) =>
     isTanStackSourceHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isTanStackSourceHost(url.hostname)
-      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
-      : null,
+  repositoryUrlFromPage: (url) => {
+    if (!isTanStackSourceHost(url.hostname)) return null;
+    const page = new URL(url);
+    page.pathname = page.pathname.replace(/^\/%40/iu, "/@");
+    return repositoryUrlFromPagePath(page, REPOSITORY_PAGE_PATH);
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set([
     "merge",
@@ -126,7 +128,7 @@ export const definition = defineSourceControl({
   checkoutCommand: ({ number }) => `src pr checkout ${number}`,
   changeRequestCloseCommand: /\bsrc\s+pr\s+(?:merge|close)\b/u,
   changeRequestCreateCommand: /\bsrc\s+pr\s+(?:create|new)\b/u,
-  authorProfileUrl: (login) =>
+  authorProfileUrl: ({ login }) =>
     login.endsWith("[bot]")
       ? null
       : `https://${TANSTACK_SOURCE_HOST}/@${encodeURIComponent(login)}`,

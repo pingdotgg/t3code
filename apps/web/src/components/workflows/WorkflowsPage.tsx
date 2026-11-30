@@ -8,6 +8,7 @@ import { lazy, Suspense, useState, type MouseEvent } from "react";
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { cn } from "../../lib/utils";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -41,11 +42,11 @@ const COPY_PATH = "copy-path";
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
 
 export interface WorkflowsSearch extends WorkflowPaneState {
-  readonly env?: string;
-  readonly run?: string;
+  readonly env?: string | undefined;
+  readonly run?: string | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
-  readonly file?: string;
+  readonly file?: string | undefined;
 }
 
 export function WorkflowsPage() {
@@ -139,7 +140,10 @@ export function WorkflowsPage() {
     });
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      {...workspaceAreaProps("workflows", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
@@ -328,6 +332,7 @@ export function WorkflowsPage() {
             className="min-h-0 w-full shrink-0 bg-background md:w-1/2 md:max-w-2xl md:border-s"
           >
             <WorkflowPane
+              electron={isElectron}
               environmentId={environmentId}
               runId={search.run ?? null}
               state={pane}
