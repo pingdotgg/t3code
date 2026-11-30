@@ -26,7 +26,7 @@ export interface ThreadSearchPullRequest {
 
 const SEARCHED_PULL_REQUEST_TITLES = 3;
 
-/** Pull requests thread search matches by number, title, and reference. */
+/** Search matches thread links, not PRs merely found on the checkout's branch. */
 export function threadSearchPullRequests(thread: {
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
@@ -40,38 +40,17 @@ export function threadSearchPullRequests(thread: {
     title,
     references: [`${link.repository}#${link.number}`, link.url],
   });
-  const branch = thread.branchPullRequest ? [entry(thread.branchPullRequest, null)] : [];
   if (thread.pullRequests !== undefined && thread.pullRequests.length > 0) {
     // Every pull request matches by number and link, but only the newest few
     // by title: a triage thread linked to dozens would match almost any word.
-    const newestFirst = visibleThreadPullRequests(thread.pullRequests)
-      .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
-      .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
-    // The synced link carries the title, so the same PR from the branch would only shadow it.
-    // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
-    // host, and another forge can share the repository path and number.
-    const branchPullRequest = thread.branchPullRequest;
-    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
-    const branchLink =
-      branchPullRequest && branchHost
-        ? thread.pullRequests.find(
-            (link) =>
-              link.number === branchPullRequest.number &&
-              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-              parseUrl(link.url)?.host === branchHost,
-          )
-        : undefined;
-    return (branchLink ? [] : branch).concat(
-      newestFirst.map(({ link }, index) => {
-        const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
-        const result = entry(link, title ?? null);
-        return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
-          ? { ...result, references: [...result.references, branchPullRequest.url] }
-          : result;
-      }),
+    const newestFirst = [...visibleThreadPullRequests(thread.pullRequests)].sort(
+      (left, right) => threadPullRequestUpdatedAtMs(right) - threadPullRequestUpdatedAtMs(left),
+    );
+    return newestFirst.map((link, index) =>
+      entry(link, index < SEARCHED_PULL_REQUEST_TITLES ? (link.snapshot?.title ?? null) : null),
     );
   }
-  return thread.linkedPullRequest ? branch.concat(entry(thread.linkedPullRequest, null)) : branch;
+  return thread.linkedPullRequest ? [entry(thread.linkedPullRequest, null)] : [];
 }
 
 export function threadPullRequestSearchTerms(thread: {
