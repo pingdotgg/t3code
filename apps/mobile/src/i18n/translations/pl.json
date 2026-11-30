@@ -5826,5 +5826,12 @@
   "7385ca17ce898a69": "Działające podagenty",
   "f1fe5ff1f4c8bef4": "Przytrzymaj element, aby przeciągnąć go do innej linii lub do sekcji Ukryte, aby go ukryć. Stuknij tytuł, Gałąź lub Środowisko, aby zmienić sposób wyświetlania.",
   "0d42104c6921fb4a": "Jedna linia",
-  "c799f2ecb8c6429a": "Zawijaj do dwóch linii"
+  "c799f2ecb8c6429a": "Zawijaj do dwóch linii",
+  "dbe712c0cc825386": "Prism jest nieosiągalny",
+  "98aace61f8936fe9": "{environment} nie może połączyć się z Prism",
+  "a87695d39c9d0070": "T3 Code korzysta z zapisanych profili i lokalnych danych o użyciu.",
+  "fad87ebab2c81248": "Synchronizacja z Prism przez HTTP",
+  "94e808c2d52a69d8": "{environment} synchronizuje się z Prism przez HTTP",
+  "78ee73d7b1b08a27": "Profile i użycie nadal się synchronizują, gdy połączenie na żywo nie działa.",
+  "acb0283f2ec3a438": "Zamknij powiadomienie Prism"
 }

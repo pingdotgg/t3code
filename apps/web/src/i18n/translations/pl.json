@@ -3632,7 +3632,6 @@
   "cde2a4fd18e27557": "{count, plural, one {{count} konto} few {{count} konta} many {{count} kont} other {{count} kont}}",
   "d6ada5ec242e37ff": "Limity użycia",
   "faeebf9714efe741": "Zamknij limity użycia",
-  "3bd78e8fcb75cb71": "Użycie {model}",
   "891531f9e8453592": "Wyczerpano użycie {provider} · reset {time}",
   "cccadb36964066a4": "Wyczerpano użycie {provider}",
   "4cabd22cef56540d": "Użyj {model}",
@@ -13240,5 +13239,17 @@
   "9a0d4e2bbb72187d": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "e4ed2fe1630d8098": "{item} jest nad {target}.",
   "b0fd34adb523d69c": "Upuszczono {item} na {target}.",
-  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce."
+  "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
+  "579c4931f3e68d7d": "Przełącz na konto z pozostałym limitem użycia",
+  "f1c790c336d8fa09": "automatycznie konto dostawca wyczerpany limit użycia nowe wątki",
+  "dbe712c0cc825386": "Prism jest nieosiągalny",
+  "98aace61f8936fe9": "{environment} nie może połączyć się z Prism",
+  "a87695d39c9d0070": "T3 Code korzysta z zapisanych profili i lokalnych danych o użyciu.",
+  "fad87ebab2c81248": "Synchronizacja z Prism przez HTTP",
+  "94e808c2d52a69d8": "{environment} synchronizuje się z Prism przez HTTP",
+  "78ee73d7b1b08a27": "Profile i użycie nadal się synchronizują, gdy połączenie na żywo nie działa.",
+  "acb0283f2ec3a438": "Zamknij powiadomienie Prism",
+  "d5445c75826bc7c6": "Gdy limit użycia się wyczerpie, kontynuuj na innym koncie z tym samym modelem, a potem u innego dostawcy. Nowe wątki najpierw próbują modelu zapasowego.",
+  "ca8fddd33a9c8336": "Przywróć domyślne przełączanie na dostępne konta",
+  "ee6e4c4557dd5dcc": "Korzysta z {model} w {provider}"
 }
