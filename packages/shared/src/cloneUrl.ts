@@ -92,18 +92,19 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
 }
 
 /**
- * Git sends SCP paths verbatim. For folder suggestions, a slash before `?key=` marks
- * a pasted query. Otherwise, prefer the last `.git` leaf. For suffixless paths, use
- * the last segment with a recognizable repository-page key (`ref`, `branch`, or `view`).
+ * Git sends SCP paths verbatim. For folder suggestions, a slash before `?key=` or the
+ * first repository-page key (`ref`, `branch`, or `view`) marks a pasted query, whose
+ * value may itself end in `.git`. Otherwise, prefer the last `.git` leaf.
  */
 export function withoutScpQuery(path: string): string {
   const withoutSeparatedQuery = path.replace(/(?<=\/)\?[^/?=]+=.*$/, "");
   if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
 
+  const pageQuery = /^(.*?[^/?])\?(?:ref|branch|view)=.*$/.exec(path);
+  if (pageQuery) return pageQuery[1]!;
+
   const withoutTrailingQuery = path.replace(/\?[^/]*\/*$/, "");
-  const gitRepository = /^(.*\.git\/*)(?:\?[^/?=]+=.*)?$/i.exec(withoutTrailingQuery);
-  const pageQuery = /^((?:.*\/)?[^/?]+)\?(?:ref|branch|view)=.*$/;
-  return gitRepository?.[1] ?? withoutTrailingQuery.replace(pageQuery, "$1");
+  return /^(.*\.git\/*)(?:\?[^/?=]+=.*)?$/i.exec(withoutTrailingQuery)?.[1] ?? withoutTrailingQuery;
 }
 
 const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;

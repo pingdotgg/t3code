@@ -201,6 +201,8 @@ describe("add project shared logic", () => {
       ["git@forge.example:team/what?.git", "forge.example/team/what"],
       ["git@forge.example:team/what?.git/", "forge.example/team/what"],
       ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo.git?ref=feature/topic.git", "forge.example/team/repo"],
+      ["forge.example:team/repo?ref=feature/topic.git", "forge.example/team/repo"],
       ["forge.example:team/repo?ref=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo/?custom=feature/main", "forge.example/team/repo"],
       ["forge.example:team/repo.git/?view=feature/topic.git", "forge.example/team/repo"],
