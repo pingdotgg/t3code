@@ -42,6 +42,7 @@ import {
   projectScriptTerminalInput,
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady } from "../../state/workspace";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
@@ -51,7 +52,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
+import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
@@ -203,14 +205,23 @@ function ThreadRouteMessage(props: {
   readonly subtitle?: string;
   readonly children: ReactNode;
 }) {
+  // iOS draws the header over this view. Even padding keeps the block centered on the whole screen
+  // while text too large to fit still starts below the header and scrolls.
+  const headerInset = use(HeaderHeightContext) ?? 0;
+  const inset = Platform.OS === "ios" ? headerInset : 0;
   return (
     <ThreadRouteFallbackLayout
       {...(props.subtitle === undefined ? {} : { subtitle: props.subtitle })}
     >
-      {/* The bottom padding lifts the block a little above center, where it reads as centered. */}
-      <View className="flex-1 items-center justify-center px-8 pb-24">
-        {/* One fixed width for every message, so the buttons are the same size on each screen. */}
-        <View className="w-[256px] max-w-full items-center">
+      <ScreenScrollView
+        className="flex-1"
+        contentInsetAdjustmentBehavior="never"
+        contentContainerClassName="flex-grow items-center justify-center px-8"
+        contentContainerStyle={{ paddingTop: inset, paddingBottom: inset }}
+      >
+        {/* One fixed width for every message, so the buttons are the same size on each screen. The
+        bottom margin lifts the block a little above center, where it reads as centered. */}
+        <View className="mb-24 w-[256px] max-w-full items-center">
           <Text textRole="title" className="text-center font-t3-bold text-foreground">
             {props.title}
           </Text>
@@ -222,7 +233,7 @@ function ThreadRouteMessage(props: {
           </Text>
           <View className="mt-6 flex-row justify-center gap-2 self-stretch">{props.children}</View>
         </View>
-      </View>
+      </ScreenScrollView>
     </ThreadRouteFallbackLayout>
   );
 }
