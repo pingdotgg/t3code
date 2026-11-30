@@ -8753,14 +8753,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     { name: "waits for an idle unsubscribe's native close", firstStatus: "unsubscribed" },
     {
-      name: "discards a close waiter when the thread was already unsubscribed",
-      firstStatus: "notSubscribed",
+      name: "returns immediately when Codex reports the thread is not loaded",
+      firstStatus: "notLoaded",
     },
-    { name: "discards the close waiter after a rejected unsubscribe", firstStatus: "rejected" },
+    { name: "waits after a rejected unsubscribe", firstStatus: "rejected" },
+    { name: "waits after an undecodable unsubscribe response", firstStatus: "invalid" },
+    { name: "waits when a loaded thread was already unsubscribed", firstStatus: "notSubscribed" },
   ])("$name", ({ firstStatus }) =>
     Effect.gen(function* () {
       const beforeClose = yield* Deferred.make<void>();
       const releaseClose = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
       const handoffDone = yield* Deferred.make<void>();
       const unsubscribe = (id: number, status: string) => [
         {
@@ -8784,8 +8787,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ...backgroundExecTranscript.entries.slice(0, -1),
             ...backgroundTerminalLive(4),
             ...unsubscribe(5, firstStatus),
-            ...unsubscribe(6, "notSubscribed"),
-            ...(firstStatus === "unsubscribed"
+            ...unsubscribe(6, firstStatus === "notLoaded" ? "notLoaded" : "notSubscribed"),
+            ...(firstStatus !== "notLoaded"
               ? [
                   {
                     type: "emit_inbound" as const,
@@ -8796,7 +8799,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               : []),
           ],
         }),
-        undefined,
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === BG_COMMAND_ITEM &&
+          event.turnItem.status === "interrupted"
+            ? Deferred.succeed(interrupted, undefined)
+            : Effect.void,
         undefined,
         undefined,
         (entry) =>
@@ -8818,13 +8826,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.firstTerminal;
       const unload = harness.runtime.unloadThread!;
       const initialUnload = unload({ providerThread: harness.providerThread });
-      if (firstStatus === "rejected") yield* Effect.flip(initialUnload);
+      if (firstStatus === "rejected" || firstStatus === "invalid")
+        yield* Effect.flip(initialUnload);
       else yield* initialUnload;
       const handoffUnload = unload({
         providerThread: harness.providerThread,
         awaitClosed: true,
       });
-      if (firstStatus !== "unsubscribed") {
+      if (firstStatus === "notLoaded") {
         yield* handoffUnload;
         return;
       }
@@ -8837,6 +8846,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.isFalse(yield* Deferred.isDone(handoffDone));
       yield* Deferred.succeed(releaseClose, undefined);
       yield* Fiber.join(handoff);
+      yield* Deferred.await(interrupted);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
     }).pipe(
       Effect.scoped,
       Effect.provide(

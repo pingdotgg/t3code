@@ -6121,22 +6121,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Provider session ${command.providerSessionId} does not belong to thread ${command.threadId}.`,
         });
       }
-      const now = yield* DateTime.now;
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "provider-session.detached",
-        threadId: command.threadId,
-        driver: session.driver,
-        providerInstanceId: session.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          providerSessionId: session.id,
-          detachedAt: now,
-          ...(command.reason === undefined ? {} : { reason: command.reason }),
-        },
-      });
+      const confirmDetach = command.reason === "client-requested";
+      if (!confirmDetach) {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "provider-session.detached",
+          threadId: command.threadId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            providerSessionId: session.id,
+            detachedAt: now,
+            ...(command.reason === undefined ? {} : { reason: command.reason }),
+          },
+        });
+      }
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-session.detach:${command.providerSessionId}`,
         commandId: command.commandId,
@@ -6144,6 +6147,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         request: {
           type: "provider-session.detach",
           providerSessionId: command.providerSessionId,
+          ...(confirmDetach ? { confirmDetach: true as const } : {}),
           ...(command.reason === undefined ? {} : { detail: command.reason }),
         },
       } satisfies PendingOrchestrationEffectV2;
@@ -17159,6 +17163,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
+          (command.type === "provider-session.detach" && command.reason === "client-requested") ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
@@ -18027,7 +18032,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
-    dispatch: dispatchWithReceipt,
+    dispatch: Effect.fnUntraced(function* (command) {
+      const result = yield* dispatchWithReceipt(command);
+      if (command.type !== "provider-session.detach" || command.reason !== "client-requested") {
+        return result;
+      }
+      // The worker must run outside the dispatch lock and publish the detach before the UI reports success.
+      const effectId = `effect:${command.commandId}:provider-session.detach:${command.providerSessionId}`;
+      yield* effectOutbox.awaitSettled(effectId).pipe(mapDispatchError(command));
+      const detach = yield* effectOutbox.get(effectId).pipe(mapDispatchError(command));
+      if (Option.exists(detach, (effect) => effect.status !== "succeeded")) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The provider did not release this conversation. Wait a moment and try again.",
+        });
+      }
+      return result;
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

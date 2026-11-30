@@ -18,6 +18,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as TestClock from "effect/testing/TestClock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,6 +33,8 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -284,6 +288,131 @@ function makeRestartAdapter(
       }),
   };
 }
+
+it.effect("reports a failed client restart and lets the user retry the same native unload", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("client-restart-unload");
+    const state = yield* Ref.make<RestartAdapterState>({
+      activeTurn: null,
+      opened: [],
+      started: [],
+      closedSessionCount: 0,
+      failedReplacementOpen: false,
+    });
+    const rejectUnload = yield* Ref.make(true);
+    const unloadStarted = yield* Deferred.make<void>();
+    const unloaded = yield* Queue.unbounded<ProviderThreadId>();
+    const adapter = makeRestartAdapter(state);
+    const layerRegistry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        adapter.openSession(input).pipe(
+          Effect.map((runtime) => ({
+            ...runtime,
+            unloadThread: ({ providerThread }) =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(unloadStarted, undefined);
+                if (yield* Ref.get(rejectUnload)) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver,
+                    detail: "Unload rejected.",
+                  });
+                }
+                yield* Queue.offer(unloaded, providerThread.id);
+              }),
+          })),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const events = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:client-restart");
+      const siblingId = ThreadId.make("thread:client-restart-sibling");
+      const providerSessionId = ProviderSessionId.make("session:client-restart");
+      const modelSelection = initialSelection;
+      const runtimePolicy = { cwd, runtimeMode: "full-access" as const };
+      for (const id of [threadId, siblingId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:create:${id}`),
+          threadId: id,
+          projectId: ProjectId.make("project:client-restart"),
+          title: "Client restart",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        const runtime = yield* sessions.open({
+          threadId: id,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId: id,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`event:provider-thread:${id}`),
+              type: "provider-thread.updated",
+              threadId: id,
+              driver,
+              occurredAt: yield* DateTime.now,
+              payload: providerThread,
+            },
+          ],
+        });
+      }
+
+      const restart = (attempt: number) =>
+        orchestrator.dispatch({
+          type: "provider-session.detach",
+          commandId: CommandId.make(`command:client-restart:${attempt}`),
+          threadId,
+          providerSessionId,
+          reason: "client-requested",
+        });
+      const first = yield* restart(1).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(unloadStarted);
+      yield* TestClock.adjust("10 seconds");
+      const failure = yield* Fiber.join(first);
+      assert.equal(failure._tag, "OrchestratorDispatchError");
+      assert.equal(
+        userFacingDispatchErrorMessage(failure),
+        "The provider did not release this conversation. Wait a moment and try again.",
+      );
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).providerSessions.map(({ id }) => id),
+        [providerSessionId],
+      );
+
+      yield* Ref.set(rejectUnload, false);
+      yield* restart(2);
+      assert.equal(
+        yield* Queue.take(unloaded),
+        ProviderThreadId.make(`provider-thread:${threadId}`),
+      );
+      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).providerSessions, []);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(siblingId)).providerSessions.map(({ id }) => id),
+        [providerSessionId],
+      );
+      assert.equal((yield* Ref.get(state)).closedSessionCount, 0);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: "client-restart-unload" }, layerRegistry),
+      ),
+    );
+  }),
+);
 
 it.live("retries a failed selection restart session open before completing", () =>
   Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import { CommandId, EventId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +22,7 @@ import {
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -96,6 +97,7 @@ export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
   | ProviderSessionManager.ProviderSessionManagerV2
+  | EventSink.EventSinkV2
   | RunFinalizationService.RunFinalizationService
   | CheckpointRollbackService.CheckpointRollbackServiceV2
   | ProviderTurnControlService.ProviderTurnControlServiceV2
@@ -113,6 +115,7 @@ export const layerExecutor: Layer.Layer<
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const eventSink = yield* EventSink.EventSinkV2;
     const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
     const providerTurnStart = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
@@ -191,7 +194,8 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "provider-session.detach": {
-            const { handoffRunId } = effect.request;
+            const request = effect.request;
+            const { handoffRunId } = request;
             const detach = providerSessions.detach({
               providerSessionId: effect.request.providerSessionId,
               threadId: effect.threadId,
@@ -204,7 +208,35 @@ export const layerExecutor: Layer.Layer<
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
             });
             return Effect.gen(function* () {
-              if (handoffRunId === undefined) return yield* detach;
+              if (handoffRunId === undefined) {
+                yield* detach;
+                if (request.confirmDetach !== true) return;
+                const { providerSessions: bindings } = yield* projectionStore.getThreadRecords(
+                  effect.threadId,
+                  ["providerSessions"],
+                );
+                const session = bindings.find(({ id }) => id === request.providerSessionId);
+                if (session === undefined) return;
+                const now = yield* DateTime.now;
+                yield* eventSink.write({
+                  events: [
+                    {
+                      id: EventId.make(`${effect.id}:confirmed`),
+                      type: "provider-session.detached",
+                      threadId: effect.threadId,
+                      driver: session.driver,
+                      providerInstanceId: session.providerInstanceId,
+                      occurredAt: now,
+                      payload: {
+                        providerSessionId: session.id,
+                        detachedAt: now,
+                        ...(request.detail === undefined ? {} : { reason: request.detail }),
+                      },
+                    },
+                  ],
+                });
+                return;
+              }
               const run = yield* projectionStore.getRun(effect.threadId, handoffRunId);
               const attemptId = run?.activeAttemptId;
               const rootNodeId = run?.rootNodeId;

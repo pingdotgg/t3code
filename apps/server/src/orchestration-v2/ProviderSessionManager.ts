@@ -3856,10 +3856,7 @@ export const layerWithOptions = (
               });
             }
             // Plain detaches preserve credentials held by live shared providers across workspace handoffs.
-            if (
-              input.revokeMcpCredential === true &&
-              (detachResult === undefined || detachResult.idleUnloadFibers !== undefined)
-            ) {
+            if (input.revokeMcpCredential === true) {
               yield* clearMcpSession(input.threadId);
             }
             if (detachResult === undefined) return;
@@ -3915,7 +3912,7 @@ export const layerWithOptions = (
                         archive: archiveThread,
                         awaitClosed: true,
                       });
-                    yield* unload(archive).pipe(
+                    return yield* unload(archive).pipe(
                       Effect.catch((cause) =>
                         archive
                           ? Effect.logWarning(
@@ -3937,20 +3934,28 @@ export const layerWithOptions = (
                           cause,
                         }),
                       ),
+                      Effect.as(true),
+                      // The handoff source has already closed. Keep any unsuccessful cleanup
+                      // recorded without failing the replacement run.
+                      Effect.catch((cause) =>
+                        handoff === undefined ? Effect.fail(cause) : Effect.succeed(false),
+                      ),
                     );
                   }).pipe(
-                    Effect.andThen(
-                      Ref.update(sessions, (current) => {
-                        const entry = current.get(key);
-                        if (entry?.runtime !== detached.runtime) return current;
-                        const pending = entry.pendingDetachUnloads.get(input.threadId);
-                        if (!pending?.includes(providerThread)) return current;
-                        const remaining = pending.filter((thread) => thread !== providerThread);
-                        const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
-                        if (remaining.length === 0) pendingDetachUnloads.delete(input.threadId);
-                        else pendingDetachUnloads.set(input.threadId, remaining);
-                        return new Map(current).set(key, { ...entry, pendingDetachUnloads });
-                      }),
+                    Effect.flatMap((unloaded) =>
+                      unloaded === false
+                        ? Effect.void
+                        : Ref.update(sessions, (current) => {
+                            const entry = current.get(key);
+                            if (entry?.runtime !== detached.runtime) return current;
+                            const pending = entry.pendingDetachUnloads.get(input.threadId);
+                            if (!pending?.includes(providerThread)) return current;
+                            const remaining = pending.filter((thread) => thread !== providerThread);
+                            const pendingDetachUnloads = new Map(entry.pendingDetachUnloads);
+                            if (remaining.length === 0) pendingDetachUnloads.delete(input.threadId);
+                            else pendingDetachUnloads.set(input.threadId, remaining);
+                            return new Map(current).set(key, { ...entry, pendingDetachUnloads });
+                          }),
                     ),
                   ),
                 );
