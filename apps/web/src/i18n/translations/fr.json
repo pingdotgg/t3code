@@ -11669,9 +11669,18 @@
     }
   ],
   "39f64d971ba424b5": "Aucune source de suivi de l’utilisation configurée.",
+  "dd49b0eda69e0b17": "Utilise le compte connecté à la CLI sur cet hôte, et non le compte du fournisseur dans Y3 Code.",
   "dbd877abdc2c7c81": "Source de quotas HTTP",
   "4cf6a373a7535324": "{name} · Désactivé",
   "c792e744936dbe1b": "Ajouter une source HTTP",
+  "8944454ead63843d": [
+    "Ajouter ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "4032a03ee5301037": "La connexion enregistrée et ses identifiants sont supprimés de cet environnement.",
   "0424112d5a0ecd71": "Auto",
   "3f0e1b77e45d53a9": "Appuyer pour basculer, maintenir pour parler",

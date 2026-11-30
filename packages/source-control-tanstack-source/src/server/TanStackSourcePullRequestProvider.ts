@@ -8,6 +8,7 @@ import {
   PullRequestProviderError,
   tailLogLines,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestSummary,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderRepositoryRef,
@@ -259,21 +260,22 @@ export const make = Effect.gen(function* () {
     return { checks: Json.toChecks({ runs, jobs, required }), merge };
   });
 
-  const toSummary = (pull: Json.SourcePullDetail, input: ProviderRepositoryRef) => ({
-    ...Json.toChangeRequest(pull, input),
-    ...(pull.headSha === null ? {} : { headSha: pull.headSha }),
-    mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
-    mergeability:
-      pull.mergeable === true
-        ? ("mergeable" as const)
-        : pull.mergeable === false
-          ? ("conflicting" as const)
-          : ("unknown" as const),
-    autoMergeEnabled: pull.autoMerge != null,
-    ...(pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash"
-      ? { autoMergeMethod: pull.autoMerge.method }
-      : {}),
-  });
+  const toSummary = (pull: Json.SourcePullDetail, input: ProviderRepositoryRef) =>
+    ({
+      ...Json.toChangeRequest(pull, input),
+      ...(pull.headSha === null ? {} : { headSha: pull.headSha }),
+      mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
+      mergeability:
+        pull.mergeable === true
+          ? ("mergeable" as const)
+          : pull.mergeable === false
+            ? ("conflicting" as const)
+            : ("unknown" as const),
+      autoMergeEnabled: pull.autoMerge != null,
+      ...(pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash"
+        ? { autoMergeMethod: pull.autoMerge.method }
+        : {}),
+    }) satisfies ProviderChangeRequestSummary;
 
   const readStack = Effect.fn("TanStackSourcePullRequestProvider.readStack")(function* (
     operation: string,

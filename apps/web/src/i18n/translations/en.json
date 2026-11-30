@@ -11678,9 +11678,18 @@
     }
   ],
   "39f64d971ba424b5": "No usage sources configured.",
+  "dd49b0eda69e0b17": "Uses the account signed in to the CLI on this host, not the Y3 Code provider sign-in.",
   "dbd877abdc2c7c81": "HTTP quota source",
   "4cf6a373a7535324": "{name} · Disabled",
   "c792e744936dbe1b": "Add HTTP source",
+  "8944454ead63843d": [
+    "Add ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "4032a03ee5301037": "The saved connection and its credentials are removed from this environment.",
   "0424112d5a0ecd71": "Auto",
   "3f0e1b77e45d53a9": "Tap to toggle, hold to talk",

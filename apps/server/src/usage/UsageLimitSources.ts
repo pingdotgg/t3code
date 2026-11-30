@@ -34,6 +34,44 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { readAntigravityCliQuota } from "./antigravityCliQuota.ts";
+import { readCopilotCliQuota } from "./copilotCliQuota.ts";
+
+const cliQuotaSources = {
+  antigravityCli: { label: "Antigravity CLI", intervalMs: 15 * 60_000 },
+  copilotCli: { label: "GitHub Copilot CLI", intervalMs: 5 * 60_000 },
+} as const;
+
+const isCliQuotaSource = (
+  kind: UsageLimitSourceConfig["kind"],
+): kind is keyof typeof cliQuotaSources => kind === "antigravityCli" || kind === "copilotCli";
+
+export function usageLimitSourcesForClient(
+  sources: readonly UsageLimitSourceSnapshot[],
+  client: Pick<
+    Settings.SettingsClient,
+    "antigravityCliQuota" | "copilotCliQuota" | "httpUsageLimitSources"
+  >,
+): readonly UsageLimitSourceSnapshot[] {
+  return sources.flatMap((source) => {
+    switch (source.kind) {
+      case "cliproxy":
+        return [source];
+      case "http":
+        return client.httpUsageLimitSources ? [source] : [];
+      case "antigravityCli":
+      case "copilotCli":
+        // Existing clients can display standalone quotas, but cannot configure a CLI source.
+        return (
+          source.kind === "antigravityCli" ? client.antigravityCliQuota : client.copilotCliQuota
+        )
+          ? [source]
+          : client.httpUsageLimitSources
+            ? [{ ...source, kind: "http" }]
+            : [];
+    }
+  });
+}
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -76,6 +114,7 @@ export class UsageLimitSources extends Context.Service<
 
 function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   if (config.label) return config.label;
+  if (isCliQuotaSource(config.kind)) return cliQuotaSources[config.kind].label;
   const fallback = id.trim() || "Usage limit source";
   try {
     return new URL(config.url).host || fallback;
@@ -146,6 +185,22 @@ export const make = Effect.gen(function* () {
     PubSub.shutdown,
   );
 
+  const cliContext =
+    yield* Effect.context<
+      Effect.Services<
+        ReturnType<typeof readAntigravityCliQuota> | ReturnType<typeof readCopilotCliQuota>
+      >
+    >();
+  const quotaReaders = yield* Effect.all({
+    antigravityCli: Effect.cachedWithTTL(
+      readAntigravityCliQuota().pipe(Effect.provide(cliContext)),
+      "1 minute",
+    ),
+    copilotCli: Effect.cachedWithTTL(
+      readCopilotCliQuota().pipe(Effect.provide(cliContext)),
+      "1 minute",
+    ),
+  });
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
@@ -164,6 +219,16 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
+    if (isCliQuotaSource(config.kind)) {
+      const quota = yield* quotaReaders[config.kind];
+      return "windows" in quota && quota.windows
+        ? {
+            ...base,
+            accounts: [],
+            quotaAccounts: [{ id: "cli", label: base.label, windows: quota.windows }],
+          }
+        : { ...base, accounts: [], error: quota.error };
+    }
     const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
@@ -221,20 +286,38 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
-  const refresh = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
-    );
-    const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
-      ([, config]) => config.enabled,
-    );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: 4 },
-    );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
-  }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
+  const refreshSources = Effect.fn("UsageLimitSources.refresh")(
+    function* (automatic: boolean) {
+      const settings = yield* settingsService.getSettings.pipe(
+        Effect.orElseSucceed((): ServerSettings | null => null),
+      );
+      const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
+        ([, config]) => config.enabled,
+      );
+      const previous = yield* Ref.get(stateRef);
+      const now = yield* DateTime.now;
+      const snapshots = yield* Effect.forEach(
+        entries,
+        ([id, config]) => {
+          const existing = previous.find(
+            (source) => source.id === id && source.kind === config.kind,
+          );
+          return automatic &&
+            isCliQuotaSource(config.kind) &&
+            existing &&
+            DateTime.toEpochMillis(now) - Date.parse(existing.checkedAt) <
+              cliQuotaSources[config.kind].intervalMs
+            ? Effect.succeed(existing)
+            : readSource(id as UsageLimitSourceId, config);
+        },
+        { concurrency: 4 },
+      );
+      yield* publish(keepLastGoodReadings(previous, snapshots));
+    },
+    refreshLock.withPermits(1),
+    Effect.ignoreCause({ log: true }),
+  );
+  const refresh = refreshSources(false);
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -287,7 +370,7 @@ export const make = Effect.gen(function* () {
           ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
           : Effect.succeed(false),
       ),
-      Effect.flatMap((shouldRun) => (shouldRun ? refresh : Effect.void)),
+      Effect.flatMap((shouldRun) => (shouldRun ? refreshSources(true) : Effect.void)),
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);

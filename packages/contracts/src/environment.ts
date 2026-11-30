@@ -21,6 +21,8 @@ export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
 /** Usage limit sources may be of kind "http", not only "cliproxy". */
 export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
+export const ANTIGRAVITY_CLI_QUOTA_CAPABILITY = "antigravityCliQuota";
+export const COPILOT_CLI_QUOTA_CAPABILITY = "copilotCliQuota";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",

@@ -42,6 +42,15 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
+## Connect a CLI quota account
+
+On web or desktop, go to **Settings → Providers → Usage providers** and choose a CLI source. Install and sign in to the CLI on the selected environment first. These sources appear in **Usage → Limits** and don't attach to chat provider instances.
+
+- **Add GitHub Copilot CLI**: Uses the official `copilot` executable on the host's PATH. It shows finite account quotas, when GitHub reports them, and refreshes about every five minutes while a client is active. Use [GitHub billing](https://github.com/settings/billing/usage) for the full breakdown.
+- **Add Antigravity CLI**: Requires `agy` 1.1.11 or later. Sign in with Google and check that `/usage` shows your quota. The source refreshes about every 15 minutes while a client is active.
+
+You can also refresh manually.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.

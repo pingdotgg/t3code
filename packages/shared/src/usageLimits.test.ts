@@ -57,6 +57,71 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
+it("scopes ACP usage reports and commands to the chosen instance without blocking chat", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const copilot = provider({
+    driver,
+    instanceId: ProviderInstanceId.make("copilot"),
+    usageLimits: { checkedAt: window.resetsAt, windows: [{ ...window, usedPercent: 100 }] },
+  });
+  const second = provider({ ...copilot, instanceId: ProviderInstanceId.make("second-copilot") });
+  const unrelated = provider({ driver, instanceId: ProviderInstanceId.make("other-acp") });
+  const providers = [copilot, second, unrelated];
+  const withCommands = withUsageLimitsCommands(providers, []);
+
+  expect(withCommands[0]?.slashCommands.map(({ name }) => name)).toContain("usage-limits");
+  expect(withCommands[2]?.slashCommands).toEqual([]);
+  expect(hasProviderUsageLimits(driver, providers, [], unrelated.instanceId)).toBe(false);
+  expect(collectProviderUsageLimits(unrelated.instanceId, providers, [], now)).toBeNull();
+  expect(
+    collectProviderUsageLimits(copilot.instanceId, providers, [], now)?.accounts.map(
+      (account) => account.instanceId,
+    ),
+  ).toEqual([copilot.instanceId]);
+  expect(exhaustedUsageWindow(copilot, now, "copilot-model")).toBeUndefined();
+});
+
+it("pools Copilot accounts across environments without grouping other ACP agents with them", () => {
+  const driver = ProviderDriverKind.make("acpRegistry");
+  const copilot = provider({
+    driver,
+    displayName: "Work",
+    instanceId: ProviderInstanceId.make("copilot"),
+    usageLimits: {
+      checkedAt: window.resetsAt,
+      windows: [{ ...window, id: "copilot:premium_interactions" }],
+    },
+  });
+  const unrelated = provider({
+    driver,
+    instanceId: ProviderInstanceId.make("other-acp"),
+    usageLimits: { checkedAt: window.resetsAt, windows: [window] },
+  });
+  const pools = collectLimitPools(
+    collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("desk"),
+          {
+            entry: { target: { label: "Desk" } },
+            serverConfig: { providers: [unrelated, copilot] },
+          },
+        ],
+        [
+          EnvironmentId.make("remote"),
+          { entry: { target: { label: "Remote" } }, serverConfig: { providers: [copilot] } },
+        ],
+      ]),
+    ),
+    now,
+  );
+
+  expect(pools.map(({ key, brand, accounts }) => [key, brand, accounts.length])).toEqual([
+    ["acpRegistry", undefined, 1],
+    ["acpRegistry:github-copilot", "github-copilot", 2],
+  ]);
+});
+
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };

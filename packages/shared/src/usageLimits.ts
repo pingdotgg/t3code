@@ -6,6 +6,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  ProviderDriverKind,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
@@ -29,6 +30,8 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
+  // ACP account meters do not establish that a specific model will reject a prompt.
+  if (provider?.driver === "acpRegistry") return undefined;
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter(
     (window) =>
@@ -308,14 +311,18 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
-export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
+export function collectStandaloneQuotaSources(
+  presentations: LimitPresentations,
+  kind: "http" | "antigravityCli" | "copilotCli",
+) {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
-      source.kind === "http" && source.quotaAccounts?.length
+      source.kind === kind && source.quotaAccounts?.length
         ? [
             {
               ...source,
               key: `${environmentId}:${source.id}`,
+              environment: { environmentId, label: presentation.entry.target.label },
               label:
                 presentations.size > 1
                   ? `${presentation.entry.target.label} · ${source.label}`
@@ -515,7 +522,19 @@ export interface LimitPoolWindow {
   }>;
 }
 
+export function quotaAccountBrand(account: LimitAccount): "github-copilot" | undefined {
+  if (
+    account.driver === "acpRegistry" &&
+    account.limits.windows.some(({ id }) => id.startsWith("copilot:"))
+  ) {
+    return "github-copilot";
+  }
+}
+
 export interface LimitPool {
+  readonly key: string;
+  readonly displayName?: string;
+  readonly brand?: ReturnType<typeof quotaAccountBrand>;
   readonly driver: ServerProvider["driver"];
   readonly accounts: readonly LimitAccount[];
   readonly windows: readonly LimitPoolWindow[];
@@ -562,13 +581,22 @@ export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
 ): readonly LimitPool[] {
-  const byDriver = new Map<ServerProvider["driver"], LimitAccount[]>();
+  const groups = new Map<
+    string,
+    {
+      readonly driver: LimitAccount["driver"];
+      readonly brand: ReturnType<typeof quotaAccountBrand>;
+      readonly members: LimitAccount[];
+    }
+  >();
   for (const account of accounts) {
-    const list = byDriver.get(account.driver);
-    if (list) list.push(account);
-    else byDriver.set(account.driver, [account]);
+    const brand = quotaAccountBrand(account);
+    const key = brand ? `${account.driver}:${brand}` : account.driver;
+    const group = groups.get(key);
+    if (group) group.members.push(account);
+    else groups.set(key, { driver: account.driver, brand, members: [account] });
   }
-  return [...byDriver].map(([driver, members]) => {
+  return [...groups].map(([key, { driver, brand, members }]) => {
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
       .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
@@ -587,8 +615,51 @@ export function collectLimitPools(
         accountSortName(left).localeCompare(accountSortName(right)) ||
         left.key.localeCompare(right.key),
     );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+    return {
+      key,
+      ...(brand === undefined ? {} : { brand }),
+      driver,
+      accounts: sorted,
+      windows: poolWindows(sorted, now),
+    };
   });
+}
+
+export function collectDashboardLimitPools(
+  presentations: LimitPresentations,
+  now: number,
+): readonly LimitPool[] {
+  const nativePools = collectLimitPools(collectLimitAccounts(presentations), now);
+  // These reports belong to the host CLI's login, not to a chat provider or another host.
+  const cliPools = (["antigravityCli", "copilotCli"] as const).flatMap((kind) => {
+    const copilot = kind === "copilotCli";
+    const driver = ProviderDriverKind.make(copilot ? "acpRegistry" : "antigravity");
+    const prefix = copilot ? "copilot-cli" : "antigravity-cli";
+    return collectStandaloneQuotaSources(presentations, kind).map((source): LimitPool => {
+      const accounts =
+        source.quotaAccounts?.map((account): LimitAccount => ({
+          key: `${prefix}:${source.key}:${account.id}`,
+          driver,
+          displayName: account.label,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [source.environment],
+          sourceLabel: null,
+          redeem: null,
+          limits: { checkedAt: source.checkedAt, windows: account.windows },
+        })) ?? [];
+      return {
+        key: `${prefix}:${source.key}`,
+        displayName: source.label,
+        ...(copilot ? { brand: "github-copilot" as const } : {}),
+        driver,
+        accounts,
+        windows: poolWindows(accounts, now),
+      };
+    });
+  });
+  return [...nativePools, ...cliPools];
 }
 
 function accountSortName(account: LimitAccount): string {
@@ -847,7 +918,13 @@ export function hasProviderUsageLimits(
   driver: ServerProvider["driver"],
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
+  instanceId?: ProviderInstanceId | null,
 ): boolean {
+  if (driver === "acpRegistry") {
+    return providersWithLimits(providers).some(
+      (provider) => provider.driver === driver && provider.instanceId === instanceId,
+    );
+  }
   return (
     providersWithLimits(providers).some((provider) => provider.driver === driver) ||
     sources.some(
@@ -877,13 +954,20 @@ export function withUsageLimitsCommands(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
+  const nativeProviders = providersWithLimits(providers);
+  const supportedInstances = new Set(nativeProviders.map((provider) => provider.instanceId));
   const supportedDrivers = new Set([
-    ...providersWithLimits(providers).map((provider) => provider.driver),
+    ...nativeProviders.map((provider) => provider.driver),
     ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
   ]);
   const unreadableSource = sources.some(unreadableHub);
   return providers.map((provider) => {
-    if (!unreadableSource && !supportedDrivers.has(provider.driver)) return provider;
+    if (
+      provider.driver === "acpRegistry"
+        ? !supportedInstances.has(provider.instanceId)
+        : !unreadableSource && !supportedDrivers.has(provider.driver)
+    )
+      return provider;
     const commands = (items: readonly ServerProviderSlashCommand[]) => [
       ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
       USAGE_LIMITS_COMMAND,
@@ -940,13 +1024,16 @@ export function hubRoutes(
 
 export function collectProviderUsageLimits(
   instanceId: ProviderInstanceId,
-  providers: readonly ServerProvider[],
-  sources: UsageLimitSourceSnapshots,
+  allProviders: readonly ServerProvider[],
+  allSources: UsageLimitSourceSnapshots,
   now: number,
   model: string | null = null,
 ): UsageLimitsReport | null {
-  const selected = providers.find((provider) => provider.instanceId === instanceId);
+  const selected = allProviders.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
+  // ACP is a transport shared by unrelated providers, not a pool of accounts.
+  const providers = selected.driver === "acpRegistry" ? [selected] : allProviders;
+  const sources = selected.driver === "acpRegistry" ? [] : allSources;
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
   const hubs = instanceHubs(selected, sources);
   const routes =
@@ -958,7 +1045,9 @@ export function collectProviderUsageLimits(
     shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
   );
   if (drivers.size === 0) drivers.add(selected.driver);
-  if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
+  if (
+    ![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources, instanceId))
+  ) {
     return null;
   }
   const resolveKey = accountKeyResolver([

@@ -1,8 +1,8 @@
+import { quotaProviderBrand } from "@t3tools/client-runtime/provider-clients";
 import { secondTick } from "@t3tools/client-runtime/clock";
 import type { ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
 import {
-  collectLimitAccounts,
-  collectLimitPools,
+  collectDashboardLimitPools,
   displayLimitWindows,
   paceRemainingPercent,
 } from "@t3tools/shared/usageLimits";
@@ -35,10 +35,12 @@ export function AmbientProviderIcon({
   driver,
   name,
   provider,
+  quotaBrand,
 }: {
   driver: ProviderDriverKind;
   name: string;
   provider?: ServerProvider | undefined;
+  quotaBrand?: string | undefined;
 }) {
   return (
     <ProviderInstanceIcon
@@ -46,6 +48,7 @@ export function AmbientProviderIcon({
       displayName={name}
       accentColor={provider?.accentColor}
       acpRegistryIconUrl={provider?.iconUrl}
+      quotaBrand={quotaBrand}
       iconClassName="size-[1em]"
       className="text-lg"
     />
@@ -57,8 +60,7 @@ export function AmbientQuotaPool({ wall = false }: { wall?: boolean }) {
   const presentations = useConnectedTvProviderPresentations();
   const now = useAmbientNow();
   const minute = Math.floor(now / 60_000) * 60_000;
-  const accounts = collectLimitAccounts(presentations);
-  const pools = collectLimitPools(accounts, minute);
+  const pools = collectDashboardLimitPools(presentations, minute);
   const capacity = wall ? 6 : 2;
   return (
     <section
@@ -95,13 +97,19 @@ export function AmbientQuotaPool({ wall = false }: { wall?: boolean }) {
               undefined,
             );
             if (!window) return null;
-            const name = providerClients.get(pool.driver)?.label ?? pool.driver;
+            const name =
+              pool.displayName ??
+              quotaProviderBrand(pool.brand)?.label ??
+              providerClients.get(pool.driver)?.label ??
+              pool.driver;
             const reset = window.resets.find(({ at }) => at > now);
             const single = window.members.length === 1 ? window.members[0]?.window : undefined;
             return (
               <AmbientQuotaReading
-                key={pool.driver}
-                icon={<AmbientProviderIcon driver={pool.driver} name={name} />}
+                key={pool.key}
+                icon={
+                  <AmbientProviderIcon driver={pool.driver} name={name} quotaBrand={pool.brand} />
+                }
                 name={name}
                 label={window.label}
                 remaining={window.remainingPercent}

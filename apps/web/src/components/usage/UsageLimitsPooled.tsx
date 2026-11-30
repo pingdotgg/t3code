@@ -1,9 +1,10 @@
 import {
   CHATGPT_USAGE_URL,
-  collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
+  collectStandaloneQuotaSources,
+  collectDashboardLimitPools,
+  type LimitPresentations,
   displayLimitWindows,
+  quotaAccountBrand,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -12,6 +13,7 @@ import {
   remainingPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
+import { quotaProviderBrand } from "@t3tools/client-runtime/provider-clients";
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -78,6 +80,15 @@ function AccountChip({ email }: { readonly email: string }) {
   );
 }
 
+function quotaAccountName(account: LimitAccount) {
+  return (
+    account.displayName ??
+    quotaProviderBrand(quotaAccountBrand(account))?.label ??
+    providerClients.get(account.driver)?.label ??
+    account.driver
+  );
+}
+
 function AccountAvatar({
   account,
   className,
@@ -89,11 +100,8 @@ function AccountAvatar({
     return (
       <ProviderInstanceIcon
         driverKind={account.driver}
-        displayName={
-          account.displayName ??
-          providerClients.get(account.driver)?.label ??
-          String(account.driver)
-        }
+        displayName={quotaAccountName(account)}
+        quotaBrand={quotaAccountBrand(account)}
         accentColor={account.accentColor}
         showBadge={Boolean(account.displayName)}
         indicatorBackground="var(--popover)"
@@ -120,11 +128,7 @@ function AccountName({
       </span>
     );
   }
-  return (
-    <span className={className}>
-      {providerClients.get(account.driver)?.label ?? String(account.driver)}
-    </span>
-  );
+  return <span className={className}>{quotaAccountName(account)}</span>;
 }
 
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -170,9 +174,7 @@ function SegmentPopover({
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-center gap-2 text-sm font-medium text-foreground">
           <AccountAvatar account={account} />
-          <span className="truncate">
-            {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
-          </span>
+          <span className="truncate">{quotaAccountName(account)}</span>
         </span>
         {account.email ? (
           <RedactedSensitiveText
@@ -659,7 +661,11 @@ function PoolWindowCard({
 
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const label =
+    pool.displayName ??
+    quotaProviderBrand(pool.brand)?.label ??
+    providerClients.get(pool.driver)?.label ??
+    pool.driver;
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
@@ -668,6 +674,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         <ProviderInstanceIcon
           driverKind={pool.driver}
           displayName={label}
+          quotaBrand={pool.brand}
           indicatorBackground="var(--background)"
           className="size-5"
           iconClassName="size-4 text-foreground/80"
@@ -696,15 +703,15 @@ export function UsageLimitsPooled({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const quotaSources = collectHttpQuotaSources(presentations);
+  const pools = collectDashboardLimitPools(presentations, now);
+  const quotaSources = collectStandaloneQuotaSources(presentations, "http");
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
@@ -719,7 +726,7 @@ export function UsageLimitsPooled({
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+          <Fragment key={pool.key}>
             <PoolSection pool={pool} now={now} />
           </Fragment>
         ))}
