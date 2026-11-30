@@ -35,8 +35,11 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   },
 ) {
   override get message(): string {
-    // Only a task folder's own detail is shown; a raw git diagnostic stays in the cause.
-    const detail = isTaskFolderError(this.cause) ? ` ${this.cause.detail}` : "";
+    // Only a task folder's own words are shown; one that wraps a failure keeps its text in the cause.
+    const detail =
+      isTaskFolderError(this.cause) && this.cause.cause === undefined
+        ? ` ${this.cause.detail}`
+        : "";
     return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.${detail}`;
   }
 }

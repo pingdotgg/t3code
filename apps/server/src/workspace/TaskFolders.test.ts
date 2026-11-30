@@ -1062,7 +1062,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
         .pipe(Effect.flip);
       assert.equal(
         refused.detail,
-        "The web folder holds a checkout that is not a worktree of the project's repository. Move it away and try again.",
+        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
       );
     }),
   ),
@@ -1295,7 +1295,7 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
 
       // Tracked by hand, the clone is still not the thread's worktree.
       state.trackedFolders = tracked(dependency);
-      assert.include((yield* Effect.flip(restore)).detail, "is not a worktree of");
+      assert.include((yield* Effect.flip(restore)).detail, "holds a separate checkout");
 
       state.trackedFolders = [];
       yield* restore;

@@ -1710,7 +1710,7 @@ const make = Effect.gen(function* () {
         if ((yield* linkedGitDir(checkout)) !== null) return;
         const folder =
           checkout.worktreePath === taskFolder.projectPath
-            ? "The thread's worktree"
+            ? "The thread's folder"
             : `The ${
                 isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
                   ? path.relative(taskFolder.projectPath, checkout.worktreePath)
@@ -1718,7 +1718,7 @@ const make = Effect.gen(function* () {
               } folder`;
         return yield* new TaskFolderError({
           operation: "create",
-          detail: `${folder} holds a checkout that is not a worktree of the project's repository. Move it away and try again.`,
+          detail: `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`,
         });
       }
       yield* fileSystem

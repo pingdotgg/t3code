@@ -318,7 +318,7 @@ it.effect.each([
 
 it("names the task folder checkout that blocks recreating a worktree", () => {
   const detail =
-    "The site folder holds a checkout that is not a worktree of the project's repository. Move it away and try again.";
+    "The site folder holds a separate checkout instead of the thread's worktree. Move it away and try again.";
   const error = new WorktreeRecreateError({
     worktreePath: "/worktrees/gone",
     branch: "t3/gone",
@@ -326,6 +326,18 @@ it("names the task folder checkout that blocks recreating a worktree", () => {
   });
   expect(error.message).toBe(
     `Could not recreate the worktree for branch 't3/gone' at /worktrees/gone. ${detail}`,
+  );
+  const wrapped = new WorktreeRecreateError({
+    worktreePath: "/worktrees/gone",
+    branch: "t3/gone",
+    cause: new TaskFolderError({
+      operation: "create",
+      detail: "Could not restore the worktrees: EACCES /worktrees/gone",
+      cause: new Error("EACCES /worktrees/gone"),
+    }),
+  });
+  expect(wrapped.message).toBe(
+    "Could not recreate the worktree for branch 't3/gone' at /worktrees/gone.",
   );
 });
 
