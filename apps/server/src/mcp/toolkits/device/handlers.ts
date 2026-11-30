@@ -244,7 +244,6 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
         return (
           Option.isSome(shell) &&
           (!thread ||
-            thread.archivedAt !== null ||
             // Work the thread resumes after keeps the device; a dev server left running does not.
             (thread.activeRunId === null &&
               !thread.pendingBackgroundTasks?.some(
