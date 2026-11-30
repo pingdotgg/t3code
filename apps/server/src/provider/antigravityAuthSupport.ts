@@ -132,10 +132,14 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
         : "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.";
     case "gemini-api-key":
       return auth.apiKey ? null : "Enter a Gemini API key in the Antigravity provider settings.";
+    // agy signs in to Agent Platform with Application Default Credentials only; it ignores API keys.
     case "agent-platform":
-      return auth.apiKey || (auth.gcpProject && auth.gcpLocation)
+      if (auth.apiKey) {
+        return "Agent Platform signs in with Application Default Credentials, not an API key. Remove the API key from the Antigravity provider settings.";
+      }
+      return auth.gcpProject && auth.gcpLocation
         ? null
-        : "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.";
+        : "Agent Platform needs a GCP project and location in the Antigravity provider settings.";
   }
 }
 
@@ -210,13 +214,8 @@ function antigravityEnvironment(
     // Windows treats environment keys as case-insensitive. Remove aliases too.
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
-  // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
-    auth.authMethod === "gemini-api-key" && auth.apiKey
-      ? { GEMINI_API_KEY: auth.apiKey }
-      : auth.authMethod === "agent-platform" && auth.apiKey
-        ? { GOOGLE_API_KEY: auth.apiKey }
-        : {};
+    auth.authMethod === "gemini-api-key" && auth.apiKey ? { GEMINI_API_KEY: auth.apiKey } : {};
   // Each launch unpacks about 1 GB; use T3-owned temp so the driver can reclaim files after force-kill.
   const tempDirectory = runtimeTempDirectory ?? profile.tempDirectory;
   return {

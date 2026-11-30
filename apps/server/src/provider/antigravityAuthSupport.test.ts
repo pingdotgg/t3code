@@ -26,6 +26,7 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
+  antigravityAuthConfigIssue,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
@@ -138,7 +139,7 @@ describe("Antigravity process environment", () => {
       gcpProject: "",
       gcpLocation: "",
     });
-    expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
+    expect(vertexKey.GOOGLE_API_KEY).toBeUndefined();
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
 
     const business = spawnFor({
@@ -221,6 +222,39 @@ describe("Antigravity process environment", () => {
       ).toBeGreaterThanOrEqual(260);
     }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerWin32))),
   );
+});
+
+describe("Antigravity sign-in settings", () => {
+  // agy's agent-platform method authenticates with Application Default Credentials only.
+  it("flags an Agent Platform API key without a GCP project instead of accepting it", () => {
+    expect(
+      antigravityAuthConfigIssue({
+        authMethod: "agent-platform",
+        apiKey: "vertex-secret",
+        gcpProject: "",
+        gcpLocation: "",
+      }),
+    ).not.toBeNull();
+  });
+
+  it("flags an Agent Platform API key even with a GCP project and location", () => {
+    expect(
+      antigravityAuthConfigIssue({
+        authMethod: "agent-platform",
+        apiKey: "vertex-secret",
+        gcpProject: "proj",
+        gcpLocation: "global",
+      }),
+    ).not.toBeNull();
+    expect(
+      antigravityAuthConfigIssue({
+        authMethod: "agent-platform",
+        apiKey: "",
+        gcpProject: "proj",
+        gcpLocation: "global",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("Antigravity authorization URL", () => {

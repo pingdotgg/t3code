@@ -16,12 +16,12 @@ T3 Code runs Google's official Antigravity ACP agent on your selected environmen
 
 Choose **Sign-in method** in the Antigravity instance settings:
 
-| Method                         | Credentials                                                             |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| **Google account**             | Personal Google browser sign-in                                         |
-| **Gemini Enterprise**          | Browser sign-in, GCP project, and GCP location                          |
-| **Gemini API key**             | API key (no browser required)                                           |
-| **Agent Platform / Vertex AI** | API key, or GCP project + location with Application Default Credentials |
+| Method                         | Credentials                                                 |
+| ------------------------------ | ----------------------------------------------------------- |
+| **Google account**             | Personal Google browser sign-in                             |
+| **Gemini Enterprise**          | Browser sign-in, GCP project, and GCP location              |
+| **Gemini API key**             | API key (no browser required)                               |
+| **Agent Platform / Vertex AI** | GCP project + location with Application Default Credentials |
 
 API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Google env vars do not override the instance's configured method.
 
