@@ -2116,16 +2116,12 @@ function endsMidLine(text: string) {
   return index < 0 ? undefined : text[index] !== "\n";
 }
 
-// Straight quotes are left out: they can also close a quotation or mark inches.
+// Straight quotes and guillemets are left out: depending on the language they also close.
 const DESCRIPTION_QUOTE_PAIRS = new Map([
   ["„", "“"],
   ["“", "”"],
   ["‚", "‘"],
   ["‘", "’"],
-  ["«", "»"],
-  ["»", "«"],
-  ["‹", "›"],
-  ["›", "‹"],
 ]);
 
 export async function extractDocumentText(path: string, extension: string): Promise<string> {
@@ -2253,7 +2249,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         if (
           start !== undefined &&
           (isImageDescription || start !== quoteClosers.at(-1)) &&
-          (/[\p{L}\p{M}\p{N}_\p{Pi}\p{Ps}]/u.test(start) || DESCRIPTION_QUOTE_PAIRS.has(start))
+          (/[\p{L}\p{M}\p{N}_\p{Ps}]/u.test(start) || DESCRIPTION_QUOTE_PAIRS.has(start))
         )
           raw = " " + raw;
       }
@@ -2288,10 +2284,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
           const closers = isImageDescription ? [] : quoteClosers;
           const precedingRun = isImageDescription ? "" : previousCharacter;
           let endsWithOpeningQuote = false;
-          for (const match of value.matchAll(/[\p{Pi}\p{Pf}„‚\n]/gu)) {
+          for (const match of value.matchAll(/[„“”‚‘’]/gu)) {
             const mark = match[0];
-            if (mark === "\n") closers.length = 0;
-            else if (mark === closers.at(-1)) closers.pop();
+            if (mark === closers.at(-1)) closers.pop();
             else {
               const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
               if (closer === undefined) continue;
