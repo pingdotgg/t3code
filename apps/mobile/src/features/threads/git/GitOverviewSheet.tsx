@@ -472,7 +472,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       ) : null}
 
       {repository === undefined && linkedPrLines.length > 0 ? (
-        <ListSection title={gt("Linked {terms}", { terms: linkedPrActions.terminology.plural })}>
+        <ListSection
+          title={gt(
+            "{term, select, mr {Linked merge requests} cr {Linked change requests} other {Linked pull requests}}",
+            { term: changeRequestTermKind(linkedPrActions.terminology) },
+          )}
+        >
           {linkedPrLines.map((line, index) => (
             <LinkedPullRequestRow
               key={linkedPullRequestKey(line)}
