@@ -57,13 +57,16 @@ export function waitForHandoffClone(environmentId: EnvironmentId, projectId: Pro
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     let unsubscribe: (() => void) | undefined;
     let settled = false;
+    let seen = false;
     const read = () => appAtomRegistry.get(atom);
     const check = (result: ReturnType<typeof read>) => {
       const clone =
         result._tag === "Success"
           ? result.value.find((candidate) => candidate.projectId === projectId)
           : undefined;
-      if (settled || (result._tag !== "Failure" && (!clone || clone.phase === "running"))) return;
+      if (clone) seen = true;
+      const finished = result._tag === "Success" && seen && clone?.phase !== "running";
+      if (settled || (result._tag !== "Failure" && !finished)) return;
       settled = true;
       unsubscribe?.();
       resolve(clone ?? null);
