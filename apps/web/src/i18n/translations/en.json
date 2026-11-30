@@ -512,7 +512,7 @@
   "f5bf314f4bd18441": "This device is waiting for approval on the host.",
   "94c2caab0a9d17a6": "The environment could not authorize the connection.",
   "d084f7f88e5bf041": "{host} froze for {seconds}s",
-  "ca97b6934f016952": "Its CPU is overloaded (load {load} on {cpuCount} cores).",
+  "08b9f06856f3c309": "Its CPU is overloaded (load {load} on {cpuCount, plural, one {{cpuCount} core} other {{cpuCount} cores}}).",
   "93e37fedae7eaa5b": "T3 Code on {host} was too busy to answer.",
   "5c5941732d5dfac6": "The pairing details are invalid.",
   "b8ca23ad7dda376e": "That address reaches {host}, a different machine. Add it as its own environment instead.",
@@ -4268,6 +4268,7 @@
   ],
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comment} other {{count} comments}}",
+  "ebbd5bb8cf5fcaf3": "Assignees: {names}",
   "42f634397f3960aa": "Show in thread details",
   "e3738ef0423ddfe7": "Reset to default",
   "ae10d34e11064fec": "Version Control",
@@ -10967,6 +10968,7 @@
   "fc3bfdc366686e4b": "Toggle source control account visibility: {account}",
   "16ffdd2f02752973": "Toggle {label} details",
   "b98fef2c26258e7b": "Offer {label} when adding or publishing a project",
+  "002c2e4a8d3d9e78": "{label} availability",
   "516da46e1bc929e2": "Server environment",
   "c69a143ba3383658": "Could not scan the server environment",
   "6985d8cfe8f3f2f2": "Nothing detected yet",
@@ -11555,6 +11557,7 @@
   "d4d21ada26ceeb4e": "Use {label} theme, currently active",
   "1ad8f0ea72e46432": "Use {label} theme",
   "8ef2b7c62fc504fa": "Duplicate {label}",
+  "e5096c7976a98844": "{label} copy",
   "885721ab59f2647b": "Export {label}",
   "161ae90f23219c76": "Remove themes from {collectionLabel}",
   "0a539f726e6982d3": "Remove {label}",
@@ -13283,5 +13286,8 @@
   "c9df28d0ed60a48e": "Could not make it a normal thread",
   "028a5f6cf861a4da": "Make it a normal thread",
   "ebf7cdb4da8f6c59": "No project is available on this machine.",
-  "38785e57e9d383b9": "Add project and move"
+  "38785e57e9d383b9": "Add project and move",
+  "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
 }

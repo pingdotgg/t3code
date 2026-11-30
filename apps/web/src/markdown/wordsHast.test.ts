@@ -3,7 +3,11 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
-import { extractMarkdownLinkHrefs, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  encodeMarkdownLinkBoundaryWhitespace,
+  extractMarkdownLinkHrefs,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 
 import {
   decodeMarkdownLinkEscapes,
@@ -39,6 +43,20 @@ it.each([
   const anchor = paragraph.children[0] as Element;
   expect(decodeURIComponent(String(anchor.properties.href))).toBe(expected);
   expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
+});
+
+it.each([
+  "</tmp/one/a.ts >",
+  "</tmp/one/a&amp;.ts\t>",
+  "< /tmp/one/b.ts >",
+  "</tmp/one/a% é[😀] b.ts >",
+])("keys angle destination %s by the href the renderer writes", (destination) => {
+  const markdown = `[a](${destination})`;
+  const anchor = (markdownTree(markdown).children[0] as Element).children[0] as Element;
+  const href = extractMarkdownLinkHrefs(markdown)[0]!;
+  expect(encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false)).toBe(
+    anchor.properties.href,
+  );
 });
 
 // The chat's syntax in the shapes agents and review bots write it, and raw HTML, with the HTML
@@ -490,6 +508,14 @@ describe("wordsHast", () => {
         (directive) => directive.label,
       ),
     ).toEqual(["pick {a} or [b]"]);
+  });
+
+  it.each([
+    'Before :codex-followup{prompt="Look at [foo]"} after',
+    'Before :codex-followup[<!-- x -->]{prompt="go"} after',
+    'Before :codex-followup[:codex-file-citation{path="aaaaaaaaaaaaaaaaaaaaaaaa.ts"}]{prompt="go"} after',
+  ])("copies a follow-up without a visible label as written: %s", (markdown) => {
+    expect(renderCodexDirectivesForCopy(markdown)).toBe(markdown);
   });
 
   it.each([

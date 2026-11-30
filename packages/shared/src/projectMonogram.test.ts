@@ -36,6 +36,24 @@ describe("projectMonogram", () => {
     expect(projectMonogram("वाक्\u200DAPI2")).toBe("वाA");
   });
 
+  it("keeps conjuncts intact in other Brahmic scripts", () => {
+    expect(projectMonogram("ক্ষমা")).toBe("ক্ষমা");
+    expect(projectMonogram("ਪ੍ਰੀਤ")).toBe("ਪ੍ਰੀਤ");
+    expect(projectMonogram("ક્ષમા")).toBe("ક્ષમા");
+    expect(projectMonogram("କ୍ଷମା")).toBe("କ୍ଷମା");
+    expect(projectMonogram("క్షమ")).toBe("క్షమ");
+    expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
+    expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
+    expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
+    expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
+  });
+
+  it("keeps Khmer subscript consonants in the first cluster", () => {
+    expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
+    expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
+    expect(projectMonogram("ថ្មី ខ្មែរ")).toBe("ថ្មីខ្មែ");
+  });
+
   it("normalizes width and keeps supplementary ideographs whole", () => {
     expect(projectMonogram("ｶﾞﾅ")).toBe("ガ");
     expect(projectMonogram("𠮷野家")).toBe("𠮷");
