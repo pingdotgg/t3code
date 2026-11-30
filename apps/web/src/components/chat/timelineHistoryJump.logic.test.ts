@@ -169,7 +169,7 @@ describe("history top-jump state machine", () => {
     expect(settling).toEqual({ phase: "settling", identity: "thread-1" });
   });
 
-  it("resets to idle on load error and still permits retry when hasMoreHistory is true", () => {
+  it("settles at offset 0 on load error so the error banner stays visible and still permits retry", () => {
     const loading = { phase: "loading", identity: "thread-1" } as const;
     const erroredControls = {
       hasMoreHistory: true,
@@ -182,7 +182,20 @@ describe("history top-jump state machine", () => {
         firstRowId: "row-10",
         historyControls: erroredControls,
       }),
-    ).toBe(IDLE_HISTORY_TOP_JUMP);
+    ).toEqual({ phase: "settling", identity: "thread-1" });
+    const retrying = armHistoryTopJump({
+      identity: "thread-1",
+      initialFirstRowId: "row-10",
+      initialError: "Network error",
+      awaitsPromise: true,
+    });
+    expect(
+      syncHistoryTopJump(retrying, {
+        identity: "thread-1",
+        firstRowId: "row-10",
+        historyControls: erroredControls,
+      }),
+    ).toBe(retrying);
     expect(canTriggerHistoryLoadEarlier(erroredControls)).toBe(true);
     expect(canTriggerHistoryLoadEarlier({ hasMoreHistory: true, loading: true, error: null })).toBe(
       false,

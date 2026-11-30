@@ -3492,3 +3492,284 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
 });
+
+describe("macOS Command+Arrow timeline navigation and history loading", () => {
+  function makeMessages(start: number, count: number): Entry[] {
+    return Array.from({ length: count }, (_, index) => {
+      const turn = start + index;
+      return message(`Turn ${turn}\n${"line\n".repeat(4)}end-${turn}`, {}, `cmd-turn-${turn}`);
+    });
+  }
+
+  it("loads earlier batches and settles at offset 0 on repeated Command+ArrowUp, then calls onScrollToEnd on Command+ArrowDown", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const container = document.createElement("div");
+    container.style.cssText = "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const base = baseProps();
+    const onScrollToEnd = vi.fn();
+    let resolveLoad: (() => void) | null = null;
+    const loadCalls: number[] = [];
+
+    function Harness() {
+      const [pageNumber, setPageNumber] = useState(0);
+      const [loading, setLoading] = useState(false);
+      const [entries, setEntries] = useState<Entry[]>(() => makeMessages(21, 15));
+
+      const historyControls =
+        pageNumber >= 2
+          ? undefined
+          : {
+              hasMoreHistory: true,
+              loading,
+              error: null,
+              onLoadEarlier: () => {
+                loadCalls.push(pageNumber + 1);
+                setLoading(true);
+                return new Promise<void>((resolve) => {
+                  resolveLoad = () => {
+                    const nextPage = pageNumber + 1;
+                    const batch = nextPage === 1 ? makeMessages(11, 10) : makeMessages(1, 10);
+                    setEntries((current) => [...batch, ...current]);
+                    setPageNumber(nextPage);
+                    setLoading(false);
+                    resolve();
+                  };
+                });
+              },
+            };
+
+      return (
+        <MessagesTimeline
+          {...base}
+          timelineEntries={entries}
+          historyControls={historyControls}
+          onScrollToEnd={onScrollToEnd}
+        />
+      );
+    }
+
+    await using screen = await render(<Harness />, { container });
+    const scrollNode = container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() =>
+      expect(scrollNode.scrollHeight).toBeGreaterThan(scrollNode.clientHeight),
+    );
+    await act(async () => {
+      scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+      scrollNode.focus();
+    });
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(100));
+
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => expect(loadCalls).toEqual([1]));
+    await expect.element(screen.getByText("Loading earlier turns…")).toBeVisible();
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeLessThanOrEqual(1));
+
+    // Additional Command+ArrowUp while loading is ignored.
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(loadCalls).toEqual([1]);
+
+    await act(async () => resolveLoad?.());
+    await expect.element(screen.getByText("Load earlier turns")).toBeVisible();
+    await vi.waitFor(() => {
+      expect(scrollNode.scrollTop).toBeLessThanOrEqual(1);
+      expect(container.textContent).toContain("Turn 11");
+    });
+
+    // Second Command+ArrowUp loads the final page (historyControls -> undefined) and settles at 0.
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => expect(loadCalls).toEqual([1, 2]));
+    await act(async () => resolveLoad?.());
+    await expect.element(screen.getByText("Load earlier turns")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(scrollNode.scrollTop).toBeLessThanOrEqual(1);
+      expect(container.textContent).toContain("Turn 1");
+    });
+
+    await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    expect(onScrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves scroll anchor on manual click, retries on error after Command+ArrowUp, and supports standalone Command+ArrowDown", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const container = document.createElement("div");
+    container.style.cssText = "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const base = baseProps();
+    let mode: "error" | "manual" | "retry" = "manual";
+    let loadCount = 0;
+
+    function Harness() {
+      const [entries, setEntries] = useState<Entry[]>(() => makeMessages(21, 15));
+      const [error, setError] = useState<string | null>(null);
+      return (
+        <MessagesTimeline
+          {...base}
+          liveFollowEnabled={false}
+          timelineEntries={entries}
+          historyControls={{
+            hasMoreHistory: true,
+            loading: false,
+            error,
+            onLoadEarlier: () => {
+              loadCount += 1;
+              if (mode === "error") {
+                setError("Network error");
+                return;
+              }
+              setError(null);
+              const start = mode === "manual" ? 11 : 1;
+              setEntries((current) => [...makeMessages(start, 10), ...current]);
+            },
+          }}
+        />
+      );
+    }
+
+    await using screen = await render(<Harness />, { container });
+    const scrollNode = container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() =>
+      expect(scrollNode.scrollHeight).toBeGreaterThan(scrollNode.clientHeight),
+    );
+
+    // Manual click on "Load earlier turns" keeps MVCP anchor rather than jumping to offset 0.
+    await act(async () => {
+      scrollNode.scrollTop = 0;
+    });
+    await screen.getByRole("button", { name: "Load earlier turns" }).click();
+    await vi.waitFor(() => expect(loadCount).toBe(1));
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeGreaterThan(50));
+
+    // Command+ArrowUp error stays at 0 with error status, and next Command+ArrowUp retries.
+    mode = "error";
+    await act(async () => scrollNode.focus());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await expect.element(screen.getByRole("status")).toBeVisible();
+    await vi.waitFor(() => expect(scrollNode.scrollTop).toBeLessThanOrEqual(1));
+
+    mode = "retry";
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => {
+      expect(loadCount).toBe(3);
+      expect(scrollNode.scrollTop).toBeLessThanOrEqual(1);
+      expect(container.textContent).toContain("Turn 1");
+    });
+
+    // Standalone Command+ArrowDown without onScrollToEnd falls back to scrolling to bottom.
+    await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    await vi.waitFor(() =>
+      expect(
+        scrollNode.scrollHeight - scrollNode.clientHeight - scrollNode.scrollTop,
+      ).toBeLessThanOrEqual(4),
+    );
+  });
+
+  it("keeps focus inside a side-chat pane inside a sheet when the history button disables and unmounts", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const container = document.createElement("div");
+    container.style.cssText = "height: 360px; width: 700px; display: flex; flex-direction: column;";
+    const base = baseProps();
+    let resolveLoad: (() => void) | null = null;
+    const loads: number[] = [];
+
+    function SideChatHarness() {
+      const [pageNumber, setPageNumber] = useState(0);
+      const [loading, setLoading] = useState(false);
+      const [entries, setEntries] = useState<Entry[]>(() => makeMessages(11, 10));
+      const historyControls =
+        pageNumber >= 2
+          ? undefined
+          : {
+              hasMoreHistory: true,
+              loading,
+              error: null,
+              onLoadEarlier: () => {
+                loads.push(pageNumber + 1);
+                setLoading(true);
+                return new Promise<void>((resolve) => {
+                  resolveLoad = () => {
+                    const nextPage = pageNumber + 1;
+                    setEntries((current) => [
+                      ...makeMessages(nextPage === 1 ? 6 : 1, 5),
+                      ...current,
+                    ]);
+                    setPageNumber(nextPage);
+                    setLoading(false);
+                    resolve();
+                  };
+                });
+              },
+            };
+
+      return (
+        <div className="flex h-full min-h-0 flex-1">
+          <div data-chat-column-maximized-away="true" />
+          <div data-slot="sheet-popup" className="flex h-full min-h-0 flex-1">
+            <div data-side-chat-pane className="flex h-full min-h-0 flex-1 flex-col">
+              <MessagesTimeline
+                {...base}
+                timelineEntries={entries}
+                historyControls={historyControls}
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    await using screen = await render(<SideChatHarness />, { container });
+    const scrollNode = container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await act(async () => {
+      scrollNode.scrollTop = 0;
+    });
+    const historyButton = screen.getByRole("button", { name: "Load earlier turns" }).element();
+    await act(async () => {
+      if (historyButton instanceof HTMLElement) historyButton.focus();
+    });
+    expect(document.activeElement).toBe(historyButton);
+
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => expect(loads).toEqual([1]));
+    expect(document.activeElement).toBe(scrollNode);
+
+    await act(async () => resolveLoad?.());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => expect(loads).toEqual([1, 2]));
+    await act(async () => resolveLoad?.());
+    await vi.waitFor(() => expect(document.activeElement).toBe(scrollNode));
+  });
+
+  it("preserves follow on short threads without unloaded history and ignores non-macOS or editable inputs", async () => {
+    using platformSpy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const navigations: TimelineNavigation[] = [];
+    const onLoadEarlier = vi.fn();
+
+    await using shortScreen = await renderTimeline([message("Short turn", {}, "short-1")], {
+      onViewportAttach: (viewport) => viewport.subscribe((nav) => navigations.push(nav)),
+    });
+    const shortScrollNode = shortScreen.container.querySelector<HTMLElement>(
+      ".messages-timeline-scroll",
+    )!;
+    await act(async () => shortScrollNode.focus());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(navigations).toEqual([]);
+
+    const input = document.createElement("input");
+    shortScreen.container.append(input);
+    await act(async () => input.focus());
+    await using editableScreen = await renderTimeline(makeMessages(1, 10), {
+      historyControls: { hasMoreHistory: true, loading: false, error: null, onLoadEarlier },
+    });
+    const editableInput = document.createElement("input");
+    editableScreen.container.append(editableInput);
+    await act(async () => editableInput.focus());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    platformSpy.mockReturnValue("Linux x86_64");
+    const linuxScrollNode = editableScreen.container.querySelector<HTMLElement>(
+      ".messages-timeline-scroll",
+    )!;
+    await act(async () => linuxScrollNode.focus());
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+  });
+});

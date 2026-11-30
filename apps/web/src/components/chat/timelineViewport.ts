@@ -1,13 +1,23 @@
 import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isElectron } from "../../env";
+import { resolveShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
+import { isEditableFocused } from "../../lib/editableFocus";
+import { isPreviewFocused } from "../../lib/previewFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isTerminalFocused } from "../../lib/terminalFocus";
+import { isModelPickerOpen } from "../../modelPickerVisibility";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
   eventPathContainsSelector,
   TYPE_TO_FOCUS_EDITABLE_SELECTOR,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
+import { classifyTimelineJumpKeyDown } from "./timelineHistoryJump.logic";
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 /**
@@ -67,6 +77,32 @@ const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 
+function hasExternalFloatingLayer(scrollNode: HTMLElement): boolean {
+  for (const layer of document.querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) {
+    if (!layer.contains(scrollNode)) return true;
+  }
+  return false;
+}
+
+function defaultJumpShortcutContext(target: EventTarget | null): Partial<ShortcutMatchContext> {
+  return {
+    terminalFocus: isTerminalFocused(),
+    previewFocus: isPreviewFocused(),
+    editableFocus: isEditableFocused(target),
+    modelPickerOpen: isModelPickerOpen(),
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
+
+export interface TimelineViewportJumpOptions {
+  readonly onCommandJump?: (direction: TimelineScrollDirection) => void;
+  readonly getShortcutContext?: (
+    target: EventTarget | null,
+  ) => Partial<ShortcutMatchContext> | undefined;
+  readonly isFullscreenAppOpen?: () => boolean;
+}
+
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
  * mounted, and turns them into one navigation signal.
@@ -74,6 +110,7 @@ const SCROLLBAR_HIT_PX = 16;
 export function attachTimelineViewport(
   scrollNode: HTMLElement,
   onFrameResize?: (frame: HTMLIFrameElement) => void,
+  jumpOptions?: TimelineViewportJumpOptions,
 ): TimelineViewport & {
   readonly dispose: () => void;
 } {
@@ -103,6 +140,65 @@ export function attachTimelineViewport(
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
+    if (
+      jumpOptions?.onCommandJump &&
+      event.metaKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ) {
+      const targetInScrollNode = event.target instanceof Node && scrollNode.contains(event.target);
+      const targetIsDocumentBody =
+        event.target === document.body || event.target === document.documentElement;
+      const shortcutContext =
+        jumpOptions.getShortcutContext?.(event.target) ?? defaultJumpShortcutContext(event.target);
+      const action = classifyTimelineJumpKeyDown({
+        platform: navigator.platform,
+        key: event.key,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        isComposing: event.isComposing,
+        keyCode: event.keyCode,
+        repeat: event.repeat,
+        consumed,
+        defaultPrevented: event.defaultPrevented,
+        targetInScrollNode,
+        targetIsDocumentBody,
+        inSideChatPane: isInSideChatPane(scrollNode),
+        scrollNodeBlockedByAncestor:
+          scrollNode.closest('[inert], [data-chat-column-maximized-away="true"]') !== null,
+        blockedByFloatingLayer: hasExternalFloatingLayer(scrollNode),
+        editableFocused:
+          isEditableFocused(event.target) ||
+          isEditableFocused(document.activeElement) ||
+          eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR),
+        terminalFocused: isTerminalFocused(),
+        previewFocused: isPreviewFocused(),
+        commandPaletteOpen: isCommandPaletteOpen(),
+        modelPickerOpen: isModelPickerOpen(),
+        fullscreenAppOpen:
+          Boolean(jumpOptions.isFullscreenAppOpen?.()) ||
+          document.querySelector("[data-mcp-app-fullscreen]") !== null,
+        innerScrollerConsumes:
+          targetInScrollNode &&
+          !isTimelineScrollTarget(event.target, scrollNode, event.key === "ArrowUp" ? -1 : 1),
+        customShortcutMatched:
+          resolveShortcutCommand(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+            platform: navigator.platform,
+            context: shortcutContext,
+          }) !== null,
+      });
+      if (action === "prevent-only") {
+        event.preventDefault();
+        return;
+      }
+      if (action === "up" || action === "down") {
+        event.preventDefault();
+        jumpOptions.onCommandJump(action);
+        return;
+      }
+    }
+
     const direction = UP_KEYS.has(event.key) ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
     if (
       direction === null ||

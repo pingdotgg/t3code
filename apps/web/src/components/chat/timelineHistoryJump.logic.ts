@@ -73,6 +73,7 @@ export type TimelineHistoryTopJumpState =
       readonly phase: "armed";
       readonly identity: string;
       readonly initialFirstRowId: string | null;
+      readonly initialError: string | null;
       readonly awaitsPromise: boolean;
     }
   | {
@@ -103,12 +104,14 @@ export function canTriggerHistoryLoadEarlier(
 export function armHistoryTopJump(input: {
   readonly identity: string;
   readonly initialFirstRowId: string | null;
+  readonly initialError?: string | null;
   readonly awaitsPromise: boolean;
 }): TimelineHistoryTopJumpState {
   return {
     phase: "armed",
     identity: input.identity,
     initialFirstRowId: input.initialFirstRowId,
+    initialError: input.initialError ?? null,
     awaitsPromise: input.awaitsPromise,
   };
 }
@@ -125,10 +128,8 @@ export function syncHistoryTopJump(
     if (historyControls?.loading === true) {
       return { phase: "loading", identity: state.identity };
     }
-    if (historyControls?.error != null) {
-      return IDLE_HISTORY_TOP_JUMP;
-    }
     if (
+      (historyControls?.error != null && historyControls.error !== state.initialError) ||
       snapshot.firstRowId !== state.initialFirstRowId ||
       historyControls === undefined ||
       !historyControls.hasMoreHistory
@@ -140,7 +141,6 @@ export function syncHistoryTopJump(
 
   if (state.phase === "loading") {
     if (historyControls?.loading === true) return state;
-    if (historyControls?.error != null) return IDLE_HISTORY_TOP_JUMP;
     return { phase: "settling", identity: state.identity };
   }
 
@@ -159,7 +159,6 @@ export function resolveArmedPromiseSettled(
   if (snapshot.historyControls?.loading === true) {
     return { phase: "loading", identity: state.identity };
   }
-  if (snapshot.historyControls?.error != null) return IDLE_HISTORY_TOP_JUMP;
   return { phase: "settling", identity: state.identity };
 }
 
@@ -173,7 +172,6 @@ export function resolveArmedEscapeHatch(
   if (snapshot.historyControls?.loading === true) {
     return { phase: "loading", identity: state.identity };
   }
-  if (snapshot.historyControls?.error != null) return IDLE_HISTORY_TOP_JUMP;
   return { phase: "settling", identity: state.identity };
 }
 

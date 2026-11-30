@@ -206,7 +206,7 @@ export function useThreadFindNavigation({
         readonly hasMoreHistory: boolean;
         readonly loading: boolean;
         readonly error: string | null;
-        readonly onLoadEarlier: (throughEntryId?: string) => void;
+        readonly onLoadEarlier: (throughEntryId?: string) => void | Promise<unknown>;
       }
     | undefined;
 }) {
@@ -260,6 +260,7 @@ export function useThreadFindNavigation({
     key: null,
     pages: new Set(),
   });
+  const dismissedPagingKeyRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
@@ -267,6 +268,7 @@ export function useThreadFindNavigation({
     if (
       !match ||
       !listReady ||
+      dismissedPagingKeyRef.current === matchKey ||
       rowIndex >= 0 ||
       entries.some((entry) => entry.id === match.entryId)
     )
@@ -277,7 +279,7 @@ export function useThreadFindNavigation({
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId);
+    void historyControls.onLoadEarlier(match.entryId);
   }, [entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
@@ -315,4 +317,14 @@ export function useThreadFindNavigation({
     historyError,
     contentInsetEndAdjustment,
   ]);
+
+  return {
+    dismissActiveMatch: () => {
+      if (matchKey === null) return;
+      stateRef.current.revealedMatch = matchKey;
+      stateRef.current.positioning = null;
+      stateRef.current.pagingPosition = null;
+      dismissedPagingKeyRef.current = matchKey;
+    },
+  };
 }

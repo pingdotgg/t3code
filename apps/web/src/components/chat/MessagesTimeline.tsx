@@ -134,13 +134,29 @@ import {
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
-import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import type { ShortcutMatchContext } from "../../keybindings";
+import {
+  measuredEndOffset,
+  settleListScroll,
+  startTimelinePositionRestore,
+} from "./useTimelinePositionRestore";
 import {
   attachTimelineViewport,
   nextListOpening,
   type TimelineListOpening,
+  type TimelineScrollDirection,
   type TimelineViewport,
 } from "./timelineViewport";
+import {
+  IDLE_HISTORY_TOP_JUMP,
+  armHistoryTopJump,
+  canTriggerHistoryLoadEarlier,
+  resolveArmedEscapeHatch,
+  resolveArmedPromiseSettled,
+  shouldReleaseFollowForTopJump,
+  syncHistoryTopJump,
+  type TimelineHistoryTopJumpState,
+} from "./timelineHistoryJump.logic";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
@@ -228,7 +244,7 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: (throughEntryId?: string) => void;
+  readonly onLoadEarlier: (throughEntryId?: string) => void | Promise<unknown>;
 }
 
 interface MessagesTimelineProps {
@@ -334,6 +350,10 @@ interface MessagesTimelineProps {
   liveFollowEnabled: boolean;
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
+  /** Jumps to the live end via the owner's follow controller (for example, macOS Command+Down). */
+  onScrollToEnd?: () => void;
+  /** Supplies full shortcut match context so user-rebound shortcuts take precedence over timeline jumps. */
+  getShortcutContext?: (target: EventTarget | null) => Partial<ShortcutMatchContext>;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
@@ -435,6 +455,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onIsAtEndChange,
   liveFollowEnabled,
   onViewportAttach,
+  onScrollToEnd,
+  getShortcutContext,
   onFooterGrow,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
@@ -789,6 +811,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     target: readyCitationRequest,
     positioning: citationPositioning,
     onListLoad: onCitationListLoad,
+    dismissPending: dismissPendingCitation,
     alwaysRender: citationAlwaysRender,
   } = useAssistantCitationTarget({
     request: citationRequest,
@@ -1190,10 +1213,190 @@ const ConversationTimeline = memo(function ConversationTimeline({
         </div>
       </div>
     );
+  const [historyTopJumpState, setHistoryTopJumpState] =
+    useState<TimelineHistoryTopJumpState>(IDLE_HISTORY_TOP_JUMP);
+  const firstRowId = rows[0]?.id ?? null;
+  const syncedHistoryTopJump = syncHistoryTopJump(historyTopJumpState, {
+    identity: listIdentityKey,
+    firstRowId,
+    historyControls,
+  });
+  if (syncedHistoryTopJump !== historyTopJumpState) {
+    setHistoryTopJumpState(syncedHistoryTopJump);
+  }
+  const historyTopJumpActive = syncedHistoryTopJump.phase !== "idle";
+
+  const { dismissActiveMatch: dismissActiveFindMatch } = useThreadFindNavigation({
+    // Find reveals its match only after the opening restore settles; both
+    // scroll the list directly, so the restore would otherwise pull it back.
+    listReady: findListReady && !restoringThreadPosition,
+    historyControls,
+    entries: timelineEntries,
+    container: timelineViewportElement,
+    query: normalizedFindQuery,
+    match: activeFindMatch,
+    navigationId: findNavigationId,
+    rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
+    listRef,
+    contentInsetEndAdjustment,
+  });
+
+  const selfNavigatingRef = useRef(false);
+  const standaloneEndJumpGenRef = useRef(0);
+  const readLatestTopJumpSnapshot = useStableCallback(() => ({
+    identity: listIdentityKey,
+    firstRowId,
+    historyControls,
+  }));
+  const isFullscreenAppOpen = useStableCallback(() => fullscreenAppRowId !== null);
+  const readShortcutContext = useStableCallback((target: EventTarget | null) =>
+    getShortcutContext?.(target),
+  );
+  const cancelHistoryTopJump = useStableCallback(() => {
+    standaloneEndJumpGenRef.current += 1;
+    setHistoryTopJumpState((current) =>
+      current.phase === "idle" ? current : IDLE_HISTORY_TOP_JUMP,
+    );
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles LegendList scroll offset to 0 across async history loads and virtualized row re-measurement
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const viewport = viewportRef.current;
+    if (!list || !viewport || syncedHistoryTopJump.phase === "idle") return;
+    let cancelled = false;
+    const isCancelled = () => cancelled || listRef.current !== list;
+    const releaseHold = viewport.holdProgrammaticScroll();
+    let escapeFrame: number | null = null;
+    if (syncedHistoryTopJump.phase === "armed" && !syncedHistoryTopJump.awaitsPromise) {
+      escapeFrame = requestAnimationFrame(() => {
+        escapeFrame = null;
+        if (cancelled) return;
+        setHistoryTopJumpState((current) =>
+          resolveArmedEscapeHatch(current, readLatestTopJumpSnapshot()),
+        );
+      });
+    }
+    const targetIdentity = syncedHistoryTopJump.identity;
+    const shouldFinishAfterSettle = syncedHistoryTopJump.phase === "settling";
+    void Promise.resolve(list.scrollToOffset({ offset: 0, animated: false }))
+      .then(() => settleListScroll(list, () => 0, isCancelled))
+      .finally(() => {
+        releaseHold();
+        if (!cancelled && shouldFinishAfterSettle) {
+          setHistoryTopJumpState((current) =>
+            current.phase === "settling" && current.identity === targetIdentity
+              ? IDLE_HISTORY_TOP_JUMP
+              : current,
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (escapeFrame !== null) cancelAnimationFrame(escapeFrame);
+      releaseHold();
+    };
+  }, [listRef, readLatestTopJumpSnapshot, syncedHistoryTopJump]);
+
+  const handleCommandJump = useStableCallback((direction: TimelineScrollDirection) => {
+    const list = listRef.current;
+    const viewport = viewportRef.current;
+    if (!list || !viewport) return;
+    if (direction === "down") {
+      cancelHistoryTopJump();
+      dismissPendingCitation({ releaseFollow: false });
+      dismissActiveFindMatch();
+      if (onScrollToEnd) {
+        onScrollToEnd();
+        return;
+      }
+      viewport.navigate({ releasesFollow: false });
+      list.cancelScroll();
+      const releaseHold = viewport.holdProgrammaticScroll();
+      const gen = (standaloneEndJumpGenRef.current += 1);
+      void Promise.resolve(list.scrollToEnd?.({ animated: false }))
+        .then(() =>
+          settleListScroll(
+            list,
+            measuredEndOffset,
+            () => standaloneEndJumpGenRef.current !== gen || listRef.current !== list,
+          ),
+        )
+        .finally(releaseHold);
+      return;
+    }
+
+    if (historyControls?.loading) return;
+    if (
+      document.activeElement instanceof Element &&
+      viewport.scrollNode.contains(document.activeElement) &&
+      document.activeElement.closest("[data-timeline-history-control]") !== null
+    ) {
+      viewport.scrollNode.focus({ preventScroll: true });
+    }
+
+    if (canTriggerHistoryLoadEarlier(historyControls)) {
+      dismissPendingCitation({ releaseFollow: true });
+      dismissActiveFindMatch();
+      selfNavigatingRef.current = true;
+      try {
+        viewport.navigate({ releasesFollow: true });
+      } finally {
+        selfNavigatingRef.current = false;
+      }
+      list.cancelScroll();
+      const result = historyControls?.onLoadEarlier();
+      const awaitsPromise =
+        result !== undefined &&
+        result !== null &&
+        typeof (result as PromiseLike<unknown>).then === "function";
+      setHistoryTopJumpState(
+        armHistoryTopJump({
+          identity: listIdentityKey,
+          initialFirstRowId: firstRowId,
+          initialError: historyControls?.error ?? null,
+          awaitsPromise,
+        }),
+      );
+      if (awaitsPromise) {
+        void Promise.resolve(result).finally(() => {
+          setHistoryTopJumpState((current) =>
+            resolveArmedPromiseSettled(current, readLatestTopJumpSnapshot()),
+          );
+        });
+      }
+      return;
+    }
+
+    if (
+      !shouldReleaseFollowForTopJump({
+        hasMoreHistory: false,
+        scrollTop: viewport.scrollNode.scrollTop,
+        scrollHeight: viewport.scrollNode.scrollHeight,
+        clientHeight: viewport.scrollNode.clientHeight,
+        isAtEnd: resolveTimelineIsAtEnd(list.getState()),
+      })
+    ) {
+      return;
+    }
+    dismissPendingCitation({ releaseFollow: true });
+    dismissActiveFindMatch();
+    selfNavigatingRef.current = true;
+    try {
+      viewport.navigate({ releasesFollow: true });
+    } finally {
+      selfNavigatingRef.current = false;
+    }
+    list.cancelScroll();
+    setHistoryTopJumpState({ phase: "settling", identity: listIdentityKey });
+  });
+
   const listHeader = (
     <>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
-      {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
+      {historyControls ? (
+        <TimelineHistoryControl {...historyControls} scrollNode={timelineViewportElement} />
+      ) : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
     </>
   );
@@ -1205,7 +1408,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       !anchoredEndSpace &&
       !findActive &&
       !citationPositioning &&
-      !restoringThreadPosition,
+      !restoringThreadPosition &&
+      !historyTopJumpActive,
   );
   // Stable so the list attaches once per mount, not on every render.
   const setTimelineList = useStableCallback((list: LegendListRef | null) => {
@@ -1213,15 +1417,27 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
     registerTimeline?.(scrollNode);
     const viewport = scrollNode
-      ? attachTimelineViewport(scrollNode, (frame) => {
-          const rowId = frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-          if (rowId && list) {
-            list.cancelScroll();
-            list.anchorVisibleContent({ key: rowId });
-          }
-        })
+      ? attachTimelineViewport(
+          scrollNode,
+          (frame) => {
+            const rowId =
+              frame.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+            if (rowId && list) {
+              list.cancelScroll();
+              list.anchorVisibleContent({ key: rowId });
+            }
+          },
+          {
+            onCommandJump: handleCommandJump,
+            getShortcutContext: readShortcutContext,
+            isFullscreenAppOpen,
+          },
+        )
       : null;
     viewportRef.current = viewport;
+    const stopCancellingTopJump = viewport?.subscribe(() => {
+      if (!selfNavigatingRef.current) cancelHistoryTopJump();
+    });
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
@@ -1250,6 +1466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return () => {
       stopListeningToContentSize?.();
       stopPreservingReadingPosition?.();
+      stopCancellingTopJump?.();
       stopRememberingRelease?.();
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
       detachViewport?.();
@@ -1276,21 +1493,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runlessWorkActive,
     toolCallVisibility,
     rows,
-    contentInsetEndAdjustment,
-  });
-
-  useThreadFindNavigation({
-    // Find reveals its match only after the opening restore settles; both
-    // scroll the list directly, so the restore would otherwise pull it back.
-    listReady: findListReady && !restoringThreadPosition,
-    historyControls,
-    entries: timelineEntries,
-    container: timelineViewportElement,
-    query: normalizedFindQuery,
-    match: activeFindMatch,
-    navigationId: findNavigationId,
-    rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
-    listRef,
     contentInsetEndAdjustment,
   });
 
@@ -1424,6 +1626,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
               maintainScrollAtEnd={
                 citationPositioning ||
+                historyTopJumpActive ||
                 (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
                 anchoredEndSpace ||
                 !liveFollowEnabled ||
@@ -1436,7 +1639,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                findActive || citationPositioning || restoringThreadPosition || historyTopJumpActive
                   ? false
                   : maintainVisibleContentPosition
               }
@@ -1478,21 +1681,66 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
 });
 
-function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
+function TimelineHistoryControl(
+  props: MessagesTimelineHistoryControls & { readonly scrollNode: HTMLElement | null },
+) {
   const gt = useGT();
   const messages = useMessages();
+  const focusedRef = useRef(false);
+  // Disabling or unmounting a focused button drops focus to body, which would misroute side-chat keys.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores focus onto the timeline scroller when the history button disables or unmounts
+  useLayoutEffect(() => {
+    if (
+      (props.loading || !props.hasMoreHistory) &&
+      focusedRef.current &&
+      (document.activeElement === document.body || document.activeElement === null)
+    ) {
+      props.scrollNode?.focus({ preventScroll: true });
+      focusedRef.current = false;
+    }
+    return () => {
+      if (
+        focusedRef.current &&
+        (document.activeElement === document.body || document.activeElement === null)
+      ) {
+        props.scrollNode?.focus({ preventScroll: true });
+        focusedRef.current = false;
+      }
+    };
+  }, [props.hasMoreHistory, props.loading, props.scrollNode]);
+
   if (!props.hasMoreHistory && props.error === null) {
     return null;
   }
   return (
-    <div className="messages-timeline-row-frame">
+    <div
+      data-timeline-history-control
+      className="messages-timeline-row-frame"
+      onFocusCapture={() => {
+        focusedRef.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          focusedRef.current = false;
+        }
+      }}
+    >
       <div className="chat-content-lane flex flex-col gap-1.5 pb-2">
         {props.hasMoreHistory ? (
           <button
             type="button"
             disabled={props.loading}
             aria-label={gt("Load earlier turns")}
-            onClick={() => props.onLoadEarlier()}
+            onClick={() => {
+              if (focusedRef.current) {
+                props.scrollNode?.focus({ preventScroll: true });
+                focusedRef.current = false;
+              }
+              void props.onLoadEarlier();
+            }}
             className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
           >
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
