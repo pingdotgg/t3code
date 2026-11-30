@@ -6088,7 +6088,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ) {
               // A failed call may have completed on T3's MCP server before the provider lost its result.
               if (isHtmlRender) {
-                if (previous?.status !== "failed" && previous?.status !== "completed") {
+                if (
+                  previous?.status !== "failed" &&
+                  previous?.status !== "completed" &&
+                  !context.claimedHtmlRenders.has(toolCall.toolCallId)
+                ) {
                   yield* mcpSessions.takeHtmlRender(
                     context.input.threadId,
                     input,

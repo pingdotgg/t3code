@@ -982,6 +982,11 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         title: "Revenue",
         height: 240,
       };
+      const claimedThenFailedInput = {
+        html: "<p>Claimed then failed report</p>",
+        title: "Revenue",
+        height: 240,
+      };
       let capturedMcpServers:
         | {
             readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -1408,6 +1413,46 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     status: "completed",
                     rawOutput: nestedOutput,
                   });
+                  const claimedThenFailedCommand = `"$T3_ACP_MCP_NODE" acp-mcp-call html_render '${JSON.stringify(claimedThenFailedInput)}'`;
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    claimedThenFailedInput,
+                    page("claimed-then-failed-1"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "claimed-then-failed",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: claimedThenFailedCommand },
+                    rawOutput: { htmlRender: page("claimed-then-failed-1") },
+                  });
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    claimedThenFailedInput,
+                    page("claimed-then-failed-sibling"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "claimed-then-failed",
+                    status: "failed",
+                    rawOutput: "Failed after claim.",
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "claimed-then-failed-sibling",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: claimedThenFailedCommand },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "claimed-then-failed-sibling",
+                    status: "completed",
+                    rawOutput: "Rendered sibling.",
+                  });
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -1543,6 +1588,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         "node-wrapper",
         "stdin-proxy",
         "sibling-valid",
+        "claimed-then-failed-sibling",
       ]) {
         assert.deepEqual(tool(name), {
           status: "completed",
@@ -1611,6 +1657,10 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         undefined,
       );
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, siblingInput), undefined);
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, claimedThenFailedInput),
+        undefined,
+      );
       assert.isDefined(capturedMcpServers);
       const stdioServer = capturedMcpServers!.stdio[0];
       const httpServer = capturedMcpServers!.http[0];
