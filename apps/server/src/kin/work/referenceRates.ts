@@ -28,11 +28,13 @@ const ADDRESS = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 /** The source's base: one euro is one euro, on every day it published. */
 const BASE = "EUR";
 const MAX_BYTES = 64 * 1024;
+/** The whole fetch, headers and body together: the file is about 1.5 KB. */
+const FETCH_TIMEOUT = Duration.seconds(30);
 /** The ECB publishes around 16:00 CET; a run after 15:00 UTC looks for that day's file. */
 const PUBLISHED_AT_UTC = 15 * HOUR_MS;
 
 class RateFetchError extends Schema.TaggedError<RateFetchError>()("RateFetchError", {
-  failure: Schema.Literals(["refused", "http", "too_big", "unreadable"]),
+  failure: Schema.Literals(["refused", "http", "too_big", "unreadable", "timeout"]),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -206,6 +208,11 @@ const tick = Effect.fn("ReferenceRates.tick")(function* () {
     WHERE source = ${SOURCE}`;
   if (status?.lastSuccessAt != null && status.lastSuccessAt >= lastPublication(now)) return;
   yield* fetchRates().pipe(
+    // Interrupting the fetch aborts the request and cancels the body, so a stall frees the timer.
+    Effect.timeoutOrElse({
+      duration: FETCH_TIMEOUT,
+      orElse: () => Effect.fail(new RateFetchError({ failure: "timeout" })),
+    }),
     Effect.flatMap(({ day, rates }) =>
       sql.withTransaction(
         Effect.gen(function* () {

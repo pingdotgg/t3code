@@ -504,6 +504,43 @@ describe("reference rates", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("a download that stalls times out and the next hour's run still fetches", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* TestClock.setTime(AFTER_PUBLICATION);
+      let cancelled = false;
+      // Headers and the first bytes arrive, then nothing more, ever.
+      const stalled = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start: (controller) => {
+              controller.enqueue(new TextEncoder().encode(TODAYS.slice(0, 200)));
+            },
+            cancel: () => {
+              cancelled = true;
+            },
+          }),
+        );
+      const server = fakeServer((index) => (index === 0 ? stalled() : new Response(TODAYS)));
+      yield* withTimer(server, (logged) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("30 seconds");
+          yield* logged(FAILED);
+          assert.isTrue(cancelled);
+          assert.strictEqual(yield* count, 0);
+          assert.deepStrictEqual(yield* status, {
+            lastError: "timeout",
+            failingSince: AFTER_PUBLICATION,
+          });
+          yield* TestClock.adjust("1 hour");
+          yield* logged(STORED);
+        }),
+      );
+      assert.strictEqual(server.requests.length, 2);
+      assert.strictEqual(yield* count, 30);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("only a whole file is stored, so a good one later that day still lands", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
