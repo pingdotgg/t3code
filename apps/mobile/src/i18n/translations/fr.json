@@ -4908,7 +4908,7 @@
   "c6339e4d34ec73c1": "Affiche le statut complet de Pi",
   "18c6460bce3132af": "Ouvrir les agents, {agents}",
   "5e3c9bba8874ee07": "Ouvre les sous-agents de ce tour",
-  "033b171a794d21df": "{count, plural, one {Ouvrir la file d’attente, {count} message} other {Ouvrir la file d’attente, {count} messages}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Ouvrir la file d’attente, {count} message} other {Ouvrir la file d’attente, {count} messages}}",
   "8b860386e64fd37e": "Ouvre les messages en file d’attente pour les envoyer maintenant, les modifier ou les supprimer",
   "9d95dabc4cf982ea": "{count, plural, one {{count} en attente} other {{count} en attente}}",
   "9073907c0a93baa1": "Faire défiler jusqu’à la fin",
