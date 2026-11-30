@@ -49,9 +49,9 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     if (modifier && event.type === "keydown") heldModifierCodes.set(event.code, modifier);
     if (modifier && event.type === "keyup") heldModifierCodes.delete(event.code);
     const next = shortcutModifierStateAfterKeyboardEvent(state, event);
-    // Keep a modifier while its other key is down; Windows can coalesce both releases into one keyup.
-    const otherSideHeld =
-      modifier !== null && event[modifier] && [...heldModifierCodes.values()].includes(modifier);
+    // Chromium reports the flag as released while the other side is still down, so trust tracked keys.
+    // A lost keyup is pruned below by the next event whose flags drop the modifier.
+    const otherSideHeld = modifier !== null && [...heldModifierCodes.values()].includes(modifier);
     const nextState = otherSideHeld ? { ...next, [modifier]: true } : next;
     for (const [code, held] of heldModifierCodes) {
       if (!nextState[held]) heldModifierCodes.delete(code);
