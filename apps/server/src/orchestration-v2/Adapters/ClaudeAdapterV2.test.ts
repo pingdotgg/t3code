@@ -35,6 +35,7 @@ import {
   ChatImageAttachment,
   CheckpointId,
   ClaudeSettings,
+  CommandId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -16032,25 +16033,65 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
 
-  it.effect("saves an idle thinking change for the next process", () =>
+  it.effect("defers an idle thinking change through a wake until a new process starts", () =>
     Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
+      const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
+      const modelSelection = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "gateway-route",
+        options: [{ id: "thinking", value: false }],
+      } satisfies ModelSelection;
       yield* harness.runtime.startTurn(
         yield* wakeModelChangeTurn(harness, "idle-thinking", 1, "gateway-route"),
       );
+      yield* harness.offerAndWait(wakeTaskStarted);
       yield* harness.offerAndWait(turnOneResult);
       yield* harness.awaitTerminal(1);
       const outcome = yield* harness.runtime.applyModelSelection!({
         providerThread: harness.providerThread,
-        modelSelection: {
-          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          model: "gateway-route",
-          options: [{ id: "thinking", value: false }],
-        },
+        modelSelection,
         awaitAcknowledgement: true,
       });
       assert.equal(outcome, "next-turn");
       assert.deepEqual(harness.liveSelectionChanges, []);
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.offerAndWait(wakeAssistant);
+      yield* harness.awaitContinuation(1);
+      const start = Effect.fnUntraced(function* (ordinal: number) {
+        const input = yield* wakeModelChangeTurn(
+          harness,
+          "idle-thinking",
+          ordinal,
+          modelSelection.model,
+        );
+        yield* harness.runtime.startTurn({
+          ...input,
+          modelSelection,
+          appThread: {
+            ...input.appThread,
+            liveModelSelectionUpdate: {
+              commandId: CommandId.make("deferred-thinking"),
+              status: "next-turn",
+            },
+          },
+        });
+      });
+      const confirmed = () =>
+        harness.events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.appliedModelSelection !== undefined,
+        );
+      yield* start(2);
+      assert.lengthOf(harness.processQueues, 1);
+      assert.isUndefined(confirmed());
+      yield* harness.offerAndWait(wakeResult);
+      yield* harness.awaitTerminal(2);
+      yield* start(3);
+      yield* harness.until(() => confirmed() !== undefined);
+      assert.lengthOf(harness.processQueues, 2);
+      assert.equal(harness.getOpenedOptions()?.model, "gateway-route");
+      assert.include(harness.getOpenedOptions()?.settings, { alwaysThinkingEnabled: false });
     }).pipe(Effect.provide(wakeModelChangeLayer)),
   );
 

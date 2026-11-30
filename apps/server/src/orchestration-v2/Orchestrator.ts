@@ -16753,9 +16753,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.model-selection.live-result": {
-        const thread = yield* projectionStore
-          .getThread(command.threadId)
-          .pipe(mapDispatchError(command));
+        const thread = yield* findThread(command.threadId).pipe(mapDispatchError(command));
+        if (thread === null || thread.deletedAt !== null) break;
         const update = thread.liveModelSelectionUpdate;
         if (update?.commandId !== command.selectionCommandId || update.status !== "pending") break;
         yield* emit(

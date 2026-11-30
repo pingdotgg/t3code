@@ -15021,6 +15021,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
+              const usesRequestedSelection =
+                turnInput.appThread.liveModelSelectionUpdate?.status === "next-turn" &&
+                (!isClaudeProviderContinuationTurn(turnInput) || querySession.lastTurn === null);
               const attached = yield* Ref.modify(queryContext, (current) => {
                 if (current?.query !== querySession.query || querySession.stopping) {
                   return [false, current];
@@ -15088,6 +15091,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* emitProviderEvent({
                 type: "provider_turn.updated",
                 driver: CLAUDE_PROVIDER,
+                ...(usesRequestedSelection
+                  ? { appliedModelSelection: turnInput.modelSelection }
+                  : {}),
                 providerTurn: providerTurnPayload({
                   context,
                   status: "running",

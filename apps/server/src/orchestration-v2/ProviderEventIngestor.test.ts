@@ -5,6 +5,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   MessageId,
   GitCommandError,
   type ModelSelection,
@@ -350,6 +351,60 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       }),
     );
   }),
+);
+
+it.effect("clears a deferred model selection when a matching provider turn starts", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const sink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const created = yield* threadCreatedEvent(now);
+    assert.isTrue(created.type === "thread.created");
+    if (created.type !== "thread.created") return;
+    const update = { commandId: CommandId.make("deferred-model"), status: "next-turn" as const };
+    yield* sink.write({
+      events: [{ ...created, payload: { ...created.payload, liveModelSelectionUpdate: update } }],
+    });
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId: created.threadId,
+    });
+    const providerThreadId = created.payload.activeProviderThreadId!;
+    for (const [ordinal, applied] of [
+      undefined,
+      { ...modelSelection, model: "previous-model" },
+      modelSelection,
+    ].entries()) {
+      yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId: created.threadId,
+        event: {
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          ...(applied === undefined ? {} : { appliedModelSelection: applied }),
+          providerTurn: {
+            id: idAllocator.derive.providerTurn({
+              driver: CODEX_DRIVER,
+              nativeTurnId: String(ordinal),
+            }),
+            providerThreadId,
+            nodeId: NodeId.make(`node:deferred-model:${ordinal}`),
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal: ordinal + 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      });
+      const thread = yield* projections.getThread(created.threadId);
+      assert.deepEqual(thread.liveModelSelectionUpdate, ordinal === 2 ? null : update);
+    }
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("records accepted billed turn usage once without billing the context window", () => {

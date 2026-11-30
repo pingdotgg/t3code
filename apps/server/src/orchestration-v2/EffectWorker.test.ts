@@ -34,6 +34,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -94,6 +95,7 @@ function layerExecutorFor(input: {
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
+  readonly applyModelSelection?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["applyModelSelection"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
   const layerDependencies = Layer.mergeAll(
@@ -102,7 +104,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
         steer: () => Effect.void,
-        applyModelSelection: () => Effect.void,
+        applyModelSelection: input.applyModelSelection ?? (() => Effect.void),
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
           record(
@@ -185,6 +187,58 @@ function layerExecutorFor(input: {
     ),
   );
 }
+
+it.effect("retries publishing a Claude acknowledgement without reapplying the model", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const firstWrite = yield* Deferred.make<void>();
+    const pending = yield* Ref.make(true);
+    const layer = layerExecutorFor({
+      events,
+      applyModelSelection: () =>
+        Ref.update(events, (current) => [...current, "apply"]).pipe(Effect.as("applied" as const)),
+      threads: {
+        dispatch: (command) =>
+          Effect.gen(function* () {
+            assert.equal(command.type, "thread.model-selection.live-result");
+            if (command.type === "thread.model-selection.live-result") {
+              assert.equal(command.outcome, "applied");
+            }
+            if (yield* Deferred.succeed(firstWrite, undefined)) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Write temporarily unavailable.",
+              });
+            }
+            yield* Ref.set(pending, false);
+            return { sequence: 1, storedEvents: [] };
+          }),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const confirmation = yield* executor
+        .execute({
+          ...restartEffect(now, { type: "detach" }),
+          request: {
+            type: "provider-session.confirm-model-selection",
+            providerSessionId: oldSessionId,
+            providerThreadId,
+            modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" },
+          },
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(firstWrite);
+      assert.isTrue(yield* Ref.get(pending));
+      yield* TestClock.adjust("100 millis");
+      yield* Fiber.join(confirmation);
+      assert.isFalse(yield* Ref.get(pending));
+      assert.deepEqual(yield* Ref.get(events), ["apply"]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
 
 it.effect.each([
   {

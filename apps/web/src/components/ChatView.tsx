@@ -3909,6 +3909,11 @@ export default function ChatView(props: ChatViewProps) {
                               <p role="status" className="px-3 text-xs">
                                 {gt("Could not apply model selection")}
                               </p>
+                            ) : serverThread?.source.liveModelSelectionUpdate?.status ===
+                              "next-turn" ? (
+                              <p role="status" className="px-3 text-xs">
+                                {gt("Model change deferred")}
+                              </p>
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer

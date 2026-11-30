@@ -553,8 +553,30 @@ export const layer: Layer.Layer<
                     })),
                   ];
             }
-            case "provider_turn.updated":
+            case "provider_turn.updated": {
+              const applied = input.event.appliedModelSelection;
+              const thread =
+                applied === undefined || input.event.providerTurn.status !== "running"
+                  ? null
+                  : yield* projections.getThread(input.threadId).pipe(
+                      Effect.catchTags({
+                        ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                      }),
+                    );
+              const selectionApplied =
+                thread?.liveModelSelectionUpdate?.status === "next-turn" &&
+                thread.activeProviderThreadId === input.event.providerTurn.providerThreadId &&
+                applied !== undefined &&
+                modelSelectionsEqual(thread.modelSelection, applied);
               return [
+                ...(selectionApplied
+                  ? [
+                      yield* makeDomainEvent(input, {
+                        type: "thread.model-selection-updated",
+                        payload: { ...thread, liveModelSelectionUpdate: null },
+                      }),
+                    ]
+                  : []),
                 ...(["completed", "interrupted", "failed", "cancelled"].includes(
                   input.event.providerTurn.status,
                 )
@@ -572,6 +594,7 @@ export const layer: Layer.Layer<
                   nodeId: input.event.providerTurn.nodeId,
                 }),
               ];
+            }
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.

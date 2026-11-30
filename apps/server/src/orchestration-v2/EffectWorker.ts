@@ -259,13 +259,24 @@ export const layerExecutor: Layer.Layer<
                 return;
               }
               const result = yield* Effect.result(apply);
-              yield* threads.dispatch({
-                type: "thread.model-selection.live-result",
-                commandId: CommandId.make(`${effect.id}:live-result`),
-                threadId: effect.threadId,
-                selectionCommandId: effect.commandId,
-                outcome: result._tag === "Failure" ? "failed" : (result.success ?? "superseded"),
-              });
+              yield* threads
+                .dispatch({
+                  type: "thread.model-selection.live-result",
+                  commandId: CommandId.make(`${effect.id}:live-result`),
+                  threadId: effect.threadId,
+                  selectionCommandId: effect.commandId,
+                  outcome: result._tag === "Failure" ? "failed" : (result.success ?? "superseded"),
+                })
+                .pipe(
+                  // Keep the provider result while retrying its publication.
+                  Effect.retry(
+                    Schedule.exponential("100 millis").pipe(
+                      Schedule.modifyDelay(({ duration }) =>
+                        Effect.succeed(Duration.min(duration, Duration.seconds(5))),
+                      ),
+                    ),
+                  ),
+                );
               if (result._tag === "Failure") return yield* result.failure;
             }).pipe(
               Effect.mapError(
