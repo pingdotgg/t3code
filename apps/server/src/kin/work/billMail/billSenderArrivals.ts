@@ -16,7 +16,6 @@ export const billsOnMail = Effect.fn("KinBillSenders.onMail")(function* (input: 
   readonly orgId: KinOrgId;
   readonly connectionId: string;
   readonly mail: MailArrival;
-  readonly knownBillers: ReadonlySet<string>;
   readonly now: number;
   readonly moneyOn: boolean;
   readonly candidateAllowed?: boolean;
@@ -57,11 +56,10 @@ export const billsOnMail = Effect.fn("KinBillSenders.onMail")(function* (input: 
   const displayName = mail.from?.split("<", 1)[0]?.trim().replace(/^"|"$/g, "").slice(0, 160);
   const name =
     displayName === undefined || displayName.toLowerCase() === address ? null : displayName || null;
-  const biller = input.knownBillers.has(address) ? 1 : 0;
   yield* sql`INSERT INTO kin_bill_senders (org_id, address, name, state, first_seen_at, last_seen_at,
       known_biller, created_at)
     VALUES (${orgId}, ${address}, ${name}, 'candidate', ${mail.receivedAt}, ${mail.receivedAt},
-      ${biller}, ${now}) ON CONFLICT (org_id, address) DO NOTHING`;
+      0, ${now}) ON CONFLICT (org_id, address) DO NOTHING`;
   const held = yield* sql`INSERT INTO kin_bill_sender_mail
       (org_id, mail_key, address, connection_id, message_id, thread_id, received_at)
     VALUES (${orgId}, ${key}, ${address}, ${connectionId}, ${mail.messageId}, ${mail.threadId},
@@ -69,8 +67,7 @@ export const billsOnMail = Effect.fn("KinBillSenders.onMail")(function* (input: 
   if (held.length === 0) return;
   yield* sql`UPDATE kin_bill_senders SET seen_count = seen_count + 1,
       first_seen_at = MIN(first_seen_at, ${mail.receivedAt}),
-      last_seen_at = MAX(last_seen_at, ${mail.receivedAt}),
-      known_biller = MAX(known_biller, ${biller})
+      last_seen_at = MAX(last_seen_at, ${mail.receivedAt})
     WHERE org_id = ${orgId} AND address = ${address}`;
   yield* (yield* KinRefreshObserver).touch(orgId, "billSenders");
 });

@@ -118,7 +118,6 @@ const make = Effect.gen(function* () {
       orgId,
       connectionId: input.connectionId,
       mail: arrival,
-      knownBillers: input.rows.billers,
       moneyOn: input.moneyOn,
       now,
     };
