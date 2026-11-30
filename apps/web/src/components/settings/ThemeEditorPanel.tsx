@@ -939,6 +939,13 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.defaultPrevented || event.repeat) return;
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || !name.trim()) return;
+          event.preventDefault();
+          handleSubmit();
+        }}
         placeholder={isEditing ? gt("Theme name") : gt("e.g. Aurora")}
         value={name}
       />
