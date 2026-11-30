@@ -20,6 +20,10 @@ const PRESENTATIONML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/presentationml/2006/main",
   "http://purl.oclc.org/ooxml/presentationml/main",
 ]);
+const SPREADSHEETML_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+  "http://purl.oclc.org/ooxml/spreadsheetml/main",
+]);
 const WORDPROCESSINGML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
   "http://purl.oclc.org/ooxml/wordprocessingml/main",
@@ -124,6 +128,8 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
+  xlsxNamespace?: string | null;
+  xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
@@ -189,6 +195,10 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   const colon = tagName.lastIndexOf(":");
   const binding = colon === -1 ? "xmlns" : `xmlns:${tagName.slice(0, colon)}`;
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
+}
+
+function isSpreadsheetElement(node: XmlNode) {
+  return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
 
 function odfAttribute(
@@ -314,6 +324,7 @@ function xml(
   odfTextStyles?: OdfTextStyles,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
+  const xlsx = extension === ".xlsx";
   const root: XmlNode = { name: "root", attrs: {}, children: [] };
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
@@ -324,15 +335,17 @@ function xml(
   parser.on("opentag", (tag) => {
     if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
     rootTagName ??= tag.name;
+    const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
-      name: tag.name.split(":").at(-1)!,
+      name,
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
           // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
           return (extension === ".epub" &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
-            ((odf || extension === ".docx") && local === "xmlns")
+            ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
+            (xlsx && name === "col")
             ? [[key, String(value)]]
             : [
                 [key, String(value)],
@@ -347,6 +360,25 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (
+      xlsx &&
+      ["worksheet", "cols", "col", "AlternateContent", "Choice", "Fallback"].includes(node.name)
+    ) {
+      const namespace = namespaceOf(tag.name, stack);
+      if (namespace !== undefined) node.xlsxNamespace = namespace;
+      else if (!tag.name.includes(":")) node.xlsxNamespace = null;
+      if (
+        node.name === "AlternateContent" &&
+        namespace === MARKUP_COMPATIBILITY_NS &&
+        ((isSpreadsheetElement(parent) &&
+          ((parent.name === "worksheet" && stack.length === 3) || parent.name === "cols")) ||
+          (parent.xlsxNamespace === MARKUP_COMPATIBILITY_NS &&
+            (parent.name === "Choice" || parent.name === "Fallback") &&
+            stack.at(-3)?.xlsxColumnAlternateContent))
+      ) {
+        node.xlsxColumnAlternateContent = {};
+      }
+    }
     if (
       wordStyles !== undefined &&
       WORD_STYLE_ELEMENTS.has(node.name) &&
@@ -428,6 +460,28 @@ function xml(
   parser.on("closetag", (tag) => {
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    const columnAlternateContent = parent.xlsxColumnAlternateContent;
+    if (
+      columnAlternateContent &&
+      !columnAlternateContent.branch &&
+      node.xlsxNamespace === MARKUP_COMPATIBILITY_NS
+    ) {
+      // Column definitions carry attributes without text, so the text-based fallback rule below
+      // cannot determine which branch supplies them.
+      const requires = tag.attributes.Requires?.trim();
+      if (
+        node.name === "Fallback" ||
+        (node.name === "Choice" &&
+          requires &&
+          requires
+            .split(/\s+/)
+            .every((prefix) =>
+              SPREADSHEETML_NAMESPACES.has(namespaceOf(`${prefix}:_`, [...stack, node]) ?? ""),
+            ))
+      ) {
+        columnAlternateContent.branch = node;
+      }
+    }
     if (extension === ".docx" && node.name === "hMerge" && parent.name === "tcPr") {
       const scope = [...stack, node];
       if (WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
@@ -694,6 +748,17 @@ function childNamed(node: XmlNode | undefined, name: string) {
   return node?.children.find(
     (child): child is XmlNode => typeof child !== "string" && child.name === name,
   );
+}
+
+function* worksheetColumnChildren(
+  parent: XmlNode | undefined,
+  name: "cols" | "col",
+): Generator<XmlNode, void> {
+  for (const child of children(parent)) {
+    if (child.name === name && isSpreadsheetElement(child)) yield child;
+    else if (child.xlsxColumnAlternateContent?.branch)
+      yield* worksheetColumnChildren(child.xlsxColumnAlternateContent.branch, name);
+  }
 }
 
 function wordStyleChild(node: XmlNode | undefined, name: string) {
@@ -1852,9 +1917,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const target = workbookRelations.find((rel) => rel.Type?.endsWith(`/${part}`))?.Target;
         return resolveWorkbookPart(target || `${part}.xml`);
       };
-      const dateSystem = /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(
-        all(workbook, "workbookPr").next().value?.attrs.date1904 ?? "",
-      )
+      const isTrue = (value = "") => /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(value);
+      const dateSystem = isTrue(all(workbook, "workbookPr").next().value?.attrs.date1904)
         ? "1904"
         : "1900";
       const stylesPath = workbookPartPath("styles");
@@ -1882,7 +1946,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`sheet relationship ${sheetName}`);
           continue;
         }
-        const name = resolveWorkbookPart(target);
+        const worksheet = read(resolveWorkbookPart(target));
+        const columnLimit = 512;
+        const columnStyles: Array<string | undefined> = [];
+        for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
+          for (const col of worksheetColumnChildren(group, "col")) {
+            if (col.attrs.style === undefined) continue;
+            const min = Number(col.attrs.min);
+            const max = Number(col.attrs.max);
+            if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min) continue;
+            for (let column = min - 1; column < Math.min(max, columnLimit); column++) {
+              columnStyles[column] = col.attrs.style;
+            }
+          }
+        }
         const populated = (cell: XmlNode) => {
           const value = all(cell, "v").next().value;
           if (cell.attrs.t === "s") {
@@ -1895,7 +1972,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           return false;
         };
         let rowCount = 0;
-        for (const row of all(read(name), "row")) {
+        for (const row of all(worksheet, "row")) {
+          const rowStyle = isTrue(row.attrs.customFormat) ? (row.attrs.s ?? 0) : undefined;
           const cells: Array<XmlNode | undefined> = [];
           let nextColumn = 0;
           let columnsTruncated = false;
@@ -1906,7 +1984,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
               : nextColumn;
             nextColumn = column + 1;
             if (!populated(cell)) continue;
-            if (column >= 512) {
+            if (column >= columnLimit) {
               columnsTruncated = true;
               continue;
             }
@@ -1928,7 +2006,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             else {
               if (value && hasXstringText(value)) yield* inCell(xstringText(value));
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
-              const formatId = formats[Number(cell.attrs.s ?? 0)];
+              const style = cell.attrs.s ?? rowStyle ?? columnStyles[column] ?? 0;
+              const formatId = formats[Number(style)];
               const format = formatId ? customFormats.get(formatId) : undefined;
               // LibreOffice saves General as a custom format; it shows the value as stored.
               if (
