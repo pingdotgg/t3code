@@ -7381,6 +7381,146 @@ async fn preview_open_without_a_tab_prefers_a_registered_desktop_tab_over_the_se
     assert_eq!(log[1].3, json!({"url":"http://localhost:4002"}));
 }
 
+/// A web panel's tab (Orbit, Radar, ...) serves only calls that name it. After an agent used one,
+/// and though it registered last, `preview_open` never lands there: `reuseExistingTab: false`
+/// asks the desktop of the agent's Browser tab for a new Browser tab, waits for it to register,
+/// and loads the address there. The new tab is the agent's current one afterwards.
+#[tokio::test]
+async fn preview_open_after_a_panel_tab_makes_a_new_browser_tab() {
+    let rig = desktop_rig("desktop-panel-tab").await;
+    let mut agent = rig.agent().await;
+    let _gpui = rig.broker.subscribe_tab_host().unwrap();
+    // desk-1 is a Browser tab whose desktop makes a new tab, desk-new, for `open` without reuse.
+    let registered = rig
+        .preview
+        .desktop_register(
+            "s1",
+            &rig.environment,
+            &desktop_binding(&rig.environment, &rig.thread, "desk-1"),
+            conn_preview::relay::SecretAccess::Allowed,
+        )
+        .unwrap();
+    let mut feed = rig.preview.desktop_requests("s1", &registered).unwrap();
+    let (preview, environment, thread, log) = (
+        rig.preview.clone(),
+        rig.environment.clone(),
+        rig.thread.clone(),
+        rig.log.clone(),
+    );
+    tokio::spawn(async move {
+        while let Some(event) = feed.receiver.recv().await {
+            if event["type"] != "request" {
+                continue;
+            }
+            let request = &event["request"];
+            let operation = request["operation"].as_str().unwrap().to_owned();
+            log.lock().unwrap().push((
+                "desk-1".to_owned(),
+                operation.clone(),
+                request["tabId"].as_str().map(str::to_owned),
+                request["input"].clone(),
+            ));
+            let tab = if operation == "open" && request["input"]["reuseExistingTab"] == false {
+                let made = preview
+                    .desktop_register(
+                        "s1",
+                        &environment,
+                        &desktop_binding(&environment, &thread, "desk-new"),
+                        conn_preview::relay::SecretAccess::Allowed,
+                    )
+                    .unwrap();
+                serve_desktop_tab(
+                    preview.clone(),
+                    "s1",
+                    "desk-new",
+                    preview.desktop_requests("s1", &made).unwrap(),
+                    log.clone(),
+                );
+                "desk-new"
+            } else {
+                "desk-1"
+            };
+            preview.desktop_respond(
+                "s1",
+                &json!({
+                    "clientId": "desktop", "connectionId": event["connectionId"],
+                    "requestId": request["requestId"], "ok": true,
+                    "result": {
+                        "available": true, "visible": true, "tabId": tab,
+                        "url": format!("http://desktop/{tab}"), "title": "", "loading": false,
+                        "control": {"owner": "unclaimed", "ownedByCaller": true, "generation": 0},
+                    },
+                }),
+            );
+        }
+    });
+    let mut binding = desktop_binding(&rig.environment, &rig.thread, "orbit-panel");
+    binding["panel"] = json!(true);
+    let panel = rig
+        .preview
+        .desktop_register(
+            "s1",
+            &rig.environment,
+            &binding,
+            conn_preview::relay::SecretAccess::Allowed,
+        )
+        .unwrap();
+    serve_desktop_tab(
+        rig.preview.clone(),
+        "s1",
+        "orbit-panel",
+        rig.preview.desktop_requests("s1", &panel).unwrap(),
+        rig.log.clone(),
+    );
+    let last_tab = || rig.log.lock().unwrap().last().unwrap().0.clone();
+
+    // Registered last, the panel is still no default.
+    agent.ok("preview_snapshot", json!({})).await;
+    assert_eq!(last_tab(), "desk-1");
+    // Named, it serves the call; the agent's current tab stays desk-1.
+    agent
+        .ok(
+            "preview_evaluate",
+            json!({"tabId":"orbit-panel","expression":"1"}),
+        )
+        .await;
+    assert_eq!(last_tab(), "orbit-panel");
+    agent.ok("preview_open", json!({})).await;
+    assert_eq!(last_tab(), "desk-1", "preview_open reused the panel");
+
+    let reply = agent
+        .ok(
+            "preview_open",
+            json!({"url":"https://example.com","reuseExistingTab":false,"open":false}),
+        )
+        .await;
+    assert_eq!(reply["tabId"], "desk-new", "{reply}");
+    {
+        let log = rig.log.lock().unwrap();
+        let tail: Vec<_> = log
+            .iter()
+            .rev()
+            .take(2)
+            .rev()
+            .map(|(tab, op, _, input)| (tab.as_str(), op.as_str(), input.clone()))
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                ("desk-1", "open", json!({"reuseExistingTab": false})),
+                (
+                    "desk-new",
+                    "navigate",
+                    json!({"url": "https://example.com"})
+                ),
+            ]
+        );
+    }
+    // The new tab is current.
+    agent.ok("preview_snapshot", json!({})).await;
+    assert_eq!(last_tab(), "desk-new");
+}
+
 /// `panel_open` for the browser with a url shows the Browser panel, waits for the thread's desktop
 /// tab, and loads the page there; with a tabId it shows that desktop tab. Either way the tab is
 /// the agent's current one afterwards, and the server's own browser is never used.

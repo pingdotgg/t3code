@@ -43,7 +43,7 @@ use conn_preview_driver::{
 use conn_state::{BrowserTabId, PanelOwner};
 use conn_web::{CdpHandle, PageControl};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 /// How long a request waits for a tab's page to exist before it answers as unavailable.
@@ -100,6 +100,13 @@ pub(crate) enum UiRequest {
     },
     /// An agent changed `tab`'s `prefers-color-scheme` emulation.
     SetColorScheme { tab: BrowserTabId, scheme: String },
+    /// An agent's `open` with `reuseExistingTab: false` on Browser tab `from`: a new Browser
+    /// tab joins `from`'s thread, behind the active one. `reply` gets its id, `None` when
+    /// `from` is gone.
+    NewBrowserTab {
+        from: BrowserTabId,
+        reply: oneshot::Sender<Option<BrowserTabId>>,
+    },
 }
 
 /// What the host reads from a tab's page.
@@ -184,6 +191,8 @@ pub(crate) struct BrowserHandle {
     /// For a web-panel tab: which panel tab the shared page shows now. One page serves every
     /// thread holding the panel, so only that tab's agent may use it.
     panel_gate: Mutex<Option<PanelGate>>,
+    /// The tab's record on its server once it has one: the id agents name it by.
+    record: Mutex<Option<String>>,
 }
 
 /// Which web-panel tab the shared panel page shows now; see [`BrowserHandle::set_panel_gate`].
@@ -313,6 +322,14 @@ impl BrowserHandle {
 
     fn panel_gate(&self) -> Option<PanelGate> {
         locked(&self.panel_gate).clone()
+    }
+
+    fn set_record(&self, record: &str) {
+        *locked(&self.record) = Some(record.to_owned());
+    }
+
+    fn record(&self) -> Option<String> {
+        locked(&self.record).clone()
     }
 }
 
@@ -506,6 +523,7 @@ impl EnvLink {
 struct TabState {
     snapshot: Mutex<Option<PreviewSessionSnapshot>>,
     device: String,
+    panel: bool,
 }
 
 impl HostedTabState for TabState {
@@ -517,6 +535,9 @@ impl HostedTabState for TabState {
     }
     fn device_name(&self) -> String {
         self.device.clone()
+    }
+    fn is_panel(&self) -> bool {
+        self.panel
     }
 }
 
@@ -657,6 +678,7 @@ impl PreviewHost {
             Arc::new(TabState {
                 snapshot: Mutex::new(None),
                 device: self.device.clone(),
+                panel: is_panel_tab(tab.id),
             })
         });
         let executor = Arc::new(HostExecutor {
@@ -959,6 +981,9 @@ async fn drive_tab(
             Err(_) => tokio::time::sleep(OPEN_RETRY).await,
         }
     }
+    if let Some(handle) = executor.handles.get(executor.tab) {
+        handle.set_record(&target.tab_id);
+    }
     let host = DesktopTabHost::start(
         &tokio::runtime::Handle::current(),
         api,
@@ -1168,6 +1193,25 @@ impl HostExecutor {
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
         );
         let started = tokio::time::Instant::now();
+        if request.operation == PreviewAutomationOperation::Open
+            && request
+                .input
+                .get("reuseExistingTab")
+                .and_then(Value::as_bool)
+                == Some(false)
+            && !is_panel_tab(tab)
+        {
+            return Ok(Self::open_new_tab(
+                &runner,
+                &request,
+                connection_id,
+                &handles,
+                &ui,
+                tab,
+                timeout,
+            )
+            .await);
+        }
         let reserve = PAGE_WAIT_RESERVE.min(timeout / 4);
         let wait = PAGE_WAIT.min(timeout.saturating_sub(reserve));
         let (handle, mounted) = Self::page(handles, ui.clone(), tab, wait).await?;
@@ -1265,6 +1309,51 @@ impl HostExecutor {
             }
         }
         Ok(response)
+    }
+}
+
+impl HostExecutor {
+    /// T3's `open` with `reuseExistingTab: false`: a new Browser tab in this tab's thread. It
+    /// answers with the new tab's record once it has one; the server waits for it to register,
+    /// then loads the agent's address there.
+    async fn open_new_tab(
+        runner: &DesktopTabRunner,
+        request: &PreviewAutomationRequest,
+        connection_id: String,
+        handles: &Handles,
+        ui: &mpsc::UnboundedSender<UiRequest>,
+        from: BrowserTabId,
+        timeout: Duration,
+    ) -> PreviewAutomationResponse {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let (reply, made) = oneshot::channel();
+        let _ = ui.send(UiRequest::NewBrowserTab { from, reply });
+        let made = tokio::time::timeout_at(deadline, made).await;
+        let Ok(Ok(Some(id))) = made else {
+            return runner.refuse(
+                request,
+                OperationError::execution("Conn could not open a new Browser tab for this thread."),
+            );
+        };
+        loop {
+            if let Some(record) = handles.get(id).and_then(|handle| handle.record()) {
+                return PreviewAutomationResponse {
+                    client_id: "desktop".to_owned(),
+                    connection_id,
+                    request_id: request.request_id.clone(),
+                    ok: true,
+                    result: Some(Some(json!({ "tabId": record }))),
+                    error: None,
+                };
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return runner.refuse(
+                    request,
+                    OperationError::execution("The new Browser tab did not open in time."),
+                );
+            }
+            tokio::time::sleep(PAGE_POLL).await;
+        }
     }
 }
 

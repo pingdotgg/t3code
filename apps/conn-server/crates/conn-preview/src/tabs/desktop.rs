@@ -250,9 +250,16 @@ impl Preview {
             return Err("binding");
         };
         let device = text(binding, "deviceName").unwrap_or_default();
-        self.0
-            .relay
-            .register(session_id, environment_id, &thread, &tab, &device, secrets)
+        let panel = binding.get("panel").and_then(Value::as_bool) == Some(true);
+        self.0.relay.register(
+            session_id,
+            environment_id,
+            &thread,
+            &tab,
+            &device,
+            secrets,
+            panel,
+        )
     }
 
     pub fn desktop_requests(

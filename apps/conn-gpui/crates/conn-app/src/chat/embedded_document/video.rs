@@ -264,7 +264,9 @@ impl EmbeddedVideoCard {
                     cx.notify();
                 }
             }
-            SurfaceEvent::UserInput | SurfaceEvent::OpenTab(_) => {}
+            SurfaceEvent::UserInput
+            | SurfaceEvent::OpenTab(_)
+            | SurfaceEvent::AddressChanged { .. } => {}
         }
     }
 

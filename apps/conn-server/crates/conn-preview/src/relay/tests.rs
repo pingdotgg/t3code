@@ -35,10 +35,26 @@ fn answer(relay: &Relay, session: &str, event: &Value, response: Value) {
 async fn a_tab_has_one_host_and_its_stream_belongs_to_the_registering_session() {
     let relay = Relay::default();
     let id = relay
-        .register("s1", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s1",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     assert_eq!(
-        relay.register("s2", "env", "thread", "tab", "Mac", SecretAccess::Allowed),
+        relay.register(
+            "s2",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false
+        ),
         Err("conflict")
     );
     assert_eq!(relay.requests("s2", &id).err(), Some("session"));
@@ -50,7 +66,15 @@ async fn a_tab_has_one_host_and_its_stream_belongs_to_the_registering_session() 
     // The stream's end frees the tab for the next registration.
     assert!(
         relay
-            .register("s2", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+            .register(
+                "s2",
+                "env",
+                "thread",
+                "tab",
+                "Mac",
+                SecretAccess::Allowed,
+                false
+            )
             .is_ok()
     );
 }
@@ -59,7 +83,15 @@ async fn a_tab_has_one_host_and_its_stream_belongs_to_the_registering_session() 
 async fn a_registration_without_its_stream_expires() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     tokio::time::sleep(REGISTRATION_GRACE + Duration::from_secs(1)).await;
     assert_eq!(relay.requests("s", &id).err(), Some("session"));
@@ -70,7 +102,15 @@ async fn a_registration_without_its_stream_expires() {
 async fn calls_follow_an_explicit_desktop_tab_until_an_open() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();
@@ -135,11 +175,27 @@ async fn a_call_without_a_tab_defaults_to_the_threads_desktop_tab() {
     assert_eq!(relay.default_tab("env", "thread", "agent"), None);
 
     let first = relay
-        .register("s", "env", "thread", "one", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "one",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut first_feed = relay.requests("s", &first).unwrap();
     let second = relay
-        .register("s", "env", "thread", "two", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "two",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut second_feed = relay.requests("s", &second).unwrap();
     // Another thread's and another environment's tabs are not this thread's.
@@ -151,6 +207,7 @@ async fn a_call_without_a_tab_defaults_to_the_threads_desktop_tab() {
             "three",
             "Mac",
             SecretAccess::Allowed,
+            false,
         )
         .unwrap();
     let _other_feed = relay.requests("s", &other).unwrap();
@@ -213,7 +270,15 @@ async fn a_call_without_a_tab_defaults_to_the_threads_desktop_tab() {
 async fn an_explicit_server_tab_and_server_only_calls_never_default_to_the_desktop() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let _feed = relay.requests("s", &id).unwrap();
     // A tab no desktop hosts is the server's own, even with a desktop tab on the thread.
@@ -235,7 +300,15 @@ async fn an_explicit_server_tab_and_server_only_calls_never_default_to_the_deskt
 async fn a_recording_does_not_follow_the_agents_current_desktop_tab() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();
@@ -265,7 +338,15 @@ async fn a_recording_does_not_follow_the_agents_current_desktop_tab() {
 async fn recordings_and_cdp_endpoints_without_a_tab_stay_on_the_server_whatever_the_caller_says() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     // A current desktop tab exists, and the thread's newest tab is this one.
@@ -296,7 +377,15 @@ async fn recordings_and_cdp_endpoints_without_a_tab_stay_on_the_server_whatever_
 async fn recordings_stay_off_desktop_tabs() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let _feed = relay.requests("s", &id).unwrap();
     let failure = relay
@@ -314,7 +403,15 @@ async fn recordings_stay_off_desktop_tabs() {
 async fn a_silent_desktop_times_out_and_stays_registered() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let read = relay
@@ -367,7 +464,15 @@ async fn a_silent_desktop_times_out_and_stays_registered() {
 async fn a_request_that_timed_out_before_the_desktop_read_it_is_never_delivered() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     assert_eq!(feed.recv().await.unwrap()["type"], "connected");
@@ -392,7 +497,15 @@ async fn a_request_that_timed_out_before_the_desktop_read_it_is_never_delivered(
 async fn a_host_that_leaves_fails_its_pending_requests() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();
@@ -466,7 +579,15 @@ fn remote_errors_read_as_t3_reports_them() {
 async fn a_cancelled_call_leaves_no_pending_request() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();
@@ -486,7 +607,15 @@ async fn a_cancelled_call_leaves_no_pending_request() {
 async fn an_explicit_server_tab_stays_on_the_server_while_a_desktop_tab_is_current() {
     let relay = Relay::default();
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();
@@ -515,6 +644,7 @@ async fn a_fill_reaches_only_a_host_whose_session_may_read_secrets() {
             "tab",
             "Guest Mac",
             SecretAccess::Withheld,
+            false,
         )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
@@ -552,7 +682,15 @@ async fn a_fill_reaches_only_a_host_whose_session_may_read_secrets() {
     drop(feed);
 
     let id = relay
-        .register("s", "env", "thread", "tab", "Mac", SecretAccess::Allowed)
+        .register(
+            "s",
+            "env",
+            "thread",
+            "tab",
+            "Mac",
+            SecretAccess::Allowed,
+            false,
+        )
         .unwrap();
     let mut feed = relay.requests("s", &id).unwrap();
     let worker = relay.clone();

@@ -75,6 +75,9 @@ pub(crate) enum SurfaceEvent {
     /// The host page finished loading; its script is ready for [`IsolatedSurface::run_js`].
     /// `url` is the main frame's final URL, after redirects.
     PageLoaded { url: String },
+    /// The main frame's address changed, a same-document `pushState` included. Sent only by
+    /// surfaces held to one origin (web panels).
+    AddressChanged { url: String },
     /// One JSON line the host page wrote with the surface prefix. Untrusted.
     Message(Value),
     /// The reader pressed a mouse button or key in the surface. Owners use it to allow
@@ -566,6 +569,12 @@ impl IsolatedSurface {
                             let _ = tab_tx.try_send(SurfaceEvent::OpenTab(request));
                         });
                         browser_view.set_navigation_origin(navigation_origin);
+                        let address_tx = event_tx.clone();
+                        browser_view.on_address_change(move |url| {
+                            let _ = address_tx.try_send(SurfaceEvent::AddressChanged {
+                                url: url.to_owned(),
+                            });
+                        });
                     }
                     browser_view.on_load_end(move |url, _status| {
                         let _ = event_tx.try_send(SurfaceEvent::PageLoaded {

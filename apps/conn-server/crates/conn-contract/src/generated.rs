@@ -14509,6 +14509,10 @@ pub struct DesktopTabBinding {
     pub tab_id: String,
     pub device_name: String,
     pub snapshot: PreviewSessionSnapshot,
+    /// Conn only: the tab is a web panel (Orbit, Radar, ...), not a Browser tab. Agents reach it
+    /// by naming it; a call that names no tab never goes to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

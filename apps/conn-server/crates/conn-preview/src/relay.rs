@@ -113,6 +113,8 @@ pub struct DesktopTab {
     pub device: String,
     pub session_id: String,
     pub secrets: SecretAccess,
+    /// A web panel's tab: agents reach it only by naming it.
+    pub panel: bool,
 }
 
 #[derive(Debug)]
@@ -132,6 +134,8 @@ struct Host {
     tab: String,
     device: String,
     secrets: SecretAccess,
+    /// A web panel's tab (see [`DesktopTab::panel`]).
+    panel: bool,
     sender: mpsc::Sender<Value>,
     receiver: Option<mpsc::Receiver<Value>>,
     subscribed: bool,
@@ -232,6 +236,7 @@ impl Host {
             device: self.device.clone(),
             session_id: self.session_id.clone(),
             secrets: self.secrets,
+            panel: self.panel,
         }
     }
 }
@@ -242,7 +247,12 @@ fn agent_key(environment_id: &str, agent: &str, thread: &str) -> String {
 
 impl Relay {
     /// T3's `registerDesktop`, after the binding checks. Returns the connection id or the
-    /// `DesktopTabRelayError` reason. `secrets` is what the registering session may read.
+    /// `DesktopTabRelayError` reason. `secrets` is what the registering session may read;
+    /// `panel` marks a web panel's tab.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the binding's fields, checked by the caller"
+    )]
     pub(crate) fn register(
         &self,
         session_id: &str,
@@ -251,6 +261,7 @@ impl Relay {
         tab: &str,
         device: &str,
         secrets: SecretAccess,
+        panel: bool,
     ) -> Result<String, &'static str> {
         let mut state = lock(&self.0);
         if state
@@ -275,6 +286,7 @@ impl Relay {
             tab: tab.into(),
             device: device.into(),
             secrets,
+            panel,
             sender,
             receiver: Some(receiver),
             subscribed: false,
@@ -377,7 +389,7 @@ impl Relay {
     }
 
     /// The desktop tab a call without a tab goes to: the agent's current one, else the thread's
-    /// newest.
+    /// newest. Never a web panel's.
     pub(crate) fn default_tab(
         &self,
         environment_id: &str,
@@ -386,7 +398,8 @@ impl Relay {
     ) -> Option<String> {
         let state = lock(&self.0);
         let key = agent_key(environment_id, agent, thread);
-        let hosted = |h: &&Host| h.environment_id == environment_id && h.thread == thread;
+        let hosted =
+            |h: &&Host| h.environment_id == environment_id && h.thread == thread && !h.panel;
         state
             .assignments
             .iter()
@@ -431,6 +444,7 @@ impl Relay {
                 .filter(|h| {
                     h.environment_id == call.environment_id
                         && h.thread == call.thread
+                        && !h.panel
                         && call.operation != "open"
                 });
             let explicit = call.tab.and_then(|tab| {
@@ -446,11 +460,14 @@ impl Relay {
             // Without a named tab, T3 goes to a desktop tab only when the agent's last call made
             // it current. Here the desktop is the default: the thread's newest registered tab
             // serves an agent that has no current one (never for `open`, which the caller turns
-            // into a navigation first).
+            // into a navigation first). A web panel's tab is never a default: it serves only
+            // calls that name it.
             let newest = (call.tab.is_none() && desktop_default && call.operation != "open")
                 .then(|| {
                     hosts.iter().rev().find(|h| {
-                        h.thread == call.thread && h.environment_id == call.environment_id
+                        h.thread == call.thread
+                            && h.environment_id == call.environment_id
+                            && !h.panel
                     })
                 })
                 .flatten();
@@ -477,12 +494,15 @@ impl Relay {
                     message: secrets_withheld_message(&host.device),
                 }));
             }
-            let (client_id, connection_id, sender, host_tab) = (
+            let (client_id, connection_id, sender, host_tab, panel) = (
                 host.client_id.clone(),
                 host.connection_id.clone(),
                 host.sender.clone(),
                 host.tab.clone(),
+                host.panel,
             );
+            // A call that names a panel leaves the agent's current tab where it was.
+            let update_current_tab = call.update_current_tab && !panel;
             let timeout_ms = call.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
             let reused = assigned
                 .and_then(|i| state.assignments.get(i))
@@ -490,7 +510,7 @@ impl Relay {
             let (reused_tab, reused_sequence) = reused
                 .map(|a| (a.tab.clone(), a.sequence))
                 .unwrap_or_default();
-            if call.update_current_tab {
+            if update_current_tab {
                 if let Some(i) = assigned {
                     state.assignments.remove(i);
                 }

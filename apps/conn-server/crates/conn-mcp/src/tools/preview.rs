@@ -125,12 +125,29 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
                     .into(),
         });
     }
-    if tab.is_none()
+    let tab_host = cx
+        .config()
+        .features
+        .panels
+        .as_ref()
+        .is_some_and(|p| p.has_tab_host());
+    let opened_tab = tab.is_none()
         && default_to_desktop
         && !matches!(name, "preview_status" | "conn_preview_close")
+        && open_desktop_tab(cx, preview, environment, &caller.thread_id).await;
+    // `reuseExistingTab: false` gets a Browser tab of its own, made next to the agent's current
+    // one (a tab just made for this call is already new). The agent's calls then go to it.
+    let fresh_tab = if name == "preview_open"
+        && tab.is_none()
+        && tab_host
+        && !opened_tab
+        && args.get("reuseExistingTab").and_then(Value::as_bool) == Some(false)
     {
-        open_desktop_tab(cx, preview, environment, &caller.thread_id).await;
-    }
+        new_desktop_tab(preview, environment, caller, args).await?
+    } else {
+        None
+    };
+    let tab = tab.or(fresh_tab.as_deref());
     let relay = |operation: &str,
                  input: Value,
                  tab: Option<String>,
@@ -159,20 +176,15 @@ pub(super) async fn call(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
     // showing the thread's desktop tab, navigated if the agent gave an address. Any other desktop
     // (the Electron app) runs T3's `open` as T3 sends it.
     let hosted = preview.desktop_tabs(environment, &caller.thread_id);
-    let tab_host = cx
-        .config()
-        .features
-        .panels
-        .as_ref()
-        .is_some_and(|p| p.has_tab_host());
     // A desktop tab on the thread always wins over the server's browser: without a named tab,
     // `preview_open` drives the thread's desktop tab even when no tab-hosting desktop holds a
     // panel subscription here (its panel stream can lag its tab registration, or belong to an
     // older Conn). A named desktop tab with no tab host present still gets T3's `open`.
+    // A web panel's tab is never the tab `preview_open` reuses: it serves only calls that name it.
     let desktop_open = name == "preview_open"
         && !hosted.is_empty()
         && match tab {
-            None => true,
+            None => hosted.iter().any(|h| !h.panel),
             Some(tab) => tab_host && hosted.iter().any(|h| h.tab == tab),
         };
     let (operation, desktop_input, timeout_ms) = if desktop_open {
@@ -527,7 +539,7 @@ pub(super) async fn ensure_desktop_tab(
     environment: &str,
     thread: &str,
 ) {
-    open_desktop_tab(cx, preview, environment, thread).await;
+    let _ = open_desktop_tab(cx, preview, environment, thread).await;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -607,15 +619,24 @@ pub(super) async fn execute_op(
     }
 }
 
-/// With a connected desktop that hosts agent tabs and no desktop tab on the thread, asks that
-/// desktop to open its Browser panel (without taking the window's focus) and waits for the tab it
-/// makes to register. Without such a desktop, nothing is sent and nothing waits: a desktop that
-/// does not advertise tab hosting (the Electron app) opens an empty panel and never registers a
-/// tab. If the desktop does not answer, or its tab does not register in time, the caller fails
-/// the call as retryable rather than falling back to the server's browser.
-async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thread: &str) {
-    if !preview.desktop_tabs(environment, thread).is_empty() {
-        return;
+/// Whether the thread has a desktop Browser tab: a web panel's tab is never a call's default.
+fn has_browser_tab(preview: &Preview, environment: &str, thread: &str) -> bool {
+    preview
+        .desktop_tabs(environment, thread)
+        .iter()
+        .any(|tab| !tab.panel)
+}
+
+/// With a connected desktop that hosts agent tabs and no desktop Browser tab on the thread, asks
+/// that desktop to open its Browser panel (without taking the window's focus) and waits for the
+/// tab it makes to register. Without such a desktop, nothing is sent and nothing waits: a desktop
+/// that does not advertise tab hosting (the Electron app) opens an empty panel and never
+/// registers a tab. If the desktop does not answer, or its tab does not register in time, the
+/// caller fails the call as retryable rather than falling back to the server's browser. Whether
+/// a new tab registered.
+async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thread: &str) -> bool {
+    if has_browser_tab(preview, environment, thread) {
+        return false;
     }
     let Some(panels) = cx
         .config()
@@ -624,7 +645,7 @@ async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thr
         .as_ref()
         .filter(|p| p.has_tab_host())
     else {
-        return;
+        return false;
     };
     let request = AgentPanelRequest {
         request_id: format!("preview-open-{}", conn_support::uuid_v4()),
@@ -647,14 +668,64 @@ async fn open_desktop_tab(cx: &Cx<'_>, preview: &Preview, environment: &str, thr
         .await
         .is_err()
     {
-        return;
+        return false;
     }
     let deadline = tokio::time::Instant::now() + DESKTOP_TAB_WAIT;
-    while preview.desktop_tabs(environment, thread).is_empty()
-        && tokio::time::Instant::now() < deadline
-    {
+    while !has_browser_tab(preview, environment, thread) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    has_browser_tab(preview, environment, thread)
+}
+
+/// T3's `open` with `reuseExistingTab: false` on a desktop: the desktop of the agent's current
+/// Browser tab makes a new one in the thread, and this waits for it to register. `None` when the
+/// thread has no Browser tab to start from, or the desktop answers with the same tab (it does not
+/// make tabs for agents); the call then reuses the current tab.
+async fn new_desktop_tab(
+    preview: &Preview,
+    environment: &str,
+    caller: &crate::ThreadCaller,
+    args: &Args,
+) -> Result<Option<String>, ToolError> {
+    let thread = caller.thread_id.as_str();
+    let Some(from) = preview.desktop_default_tab(environment, thread, &caller.provider_session_id)
+    else {
+        return Ok(None);
+    };
+    let relayed = preview
+        .relay(RelayCall {
+            environment_id: environment,
+            thread,
+            agent: &caller.provider_session_id,
+            operation: "open",
+            input: json!({ "reuseExistingTab": false }),
+            tab: Some(&from),
+            timeout_ms: args.get("timeoutMs").and_then(Value::as_u64),
+            update_current_tab: false,
+            desktop_default: true,
+        })
+        .await;
+    let Some(relayed) = relayed else {
+        return Ok(None);
+    };
+    let made = relayed.map_err(relay_failure)?;
+    let Some(id) = made
+        .value
+        .get("tabId")
+        .and_then(Value::as_str)
+        .filter(|id| *id != from)
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let deadline = tokio::time::Instant::now() + DESKTOP_TAB_WAIT;
+    while preview.desktop_tab(environment, thread, &id).is_none() {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(desktop_tab_not_ready());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(Some(id))
 }
 
 fn preview_failure(error: conn_preview::Error, operation: &str, args: &Args) -> ToolError {

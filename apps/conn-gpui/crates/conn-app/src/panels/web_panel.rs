@@ -545,8 +545,9 @@ pub(crate) struct WebPanelHost {
     pending_tool_calls: Vec<PendingToolCall>,
     /// The address the panel was made with, credentials included.
     target_url: String,
-    /// The main frame's address after the last load.
-    loaded_url: Option<String>,
+    /// The main frame's address: the last load, or a same-document change such as the
+    /// `pushState` of a single-page panel.
+    address: Option<String>,
     /// The name agents see for this panel's desktop tabs, such as "Orbit (panel)".
     preview_title: String,
     /// The desktop tabs agents drive this panel through: one per thread that holds it.
@@ -630,7 +631,7 @@ impl WebPanelHost {
         let surface_sub = cx.subscribe(&surface, |this, _, event: &SurfaceEvent, cx| match event {
             SurfaceEvent::PageLoaded { url } => {
                 this.page_loaded = true;
-                this.loaded_url = Some(url.clone());
+                this.address = Some(url.clone());
                 this.push_bridge(url, cx);
                 this.push_theme(cx);
                 this.push_context(cx);
@@ -638,6 +639,7 @@ impl WebPanelHost {
                 this.sync_preview_handles(cx);
                 cx.emit(WebPanelEvent::PageChanged);
             }
+            SurfaceEvent::AddressChanged { url } => this.address_changed(url, cx),
             SurfaceEvent::OpenTab(request) => cx.emit(WebPanelEvent::OpenTab {
                 url: request.url.clone(),
                 background: request.background,
@@ -657,7 +659,7 @@ impl WebPanelHost {
             next_tool_call_id: 1,
             pending_tool_calls: Vec::new(),
             target_url,
-            loaded_url: None,
+            address: None,
             preview_title,
             preview_handles: Vec::new(),
             control_attached: false,
@@ -667,15 +669,27 @@ impl WebPanelHost {
 
     /// Records whose thread the shared page shows now: `tab` is that thread's desktop tab for
     /// this panel, `None` for no thread (a draft).
-    pub(crate) fn set_serving_tab(&self, tab: Option<BrowserTabId>) {
+    pub(crate) fn set_serving_tab(&self, tab: Option<BrowserTabId>, cx: &mut Context<'_, Self>) {
         let changed = self.serving.send_if_modified(|held| {
             let changed = *held != tab;
             *held = tab;
             changed
         });
-        if changed {
-            // The page is now the new thread's; the others keep what they last saw.
-            self.write_preview_facts();
+        // The page is now the new thread's; the others keep what they last saw. Its tab took
+        // new facts without a load, so the host must hear of them.
+        if changed && self.write_preview_facts() {
+            cx.emit(WebPanelEvent::PageChanged);
+        }
+    }
+
+    /// The main frame moved to `url`. Only the serving thread's tab takes it.
+    fn address_changed(&mut self, url: &str, cx: &mut Context<'_, Self>) {
+        if self.address.as_deref() == Some(url) {
+            return;
+        }
+        self.address = Some(url.to_owned());
+        if self.write_preview_facts() {
+            cx.emit(WebPanelEvent::PageChanged);
         }
     }
 
@@ -691,7 +705,7 @@ impl WebPanelHost {
 
     /// The address the panel shows, without bridge credentials.
     pub(crate) fn current_url(&self) -> String {
-        public_panel_url(self.loaded_url.as_deref().unwrap_or(&self.target_url))
+        public_panel_url(self.address.as_deref().unwrap_or(&self.target_url))
     }
 
     /// Hands the panel the desktop tabs agents drive it through, with what they may do there.
@@ -728,7 +742,9 @@ impl WebPanelHost {
         }
         self.preview_handles = handles;
         self.control_attached = control.is_some();
-        self.write_preview_facts();
+        if self.write_preview_facts() {
+            cx.emit(WebPanelEvent::PageChanged);
+        }
     }
 
     /// Makes the panel's page even while it is hidden, for an agent's request.
@@ -752,19 +768,20 @@ impl WebPanelHost {
     }
 
     /// The page's address and title go to the tab of the thread it shows. The other threads'
-    /// tabs keep their own last facts: the page is not theirs now.
-    fn write_preview_facts(&self) {
+    /// tabs keep their own last facts: the page is not theirs now. Whether that tab's facts
+    /// changed.
+    fn write_preview_facts(&self) -> bool {
         let Some(serving) = *self.serving.borrow() else {
-            return;
+            return false;
         };
         let Some((_, handle)) = self.preview_handles.iter().find(|(id, _)| *id == serving) else {
-            return;
+            return false;
         };
         handle.set_facts(PageFacts {
             url: self.current_url(),
             title: self.preview_title.clone(),
             ..PageFacts::default()
-        });
+        })
     }
 
     /// The address the panel was made with, without bridge credentials: what a thread's tab
@@ -773,11 +790,10 @@ impl WebPanelHost {
         public_panel_url(&self.target_url)
     }
 
-    /// Stands in for a main-frame load of `url`.
+    /// Stands in for the main frame's address changing to `url`, by a load or a `pushState`.
     #[cfg(test)]
-    pub(crate) fn page_loaded_for_test(&mut self, url: &str) {
-        self.loaded_url = Some(url.to_owned());
-        self.write_preview_facts();
+    pub(crate) fn address_changed_for_test(&mut self, url: &str, cx: &mut Context<'_, Self>) {
+        self.address_changed(url, cx);
     }
 
     pub(crate) fn set_tokens(&mut self, tokens: Tokens, cx: &mut Context<'_, Self>) {

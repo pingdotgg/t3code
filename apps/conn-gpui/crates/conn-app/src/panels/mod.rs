@@ -1248,11 +1248,11 @@ impl RightPanel {
         self.addons = addons;
     }
 
-    /// Stands in for a main-frame load of `url` in add-on `id`'s mounted panel.
+    /// Stands in for add-on `id`'s mounted panel moving to `url`, by a load or a `pushState`.
     #[cfg(test)]
-    pub(crate) fn addon_page_loaded_for_test(&self, id: &str, url: &str, cx: &mut App) {
+    pub(crate) fn addon_address_changed_for_test(&self, id: &str, url: &str, cx: &mut App) {
         if let Some(host) = self.addon_hosts.get(id) {
-            host.update(cx, |host, _| host.page_loaded_for_test(url));
+            host.update(cx, |host, cx| host.address_changed_for_test(url, cx));
         }
     }
 
@@ -1301,7 +1301,7 @@ impl RightPanel {
             let serving = self.addon_serving_tab(id);
             host.update(cx, |host, cx| {
                 host.set_context(ctx_copy, cx);
-                host.set_serving_tab(serving);
+                host.set_serving_tab(serving, cx);
             });
         }
     }
@@ -1434,7 +1434,7 @@ impl RightPanel {
         let serving = self.addon_serving_tab(id);
         host.update(cx, |panel, cx| {
             panel.set_visible(visible, cx);
-            panel.set_serving_tab(serving);
+            panel.set_serving_tab(serving, cx);
         });
         cx.subscribe(
             &host,

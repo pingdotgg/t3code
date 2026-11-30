@@ -63,6 +63,8 @@ pub(crate) struct FakeServer {
     registered: Mutex<Vec<(String, String)>>,
     /// The environment each registration's binding named, in order.
     environments: Mutex<Vec<String>>,
+    /// Each registration's `panel` flag, in order.
+    panels: Mutex<Vec<Option<bool>>>,
     closed: Mutex<Vec<String>>,
     reports: Mutex<Vec<PreviewReportStatusInput>>,
     responses: Mutex<Vec<PreviewAutomationResponse>>,
@@ -91,6 +93,13 @@ impl FakeServer {
     }
     pub(crate) fn closed(&self) -> Vec<String> {
         self.closed.lock().unwrap().clone()
+    }
+    /// Whether the host reported server tab `record` at `url`.
+    pub(crate) fn reported(&self, record: &str, url: &str) -> bool {
+        self.reports.lock().unwrap().iter().any(|report| {
+            report.tab_id == record
+                && matches!(&report.nav_status, PreviewNavStatus::Success(status) if status.url == url)
+        })
     }
 }
 
@@ -138,6 +147,7 @@ impl PreviewApi for FakeServer {
             .lock()
             .unwrap()
             .push(binding.environment_id.clone());
+        self.panels.lock().unwrap().push(binding.panel);
         let mut registered = self.registered.lock().unwrap();
         registered.push((binding.thread_id, binding.tab_id));
         done(DesktopTabConnection {
@@ -434,6 +444,10 @@ async fn a_web_panel_registers_under_its_own_id_and_releases_on_close() {
         .expect("the panel's record");
     // An agent's `panel_open` of a desktop tab never opens a panel as a Browser tab.
     assert_eq!(fx.host.browser_tab_of("env", &record), None);
+    // The server hears which registration is the panel: calls that name no tab skip it.
+    let mut panels = fx.server.panels.lock().unwrap().clone();
+    panels.sort();
+    assert_eq!(panels, [None, Some(true)]);
 
     fx.host.report_status();
     eventually("the panel's report", || {
@@ -1223,6 +1237,69 @@ async fn a_request_for_a_tab_without_a_page_asks_the_window_to_make_it() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     assert!(matches!(request, UiRequest::Materialize(7)));
+}
+
+/// T3's `open` with `reuseExistingTab: false` on a Browser tab asks the window for a new Browser
+/// tab in that thread and answers with the new tab's record, never the asking tab's.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_without_reuse_answers_with_a_new_browser_tabs_record() {
+    let mut fx = Fixture::new();
+    fx.host
+        .sync(vec![fx.env(true)], vec![Fixture::tab("thread-a", 1, "")]);
+    eventually("the registration", || fx.server.registrations().len() == 1).await;
+    let tx = fx.server.streams.lock().unwrap()[0].1.clone();
+    tx.send(PreviewAutomationStreamEvent::Request(
+        PreviewAutomationStreamEventRequest {
+            r#type: lit::Request,
+            connection_id: "connection-1".to_owned(),
+            request: PreviewAutomationRequest {
+                request_id: "preview-1".to_owned(),
+                thread_id: "thread-a".to_owned(),
+                tab_id: Some("server-tab-1".to_owned()),
+                tab_id_explicit: Some(true),
+                agent_session_id: None,
+                operation: PreviewAutomationOperation::Open,
+                input: json!({"reuseExistingTab": false}),
+                timeout_ms: 5000,
+            },
+        },
+    ))
+    .unwrap();
+    let began = Instant::now();
+    let request = loop {
+        if let Ok(request) = fx.ui.try_recv() {
+            break request;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "no new-tab request"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    let UiRequest::NewBrowserTab { from, reply } = request else {
+        panic!("{request:?}");
+    };
+    assert_eq!(from, 1);
+    // The window makes tab 2 in the thread, which the host then hosts.
+    reply.send(Some(2)).unwrap();
+    fx.host.sync(
+        vec![fx.env(true)],
+        vec![
+            Fixture::tab("thread-a", 1, ""),
+            Fixture::tab("thread-a", 2, ""),
+        ],
+    );
+    eventually("the answer", || {
+        !fx.server.responses.lock().unwrap().is_empty()
+    })
+    .await;
+    let response = fx.server.responses.lock().unwrap()[0].clone();
+    assert!(response.ok, "{response:?}");
+    assert_eq!(
+        response.result,
+        Some(Some(json!({"tabId": "server-tab-2"}))),
+        "the new tab's record"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

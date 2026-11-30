@@ -321,8 +321,9 @@ fn a_threads_web_panel_registers_as_a_desktop_tab(cx: &mut TestAppContext) {
         [(id, Some(server.registrations()[0].1.clone()))]
     );
 
-    // Thread B opens the same panel and its page moves on: only B's tab reports the new address.
-    // A's agent still sees the address its own tab last had, not the page B shows.
+    // Thread B opens the same panel and its single-page app moves on (`pushState`, no load):
+    // only B's tab takes the new address, and the host reports it. A's agent still sees the
+    // address its own tab last had, not the page B shows.
     let other = cx.update(|cx| app.read(cx).panel_owner_for_test("thread-other"));
     let other_id = panel_tab_id(&other, "gateway-demo");
     cx.update(|cx| {
@@ -339,23 +340,35 @@ fn a_threads_web_panel_registers_as_a_desktop_tab(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let panel = app.read(cx).right_panel_for_test().clone();
         panel.update(cx, |panel, cx| {
-            panel.addon_page_loaded_for_test("gateway-demo", route, cx)
+            panel.addon_address_changed_for_test("gateway-demo", route, cx)
         });
     });
     let url_of =
         |cx: &mut TestAppContext, id| cx.update(|cx| app.read(cx).preview_url_for_test(id));
     assert_eq!(url_of(cx, other_id), route);
     assert_eq!(url_of(cx, id), "https://gateway-demo.example/");
+    let (a_record, b_record) = (
+        server.registrations()[0].1.clone(),
+        server.registrations()[1].1.clone(),
+    );
+    wait_for("B's report of the route", || {
+        server.reported(&b_record, route)
+    });
+    assert!(!server.reported(&a_record, route));
 
-    // Back on A, the page is A's: A's tab reports it, and B's keeps its own last address.
+    // Back on A, the page is A's: A's tab takes the route the page shows, with no load, and the
+    // host reports it. B's keeps its own last address.
     cx.update(|cx| app.update(cx, |app, cx| app.select_thread("thread-selected", cx)));
     frames(cx);
     assert_eq!(url_of(cx, id), route);
+    wait_for("A's report after the switch", || {
+        server.reported(&a_record, route)
+    });
     let a_route = "https://gateway-demo.example/a-route";
     cx.update(|cx| {
         let panel = app.read(cx).right_panel_for_test().clone();
         panel.update(cx, |panel, cx| {
-            panel.addon_page_loaded_for_test("gateway-demo", a_route, cx)
+            panel.addon_address_changed_for_test("gateway-demo", a_route, cx)
         });
     });
     assert_eq!(url_of(cx, id), a_route);

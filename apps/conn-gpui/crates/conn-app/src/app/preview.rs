@@ -136,6 +136,14 @@ impl ConnApp {
                             break;
                         }
                     }
+                    UiRequest::NewBrowserTab { from, reply } => {
+                        let Ok(made) =
+                            this.update(cx, |app, cx| app.new_agent_browser_tab(from, cx))
+                        else {
+                            break;
+                        };
+                        let _ = reply.send(made);
+                    }
                     UiRequest::SetColorScheme { tab, scheme } => {
                         if this
                             .update(cx, |app, cx| app.set_preview_color_scheme(tab, &scheme, cx))

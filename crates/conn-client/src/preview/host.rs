@@ -95,6 +95,11 @@ pub trait HostedTabState: Send + Sync + 'static {
     fn device_name(&self) -> String;
     /// A `preview.list` the host read after a registration attempt, to resolve the tab's owner.
     fn observe_list(&self, _result: PreviewListResult) {}
+    /// Whether the tab is a web panel rather than a Browser tab: a call that names no tab never
+    /// goes to it.
+    fn is_panel(&self) -> bool {
+        false
+    }
 }
 
 /// Timing of a [`DesktopTabHost`].
@@ -303,6 +308,7 @@ async fn attempt(ctx: &mut Ctx, version: u64) -> Attempt {
         tab_id: snapshot.tab_id.clone(),
         device_name: ctx.state.device_name(),
         snapshot,
+        panel: ctx.state.is_panel().then_some(true),
     };
     let registration = ctx.api.register(binding.clone()).await;
     // Registration can lose a race to another desktop. Resolve the owner instead of retrying a

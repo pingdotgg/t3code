@@ -142,6 +142,28 @@ impl ConnApp {
         self.sync_preview_host(cx);
     }
 
+    /// An agent's new Browser tab in the thread of Browser tab `from`, behind the active one, so
+    /// it never takes the user's view. `None` when no thread holds `from`.
+    pub(crate) fn new_agent_browser_tab(
+        &mut self,
+        from: conn_state::BrowserTabId,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<conn_state::BrowserTabId> {
+        let owner = self
+            .thread_panels
+            .owner_of_browser(from, &self.right_panel_tabs)?;
+        let id = if self.thread_panels.owner() == Some(&owner) {
+            self.right_panel_tabs.new_background_browser()
+        } else {
+            self.thread_panels
+                .open_parked_browser(&owner, true, &mut self.right_panel_tabs)
+        };
+        self.save_thread_panels(cx);
+        self.sync_preview_host(cx);
+        cx.notify();
+        Some(id)
+    }
+
     /// Opens `url` in a new browser tab (`openUrlInPreview`): it shows, unless `background`
     /// keeps the tab behind the active one.
     pub(crate) fn open_browser_tab(

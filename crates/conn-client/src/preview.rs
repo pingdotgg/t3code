@@ -408,6 +408,7 @@ mod tests {
             tab_id: "tab_1_epoch".to_owned(),
             device_name: "Mac".to_owned(),
             snapshot,
+            panel: None,
         };
         let binding_json = serde_json::to_value(&binding).expect("DesktopTabBinding serializes");
         assert_eq!(

@@ -120,6 +120,8 @@ struct Shared {
     on_frame: Mutex<Option<FrameCallback>>,
     on_load_end: Mutex<Option<LoadEndCallback>>,
     on_load_start: Mutex<Option<LoadStartCallback>>,
+    /// The main frame's address changed: a load, or a same-document `pushState` or hash change.
+    on_address_change: Mutex<Option<LoadStartCallback>>,
     /// Makes the script that runs in each new main-frame document at once (`on_document_start`).
     on_document_start: Mutex<Option<DocumentStartCallback>>,
     /// The Laravel Toolbar's response headers (`toolbar_hooks`); shared with the request handler.
@@ -336,6 +338,7 @@ impl MacBrowserView {
             on_frame: Mutex::new(None),
             on_load_end: Mutex::new(None),
             on_load_start: Mutex::new(None),
+            on_address_change: Mutex::new(None),
             on_document_start: Mutex::new(None),
             toolbar_response: Arc::new(Mutex::new(None)),
             on_console_message: Mutex::new(None),
@@ -574,6 +577,12 @@ impl MacBrowserView {
 
     pub(crate) fn on_load_start(&self, callback: impl Fn(&str) + Send + Sync + 'static) {
         if let Ok(mut slot) = self.shared.on_load_start.lock() {
+            *slot = Some(Arc::new(callback));
+        }
+    }
+
+    pub(crate) fn on_address_change(&self, callback: impl Fn(&str) + Send + Sync + 'static) {
+        if let Ok(mut slot) = self.shared.on_address_change.lock() {
             *slot = Some(Arc::new(callback));
         }
     }
@@ -885,6 +894,9 @@ impl MacBrowserView {
             slot.take();
         }
         if let Ok(mut slot) = self.shared.on_load_end.lock() {
+            slot.take();
+        }
+        if let Ok(mut slot) = self.shared.on_address_change.lock() {
             slot.take();
         }
         if let Ok(mut slot) = self.shared.on_console_message.lock() {
@@ -2027,10 +2039,20 @@ wrap_display_handler! {
             if !frame.is_some_and(|f| f.is_main() == 1) {
                 return;
             }
+            let url = url.map(|u| u.to_string()).unwrap_or_default();
             if let Ok(mut current) = self.shared.url.lock() {
-                *current = url.map(|u| u.to_string()).unwrap_or_default();
+                current.clone_from(&url);
             }
             trace(&format!("address changed {}", self.shared.since_load()));
+            let callback = self
+                .shared
+                .on_address_change
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone());
+            if let Some(callback) = callback {
+                callback(&url);
+            }
             self.shared.notify_frame();
         }
 
