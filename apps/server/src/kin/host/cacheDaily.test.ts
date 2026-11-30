@@ -139,13 +139,14 @@ it.effect("counts fork turns as carried and forked, disposable turns as fresh an
     Effect.gen(function* () {
       yield* event("fork-trigger", "github");
       yield* wake("fork", { carry: '{"sent":"fork"}', eventIds: ["fork-trigger"] });
+      yield* wake("missed", { carry: '{"sent":"fork","missed":true}', eventIds: ["fork-trigger"] });
       const disposable = '{"sent":"fresh","reason":"fork_large","throwaway":true}';
       yield* wake("disposable", { carry: disposable, eventIds: ["fork-trigger"] });
       yield* wake("failed", { carry: disposable, status: "failed" });
       const day = yield* figure;
-      assert.include(day, { carried: 1, forked: 1, fresh: 1, throwaway: 1 });
+      assert.include(day, { carried: 1, forked: 2, forkMissed: 1, fresh: 1, throwaway: 1 });
       assert.deepEqual(day.freshByReason, { fork_large: 1 });
-      assert.include(day.byWake?.[0], { carried: 1, fresh: 1 });
+      assert.include(day.byWake?.[0], { carried: 1, fresh: 1, forkMissed: 1 });
     }),
   ),
 );

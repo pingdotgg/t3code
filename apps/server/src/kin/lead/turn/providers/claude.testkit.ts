@@ -1,6 +1,8 @@
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as ClaudeAdapterV2 from "../../../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { hookDecision } from "../../../claudeConfinement.testkit.ts";
@@ -12,6 +14,10 @@ const Runner = ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
 export const captureClaudeOptions = (
   { thread, cwd, model, environment }: Parameters<ProviderFake["open"]>[0],
   toolLookup = true,
+  request?: {
+    readonly message: SDKUserMessage;
+    readonly occupiedId?: string;
+  },
 ) =>
   Effect.gen(function* () {
     const original = ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -29,14 +35,44 @@ export const captureClaudeOptions = (
         : {}),
     });
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
+    const offered: SDKUserMessage[] = [];
     const base = Layer.succeed(
       Runner,
       Runner.of({
         allocateSessionId: Effect.succeed("session"),
-        open: (input) =>
-          Effect.sync(() => opened.push(input)).pipe(
-            Effect.andThen(Effect.die("no Claude process in the fake")),
-          ),
+        open: Effect.fn("test.claudeOpen")(function* (input) {
+          opened.push(input);
+          if (request === undefined) return yield* Effect.die("no Claude process in the fake");
+          if (input.options.sessionId === request.occupiedId && input.options.resume !== undefined)
+            return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+              method: "initialize",
+              cause: { _tag: "ClaudeQueryStartupExitError", cause: "Session ID already in use" },
+            });
+          const dead = Effect.die("unused SDK method");
+          return {
+            offer: (message, queued) =>
+              Effect.sync(() => {
+                offered.push(message);
+                queued?.();
+              }),
+            messages: Stream.empty,
+            setModel: () => dead,
+            applyFlagSettings: () => dead,
+            setPermissionMode: () => dead,
+            renameSession: () => dead,
+            stopTask: () => dead,
+            backgroundTasks: () => dead,
+            mcpServerStatus: dead,
+            readMcpResource: () => dead,
+            mcpAuthenticate: () => dead,
+            mcpSubmitOAuthCallbackUrl: () => dead,
+            reconnectMcpServer: () => dead,
+            callMcpTool: () => dead,
+            listPermissionRules: dead,
+            interrupt: dead,
+            close: Effect.void,
+          };
+        }),
         forkSession: () => Effect.die("unused"),
         subagentLaunchToolUseId: () => Effect.die("unused"),
         subagentModel: () => Effect.succeed(null),
@@ -50,11 +86,22 @@ export const captureClaudeOptions = (
           providerSessionId: ProviderSessionId.make("session"),
           options: original,
         })
-        .pipe(Effect.exit);
+        .pipe(
+          Effect.tap((query) =>
+            request === undefined ? Effect.void : query.offer(request.message),
+          ),
+          Effect.exit,
+        );
     }).pipe(Effect.provide(claude.install(base)), Effect.orDie);
-    const [input] = opened;
+    const input = opened.at(-1);
     if (input === undefined) return yield* Effect.die("Claude did not open");
-    return { original, options: input.options, leadingCacheBlock: input.leadingCacheBlock };
+    return {
+      original,
+      options: input.options,
+      leadingCacheBlock: input.leadingCacheBlock,
+      opened,
+      offered,
+    };
   });
 
 /** Claude's session is one options object; the fake records what Kin hands the SDK. */

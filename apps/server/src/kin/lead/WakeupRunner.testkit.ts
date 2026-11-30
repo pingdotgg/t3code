@@ -928,7 +928,7 @@ function parts(options: HarnessOptions) {
                   const chatId = (yield* turnChat(input))?.chatId ?? null;
                   return yield* sql<{ seq: number; changeSeq: number; body: string }>`
                     SELECT seq, change_seq AS "changeSeq", body FROM kin_messages
-                    WHERE org_id = ${input.orgId} AND chat_id = ${chatId} AND author_agent_id = ${input.agentId}
+                    WHERE org_id = ${input.orgId} AND chat_id = ${chatId} AND (author_agent_id = ${input.agentId} OR author_kind = 'human')
                       AND status = 'posted' ORDER BY seq`;
                 }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie)
               : [];

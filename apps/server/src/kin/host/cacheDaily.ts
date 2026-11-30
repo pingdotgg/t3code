@@ -30,6 +30,7 @@ type Counts = {
   readonly reason: string | null;
   readonly counted: number;
   readonly throwaway: number;
+  readonly forkMissed: number;
   readonly count: number;
   readonly withoutUsage: number;
   readonly failedOrWithoutUsage: number;
@@ -47,6 +48,7 @@ type Breakdown = Omit<Metered, "model" | "reportedCostUsd"> & {
   readonly model: string | null;
   readonly count: number;
   readonly carried: number;
+  readonly forkMissed: number;
   readonly fresh: number;
   readonly postedNothing: number;
   readonly withoutUsage: number;
@@ -108,6 +110,9 @@ const meteredRaw = `json_type(w.tokens_json, '$.input') IN ('integer', 'real') A
 const kindOf = `CASE WHEN w.kind = 'upkeep' AND json_extract(w.carry_json, '$.action') = 'compaction'
   THEN 'compaction' ELSE w.kind END`;
 
+const forkMissOf = `json_extract(w.carry_json, '$.sent') = 'fork'
+  AND json_type(w.carry_json, '$.missed') IS 'true'`;
+
 const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
   orgId: KinOrgId,
   requested: string | undefined,
@@ -131,6 +136,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
         CASE WHEN w.kind <> 'turn' OR w.status = 'completed' THEN 1 ELSE 0 END AS counted,
         CASE WHEN w.kind = 'turn' THEN json_extract(w.carry_json, '$.sent') END AS sent,
         json_type(w.carry_json, '$.throwaway') = 'true' AS throwaway,
+        ${sql.literal(forkMissOf)} AS fork_missed,
         CASE WHEN w.kind = 'turn' AND json_extract(w.carry_json, '$.sent') = 'fresh'
           AND json_type(w.carry_json, '$.reason') = 'text' THEN json_extract(w.carry_json, '$.reason')
         END AS reason,
@@ -144,6 +150,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
     )
     SELECT kind, sent, reason, counted, COUNT(*) AS count, SUM(1 - metered) AS "withoutUsage",
       COUNT(*) FILTER (WHERE throwaway) AS throwaway,
+      COUNT(*) FILTER (WHERE fork_missed) AS "forkMissed",
       SUM(CASE WHEN status NOT IN ('running', 'completed')
         OR (ended_at IS NOT NULL AND metered = 0) THEN 1 ELSE 0 END) AS "failedOrWithoutUsage",
       COALESCE(SUM(units), 0) AS "budgetUnits"
@@ -191,17 +198,18 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
           ELSE COALESCE(e.tag, 'unknown')
         END AS kind,
         w.status = 'completed' AS counted, w.posted_at IS NULL AS silent,
-        json_extract(w.carry_json, '$.sent') AS sent, w.model, w.tokens_json
+        json_extract(w.carry_json, '$.sent') AS sent, ${sql.literal(forkMissOf)} AS fork_missed,
+        w.model, w.tokens_json
       FROM kin_wakeups w
       -- The queue stores its first claim first, and only appends later steering claims.
       LEFT JOIN kin_events e ON e.org_id = w.org_id
         AND e.event_id = CASE WHEN json_valid(w.event_ids) THEN json_extract(w.event_ids, '$[0]') END
       WHERE w.kind = 'turn' AND ${inDay}
       UNION ALL
-      SELECT 'road', 'helpers', 1, 0, NULL, '', tokens_json
+      SELECT 'road', 'helpers', 1, 0, NULL, 0, '', tokens_json
       FROM kin_task_charges WHERE org_id = ${orgId} AND day = ${localDate}
       UNION ALL
-      SELECT 'road', 'dream', 1, 0, NULL, '', tokens_json
+      SELECT 'road', 'dream', 1, 0, NULL, 0, '', tokens_json
       FROM kin_dream_charges WHERE org_id = ${orgId} AND day = ${localDate}
     ), usage AS (
       SELECT w.scope, w.kind, ${sql.literal(ledgerMetrics)}
@@ -209,7 +217,8 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
     )
     SELECT scope, kind, NULL AS model,
       COUNT(*) FILTER (WHERE counted) AS count,
-      COUNT(*) FILTER (WHERE counted AND sent IN ('carried', 'refill', 'fork')) AS carried,
+      COUNT(*) FILTER (WHERE counted AND sent IN ('carried', 'refill', 'fork') AND NOT fork_missed) AS carried,
+      COUNT(*) FILTER (WHERE counted AND fork_missed) AS "forkMissed",
       COUNT(*) FILTER (WHERE counted AND sent = 'fresh') AS fresh,
       COUNT(*) FILTER (WHERE counted AND silent) AS "postedNothing",
       COUNT(*) FILTER (WHERE counted AND NOT EXISTS (
@@ -218,7 +227,7 @@ const readDay = Effect.fn("KinCacheDaily.readDay")(function* (
       0 AS input, 0 AS "cacheRead", 0 AS "cacheWrite", 0 AS "cacheWrite1h", 0 AS output
     FROM activity w GROUP BY scope, kind
     UNION ALL
-    SELECT scope, kind, model, 0, 0, 0, 0, 0, ${sql.literal(sumTokens)}
+    SELECT scope, kind, model, 0, 0, 0, 0, 0, 0, ${sql.literal(sumTokens)}
     FROM usage GROUP BY scope, kind, model
     ORDER BY scope, kind, model`;
   return { localDate, counts, metered, breakdown };
@@ -278,10 +287,12 @@ const splitUsage = Effect.fn("KinCacheDaily.splitUsage")(function* (
           : (prices[nextPrice++] ?? null);
     if (row.scope === "wake") {
       const prior = wakes.get(row.kind);
+      const forkMissed = (prior?.forkMissed ?? 0) + row.forkMissed;
       wakes.set(row.kind, {
         kind: row.kind,
         turns: (prior?.turns ?? 0) + row.count,
         carried: (prior?.carried ?? 0) + row.carried,
+        ...(forkMissed === 0 ? {} : { forkMissed }),
         fresh: (prior?.fresh ?? 0) + row.fresh,
         postedNothing: (prior?.postedNothing ?? 0) + row.postedNothing,
         tokens: addTokens(prior?.tokens ?? zeroTokens(), row),
@@ -323,6 +334,7 @@ const make = Effect.gen(function* () {
     let carried = 0;
     let fresh = 0;
     let forked = 0;
+    let forkMissed = 0;
     let throwaway = 0;
     let turnsWithoutUsage = 0;
     for (const row of counts) {
@@ -340,8 +352,9 @@ const make = Effect.gen(function* () {
       if (row.kind !== "turn") continue;
       turnsWithoutUsage += row.withoutUsage;
       if (row.sent === "carried" || row.sent === "refill" || row.sent === "fork")
-        carried += row.count;
+        carried += row.count - row.forkMissed;
       if (row.sent === "fork") forked += row.count;
+      forkMissed += row.forkMissed;
       throwaway += row.throwaway;
       if (row.sent !== "fresh") continue;
       fresh += row.count;
@@ -382,6 +395,7 @@ const make = Effect.gen(function* () {
       fresh,
       freshByReason: Object.fromEntries(reasons),
       ...(forked === 0 ? {} : { forked }),
+      ...(forkMissed === 0 ? {} : { forkMissed }),
       ...(throwaway === 0 ? {} : { throwaway }),
       turnBudgetUnits: turn.budgetUnits,
       turnCostUsd,

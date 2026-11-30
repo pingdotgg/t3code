@@ -1,9 +1,14 @@
-import type { HookCallback, HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallback,
+  HookCallbackMatcher,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import * as ClaudeAdapterV2 from "../../../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ServerSettingsService } from "../../../../serverSettings.ts";
@@ -21,6 +26,37 @@ import { OWNER_FORK_THREAD_PREFIX } from "../../sessionAudience.ts";
 import type { KinProvider } from "./provider.ts";
 
 const DRIVER = "claudeAgent";
+
+const fullForkOffer = (message: SDKUserMessage, briefing: SessionContext.ForkBriefing) => {
+  const { content } = message.message;
+  const replace = (text: string) =>
+    briefing.carriedText.length > 0 && text.endsWith(briefing.carriedText)
+      ? text.slice(0, text.length - briefing.carriedText.length) + briefing.fullText
+      : undefined;
+  if (typeof content === "string")
+    return {
+      ...message,
+      message: {
+        ...message.message,
+        content: replace(content) ?? `${briefing.fullText}\n\n${content}`,
+      },
+    };
+  let replaced = false;
+  const blocks = content.map((block) => {
+    if (replaced || block.type !== "text") return block;
+    const text = replace(block.text);
+    if (text === undefined) return block;
+    replaced = true;
+    return { ...block, text };
+  });
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: replaced ? blocks : [{ type: "text" as const, text: briefing.fullText }, ...blocks],
+    },
+  };
+};
 
 /** Claude Code's built-ins by what they do (`claude-agent-sdk`). */
 const capabilities = {
@@ -371,6 +407,8 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
       return ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
         ...runner,
         open: Effect.fn("KinClaude.open")(function* (input) {
+          const forkThread = input.threadId.startsWith(OWNER_FORK_THREAD_PREFIX);
+          const disposable = forkThread ? context?.disposable(input.threadId) : undefined;
           const environment = yield* HostProcess.Environment;
           const plan = yield* sessions.plan({
             threadId: input.threadId,
@@ -381,6 +419,11 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
             // then lists every tool up front, so a deferred tool stays reachable on any model.
             toolLookup: true,
           });
+          if (forkThread && (disposable === undefined || plan?.seat !== "owner"))
+            return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+              method: "open",
+              cause: { _tag: "KinDisposableWakeNotPrepared" },
+            });
           if (plan === undefined) return yield* runner.open(input);
           if (
             plan.seat === "owner" &&
@@ -400,7 +443,6 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
           }
           const leadingInstructions =
             plan.instructions?.placement === "leadingBlock" ? plan.instructions.text : undefined;
-          const forkThread = input.threadId.startsWith(OWNER_FORK_THREAD_PREFIX);
           const host =
             forkThread && Option.isSome(settings)
               ? yield* settings.value.getSettings.pipe(Effect.option)
@@ -412,33 +454,23 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
             input.options.sessionId !== undefined
               ? context?.takeForkSource(input.threadId)
               : undefined;
-          const options = apply(
-            forkSource === undefined || input.options.sessionId === undefined
-              ? input.options
-              : {
-                  ...input.options,
-                  sessionId: input.options.sessionId,
-                  resume: forkSource,
-                  forkSession: true,
-                },
-            plan,
-            {
-              // The refresh already denies all tools; the normal policy hook could mark a wake-up.
-              hook: input.refresh ? undefined : decisionHook(plan),
-              auth: yield* confiner.ownerAuth(input.options.env),
-              environment,
-              context,
-              leadingInstructions,
-              forkShortCache: Option.exists(host, (settings) => settings.kinForkShortCache),
-              logCompaction: (summaryLength) =>
-                runHook(
-                  Effect.logDebug("kin.claude.compact_summary", {
-                    threadId: plan.thread,
-                    summaryLength,
-                  }),
-                ),
-            },
-          );
+          const chosenId = input.options.sessionId;
+          const options = apply(input.options, plan, {
+            // The refresh already denies all tools; the normal policy hook could mark a wake-up.
+            hook: input.refresh ? undefined : decisionHook(plan),
+            auth: yield* confiner.ownerAuth(input.options.env),
+            environment,
+            context,
+            leadingInstructions,
+            forkShortCache: Option.exists(host, (settings) => settings.kinForkShortCache),
+            logCompaction: (summaryLength) =>
+              runHook(
+                Effect.logDebug("kin.claude.compact_summary", {
+                  threadId: plan.thread,
+                  summaryLength,
+                }),
+              ),
+          });
           if (
             (plan.seat === "owner" || (plan.seat === "confined" && plan.abilities === "lookup")) &&
             context !== undefined &&
@@ -463,13 +495,63 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
                     ...(ttl === "5m" || ttl === "1h" ? { ttl } : {}),
                   },
                 };
-          const query = yield* runner.open({
-            ...input,
-            options,
-            ...(block === undefined || input.refresh || options.resume !== undefined
-              ? {}
-              : { leadingCacheBlock: block }),
+          const open = (options: Options) =>
+            runner
+              .open({
+                ...input,
+                options,
+                ...(block === undefined || input.refresh || options.resume !== undefined
+                  ? {}
+                  : { leadingCacheBlock: block }),
+              })
+              .pipe(Effect.map((query) => ({ query, options })));
+          const briefing = disposable?.briefing;
+          const reopenFresh = Effect.fn("KinClaude.reopenDisposable")(function* (
+            briefing: SessionContext.ForkBriefing,
+          ) {
+            const { resume: _resume, forkSession: _forkSession, ...fresh } = options;
+            const sessionId = yield* runner.allocateSessionId;
+            yield* briefing.onFresh;
+            context?.take(input.threadId);
+            const opened = yield* open({ ...fresh, sessionId });
+            let first = true;
+            const query: ClaudeAdapterV2.ClaudeAgentSdkQuerySession = {
+              ...opened.query,
+              offer: (message, onQueued) =>
+                Effect.suspend(() => {
+                  const offered = first ? fullForkOffer(message, briefing) : message;
+                  return opened.query
+                    .offer(offered, () => {
+                      first = false;
+                      onQueued?.();
+                    })
+                    .pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          first = false;
+                        }),
+                      ),
+                    );
+                }),
+            };
+            return { ...opened, query };
           });
+          const opened = yield* !input.refresh && chosenId !== undefined && briefing !== undefined
+            ? forkSource === undefined || forkSource === chosenId
+              ? reopenFresh(briefing)
+              : open({
+                  ...options,
+                  sessionId: chosenId,
+                  resume: forkSource,
+                  forkSession: true,
+                }).pipe(
+                  Effect.catchIf(
+                    (error) => Predicate.isTagged(error.cause, "ClaudeQueryStartupExitError"),
+                    () => reopenFresh(briefing),
+                  ),
+                )
+            : open(options);
+          const { query } = opened;
           if (
             cache === undefined ||
             input.refresh ||
@@ -482,7 +564,7 @@ const install = <E, R>(base: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunn
           if (Option.isNone(current)) return query;
           return yield* cache.observeQuery(
             {
-              options,
+              options: opened.options,
               block,
               threadId: plan.thread,
               seat: plan.seat,
