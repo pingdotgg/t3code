@@ -215,6 +215,42 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           handoff.pack({ cwd: laptop, handoffId: "lfs-added", outDir }),
         );
         assert.match(added.message, /changed Git LFS files/);
+        // The check covers the whole repository when the thread works below its top.
+        yield* fileSystem.makeDirectory(path.join(laptop, "nested"));
+        const below = yield* Effect.flip(
+          handoff.pack({ cwd: path.join(laptop, "nested"), handoffId: "lfs-below", outDir }),
+        );
+        assert.match(below.message, /changed Git LFS files/);
+        // Under another name it is still the file the remote has.
+        yield* fileSystem.remove(path.join(laptop, "more.bin"));
+        yield* sh(laptop, ["mv", "asset.bin", " renamed.bin"]);
+        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-renamed", outDir });
+        yield* fileSystem.writeFileString(path.join(laptop, " renamed.bin"), pointer("d"));
+        const spaced = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-spaced", outDir }),
+        );
+        assert.match(spaced.message, /changed Git LFS files/);
+      }),
+    ),
+  );
+
+  it.effect("carries an edit to a file git was told to assume unchanged", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["update-index", "--assume-unchanged", "app.ts"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "app.ts"),
+          "export const version = 3;\n",
+        );
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "assumed", outDir });
+        assert.equal(
+          yield* sh(laptop, ["show", `${packed.snapshot}:app.ts`]),
+          "export const version = 3;",
+        );
       }),
     ),
   );

@@ -227,7 +227,7 @@ const make = Effect.gen(function* () {
   ) {
     let hasSubmodule = false;
     let partial = "";
-    yield* git(cwd, ["ls-tree", "-r", "--format=%(objectmode)", tree], {
+    yield* git(cwd, ["ls-tree", "-r", "--full-tree", "--format=%(objectmode)", tree], {
       onStdoutChunk: (chunk) => {
         if (hasSubmodule) return;
         const modes = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
@@ -278,60 +278,83 @@ const make = Effect.gen(function* () {
     return found.exitCode === 0;
   });
 
+  /** Drops from `wanted` every blob that `tree` holds, at any path. */
+  const dropBlobsIn = (cwd: string, tree: string, wanted: Map<string, Array<string>>) => {
+    let partial = "";
+    const drop = (blobs: ReadonlyArray<string>) => {
+      for (const blob of blobs) wanted.delete(blob);
+    };
+    return git(cwd, ["ls-tree", "-r", "--full-tree", "--format=%(objectname)", tree], {
+      onStdoutChunk: (chunk) => {
+        const blobs = (partial + Buffer.from(chunk).toString("ascii")).split("\n");
+        partial = blobs.pop() ?? "";
+        drop(blobs);
+      },
+    }).pipe(Effect.tap(() => Effect.sync(() => drop([partial]))));
+  };
+
   /**
    * A bundle carries LFS pointers but not the files they stand for, and the other machine
-   * downloads those from the remote. Pointers `origin` already has are fine; one the thread
-   * added or changed names a file that only this machine holds.
+   * downloads those from the remote. A pointer is the same blob wherever it sits, so one that
+   * a commit `origin` has holds at any path is already there; any other names a file that only
+   * this machine holds.
    */
   const requireLfsOnRemote = Effect.fn("HandoffGit.requireLfsOnRemote")(function* (
     cwd: string,
-    snapshot: string,
+    commit: string,
   ) {
-    const onRemote = (yield* out(cwd, [
+    // Git names paths from the top of the working tree, and the thread may sit below it.
+    const top = (yield* git(cwd, ["rev-parse", "--show-toplevel"])).stdout.replace(/\r?\n$/, "");
+    const onRemote = (yield* out(top, [
       "rev-list",
       "--boundary",
-      snapshot,
+      commit,
       "--not",
       "--remotes=origin",
     ]))
       .split("\n")
       .filter((line) => line.startsWith("-"))
       .map((line) => line.slice(1));
-    let unpushed = onRemote.length === 0 && (yield* holdsLfsPointer(cwd, snapshot, []));
-    // New against every commit the remote has: a pointer one of them holds is already there.
-    for (const base of onRemote) {
-      const changed = (yield* out(cwd, [
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-renames",
-        "--diff-filter=AM",
-        "--text",
-        "--no-textconv",
-        "--no-ext-diff",
-        "-G",
-        LFS_OID_LINE,
-        base,
-        snapshot,
-      ]))
-        .split("\0")
-        .filter((file) => file !== "");
-      unpushed = false;
-      for (let at = 0; at < changed.length && !unpushed; at += LFS_PATHS_PER_GREP) {
-        unpushed = yield* holdsLfsPointer(
-          cwd,
-          snapshot,
-          changed.slice(at, at + LFS_PATHS_PER_GREP),
-        );
-      }
-      if (!unpushed) return;
+    const refused = new HandoffGitStepError({
+      step: "lfs",
+      detail:
+        "This thread changed Git LFS files that the remote does not have yet. Commit and push them, then move it.",
+    });
+    const [first] = onRemote;
+    if (first === undefined) {
+      if (yield* holdsLfsPointer(top, commit, [])) return yield* refused;
+      return;
     }
-    if (unpushed) {
-      return yield* new HandoffGitStepError({
-        step: "lfs",
-        detail:
-          "This thread changed Git LFS files that the remote does not have yet. Commit and push them, then move it.",
-      });
+    // Not trimmed: the names are NUL-separated and may begin or end with a space.
+    const fields = (yield* git(top, [
+      "diff",
+      "--raw",
+      "-z",
+      "--no-abbrev",
+      "--no-renames",
+      "--diff-filter=AMT",
+      "--text",
+      "--no-textconv",
+      "--no-ext-diff",
+      "-G",
+      LFS_OID_LINE,
+      first,
+      commit,
+    ])).stdout.split("\0");
+    const changed = new Map<string, Array<string>>();
+    for (let at = 0; at + 1 < fields.length; at += 2) {
+      const blob = fields[at]!.split(" ")[3]!;
+      changed.set(blob, [...(changed.get(blob) ?? []), fields[at + 1]!]);
+    }
+    for (const base of onRemote) {
+      if (changed.size === 0) return;
+      yield* dropBlobsIn(top, base, changed);
+    }
+    const paths = [...changed.values()].flat();
+    for (let at = 0; at < paths.length; at += LFS_PATHS_PER_GREP) {
+      if (yield* holdsLfsPointer(top, commit, paths.slice(at, at + LFS_PATHS_PER_GREP))) {
+        return yield* refused;
+      }
     }
   });
 
@@ -348,15 +371,19 @@ const make = Effect.gen(function* () {
     // In a private index so the user's staging is untouched. Ignored files stay behind.
     return yield* Effect.gen(function* () {
       const env = { GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      // Derived from the checkout's own index, which keeps what git knows is unchanged, so
-      // large files, LFS ones above all, are not read and filtered again. Git writes it, so
-      // an edit too recent for its timestamps to tell apart is still read.
-      const derived = yield* ok(cwd, [
-        "read-tree",
-        "--reset",
-        `--index-output=${indexPath}`,
-        "HEAD",
-      ]);
+      // Derived from the checkout's own index, so files git knows are unchanged, LFS ones
+      // above all, are not read again. Git writes it, so a too-recent edit is still read.
+      // That index keeps the marks (assume-unchanged, skip-worktree) that hide an edit from
+      // `git add`, so a checkout with any starts from the commit instead.
+      let marked = false;
+      yield* git(cwd, ["ls-files", "-v", "--", ":/"], {
+        onStdoutChunk: (chunk) => {
+          marked ||= /(^|\n)[a-zS] /.test(Buffer.from(chunk).toString("latin1"));
+        },
+      });
+      const derived =
+        !marked &&
+        (yield* ok(cwd, ["read-tree", "--reset", `--index-output=${indexPath}`, "HEAD"]));
       if (!derived) yield* git(cwd, ["read-tree", "HEAD"], { env });
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(cwd, ["add", "--all", "--", ":/"], { env });
@@ -414,15 +441,17 @@ const make = Effect.gen(function* () {
       allowNonZeroExit: true,
     });
     const branch = branchName.exitCode === 0 ? branchName.stdout.trim() : null;
-    const { tip, snapshot } = yield* snapshotOf(
+    const { tip, snapshot, uncommitted } = yield* snapshotOf(
       input.cwd,
       input.handoffId,
       `T3 Code handoff ${input.handoffId}`,
     );
+    // The checkout there is made at the tip before the working tree is laid over it.
+    if (uncommitted) yield* requireLfsOnRemote(input.cwd, tip);
     yield* requireLfsOnRemote(input.cwd, snapshot);
     const repository = yield* commonDir(input.cwd);
     // One that cannot travel stays behind with its reason; the thread still moves.
-    const extras = yield* Effect.forEach(input.extras ?? [], (cwd, index) =>
+    const asked = yield* Effect.forEach(input.extras ?? [], (cwd, index) =>
       packExtra({ cwd: input.cwd, repository, snapshot }, cwd, `${input.handoffId}-${index}`).pipe(
         Effect.catch((error) =>
           Effect.succeed<HandoffExtra>({
@@ -434,48 +463,69 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const refs = [
-      { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
-      ...extras.flatMap((extra, index) =>
-        extra.commit === null
-          ? []
-          : [{ ref: handoffRef(input.handoffId, `extra/${index}`), commit: extra.commit }],
-      ),
-    ];
-    const dropRefs = Effect.forEach(
-      refs,
-      ({ ref }) => git(input.cwd, ["update-ref", "-d", ref]).pipe(Effect.ignore),
-      { discard: true },
-    );
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
-    // Only what `origin` lacks: that is the one remote the peer fetches the rest from.
-    yield* Effect.forEach(refs, ({ ref, commit }) => git(input.cwd, ["update-ref", ref, commit]), {
-      discard: true,
-    }).pipe(
-      Effect.andThen(
-        git(input.cwd, [
-          "bundle",
-          "create",
-          bundlePath,
-          ...refs.map(({ ref }) => ref),
-          "--not",
-          "--remotes=origin",
-        ]),
-      ),
-      Effect.ensuring(dropRefs),
-    );
-    const bundleBytes = Number(
-      (yield* fileSystem.stat(bundlePath).pipe(
-        Effect.mapError(
-          (cause) =>
-            new HandoffGitStepError({
-              step: "bundle",
-              detail: "The bundle was not written.",
-              cause,
-            }),
+    const bundle = Effect.fn("HandoffGit.bundle")(function* (extras: ReadonlyArray<HandoffExtra>) {
+      const refs = [
+        { ref: handoffRef(input.handoffId, "snapshot"), commit: snapshot },
+        ...extras.flatMap((extra, index) =>
+          extra.commit === null
+            ? []
+            : [{ ref: handoffRef(input.handoffId, `extra/${index}`), commit: extra.commit }],
         ),
-      )).size,
-    );
+      ];
+      // Only what `origin` lacks: that is the one remote the peer fetches the rest from.
+      yield* Effect.forEach(
+        refs,
+        ({ ref, commit }) => git(input.cwd, ["update-ref", ref, commit]),
+        { discard: true },
+      ).pipe(
+        Effect.andThen(
+          git(input.cwd, [
+            "bundle",
+            "create",
+            bundlePath,
+            ...refs.map(({ ref }) => ref),
+            "--not",
+            "--remotes=origin",
+          ]),
+        ),
+        Effect.ensuring(
+          Effect.forEach(
+            refs,
+            ({ ref }) => git(input.cwd, ["update-ref", "-d", ref]).pipe(Effect.ignore),
+            { discard: true },
+          ),
+        ),
+      );
+      return Number(
+        (yield* fileSystem.stat(bundlePath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new HandoffGitStepError({
+                step: "bundle",
+                detail: "The bundle was not written.",
+                cause,
+              }),
+          ),
+        )).size,
+      );
+    });
+    let extras = asked;
+    let bundleBytes = yield* bundle(extras);
+    // The thread's own work moves even when the subagents' work does not fit beside it.
+    if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES && extras.some((extra) => extra.commit !== null)) {
+      extras = extras.map((extra) =>
+        extra.commit === null
+          ? extra
+          : {
+              cwd: extra.cwd,
+              commit: null,
+              uncommitted: false,
+              left: "It did not fit in the move beside the thread's own work.",
+            },
+      );
+      bundleBytes = yield* bundle(extras);
+    }
     if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
       yield* fileSystem.remove(bundlePath, { force: true }).pipe(Effect.ignore);
       return yield* new HandoffTooLargeError({ bundleBytes });

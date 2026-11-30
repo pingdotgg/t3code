@@ -111,11 +111,13 @@ const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
 
 const SUBAGENTS_STILL_WORK =
-  "Background subagents are still working in this thread. Move it once they finish, or stop them: the files they changed so far move with the thread.";
+  "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
 
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
+/** Below what one imported message carries, so the end of the list is never cut off. */
+const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
 /** Where the work from a subagent's own checkout went: a branch there, or why it stayed. */
 interface SubagentWork {
@@ -313,11 +315,13 @@ const make = Effect.gen(function* () {
   ) {
     if (listed.length === 0) return undefined;
     let budget = MAX_SUBAGENT_REPORTS_CHARS;
+    let listing = 0;
+    let unfit = 0;
     const sections: Array<string> = [];
     // Newest first: when there are too many to carry in full, the older ones keep one line.
     for (const { subagent, child } of listed.toReversed()) {
       const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
-      const heading = `${subagent.title ?? child?.title ?? "Subagent"} (${subagent.status})`;
+      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${subagent.status})`;
       const where =
         moved === undefined
           ? undefined
@@ -331,7 +335,13 @@ const make = Effect.gen(function* () {
               ? undefined
               : `The work in its own checkout stayed on that machine. ${moved.left}`;
       if (budget <= 0) {
-        sections.push(`- ${heading}${where === undefined ? "" : ` ${where}`}`);
+        const line = `- ${heading}${where === undefined ? "" : ` ${where}`}`;
+        if (listing + line.length > MAX_SUBAGENT_LISTING_CHARS) {
+          unfit += 1;
+          continue;
+        }
+        listing += line.length + 2;
+        sections.push(line);
         continue;
       }
       const last =
@@ -357,12 +367,13 @@ const make = Effect.gen(function* () {
         said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
       ].join("\n\n");
       budget -= section.length;
+      listing += section.length + 2;
       sections.push(section);
     }
     return [
       "Subagents this thread started before it moved. They stayed on the machine it came from and cannot be reached from here. This is the task each one had and what it last reported, newest first.",
       ...sections,
-      ...(unlisted > 0 ? [`${unlisted} earlier subagents are not listed.`] : []),
+      ...(unlisted + unfit > 0 ? [`${unlisted + unfit} earlier subagents are not listed.`] : []),
     ].join("\n\n");
   });
 
