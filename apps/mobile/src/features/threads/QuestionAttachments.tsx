@@ -39,7 +39,6 @@ export function QuestionAttachments(props: {
   value: string;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
-  /** An option is picked and the question sends typed text as a note on it. */
   takesNote?: boolean;
 }) {
   const gt = useGT();

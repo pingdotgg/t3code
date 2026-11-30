@@ -1260,7 +1260,6 @@ function findQuestionAnswer(
   return answers[key] ?? answers[question.question];
 }
 
-// Notes are keyed only by the question id T3 gave the question, and read as own keys.
 function findQuestionNote(
   notesByQuestionId: UserInputNotes,
   question: XAiAskUserQuestionRequestParams["questions"][number],

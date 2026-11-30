@@ -1034,7 +1034,7 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
       ...(input.attachmentsByQuestionId === undefined
         ? {}
         : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
-      ...(input.notesByQuestionId === undefined || Object.keys(input.notesByQuestionId).length === 0
+      ...(input.notesByQuestionId === undefined
         ? {}
         : { notesByQuestionId: input.notesByQuestionId }),
     });

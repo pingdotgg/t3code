@@ -108,7 +108,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
-  // Typed text replaces the pick, unless the question takes it as a note.
   const customAnswerActive =
     activeQuestion?.supportsNote !== true && progress.customAnswer.trim().length > 0;
   // Read before later hooks to preserve the question's compiler cache.
@@ -170,7 +169,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }, 200);
   };
 
-  // Picks the option without sending, so the user can type a note before Enter.
   const handleAddNote = (questionId: string, optionValue?: string) => {
     if (disabled || isResponding) return;
     cancelAutoAdvance();
