@@ -864,6 +864,41 @@ it.effect("a question of a retired agent can close", () =>
   ),
 );
 
+it.effect("words close an old question only when the card open now runs nothing", () =>
+  Effect.andThen(
+    TestClock.setTime(IST_MON_1130),
+    Effect.gen(function* () {
+      const { sql, chats, owner, chatOf, wake } = yield* ambermill;
+      const say = (body: string) =>
+        chats.send(owner, { chatId: chatOf("finance"), body, clientMessageId: body });
+      yield* wake("finance", yield* say("VIOM?"));
+      const first = yield* callAs("finance", "legacy_ask", reminderAsk);
+      const relay = yield* callAs("finance", "legacy_ask", {
+        question: "Go with the reminder?",
+        options: [
+          { label: "Go with it", action: { kind: "take_default", target: first.value.question } },
+          { label: "Later" },
+        ],
+        default: "none",
+      });
+      assert.isTrue(relay.ok, JSON.stringify(relay.value));
+      const questionId = relay.value.question as string;
+      // Its first card was deferred, so the card open now is the raised one.
+      yield* sql`UPDATE kin_questions SET raise_widget_id = widget_id, widget_id = NULL
+        WHERE question_id = ${questionId}`;
+      yield* TestClock.adjust("1 minute");
+      yield* wake("finance", yield* say("Go with it."));
+      const closed = yield* callAs("finance", "kin_ask", {
+        close: questionId,
+        answer: "Go with it",
+      });
+      assert.isFalse(closed.ok);
+      assert.match(String(closed.value.message), /needs their own tap/);
+      assert.strictEqual((yield* questionRow(sql, questionId)).state, "open");
+    }).pipe(Effect.provide(layer)),
+  ),
+);
+
 // Finance is retired with one question already raised and one not yet; restored, each is raised
 // on its fresh day as a card Rhea can tap, once.
 it.effect("a restored agent's questions are raised again as open cards, once", () =>

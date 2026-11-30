@@ -233,10 +233,8 @@ const closeAsk = Effect.fn("KinAskTool.close")(function* (
         (legacy.forChatId !== null && (yield* mayReadChat(lead, legacy.forChatId))))
     ) {
       if (answer !== undefined) {
-        const plans =
-          legacy.widgetId === null
-            ? []
-            : [...(yield* plansOf(lead.orgId, legacy.widgetId)).values()];
+        const card = legacy.raiseWidgetId ?? legacy.widgetId;
+        const plans = card === null ? [] : [...(yield* plansOf(lead.orgId, card)).values()];
         if (
           plans.some(
             (plan) =>
