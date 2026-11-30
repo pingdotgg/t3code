@@ -418,17 +418,17 @@ export function ThreadScreen() {
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={60}
-        // UIKit insets the list for the header; KeyboardInset adds the composer's height.
+        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: insets.left,
           right: insets.right,
           top: 8,
-          bottom: insets.bottom + 24,
+          bottom: 12,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, insets.left, insets.right, insets.bottom],
+    [rows, insets.left, insets.right],
   );
 
   return (

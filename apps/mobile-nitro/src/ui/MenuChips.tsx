@@ -118,7 +118,7 @@ export function ChipRow(props: { readonly children: ReactNode; readonly inset?: 
   const inset = props.inset ?? 16;
   return (
     <ScrollView
-      layout={{ flex: undefined, flexDirection: "row", height: 34, marginTop: 4, marginBottom: 8 }}
+      layout={{ flex: undefined, flexDirection: "row", height: 34, marginTop: 2, marginBottom: 8 }}
     >
       <ScrollViewContent
         layout={{ flexDirection: "row", gap: 8, paddingLeft: inset, paddingRight: inset }}

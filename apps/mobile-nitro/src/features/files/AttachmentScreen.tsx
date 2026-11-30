@@ -19,6 +19,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -125,6 +126,7 @@ function AttachmentText(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const insets = useSafeArea("left", "right");
   const [rendered, setRendered] = useState(true);
   const [wordWrap, setWordWrap] = useState(false);
   const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
@@ -194,7 +196,12 @@ function AttachmentText(props: {
       ) : props.markdown && rendered ? (
         <ScrollView>
           <ScrollViewContent
-            layout={{ paddingTop: 12, paddingBottom: 32, paddingLeft: 16, paddingRight: 16 }}
+            layout={{
+              paddingTop: 12,
+              paddingBottom: 32,
+              paddingLeft: insets.left + 16,
+              paddingRight: insets.right + 16,
+            }}
           >
             <Markdown text={content.text} />
           </ScrollViewContent>

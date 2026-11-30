@@ -258,7 +258,7 @@ function ModelRow(props: {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "top");
+  const insets = useSafeArea("bottom", "left", "right", "top");
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const filters = useAtomValue(filtersAtom);
@@ -357,7 +357,13 @@ function ModelPickerContent() {
 
   return (
     <View
-      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }}
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingBottom: Math.max(insets.bottom, 12),
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
       style={{ background: theme.screen }}
     >
       <View layout={{ flex: 1, flexDirection: "row" }}>

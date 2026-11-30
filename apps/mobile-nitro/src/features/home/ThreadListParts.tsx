@@ -6,6 +6,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 const SHELF_LABELS = {
@@ -118,14 +119,17 @@ export function HomeEmptyState(props: {
   readonly action?: { readonly label: string; readonly onPress: () => void };
 }) {
   const theme = useTheme();
+  const insets = useSafeArea("top", "bottom", "left", "right");
   return (
     <View
       layout={{
         flex: 1,
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 32,
-        paddingRight: 32,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left + 32,
+        paddingRight: insets.right + 32,
       }}
       style={{ background: theme.screen }}
     >

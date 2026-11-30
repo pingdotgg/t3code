@@ -24,7 +24,8 @@ final class KeyboardInsetHostView: UIView {
   private var appliedIndicatorInset: CGFloat = 0
   private weak var insetScrollView: UIScrollView?
   private weak var observedComposer: UIView?
-  private var composerObservation: NSKeyValueObservation?
+  private var composerBoundsObservation: NSKeyValueObservation?
+  private var composerPositionObservation: NSKeyValueObservation?
   /// apps/mobile's scroll-to-end control: a glass chevron above the composer, shown once a chat
   /// list is scrolled away from its newest row. Native, so scrolling never round-trips through JS.
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
@@ -67,6 +68,11 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
@@ -74,17 +80,29 @@ final class KeyboardInsetHostView: UIView {
     let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
     composer?.transform = CGAffineTransform(translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
-    observeHeight(of: composer)
+    observeComposer(composer)
+    disableNestedScrollInsets(in: composer)
     let side = KeyboardInsetHostView.scrollToEndSize
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
     scrollToEnd.frame = CGRect(
       x: (bounds.width - side) / 2, y: composerTop - side - 10, width: side, height: side)
     bringSubviewToFront(scrollToEnd)
+    // Measure exact coverage from the composer's actual top edge (including its bottom margin,
+    // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
+    let totalInset: CGFloat
+    if let composer,
+      composer.bounds.height > 0,
+      composer.bounds.height < bounds.height * 0.9,
+      composer.center.y + composer.bounds.height / 2 > bounds.height * 0.5
+    {
+      totalInset = max(overlap, bounds.height - composer.frame.minY - safeAreaInsets.bottom)
+    } else {
+      totalInset = overlap
+    }
     // The list keeps its newest row above the composer, however tall the draft grows, while its
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
-    applyInset(
-      overlap + (composer?.bounds.height ?? 0), indicator: overlap, searching: children.dropLast())
+    applyInset(totalInset, indicator: overlap, searching: children.dropLast())
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -108,13 +126,31 @@ final class KeyboardInsetHostView: UIView {
     return 0
   }
 
-  /// A growing draft resizes the composer without laying this view out, so watch its bounds.
-  private func observeHeight(of composer: UIView?) {
+  /// A growing draft or safe-area change resizes/moves the composer without laying this view out.
+  private func observeComposer(_ composer: UIView?) {
     guard composer !== observedComposer else { return }
     observedComposer = composer
-    composerObservation = composer?.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+    composerBoundsObservation = composer?.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
       guard change.oldValue?.height != change.newValue?.height else { return }
       self?.setNeedsLayout()
+    }
+    composerPositionObservation = composer?.layer.observe(\.position, options: [.old, .new]) { [weak self] _, change in
+      guard change.oldValue?.y != change.newValue?.y else { return }
+      self?.setNeedsLayout()
+    }
+  }
+
+  /// Floating scroll views inside the composer (attachment strip, command menu, usage limits) must
+  /// not pick up screen safe-area insets from UIKit.
+  private func disableNestedScrollInsets(in view: UIView?) {
+    guard let view else { return }
+    for subview in view.subviews {
+      if let scrollView = subview as? UIScrollView, !(scrollView is UITextView) {
+        if scrollView.contentInsetAdjustmentBehavior != .never {
+          scrollView.contentInsetAdjustmentBehavior = .never
+        }
+      }
+      disableNestedScrollInsets(in: subview)
     }
   }
 
@@ -151,14 +187,16 @@ final class KeyboardInsetHostView: UIView {
   private func applyInset(
     _ total: CGFloat, indicator: CGFloat, searching children: ArraySlice<UIView>
   ) {
-    if insetScrollView == nil,
-      let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first
-    {
-      insetScrollView = scrollView
-      scrollView.keyboardDismissMode = .interactive
-      appliedInset = 0
-      appliedIndicatorInset = 0
-      applyAnchoring()
+    if insetScrollView == nil || insetScrollView?.isDescendant(of: self) != true {
+      insetScrollView = nil
+      offsetObservation = nil
+      if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
+        insetScrollView = scrollView
+        scrollView.keyboardDismissMode = .interactive
+        appliedInset = 0
+        appliedIndicatorInset = 0
+        applyAnchoring()
+      }
     }
     guard let scrollView = insetScrollView else { return }
     let delta = total - appliedInset
@@ -171,12 +209,18 @@ final class KeyboardInsetHostView: UIView {
     scrollView.verticalScrollIndicatorInsets.bottom += indicatorDelta
     // A chat list pinned to its end keeps it in view itself as the inset changes.
     if pinned { return }
-    // Keep the content glued to the keyboard, within the scrollable range.
     let minY = -scrollView.adjustedContentInset.top
     let maxY = max(
       minY,
       scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
-    scrollView.contentOffset.y = min(max(scrollView.contentOffset.y + delta, minY), maxY)
+    if anchorsToEnd {
+      // Keep scrolled-up chat history glued to the composer/keyboard, within the scrollable range.
+      scrollView.contentOffset.y = min(max(scrollView.contentOffset.y + delta, minY), maxY)
+    } else if scrollView.contentOffset.y > maxY {
+      // Non-chat lists (forms, issue detail) let UIKit scroll focused inputs into view; only clamp
+      // if shrinking the inset leaves the offset past the new end.
+      scrollView.contentOffset.y = maxY
+    }
   }
 
   private static let scrollToEndSize: CGFloat = 40

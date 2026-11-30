@@ -23,6 +23,7 @@ import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -179,6 +180,7 @@ function AssetFile(props: FileProps & { readonly view: "image" | "external" }) {
 function TextFile(props: FileProps & { readonly markdown: boolean; readonly line?: number }) {
   const theme = useTheme();
   const m = useMessages();
+  const insets = useSafeArea("left", "right");
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(true);
   const [wordWrap, setWordWrap] = useState(false);
@@ -269,7 +271,12 @@ function TextFile(props: FileProps & { readonly markdown: boolean; readonly line
       return (
         <ScrollView>
           <ScrollViewContent
-            layout={{ paddingTop: 12, paddingBottom: 32, paddingLeft: 16, paddingRight: 16 }}
+            layout={{
+              paddingTop: 12,
+              paddingBottom: 32,
+              paddingLeft: insets.left + 16,
+              paddingRight: insets.right + 16,
+            }}
           >
             <Markdown text={file.contents} onLinkPress={onLinkPress} />
           </ScrollViewContent>

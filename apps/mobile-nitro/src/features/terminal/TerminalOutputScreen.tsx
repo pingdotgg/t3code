@@ -30,7 +30,7 @@ import { queueComposerDraft } from "../thread/Composer.tsx";
 export function TerminalOutputScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom");
+  const insets = useSafeArea("bottom", "left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadTerminalOutput"];
   const [lines] = useState(() => params.text.replace(/\n+$/, "").split("\n"));
@@ -121,8 +121,8 @@ export function TerminalOutputScreen() {
       <View
         layout={{
           gap: 12,
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingLeft: insets.left + 20,
+          paddingRight: insets.right + 20,
           paddingTop: 16,
           paddingBottom: Math.max(16, insets.bottom),
         }}

@@ -930,7 +930,8 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         left: insets.left + 16,
         right: insets.right + 16,
         top: 8,
-        bottom: showComposer ? 96 : 24,
+        // KeyboardInset covers the comment composer up to its top edge; leave apps/mobile's 16 pt gap.
+        bottom: showComposer ? 16 : 24,
       }}
       refreshControl={{ refreshing, onRefresh: refresh }}
       layout={{ flex: 1 }}

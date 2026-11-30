@@ -261,12 +261,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           alignItems: "center",
           paddingLeft: insets.left + 24,
           paddingRight: insets.right + 24,
-          // Upper third, so it stays clear of the composer when the keyboard raises it: Nitro's
-          // TextInput reports no focus to hide it with.
-          paddingTop: insets.top + 140,
+          paddingTop: insets.top + 24,
+          paddingBottom: insets.bottom + 96,
           gap: 6,
         }}
       >
+        <View layout={{ flexGrow: 1 }} />
         {target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
             {m(msg("Connect an environment in Settings to start a thread."))}
@@ -302,6 +302,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             </View>
           </>
         )}
+        <View layout={{ flexGrow: 2 }} />
       </View>
       {cloning && project !== null ? (
         <View

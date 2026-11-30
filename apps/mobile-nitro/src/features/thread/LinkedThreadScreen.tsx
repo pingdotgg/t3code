@@ -111,7 +111,7 @@ function FailureCard(props: {
 export function LinkedThreadScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom");
+  const insets = useSafeArea("bottom", "left", "right");
   const params = useRoute().params as DetailRoutes["LinkedThread"];
   const [target] = useState<LinkedThreadTarget>(() => ({
     viaEnvironmentId: EnvironmentId.make(params.viaEnvironmentId),
@@ -201,8 +201,8 @@ export function LinkedThreadScreen() {
       </ScrollPage>
       <View
         layout={{
-          marginLeft: 12,
-          marginRight: 12,
+          marginLeft: insets.left + 12,
+          marginRight: insets.right + 12,
           marginBottom: Math.max(insets.bottom, 10) + 6,
           paddingLeft: 16,
           paddingRight: 16,

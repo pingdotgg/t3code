@@ -481,7 +481,7 @@ export function IssuesScreen() {
           contentPadding={{
             left: insets.left,
             right: insets.right,
-            top: 8,
+            top: 0,
             bottom: 16,
           }}
           refreshControl={{ refreshing: pulled, onRefresh: refresh }}

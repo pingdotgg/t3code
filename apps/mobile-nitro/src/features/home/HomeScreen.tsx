@@ -659,7 +659,7 @@ function ChatsContent() {
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={72}
-        contentPadding={{ left: insets.left, right: insets.right, top: 4, bottom: 16 }}
+        contentPadding={{ left: insets.left, right: insets.right, top: 0, bottom: 16 }}
         layout={{ flex: 1 }}
       />
     ),

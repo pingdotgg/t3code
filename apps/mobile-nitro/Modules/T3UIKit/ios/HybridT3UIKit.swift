@@ -578,11 +578,12 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
 /// circle beside it. It stands in for react-nitro-navigation's UITabBar, which is hidden;
 /// selection goes through the tab bar controller and its delegate, so JS sees it as usual.
 @MainActor
-private final class ComposeTab: UIView {
+final class ComposeTab: UIView {
   private static var current: ComposeTab?
   private static let height: CGFloat = 62
 
   private weak var controller: UITabBarController?
+  private var bottomConstraint: NSLayoutConstraint?
   private let onPress: any Callback<(), Void>
   private let title: String
   private let systemImage: String
@@ -666,7 +667,12 @@ private final class ComposeTab: UIView {
     ])
     rebuildButtons()
     observation = controller.observe(\.selectedViewController) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.updateSelection(animated: true) }
+      MainActor.assumeIsolated {
+        self?.updateSelection(animated: true)
+        self?.syncTabRootInsets()
+        // Lazy tabs mount their navigation stack on the next tick after selection.
+        DispatchQueue.main.async { self?.syncTabRootInsets() }
+      }
     }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
@@ -714,6 +720,11 @@ private final class ComposeTab: UIView {
     current?.applyPlacement(animated: true)
   }
 
+  /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
+  static func refreshTabRootInsets() {
+    current?.syncTabRootInsets()
+  }
+
   private var appliedRail: Bool?
 
   override func didMoveToWindow() {
@@ -721,14 +732,76 @@ private final class ComposeTab: UIView {
     if window != nil { applyPlacement() }
   }
 
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    if window != nil { applyPlacement() }
+  }
+
+  /// Window bottom safe area (home indicator only, independent of tab bar insets).
+  private func windowBottomInset(for controller: UITabBarController) -> CGFloat {
+    controller.view.window?.safeAreaInsets.bottom ?? controller.view.safeAreaInsets.bottom
+  }
+
+  /// Distance from the screen's bottom edge to the floating capsule's bottom edge.
+  private func barBottomOffset(windowBottom: CGFloat) -> CGFloat {
+    windowBottom > 0 ? max(12, windowBottom - 13) : 12
+  }
+
+  /// Extra bottom safe area needed above the window's bottom safe area so tab-root scroll views
+  /// clear the floating capsule's top edge without double-counting the home indicator.
+  private func extraTabRootBottomInset(for controller: UITabBarController) -> CGFloat {
+    let windowBottom = windowBottomInset(for: controller)
+    let barTop = barBottomOffset(windowBottom: windowBottom) + Self.height
+    return max(0, barTop - windowBottom)
+  }
+
+  /// Applies the floating bar's clearance ONLY to each tab's root screen, never to pushed screens
+  /// (like ThreadScreen) or the tab bar controller itself.
+  private func syncTabRootInsets() {
+    guard let controller else { return }
+    let extra = usesRail ? 0 : extraTabRootBottomInset(for: controller)
+    for tabChild in controller.viewControllers ?? [] {
+      guard let nav = Self.firstNavigationController(in: tabChild) else { continue }
+      for (index, screen) in nav.viewControllers.enumerated() {
+        let target: CGFloat = index == 0 ? extra : 0
+        if screen.additionalSafeAreaInsets.bottom != target {
+          screen.additionalSafeAreaInsets.bottom = target
+        }
+      }
+    }
+  }
+
+  private static func firstNavigationController(in controller: UIViewController) -> UINavigationController? {
+    if let nav = controller as? UINavigationController { return nav }
+    for child in controller.children {
+      if let found = firstNavigationController(in: child) { return found }
+    }
+    return nil
+  }
+
   fileprivate func applyPlacement(animated: Bool = false) {
     guard let controller else { return }
     let rail = usesRail
     appliedRail = rail
     let hidden = rail || Self.pushed
-    controller.tabBar.isHidden = !rail
-    // What the hidden UITabBar reserved, so tab content still clears the floating bar.
-    controller.additionalSafeAreaInsets.bottom = hidden ? 0 : Self.height - 12
+    // On iOS 18+, setTabBarHidden removes UIKit's native tab-bar safe-area reservation from child
+    // view controllers; tabBar.isHidden alone leaves that inset active and double-insets screens.
+    if #available(iOS 18.0, *) {
+      if controller.isTabBarHidden != !rail {
+        controller.setTabBarHidden(!rail, animated: false)
+      }
+    } else {
+      controller.tabBar.isHidden = !rail
+    }
+    if controller.additionalSafeAreaInsets.bottom != 0 {
+      controller.additionalSafeAreaInsets.bottom = 0
+    }
+    let windowBottom = windowBottomInset(for: controller)
+    let bottomOffset = barBottomOffset(windowBottom: windowBottom)
+    if bottomConstraint?.constant != -bottomOffset {
+      bottomConstraint?.constant = -bottomOffset
+    }
+    syncTabRootInsets()
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
@@ -779,11 +852,16 @@ private final class ComposeTab: UIView {
       }
     }
     #endif
+    let initialOffset = bar.barBottomOffset(windowBottom: bar.windowBottomInset(for: controller))
+    let bottom = bar.bottomAnchor.constraint(
+      equalTo: controller.view.bottomAnchor, constant: -initialOffset)
+    bar.bottomConstraint = bottom
     NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 28),
-      bar.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -16),
-      bar.bottomAnchor.constraint(
-        equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: height - 12 - 4),
+      bar.leadingAnchor.constraint(
+        equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
+      bar.trailingAnchor.constraint(
+        equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      bottom,
     ])
     bar.applyPlacement()
   }
@@ -856,8 +934,13 @@ private final class ComposeTab: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    // A launch-time read of the rail can be stale with no trait change to follow; layout catches it.
-    if appliedRail != usesRail { applyPlacement() }
+    // A launch-time read of the rail or window safe area can be stale; layout catches both.
+    let expectedOffset = controller.map { -barBottomOffset(windowBottom: windowBottomInset(for: $0)) }
+    if appliedRail != usesRail || (expectedOffset != nil && bottomConstraint?.constant != expectedOffset) {
+      applyPlacement()
+    } else {
+      syncTabRootInsets()
+    }
     if buttons.count != (controller?.viewControllers?.count ?? 0) { rebuildButtons() }
     updateSelection(animated: false)
   }

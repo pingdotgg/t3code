@@ -144,8 +144,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     if window == nil {
       removeItems()
     } else {
+      ComposeTab.refreshTabRootInsets()
       apply()
       // The screen's list is often added after this view; register it once it exists.
+      registerAttempts = 0
       DispatchQueue.main.async { [weak self] in self?.registerContentScrollView() }
     }
   }
@@ -230,7 +232,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private func registerContentScrollView() {
     guard window != nil, let controller = hostViewController() else { return }
-    if controller.contentScrollView(for: .top) != nil { return }
+    if let existing = controller.contentScrollView(for: .top), existing.isDescendant(of: controller.view) {
+      return
+    }
     if let scrollView = Self.firstVerticalScrollView(in: controller.view) {
       controller.setContentScrollView(scrollView, for: .top)
       return

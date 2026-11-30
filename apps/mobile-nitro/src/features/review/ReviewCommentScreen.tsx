@@ -6,13 +6,14 @@ import {
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "react-nitro-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "react-nitro-renderer";
+import { Text, TextInput, View } from "react-nitro-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -84,15 +85,26 @@ export function ReviewCommentScreen() {
   };
 
   return (
-    <ScrollView style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Add comment")), subtitle: selectionLabel }} />
-      <ScrollViewContent
-        layout={{ paddingTop: 16, paddingBottom: 24, paddingLeft: 16, paddingRight: 16, gap: 12 }}
+      <ScrollPage
+        gap={12}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+        background={theme.screen}
       >
-        <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ paddingLeft: 4 }}>
+        <Text
+          key="path"
+          fontSize={13}
+          color={theme.secondary}
+          numberOfLines={2}
+          layout={{ paddingLeft: 4 }}
+        >
           {target.filePath}
         </Text>
         <View
+          key="preview"
           layout={{ overflow: "hidden", paddingTop: 6, paddingBottom: 6 }}
           style={{ background: diffTheme.background, cornerRadius: 18 }}
         >
@@ -135,10 +147,11 @@ export function ReviewCommentScreen() {
             </Text>
           ) : null}
         </View>
-        <Text fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
+        <Text key="label" fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
           {m(msg("Comment", { $context: "noun, field label" }))}
         </Text>
         <View
+          key="input"
           style={{ background: theme.groupedCard, cornerRadius: 20 }}
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}
         >
@@ -151,11 +164,12 @@ export function ReviewCommentScreen() {
           />
         </View>
         <PrimaryButton
+          key="submit"
           label={m(msg("Comment", { $context: "verb, submit button" }))}
           enabled={canSubmit}
           onPress={submit}
         />
-      </ScrollViewContent>
-    </ScrollView>
+      </ScrollPage>
+    </View>
   );
 }
