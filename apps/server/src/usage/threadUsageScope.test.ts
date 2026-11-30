@@ -2,12 +2,15 @@ import { expect, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
+  ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +34,7 @@ const at = (milliseconds: number) => DateTime.makeUnsafe(milliseconds);
 interface Fixture {
   readonly createdAt?: number;
   readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+  readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly subagents?: ReadonlyArray<OrchestrationV2Subagent>;
   readonly contextTransfers?: ReadonlyArray<OrchestrationV2ContextTransfer>;
@@ -47,6 +51,8 @@ const makeRun = (
   ({
     id: runId(id),
     threadId: thread,
+    ordinal: 1,
+    providerInstanceId: ProviderInstanceId.make("codex"),
     providerThreadId: session === null ? null : providerThreadId(session),
     userMessageId: messageId(`${id}-user`),
     requestedAt: at(start ?? 0),
@@ -54,6 +60,27 @@ const makeRun = (
     completedAt: end === null ? null : at(end),
     ...extra,
   }) as OrchestrationV2Run;
+
+const makeAttempt = (
+  run: OrchestrationV2Run,
+  providerThread: string,
+  attemptOrdinal: number,
+  start: number,
+  nativeThreadId?: string,
+): OrchestrationV2RunAttempt => ({
+  id: RunAttemptId.make(`${run.id}:attempt:${attemptOrdinal}`),
+  runId: run.id,
+  attemptOrdinal,
+  rootNodeId: taskId(`${run.id}:root`),
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerThreadId: providerThreadId(providerThread),
+  providerTurnId: null,
+  reason: attemptOrdinal === 1 ? "initial" : "provider_recovery",
+  status: "completed",
+  startedAt: at(start),
+  completedAt: at(start + 10),
+  ...(nativeThreadId === undefined ? {} : { nativeThreadId }),
+});
 
 const makeProviderThread = (
   id: string,
@@ -87,10 +114,12 @@ const makeTransfer = (
   source: ThreadId,
   target: ThreadId,
   targetRun: RunId,
+  sourceRun?: RunId,
 ): OrchestrationV2ContextTransfer =>
   ({
     type: "subagent_spawn",
     sourceThreadId: source,
+    sourcePoint: { threadId: source, ...(sourceRun === undefined ? {} : { runId: sourceRun }) },
     targetThreadId: target,
     targetRunId: targetRun,
   }) as OrchestrationV2ContextTransfer;
@@ -108,17 +137,20 @@ const makeReader = (
 ): ThreadUsageScopeReader => ({
   getThreadRecords: <K extends ProjectionRecordField>(
     thread: ThreadId,
-    _fields: ReadonlyArray<K>,
+    fields: ReadonlyArray<K>,
   ) => {
     const fixture = fixtures.get(thread) ?? {};
     const records = {
-      thread: { createdAt: at(fixture.createdAt ?? 0) },
       runs: fixture.runs ?? [],
+      attempts: fixture.attempts ?? [],
       providerThreads: fixture.providerThreads ?? [],
       subagents: fixture.subagents ?? [],
       contextTransfers: fixture.contextTransfers ?? [],
     };
-    return Effect.succeed(records as unknown as ProjectionRecords<K>) as Effect.Effect<
+    return Effect.succeed({
+      thread: { createdAt: at(fixture.createdAt ?? 0) },
+      ...Object.fromEntries(fields.map((field) => [field, records[field as keyof typeof records]])),
+    } as unknown as ProjectionRecords<K>) as Effect.Effect<
       ProjectionRecords<K>,
       ProjectionStoreV2Error
     >;
@@ -179,6 +211,47 @@ it.effect("counts the child run owned by a delegated task", () =>
       },
       { threads: 2 },
     );
+  }),
+);
+
+it.effect("reports active delegated threads, provider instances, and the settled timestamp", () =>
+  Effect.gen(function* () {
+    const root = threadId("scope-metadata-root");
+    const child = threadId("scope-metadata-child");
+    const parentRun = makeRun(root, "scope-metadata-parent", null, 10, 50, {
+      providerInstanceId: ProviderInstanceId.make("root-provider"),
+    });
+    const childRun = makeRun(child, "scope-metadata-child-run", null, 100, null, {
+      delegatedTaskId: taskId("scope-metadata-task"),
+      providerInstanceId: ProviderInstanceId.make("child-provider"),
+    });
+    const fixtures = new Map([
+      [
+        root,
+        {
+          runs: [parentRun],
+          subagents: [makeTask(root, "scope-metadata-task", parentRun.id, child)],
+        },
+      ],
+      [child, { runs: [childRun] }],
+    ] satisfies ReadonlyArray<readonly [ThreadId, Fixture]>);
+
+    const activeScope = yield* resolveThreadUsageScope(makeReader(fixtures), root);
+    expect(activeScope.activeThreadIds).toEqual([child]);
+    expect(activeScope.settledAtMs).toBeNull();
+    expect(activeScope.instancesByThread).toEqual(
+      new Map([
+        [root, new Set([ProviderInstanceId.make("root-provider")])],
+        [child, new Set([ProviderInstanceId.make("child-provider")])],
+      ]),
+    );
+
+    const completedChildRun = { ...childRun, completedAt: at(300) };
+    const completedFixtures = new Map(fixtures);
+    completedFixtures.set(child, { runs: [completedChildRun] });
+    const completedScope = yield* resolveThreadUsageScope(makeReader(completedFixtures), root);
+    expect(completedScope.activeThreadIds).toEqual([]);
+    expect(completedScope.settledAtMs).toBe(300);
   }),
 );
 
@@ -254,6 +327,85 @@ it.effect("does not give a delegated provider thread the root's open usage windo
         "owner-child-session": [{ startMs: 100, endMs: 200 }],
       },
       { threads: 2 },
+    );
+  }),
+);
+
+it.effect(
+  "uses each started child attempt's native session and bounds it by the next run in that session",
+  () =>
+    Effect.gen(function* () {
+      const root = threadId("child-recovery-root");
+      const child = threadId("child-recovery");
+      const parentRun = makeRun(root, "child-recovery-parent", null, 10, 20);
+      const taskRun = makeRun(child, "child-recovery-run", "reused-provider", 100, 180, {
+        delegatedTaskId: taskId("child-recovery-task"),
+      });
+      const manualRun = makeRun(child, "child-recovery-manual", "other-provider", 200, 220);
+      const reader = makeReader(
+        new Map([
+          [
+            root,
+            {
+              runs: [parentRun],
+              subagents: [makeTask(root, "child-recovery-task", parentRun.id, child)],
+            },
+          ],
+          [
+            child,
+            {
+              runs: [taskRun, manualRun],
+              attempts: [
+                makeAttempt(taskRun, "reused-provider", 1, 110, "A"),
+                makeAttempt(taskRun, "reused-provider", 2, 160),
+              ],
+              providerThreads: [
+                makeProviderThread("reused-provider", "B"),
+                makeProviderThread("other-provider", "B"),
+              ],
+            },
+          ],
+        ]),
+      );
+
+      const scope = yield* resolveThreadUsageScope(reader, root);
+      expectScope(
+        scope,
+        {
+          A: [{ startMs: 110, endMs: null }],
+          B: [{ startMs: 160, endMs: 200 }],
+        },
+        { threads: 2 },
+      );
+    }),
+);
+
+it.effect("includes the root's prior and current native sessions from thread creation", () =>
+  Effect.gen(function* () {
+    const root = threadId("root-recovery");
+    const run = makeRun(root, "root-recovery-run", "root-recovery-provider", 100, 180);
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            createdAt: 20,
+            runs: [run],
+            attempts: [makeAttempt(run, "root-recovery-provider", 1, 110, "A")],
+            providerThreads: [makeProviderThread("root-recovery-provider", "B", root)],
+          },
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(
+      scope,
+      {
+        A: [{ startMs: 20, endMs: null }],
+        B: [{ startMs: 20, endMs: null }],
+      },
+      { threads: 1 },
     );
   }),
 );
@@ -352,6 +504,45 @@ it.effect("excludes an unrelated manual run on a managed target thread", () =>
     );
     const scope = yield* resolveThreadUsageScope(reader, root);
     expectScope(scope, { "managed-session": [{ startMs: 30, endMs: 50 }] }, { threads: 2 });
+  }),
+);
+
+it.effect("includes a delegated child's send after its run completes", () =>
+  Effect.gen(function* () {
+    const root = threadId("post-completion-root");
+    const child = threadId("post-completion-child");
+    const target = threadId("post-completion-target");
+    const sentMessage = messageId("post-completion-send");
+    const parentRun = makeRun(root, "post-completion-parent", null, 10, 20);
+    const taskRun = makeRun(child, "post-completion-task-run", null, 100, 150, {
+      delegatedTaskId: taskId("post-completion-task"),
+    });
+    const targetRun = makeRun(target, "post-completion-target-run", "target-provider", 170, null, {
+      userMessageId: sentMessage,
+    });
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            runs: [parentRun],
+            subagents: [makeTask(root, "post-completion-task", parentRun.id, child)],
+          },
+        ],
+        [child, { runs: [taskRun] }],
+        [
+          target,
+          {
+            runs: [targetRun],
+            providerThreads: [makeProviderThread("target-provider", "target-session")],
+          },
+        ],
+      ]),
+      new Map([[child, [{ threadId: target, messageId: sentMessage, createdAt: at(160) }]]]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(scope, { "target-session": [{ startMs: 170, endMs: null }] }, { threads: 3 });
   }),
 );
 
@@ -612,7 +803,58 @@ it.effect("infers the first run of a legacy child when no transfer identifies it
   }),
 );
 
-it.effect("uses the spawn transfer to find a legacy child's task run", () =>
+it.effect("matches a legacy spawn transfer to the task's source run", () =>
+  Effect.gen(function* () {
+    const root = threadId("transfer-source-root");
+    const parent = threadId("transfer-source-parent");
+    const child = threadId("transfer-source-child");
+    const rootRun = makeRun(root, "transfer-source-root-run", null, 10, 20);
+    const delegatedRun = makeRun(parent, "transfer-source-delegated-run", null, 50, 60, {
+      delegatedTaskId: taskId("transfer-source-root-task"),
+    });
+    const manualRun = makeRun(parent, "transfer-source-manual-run", null, 70, 80);
+    const firstChildRun = makeRun(child, "transfer-source-first-child", "child-provider", 100);
+    const secondChildRun = makeRun(child, "transfer-source-second-child", "child-provider", 200);
+    const reader = makeReader(
+      new Map([
+        [
+          root,
+          {
+            runs: [rootRun],
+            subagents: [makeTask(root, "transfer-source-root-task", rootRun.id, parent)],
+          },
+        ],
+        [
+          parent,
+          {
+            runs: [delegatedRun, manualRun],
+            subagents: [
+              makeTask(parent, "transfer-source-delegated-task", delegatedRun.id, child),
+              makeTask(parent, "transfer-source-manual-task", manualRun.id, child),
+            ],
+            contextTransfers: [
+              makeTransfer(parent, child, firstChildRun.id, delegatedRun.id),
+              makeTransfer(parent, child, secondChildRun.id, manualRun.id),
+              makeTransfer(parent, child, secondChildRun.id),
+            ],
+          },
+        ],
+        [
+          child,
+          {
+            runs: [firstChildRun, secondChildRun],
+            providerThreads: [makeProviderThread("child-provider", "child-session")],
+          },
+        ],
+      ]),
+    );
+
+    const scope = yield* resolveThreadUsageScope(reader, root);
+    expectScope(scope, { "child-session": [{ startMs: 100, endMs: 200 }] }, { threads: 3 });
+  }),
+);
+
+it.effect("infers a legacy child task run from an untagged spawn transfer", () =>
   Effect.gen(function* () {
     const root = threadId("transfer-root");
     const child = threadId("transfer-child");
@@ -639,7 +881,11 @@ it.effect("uses the spawn transfer to find a legacy child's task run", () =>
       ]),
     );
     const scope = yield* resolveThreadUsageScope(reader, root);
-    expectScope(scope, { "transfer-session": [{ startMs: 100, endMs: null }] }, { threads: 2 });
+    expectScope(
+      scope,
+      { "transfer-session": [{ startMs: 100, endMs: null }] },
+      { threads: 2, inferredTasks: 1 },
+    );
   }),
 );
 
@@ -707,16 +953,21 @@ it.effect("includes usage-limit continuations of an in-scope child run", () =>
   }),
 );
 
-it.effect("ends a task run at a manual run that starts in the same millisecond", () =>
+it.effect("attributes a same-millisecond send and usage boundary to the later manual run", () =>
   Effect.gen(function* () {
     const root = threadId("tie-root");
     const child = threadId("tie-child");
+    const target = threadId("tie-target");
+    const targetMessage = messageId("tie-message");
     const task = taskId("tie-task");
     const parentRun = makeRun(root, "tie-parent", null, 10, 20);
     const manualRun = makeRun(child, "tie-manual-run", "tie-provider", 100, null, { ordinal: 2 });
     const taskRun = makeRun(child, "tie-task-run", "tie-provider", 100, 100, {
       delegatedTaskId: task,
       ordinal: 1,
+    });
+    const targetRun = makeRun(target, "tie-target-run", null, 110, null, {
+      userMessageId: targetMessage,
     });
     const reader = makeReader(
       new Map([
@@ -728,7 +979,9 @@ it.effect("ends a task run at a manual run that starts in the same millisecond",
             providerThreads: [makeProviderThread("tie-provider", "tie-session")],
           },
         ],
+        [target, { runs: [targetRun] }],
       ]),
+      new Map([[child, [{ threadId: target, messageId: targetMessage, createdAt: at(100) }]]]),
     );
     const scope = yield* resolveThreadUsageScope(reader, root);
     expectScope(scope, { "tie-session": [{ startMs: 100, endMs: 100 }] }, { threads: 2 });

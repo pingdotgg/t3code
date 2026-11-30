@@ -699,11 +699,17 @@ describe("UsageService", () => {
       );
       const summary = yield* service.readSummary(WINDOW);
       assert.strictEqual(totalOutputTokens(summary), 36);
-      assert.strictEqual(
-        summary.sources
-          .filter((source) => source.fingerprint.provider === "codex")
-          .reduce((sum, source) => sum + source.distinctSessions, 0),
-        2,
+      const codexSources = summary.sources.filter(
+        (source) => source.fingerprint.provider === "codex",
+      );
+      const resolvedSessions = yield* Effect.promise(() => NodeFSP.realpath(sessions));
+      assert.strictEqual(codexSources.length, 1);
+      assert.strictEqual(codexSources[0]?.fingerprint.resolvedHomePath, resolvedSessions);
+      assert.strictEqual(codexSources[0]?.distinctSessions, 2);
+      assert.ok(
+        summary.buckets
+          .filter((bucket) => bucket.provider === "codex")
+          .every((bucket) => bucket.sourcePath === resolvedSessions),
       );
     }),
   );
@@ -3438,6 +3444,7 @@ describe("UsageService", () => {
               runs: [],
               providerThreads: thread.providerThreads,
               subagents: [],
+              attempts: [],
               contextTransfers: [],
             });
       }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
@@ -3491,6 +3498,78 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("counts Pi usage scoped by a transcript path through a symlinked root", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const sessionsDir = NodePath.join(home, "pi", "sessions");
+      const aliasDir = NodePath.join(home, "pi-sessions-alias");
+      const transcriptPath = NodePath.join(sessionsDir, "session.jsonl");
+      const aliasedTranscriptPath = NodePath.join(aliasDir, "session.jsonl");
+      const threadId = ThreadId.make("usage-pi-transcript-path");
+      const providerThreadId = ProviderThreadId.make("usage-pi-provider-thread");
+      const getThreadRecords = (() =>
+        Effect.succeed({
+          thread: { createdAt: DateTime.makeUnsafe("2026-08-01T09:00:00Z") },
+          runs: [],
+          providerThreads: [
+            {
+              id: providerThreadId,
+              appThreadId: threadId,
+              nativeThreadRef: {
+                driver: ProviderDriverKind.make("pi"),
+                nativeId: aliasedTranscriptPath,
+                strength: "strong",
+              },
+            },
+          ],
+          subagents: [],
+          attempts: [],
+          contextTransfers: [],
+        })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(sessionsDir, { recursive: true });
+        await NodeFSP.symlink(sessionsDir, aliasDir, "junction");
+        await NodeFSP.writeFile(
+          transcriptPath,
+          [
+            { type: "session", id: "pi-display-session-uuid" },
+            {
+              type: "usage",
+              id: "usage-entry",
+              timestamp: "2026-08-01T10:00:00Z",
+              provider: "openai",
+              model: "orbit-1",
+              usage: { input: 10, output: 7, cost: { total: 1 } },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n",
+        );
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary({ ...WINDOW, threadId });
+
+        assert.strictEqual(
+          summary.buckets.reduce((total, bucket) => total + bucket.totals.outputTokens, 0),
+          7,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-pi-transcript-path-scope",
+            home,
+            settings: withDefaultInstances(settings, "pi"),
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "returns an empty scoped summary without scanning transcripts when a thread has no sessions",
     () =>
@@ -3503,6 +3582,7 @@ describe("UsageService", () => {
             runs: [],
             providerThreads: [],
             subagents: [],
+            attempts: [],
             contextTransfers: [],
           })) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
 
@@ -3611,6 +3691,7 @@ describe("UsageService", () => {
                 remoteChild: undefined,
               },
             ],
+            attempts: [],
             contextTransfers: [],
           },
         ],
@@ -3621,6 +3702,7 @@ describe("UsageService", () => {
             runs: [delegatedRun, manualRun],
             providerThreads: [providerThread(childProviderThreadId, "child-session")],
             subagents: [],
+            attempts: [],
             contextTransfers: [],
           },
         ],

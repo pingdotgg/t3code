@@ -2,8 +2,7 @@ import type {
   MessageId,
   NodeId,
   OrchestrationV2ContextTransfer,
-  OrchestrationV2Run,
-  ProviderThreadId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -40,15 +39,23 @@ export interface ThreadUsageScope {
   readonly threads: number;
   readonly remoteTasks: number;
   readonly inferredTasks: number;
+  readonly activeThreadIds: ReadonlyArray<ThreadId>;
+  readonly instancesByThread: ReadonlyMap<ThreadId, ReadonlySet<ProviderInstanceId>>;
+  readonly settledAtMs: number | null;
 }
 
-type ThreadUsageRecords = ProjectionRecords<"runs" | "providerThreads" | "subagents">;
+const THREAD_USAGE_FIELDS = ["runs", "attempts", "providerThreads", "subagents"] as const;
+type ThreadUsageRecords = ProjectionRecords<(typeof THREAD_USAGE_FIELDS)[number]>;
+type RunStart = { readonly runId: RunId; readonly ordinal: number; readonly startMs: number };
 type ScopeEntry = { all: boolean; readonly runIds: Set<RunId> };
 type PendingScope = {
   readonly threadId: ThreadId;
   readonly all: boolean;
   readonly runIds: ReadonlyArray<RunId>;
 };
+
+const compareRunStarts = (left: RunStart, right: RunStart) =>
+  left.startMs - right.startMs || left.ordinal - right.ordinal;
 
 const mergeWindows = (windows: ReadonlyArray<UsageWindow>): ReadonlyArray<UsageWindow> => {
   const sorted = [...windows].sort((left, right) => left.startMs - right.startMs);
@@ -87,11 +94,7 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
 
     let records = recordsByThread.get(request.threadId);
     if (records === undefined) {
-      records = yield* reader.getThreadRecords(request.threadId, [
-        "runs",
-        "providerThreads",
-        "subagents",
-      ]);
+      records = yield* reader.getThreadRecords(request.threadId, THREAD_USAGE_FIELDS);
       recordsByThread.set(request.threadId, records);
     }
 
@@ -136,7 +139,6 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
       }
     }
 
-    const newRuns = records.runs.filter((run) => newRunIds.has(run.id));
     for (const task of records.subagents) {
       if (
         task.origin !== "app_owned" ||
@@ -155,11 +157,10 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         ?.runs.filter((run) => run.delegatedTaskId === task.id)
         .map((run) => run.id);
       if (childRunIds === undefined) {
-        const childRecords = yield* reader.getThreadRecords(task.childThreadId, [
-          "runs",
-          "providerThreads",
-          "subagents",
-        ]);
+        const childRecords = yield* reader.getThreadRecords(
+          task.childThreadId,
+          THREAD_USAGE_FIELDS,
+        );
         recordsByThread.set(task.childThreadId, childRecords);
         childRunIds = childRecords.runs
           .filter((run) => run.delegatedTaskId === task.id)
@@ -174,16 +175,26 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
           transfers = transferRecords.contextTransfers;
           transfersByThread.set(request.threadId, transfers);
         }
-        const transferredRunIds = transfers
-          .filter(
-            (transfer) =>
-              transfer.type === "subagent_spawn" &&
-              transfer.sourceThreadId === request.threadId &&
-              transfer.targetThreadId === task.childThreadId &&
-              transfer.targetRunId !== null,
-          )
-          .flatMap((transfer) => (transfer.targetRunId === null ? [] : [transfer.targetRunId]));
-        childRunIds = transferredRunIds;
+        const exactRunIds: Array<RunId> = [];
+        const untaggedRunIds: Array<RunId> = [];
+        for (const transfer of transfers) {
+          if (
+            transfer.type !== "subagent_spawn" ||
+            transfer.sourceThreadId !== request.threadId ||
+            transfer.targetThreadId !== task.childThreadId ||
+            transfer.targetRunId === null
+          ) {
+            continue;
+          }
+          if (transfer.sourcePoint.runId === task.runId) exactRunIds.push(transfer.targetRunId);
+          else if (transfer.sourcePoint.runId === undefined)
+            untaggedRunIds.push(transfer.targetRunId);
+        }
+        childRunIds = exactRunIds;
+        if (exactRunIds.length === 0 && untaggedRunIds.length > 0) {
+          childRunIds = untaggedRunIds;
+          inferredTaskIds.add(task.id);
+        }
       }
       if (childRunIds.length === 0) {
         const childRecords = recordsByThread.get(task.childThreadId);
@@ -197,25 +208,33 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     }
 
     const sentMessages = yield* reader.listMessagesSentBy(request.threadId);
+    if (sentMessages.length === 0) continue;
+
+    const senderRunStarts = request.all
+      ? []
+      : records.runs
+          .flatMap((run) =>
+            run.startedAt === null
+              ? []
+              : [
+                  {
+                    runId: run.id,
+                    ordinal: run.ordinal,
+                    startMs: DateTime.toEpochMillis(run.startedAt),
+                  },
+                ],
+          )
+          .sort(compareRunStarts);
     for (const message of sentMessages) {
-      const messageTime = DateTime.toEpochMillis(message.createdAt);
-      const isInScope =
-        request.all ||
-        newRuns.some(
-          (run) =>
-            run.startedAt !== null &&
-            DateTime.toEpochMillis(run.startedAt) <= messageTime &&
-            (run.completedAt === null || DateTime.toEpochMillis(run.completedAt) >= messageTime),
-        );
-      if (!isInScope) continue;
+      if (!request.all) {
+        const messageTime = DateTime.toEpochMillis(message.createdAt);
+        const senderRun = senderRunStarts.findLast((run) => run.startMs <= messageTime);
+        if (senderRun === undefined || !newRunIds.has(senderRun.runId)) continue;
+      }
 
       let targetRecords = recordsByThread.get(message.threadId);
       if (targetRecords === undefined) {
-        targetRecords = yield* reader.getThreadRecords(message.threadId, [
-          "runs",
-          "providerThreads",
-          "subagents",
-        ]);
+        targetRecords = yield* reader.getThreadRecords(message.threadId, THREAD_USAGE_FIELDS);
         recordsByThread.set(message.threadId, targetRecords);
       }
       const targetRun = targetRecords.runs.find((run) => run.userMessageId === message.messageId);
@@ -240,6 +259,11 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         run.providerThreadId === null ? [] : [run.providerThreadId],
       ),
     );
+    const attemptsByProviderThread = Map.groupBy(
+      rootRecords.attempts,
+      (attempt) => attempt.providerThreadId,
+    );
+    const rootSessions = new Set<string>();
     for (const providerThread of rootRecords.providerThreads) {
       if (
         providerThread.appThreadId !== rootThreadId &&
@@ -248,9 +272,13 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         continue;
       }
       const nativeId = providerThread.nativeThreadRef?.nativeId;
-      if (nativeId !== null && nativeId !== undefined) {
-        addWindow(nativeId, { startMs: rootStartMs, endMs: null });
+      if (nativeId != null) rootSessions.add(nativeId);
+      for (const attempt of attemptsByProviderThread.get(providerThread.id) ?? []) {
+        if (attempt.nativeThreadId !== undefined) rootSessions.add(attempt.nativeThreadId);
       }
+    }
+    for (const sessionId of rootSessions) {
+      addWindow(sessionId, { startMs: rootStartMs, endMs: null });
     }
   }
 
@@ -259,48 +287,91 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
     const records = recordsByThread.get(threadId);
     if (records === undefined) continue;
 
-    const providerThreads = new Map<ProviderThreadId, string>();
-    for (const providerThread of records.providerThreads) {
-      const nativeId = providerThread.nativeThreadRef?.nativeId;
-      if (nativeId !== null && nativeId !== undefined)
-        providerThreads.set(providerThread.id, nativeId);
-    }
-    const runsByProviderThread = new Map<
-      ProviderThreadId,
-      Array<{ readonly run: OrchestrationV2Run; readonly startMs: number }>
-    >();
-    for (const run of records.runs) {
-      if (run.providerThreadId === null || run.startedAt === null) continue;
-      const startedRun = { run, startMs: DateTime.toEpochMillis(run.startedAt) };
-      const runs = runsByProviderThread.get(run.providerThreadId);
-      if (runs === undefined) runsByProviderThread.set(run.providerThreadId, [startedRun]);
-      else runs.push(startedRun);
-    }
-    for (const runs of runsByProviderThread.values()) {
-      runs.sort(
-        (left, right) => left.startMs - right.startMs || left.run.ordinal - right.run.ordinal,
-      );
-    }
+    const currentSessions = new Map(
+      records.providerThreads.map((thread) => [thread.id, thread.nativeThreadRef?.nativeId]),
+    );
+    const startedAttemptsByRun = Map.groupBy(
+      records.attempts.filter((attempt) => attempt.startedAt !== null),
+      (attempt) => attempt.runId,
+    );
+    const startsBySession = new Map<string, Array<RunStart>>();
+    const addStart = (
+      runId: RunId,
+      ordinal: number,
+      sessionId: string | null | undefined,
+      startedAt: DateTime.Utc | null,
+    ) => {
+      if (sessionId == null || startedAt === null) return;
+      const start = { runId, ordinal, startMs: DateTime.toEpochMillis(startedAt) };
+      const starts = startsBySession.get(sessionId);
+      if (starts === undefined) startsBySession.set(sessionId, [start]);
+      else starts.push(start);
+    };
 
     for (const run of records.runs) {
-      if (!scope.runIds.has(run.id) || run.startedAt === null || run.providerThreadId === null)
+      if (run.providerThreadId === null) continue;
+      const attempts = startedAttemptsByRun.get(run.id);
+      if (attempts === undefined) {
+        addStart(run.id, run.ordinal, currentSessions.get(run.providerThreadId), run.startedAt);
         continue;
-      const sessionId = providerThreads.get(run.providerThreadId);
-      if (sessionId === undefined) continue;
-      const sameSessionRuns = runsByProviderThread.get(run.providerThreadId) ?? [];
-      const runStartMs = DateTime.toEpochMillis(run.startedAt);
-      const nextRun =
-        sameSessionRuns[sameSessionRuns.findIndex((candidate) => candidate.run.id === run.id) + 1];
-      addWindow(sessionId, {
-        startMs: runStartMs,
-        endMs: nextRun?.startMs ?? null,
-      });
+      }
+      for (const attempt of attempts) {
+        addStart(
+          run.id,
+          run.ordinal,
+          attempt.nativeThreadId ?? currentSessions.get(attempt.providerThreadId),
+          attempt.startedAt,
+        );
+      }
+    }
+
+    for (const [sessionId, starts] of startsBySession) {
+      starts.sort(compareRunStarts);
+      for (const [index, start] of starts.entries()) {
+        if (!scope.runIds.has(start.runId)) continue;
+        addWindow(sessionId, {
+          startMs: start.startMs,
+          endMs: starts[index + 1]?.startMs ?? null,
+        });
+      }
     }
   }
 
   const sessions = new Map<string, ReadonlyArray<UsageWindow>>();
   for (const [sessionId, windows] of windowsBySession) {
     sessions.set(sessionId, mergeWindows(windows));
+  }
+
+  const activeThreadIds: Array<ThreadId> = [];
+  const activeThreadIdSet = new Set<ThreadId>();
+  const instancesByThread = new Map<ThreadId, ReadonlySet<ProviderInstanceId>>();
+  let settledAtMs: number | null = null;
+  let hasRunningCountedRun = false;
+  for (const [threadId, scope] of scopes) {
+    const records = recordsByThread.get(threadId);
+    const instances = new Set<ProviderInstanceId>();
+    for (const run of records?.runs ?? []) {
+      if (!scope.runIds.has(run.id)) continue;
+      if (
+        threadId !== rootThreadId &&
+        run.completedAt === null &&
+        !activeThreadIdSet.has(threadId)
+      ) {
+        activeThreadIdSet.add(threadId);
+        activeThreadIds.push(threadId);
+      }
+      if (run.startedAt !== null) {
+        instances.add(run.providerInstanceId);
+        if (run.completedAt === null) hasRunningCountedRun = true;
+        const startMs = DateTime.toEpochMillis(run.startedAt);
+        settledAtMs = settledAtMs === null ? startMs : Math.max(settledAtMs, startMs);
+      }
+      if (run.completedAt !== null) {
+        const completedMs = DateTime.toEpochMillis(run.completedAt);
+        settledAtMs = settledAtMs === null ? completedMs : Math.max(settledAtMs, completedMs);
+      }
+    }
+    instancesByThread.set(threadId, instances);
   }
 
   return {
@@ -311,5 +382,8 @@ export const resolveThreadUsageScope = Effect.fn("resolveThreadUsageScope")(func
         .length,
     remoteTasks: remoteTaskIds.size,
     inferredTasks: inferredTaskIds.size,
+    activeThreadIds,
+    instancesByThread,
+    settledAtMs: hasRunningCountedRun ? null : (settledAtMs ?? 0),
   } satisfies ThreadUsageScope;
 });
