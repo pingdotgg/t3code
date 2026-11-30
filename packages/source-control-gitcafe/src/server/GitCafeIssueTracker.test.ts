@@ -108,4 +108,50 @@ describe("GitCafeIssueTracker", () => {
       });
     }).pipe(Effect.provide(server.layer));
   });
+
+  describe("label filters", () => {
+    const LABELS = "/repos/owner/repo/labels?limit=100";
+    const ISSUES = "/repos/owner/repo/issues/?limit=10&sort=updated&direction=desc";
+    const rows = { items: [issue(1, ["bug", "docs"]), issue(2, ["bug"])], next: null };
+    const listing = (labels: ReadonlyArray<string>) =>
+      ({
+        ...target,
+        involvement: "all",
+        state: "all",
+        sort: "updated",
+        limit: 10,
+        labels,
+      }) as const;
+
+    it.effect("narrow by one label's id and match every label on the rows", () => {
+      const server = fakeGitCafe({
+        [LABELS]: { items: [{ id: "label_docs", name: "docs", color: null }], next: "l2" },
+        [`${LABELS}&after=l2`]: {
+          items: [{ id: "label_bug", name: "Bug", color: null }],
+          next: null,
+        },
+        [`${ISSUES}&labels=label_bug`]: rows,
+      });
+      return Effect.gen(function* () {
+        const tracker = yield* GitCafeIssueTracker.make;
+        const found = yield* tracker.listIssues(listing(["bug", "docs"]));
+        expect(found.items.map((item) => item.key)).toEqual(["1"]);
+        // Only a label list read to its end shows a label is missing.
+        expect(yield* tracker.listIssues(listing(["bug", "wontfix"]))).toEqual({
+          items: [],
+          nextCursor: null,
+        });
+        expect(server.sent.filter((path) => path.startsWith(ISSUES))).toHaveLength(1);
+      }).pipe(Effect.provide(server.layer));
+    });
+
+    it.effect("match on the rows when the label list cannot be read", () => {
+      const server = fakeGitCafe({ [LABELS]: REFUSED, [ISSUES]: rows });
+      return Effect.gen(function* () {
+        const tracker = yield* GitCafeIssueTracker.make;
+        const found = yield* tracker.listIssues(listing(["bug", "docs"]));
+        expect(found.items.map((item) => item.key)).toEqual(["1"]);
+      }).pipe(Effect.provide(server.layer));
+    });
+  });
 });
