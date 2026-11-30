@@ -824,11 +824,12 @@ export function weeklyLimitPlot(
     if (at >= cycle.start && at <= cycle.at) values.set(at, sample.usedPercent);
   }
   values.set(cycle.at, window.usedPercent);
-  const points = [...values]
+  const readings = [...values]
     .sort(([a], [b]) => a - b)
     .map(([at, used]) => ({ x: elapsedShare(window, at) ?? 0, y: used / 100, at }));
   return {
-    points,
+    points: values.has(cycle.start) ? readings : [{ x: 0, y: 0, at: cycle.start }, ...readings],
+    readings,
     used: Math.round(window.usedPercent),
     expected: Math.round((elapsedShare(window, cycle.at) ?? 0) * 100),
   };

@@ -24,13 +24,23 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const HALF_HOUR = 30 * 60_000;
 const RETENTION = 14 * 24 * 60 * 60_000;
+const CLAUDE_RESET_JITTER = 1_000;
 const encoder = new TextEncoder();
 
 type LiveAccount = {
   readonly target: UsageLimitHistoryTarget;
+  readonly driver: ServerProvider["driver"];
   readonly identity: string;
   readonly limits: ServerProviderUsageLimits;
 };
+
+function historyCycleEnd(driver: LiveAccount["driver"], reset: number) {
+  // Claude's reported resets can drift to either side of the same minute across probes.
+  const minute = Math.round(reset / 60_000) * 60_000;
+  return driver === "claudeAgent" && Math.abs(reset - minute) <= CLAUDE_RESET_JITTER
+    ? { end: minute, jitter: CLAUDE_RESET_JITTER }
+    : { end: reset, jitter: 0 };
+}
 
 function providerAccounts(providers: readonly ServerProvider[]): readonly LiveAccount[] {
   return providersWithLimits(providers).flatMap((provider) => {
@@ -40,6 +50,7 @@ function providerAccounts(providers: readonly ServerProvider[]): readonly LiveAc
     return [
       {
         target: { kind: "provider", instanceId },
+        driver,
         identity: JSON.stringify([
           "provider",
           instanceId,
@@ -62,6 +73,7 @@ function sourceAccounts(sources: readonly UsageLimitSourceSnapshot[]): readonly 
       return [
         {
           target: { kind: "source", sourceId: source.id, accountId: account.id },
+          driver: account.driver,
           identity: JSON.stringify([
             "source",
             source.id,
@@ -111,18 +123,30 @@ const make = Effect.gen(function* () {
             target.sourceId === current.sourceId &&
             target.accountId === current.accountId,
       );
-      const window = account?.limits.windows.find(
-        (window) => window.id === input.windowId && window.resetsAt === input.resetsAt,
+      if (!account) return [];
+      const requested = historyCycleEnd(account.driver, Date.parse(input.resetsAt));
+      const window = account.limits.windows.find(
+        (window) =>
+          window.id === input.windowId &&
+          window.resetsAt !== undefined &&
+          historyCycleEnd(account.driver, Date.parse(window.resetsAt)).end === requested.end,
       );
-      if (!account || !window) return [];
+      if (!window) return [];
       const cycle = weeklyLimitCycle(window, account.limits.checkedAt);
       if (!cycle) return [];
+      const { end, jitter } = requested;
       const key = yield* accountKey(account.identity);
       const rows = yield* sql<{ observed_at: number; used_percent: number }>`
-      SELECT observed_at, used_percent FROM usage_limit_history
-      WHERE account_key = ${key} AND window_id = ${window.id} AND cycle_end = ${cycle.end}
-      ORDER BY bucket DESC LIMIT 512
-    `;
+        SELECT observed_at, used_percent FROM (
+          SELECT bucket, observed_at, used_percent,
+            ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY observed_at DESC, cycle_end DESC) AS rank
+          FROM usage_limit_history
+          WHERE account_key = ${key} AND window_id = ${window.id}
+            AND cycle_end BETWEEN ${end - jitter} AND ${end + jitter}
+        )
+        WHERE rank = 1
+        ORDER BY bucket DESC LIMIT 512
+      `;
       return rows.toReversed().map((row) => ({
         observedAt: DateTime.formatIso(DateTime.makeUnsafe(row.observed_at)),
         usedPercent: row.used_percent,
@@ -145,16 +169,17 @@ const make = Effect.gen(function* () {
             const fresh = accounts.flatMap((account) =>
               account.limits.windows.flatMap((window) => {
                 const cycle = weeklyLimitCycle(window, account.limits.checkedAt);
-                return cycle
-                  ? [
-                      {
-                        identity: account.identity,
-                        window,
-                        cycle,
-                        key: JSON.stringify([account.identity, window.id, cycle.end]),
-                      },
-                    ]
-                  : [];
+                if (!cycle) return [];
+                const { end } = historyCycleEnd(account.driver, cycle.end);
+                return [
+                  {
+                    identity: account.identity,
+                    window,
+                    cycle,
+                    end,
+                    key: JSON.stringify([account.identity, window.id, end]),
+                  },
+                ];
               }),
             );
             const now = yield* Clock.currentTimeMillis;
@@ -172,12 +197,12 @@ const make = Effect.gen(function* () {
             yield* sql.withTransaction(
               Effect.forEach(
                 changed,
-                ({ identity, window, cycle }) =>
+                ({ identity, window, cycle, end }) =>
                   Effect.gen(function* () {
                     const key = yield* accountKey(identity);
                     yield* sql`
                 INSERT INTO usage_limit_history (account_key, window_id, cycle_end, bucket, observed_at, used_percent)
-                VALUES (${key}, ${window.id}, ${cycle.end}, ${Math.floor(cycle.at / HALF_HOUR)}, ${cycle.at}, ${window.usedPercent})
+                VALUES (${key}, ${window.id}, ${end}, ${Math.floor(cycle.at / HALF_HOUR)}, ${cycle.at}, ${window.usedPercent})
                 ON CONFLICT (account_key, window_id, cycle_end, bucket) DO UPDATE
                 SET observed_at = excluded.observed_at, used_percent = excluded.used_percent
                 WHERE excluded.observed_at > usage_limit_history.observed_at

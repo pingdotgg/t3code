@@ -62,7 +62,7 @@ much of a subscription's quota an individual thread consumed.
 
 ## Subscription limits
 
-**Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines). Choose **Weekly chart** to compare recorded quota use with the pace that would use the allowance by its reset. The chart follows the provider’s reset cycle. If T3 Code has just started collecting readings, the chart starts with a point for the current reading.
+**Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines). Choose **Weekly chart** to compare recorded quota use with the pace that would use the allowance by its reset. Dots mark recorded readings. When there’s no reading from the start of the cycle, the line connects 0% at the start to the first reading.
 
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).

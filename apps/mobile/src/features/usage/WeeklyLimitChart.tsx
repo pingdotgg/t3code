@@ -164,7 +164,7 @@ function WeeklyLimitPlot({
             {areaPoints && (
               <Polyline points={linePoints} stroke={color} strokeWidth={2} fill="none" />
             )}
-            {plot.points.map((point) => (
+            {plot.readings.map((point) => (
               <Circle key={point.at} cx={x(point.x)} cy={y(point.y)} r={2} fill={color} />
             ))}
           </Svg>

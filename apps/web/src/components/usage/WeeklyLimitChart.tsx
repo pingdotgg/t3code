@@ -158,7 +158,7 @@ function WeeklyLimitPlot({
               vectorEffect="non-scaling-stroke"
             />
           )}
-          {plot.points.map((point) => (
+          {plot.readings.map((point) => (
             <circle
               key={point.at}
               cx={x(point.x)}

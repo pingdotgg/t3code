@@ -2150,12 +2150,20 @@ it("uses the window observation time for the weekly comparison and joins reading
   ]);
   expect(plot).toMatchObject({ used: 40, expected: 99 });
   expect(plot.points.map(({ at, y }) => [at, y])).toEqual([
+    [cycle.start, 0],
     [Date.parse("2026-09-01T04:00:00.000Z"), 0.05],
     [Date.parse("2026-09-03T04:00:00.000Z"), 0.15],
     [cycle.at, 0.4],
   ]);
-  expect(weeklyLimitPlot({ account, window: weekly, cycle, refillPercent: 0 }, []).points).toEqual([
-    plot.points.at(-1),
+  const member = { account, window: weekly, cycle, refillPercent: 0 };
+  expect(weeklyLimitPlot(member, [])).toMatchObject({
+    points: [{ x: 0, y: 0, at: cycle.start }, plot.points.at(-1)],
+    readings: [plot.points.at(-1)],
+  });
+  const measuredStart = weeklyLimitPlot(member, [
+    { observedAt: "2026-08-27T14:00:00.000Z", usedPercent: 3 },
   ]);
+  expect(measuredStart.points).toEqual([{ x: 0, y: 0.03, at: cycle.start }, plot.points.at(-1)]);
+  expect(measuredStart.readings).toEqual(measuredStart.points);
   expect(weeklyLimitCycle({ ...weekly, kind: "monthly" }, weekly.observedAt)).toBeNull();
 });
