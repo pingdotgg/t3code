@@ -3043,6 +3043,21 @@ export const make = Effect.gen(function* () {
         }),
     );
 
+  /** The worktree found for a named head can change branch before its status is read. */
+  const requireHeadBranch = (
+    input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
+    branch: string | null,
+  ) =>
+    input.headBranch === undefined || input.headBranch === branch
+      ? Effect.void
+      : Effect.fail(
+          new GitManagerError({
+            operation: "createPullRequest",
+            cwd: input.cwd,
+            detail: `${input.headBranch} is no longer checked out at ${input.cwd}. Nothing was pushed. Try again.`,
+          }),
+        );
+
   const openPrivatePullRequest = Effect.fn("GitManager.openPrivatePullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
   ) {
@@ -3064,6 +3079,7 @@ export const make = Effect.gen(function* () {
     }
     const status = yield* gitCore.statusDetails(cwd);
     const branch = status.branch;
+    yield* requireHeadBranch(input, branch);
     if (!branch) return yield* fail("Cannot create a pull request from detached HEAD.");
     const resolved = yield* resolvePrBase(cwd, branch, status.upstreamRef, {
       isCrossRepository: false,
@@ -3189,6 +3205,7 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
   ) {
     const status = yield* gitCore.statusDetails(input.cwd);
+    yield* requireHeadBranch(input, status.branch);
     const needsPush = yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       yield* ensurePrHeadIsNotBase(
