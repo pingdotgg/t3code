@@ -273,6 +273,7 @@ function projectForPullRequest(
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
+const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
 
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
@@ -1163,7 +1164,14 @@ const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.mapError((error) =>
-                isPushHooksUnapproved(error) ? error : forgeFailure(error),
+                isPushHooksUnapproved(error)
+                  ? error
+                  : isPullRequestNotOpened(error)
+                    ? new PullRequestForgeError({
+                        detail: `${error.message} ${error.cause.message}`,
+                        cause: error,
+                      })
+                    : forgeFailure(error),
               ),
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own

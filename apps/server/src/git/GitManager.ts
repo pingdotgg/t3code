@@ -93,7 +93,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import type { GitManagerServiceError } from "@t3tools/contracts";
+import { GitManagerServiceError } from "@t3tools/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -147,6 +147,28 @@ export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooks
 ) {
   override get message(): string {
     return `Pushing ${this.branch} would run repository hooks that were not approved.`;
+  }
+}
+
+/** The branch reached the remote, so a retry must not read this as a failed push. */
+export class GitPullRequestNotOpenedError extends Schema.TaggedError<GitPullRequestNotOpenedError>()(
+  "GitPullRequestNotOpenedError",
+  {
+    cwd: Schema.String,
+    branch: Schema.String,
+    push: Schema.Literals(["pushed", "already_pushed", "not_needed"]),
+    pushedTo: Schema.optional(Schema.String),
+    cause: GitManagerServiceError,
+  },
+) {
+  override get message(): string {
+    const pushed =
+      this.push === "pushed"
+        ? `Pushed ${this.branch}${this.pushedTo === undefined ? "" : ` to ${this.pushedTo}`}`
+        : this.push === "not_needed"
+          ? `${this.branch} needed no push`
+          : `${this.branch} was already pushed`;
+    return `${pushed}, but could not open the pull request.`;
   }
 }
 
@@ -241,7 +263,7 @@ export class GitManager extends Context.Service<
       readonly pushHooks?: { readonly approvedDigest: string | null } | "off" | undefined;
     }) => Effect.Effect<
       GitCreatePullRequestResult,
-      GitManagerServiceError | GitPushHooksUnapprovedError
+      GitManagerServiceError | GitPushHooksUnapprovedError | GitPullRequestNotOpenedError
     >;
     readonly subscribePullRequestStateChanges: Effect.Effect<
       Stream.Stream<ThreadPullRequestKey>,
@@ -3110,7 +3132,12 @@ export const make = Effect.gen(function* () {
         ),
         Effect.tapError(() => invalidateStatus(cwd)),
       );
-    const afterPush = notOpenedAfter(cwd, `Pushed ${branch} to ${companion.repository}`);
+    const afterPush = notOpenedAfter({
+      cwd,
+      branch,
+      push: "pushed",
+      pushedTo: companion.repository,
+    });
     // The companion branch is the pull request's head, so status finds it through the upstream.
     yield* gitCore
       .setBranchUpstream({ cwd, branch, remoteName, remoteBranch: branch })
@@ -3173,23 +3200,11 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  /**
-   * A failure of the steps after the push says where the branch is, so its reader does not take
-   * it for a failed push or push again.
-   */
   const notOpenedAfter =
-    (cwd: string, pushState: string) =>
+    (attributes: Omit<ConstructorParameters<typeof GitPullRequestNotOpenedError>[0], "cause">) =>
     <A, R>(effect: Effect.Effect<A, GitManagerServiceError, R>) =>
       effect.pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitManagerError({
-              operation: "createPullRequest",
-              cwd,
-              detail: `${pushState}, but could not open the pull request: ${"detail" in cause ? cause.detail : "the host request failed."}`,
-              cause,
-            }),
-        ),
+        Effect.mapError((cause) => new GitPullRequestNotOpenedError({ ...attributes, cause })),
       );
 
   const pushAndOpenPullRequest = Effect.fn("GitManager.pushAndOpenPullRequest")(function* (
@@ -3241,14 +3256,13 @@ export const make = Effect.gen(function* () {
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(
-        notOpenedAfter(
-          input.cwd,
-          push?.status === "pushed"
-            ? `Pushed ${status.branch}${push.upstreamBranch ? ` to ${push.upstreamBranch}` : ""}`
-            : push === null
-              ? `${status.branch} needed no push`
-              : `${status.branch} was already pushed`,
-        ),
+        notOpenedAfter({
+          cwd: input.cwd,
+          branch: status.branch,
+          push:
+            push?.status === "pushed" ? "pushed" : push === null ? "not_needed" : "already_pushed",
+          pushedTo: push?.status === "pushed" ? push.upstreamBranch : undefined,
+        }),
       );
     }).pipe(
       // A push changes the ahead count, and a new PR changes the branch's PR lookup, so

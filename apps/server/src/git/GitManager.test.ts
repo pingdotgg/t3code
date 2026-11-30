@@ -5948,13 +5948,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           body: "Body",
         }),
       );
-      expect((yield* createLimited).message).toContain(
-        "Pushed feature/unpushed to origin/feature/unpushed, but could not open the pull request: GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
-      );
+      expect(yield* createLimited).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        message:
+          "Pushed feature/unpushed to origin/feature/unpushed, but could not open the pull request.",
+        cause: { operation: "listChangeRequests" },
+      });
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
-      expect((yield* createLimited).message).toContain(
-        "feature/unpushed needed no push, but could not open the pull request: GitHub API rate limit exceeded.",
-      );
+      expect(yield* createLimited).toMatchObject({
+        message: "feature/unpushed needed no push, but could not open the pull request.",
+      });
     }),
   );
 
