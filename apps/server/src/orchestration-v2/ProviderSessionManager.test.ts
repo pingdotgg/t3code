@@ -2846,6 +2846,26 @@ it.effect(
           wakes: 0,
           checksPending: true,
         };
+        const parentRun = {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId: idAllocator.derive.providerThread({
+            driver: CODEX_DRIVER,
+            nativeThreadId: "native-thread",
+          }),
+          userMessageId: MessageId.make("watch-request"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running" as const,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
         yield* eventSink.write({
           events: [
             {
@@ -2854,26 +2874,7 @@ it.effect(
               threadId,
               runId,
               occurredAt: now,
-              payload: {
-                id: runId,
-                threadId,
-                ordinal: 1,
-                providerInstanceId: modelSelection.instanceId,
-                modelSelection,
-                providerThreadId: idAllocator.derive.providerThread({
-                  driver: CODEX_DRIVER,
-                  nativeThreadId: "native-thread",
-                }),
-                userMessageId: MessageId.make("watch-request"),
-                rootNodeId: null,
-                activeAttemptId: null,
-                status: "running",
-                requestedAt: now,
-                startedAt: now,
-                completedAt: null,
-                checkpointId: null,
-                contextHandoffId: null,
-              },
+              payload: parentRun,
             },
             {
               id: yield* idAllocator.allocate.event({ threadId }),
@@ -2908,6 +2909,78 @@ it.effect(
         // A watch belonging to a previous run cannot stall a new, unrelated task.
         yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z" });
         assert.isFalse(yield* captured!.hasPendingWake!);
+        const deliveredAt = DateTime.add(now, { seconds: 5 });
+        const completedAt = DateTime.add(now, { seconds: 1 });
+        const deliveryId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const messageId = MessageId.make("delivery-result");
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: completedAt,
+              payload: { ...parentRun, status: "completed", completedAt },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...parentRun,
+                id: deliveryId,
+                ordinal: 2,
+                startedAt: deliveredAt,
+                requestedAt: deliveredAt,
+                userMessageId: messageId,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                id: messageId,
+                threadId,
+                runId: deliveryId,
+                nodeId: null,
+                role: "user",
+                createdBy: "agent",
+                creationSource: "server",
+                text: "Delivery finished",
+                attachments: [],
+                streaming: false,
+                createdAt: deliveredAt,
+                updatedAt: deliveredAt,
+                delegatedCompletion: {
+                  parentRunId: runId,
+                  generation: 1,
+                  taskIds: [idAllocator.derive.rootNode({ runId })],
+                },
+              },
+            },
+          ],
+        });
+        yield* updateWatch(watch);
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "the result delivery inherits the parent's PR wait",
+        );
+        yield* updateWatch({
+          ...watch,
+          startedAt: DateTime.formatIso(DateTime.add(now, { seconds: 3 })),
+        });
+        assert.isFalse(yield* captured!.hasPendingWake!, "a watch added between runs is unrelated");
+        yield* updateWatch({ ...watch, checksPending: false });
+        assert.isFalse(
+          yield* captured!.hasPendingWake!,
+          "finished checks release the delivery run",
+        );
         yield* updateWatch(undefined);
         assert.isFalse(yield* captured!.hasPendingWake!);
 

@@ -156,6 +156,67 @@ export const delegatedTaskWillWake = (records: {
     );
   });
 
+/** A delivered result continues its originating run's wait, even after the
+ * last child has settled. Follow only the server-recorded parent association. */
+const runAwaitsPullRequest = Effect.fnUntraced(function* (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  thread: OrchestrationV2AppThread,
+  awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
+  getRunMessage: ProjectionStore.ProjectionStoreV2Shape["getRunMessage"],
+) {
+  let run = latestStartedRun(runs, thread.activeProviderThreadId);
+  let before = Infinity;
+  while (run?.startedAt) {
+    const start = DateTime.toEpochMillis(run.startedAt);
+    const end = run.completedAt ? DateTime.toEpochMillis(run.completedAt) : Infinity;
+    if (
+      awaited.some((link) => {
+        const t = Date.parse(link.watch!.startedAt);
+        return start <= t && t <= end && t < before;
+      })
+    )
+      return true;
+    const message = yield* getRunMessage(thread.id, run.id);
+    const source = message?.notification?.source;
+    if (
+      source?.kind === "monitor" &&
+      source.pullRequest &&
+      [source.pullRequest, ...(source.otherPullRequests ?? [])].some((stamp) =>
+        awaited.some(
+          (link) =>
+            threadPullRequestKeysEqual(link, stamp) &&
+            link.watch!.startedAt === stamp.watchStartedAt,
+        ),
+      )
+    )
+      return true;
+
+    const parentId = message?.delegatedCompletion?.parentRunId;
+    if (!parentId) return false;
+    const parent = runs.find((candidate) => candidate.id === parentId);
+    if (
+      !parent ||
+      parent.ordinal >= run.ordinal ||
+      parent.status === "rolled_back" ||
+      parent.providerThreadId !== run.providerThreadId
+    )
+      return false;
+    // A waiting parent can lack completedAt. Another run's watch must never
+    // be attributed to it merely because the delivery arrived later.
+    before = runs.reduce(
+      (bound, candidate) =>
+        candidate.providerThreadId === parent.providerThreadId &&
+        candidate.ordinal > parent.ordinal &&
+        candidate.startedAt
+          ? Math.min(bound, DateTime.toEpochMillis(candidate.startedAt))
+          : bound,
+      start,
+    );
+    run = parent;
+  }
+  return false;
+});
+
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
   "runtime_error",
@@ -782,22 +843,11 @@ export const layerWithOptions = (
                             pullRequestWatchHoldsCompletion,
                           );
                           if (!awaited?.length) return false;
-                          const run = latestStartedRun(records.runs, thread.activeProviderThreadId);
-                          if (!run?.startedAt) return false;
-                          // Older watches continue observing but must not stop unrelated new goals.
-                          const start = DateTime.toEpochMillis(run.startedAt);
-                          if (awaited.some((link) => Date.parse(link.watch!.startedAt) >= start))
-                            return true;
-                          const message = yield* projectionStore.getRunMessage(threadId, run.id);
-                          const source = message?.notification?.source;
-                          if (source?.kind !== "monitor" || !source.pullRequest) return false;
-                          return [source.pullRequest, ...(source.otherPullRequests ?? [])].some(
-                            (stamp) =>
-                              awaited.some(
-                                (link) =>
-                                  threadPullRequestKeysEqual(link, stamp) &&
-                                  link.watch!.startedAt === stamp.watchStartedAt,
-                              ),
+                          return yield* runAwaitsPullRequest(
+                            records.runs,
+                            thread,
+                            awaited,
+                            projectionStore.getRunMessage,
                           );
                         }),
                       ),
