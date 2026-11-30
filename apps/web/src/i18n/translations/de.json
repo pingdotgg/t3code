@@ -3714,6 +3714,7 @@
   "03c1eb603c112f47": "Nicht senden",
   "653405e4ed498d9f": "Senden",
   "76cf478e5674fd12": "{count, plural, one {{count} Treffer} other {{count} Treffer}}",
+  "316c7ec15f89c75b": "Geschätzte Ausgabetokens pro Sekunde",
   "262955d6eb632f9b": "Die Zwischenablage-API ist beim Kopieren des Gast-Links nicht verfügbar.",
   "f1a4f2b04cdbb4ef": "Der Gast-Link konnte nicht in die Zwischenablage kopiert werden.",
   "cf3490a604e44d31": "Gastlink konnte nicht erstellt werden.",

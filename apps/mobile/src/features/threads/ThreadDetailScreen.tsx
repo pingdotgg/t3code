@@ -212,6 +212,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { GenerationSpeedBadge } from "./GenerationSpeedBadge";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1009,6 +1010,14 @@ function ThreadDetailBody(
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null || props.creationState?.kind === "failed";
+  const generationRunId =
+    !props.draftMode &&
+    !composerSlotHidden &&
+    props.activityRun?.status === "running" &&
+    !props.activityRun.turnEnded &&
+    runStop?.runId !== props.activityRun.runId
+      ? props.activityRun.runId
+      : null;
   const pendingMessageEditBlocked =
     queuedRunEditBlockedReason(
       { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
@@ -1935,6 +1944,14 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        generationSpeed={
+                          props.selectedThreadDetailRef && generationRunId ? (
+                            <GenerationSpeedBadge
+                              thread={props.selectedThreadDetailRef}
+                              runId={generationRunId}
+                            />
+                          ) : null
+                        }
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

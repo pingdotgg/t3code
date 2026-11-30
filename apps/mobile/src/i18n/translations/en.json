@@ -4228,6 +4228,7 @@
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
   "433e4a9af4b69ebb": "Your next message starts a fresh session. The agent won't see earlier messages in this thread.",
   "e1189d2e582b008d": "Keep the current session",
+  "316c7ec15f89c75b": "Estimated output tokens per second",
   "a4380762611c94e4": "Source control",
   "7b1660b4b27bdfbb": "View",
   "ce591b4de647ecda": "Open {title}",

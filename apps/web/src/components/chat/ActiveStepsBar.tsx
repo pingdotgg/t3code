@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { cn } from "~/lib/utils";
 import type { deriveActiveSteps } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+import { GenerationSpeedBadge, type GenerationSpeedTarget } from "./GenerationSpeedBadge";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 
 const FILLED_SEGMENT =
@@ -15,11 +16,13 @@ export function ActiveStepsBar({
   progress,
   activeWorkStartedAt,
   environmentId,
+  generation,
   size = "default",
 }: {
   progress: NonNullable<ReturnType<typeof deriveActiveSteps>>;
   activeWorkStartedAt: string | null;
   environmentId: EnvironmentId;
+  generation?: GenerationSpeedTarget | null;
   size?: "default" | "tv";
 }) {
   const gt = useGT();
@@ -76,6 +79,9 @@ export function ActiveStepsBar({
               >
                 {activeStep?.text}
               </span>
+              {isWorking && generation ? (
+                <GenerationSpeedBadge {...generation} size={size} />
+              ) : null}
               {startedAt || duration !== undefined ? (
                 <span
                   className={cn(

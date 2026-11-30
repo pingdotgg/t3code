@@ -34,6 +34,7 @@ import {
 import { useRef, useState } from "react";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { ActiveStepsBar } from "../chat/ActiveStepsBar";
+import { GenerationSpeedBadge } from "../chat/GenerationSpeedBadge";
 import { ThreadAutomationsPanel } from "../chat/ThreadAutomationsPanel";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
@@ -390,11 +391,15 @@ function TvStage({
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
   const projection = useQuietThreadProjection(shell ? thread : null)?.projection;
   const working = shell !== null && WORKING.has(shell.source.status);
+  const workingRunId = working
+    ? (shell.runtime?.activeRunId ?? shell.latestRun?.runId ?? null)
+    : null;
   const progress = deriveActiveSteps(
     projection?.visibleTurnItems ?? [],
-    working ? (shell.runtime?.activeRunId ?? shell.latestRun?.runId ?? null) : null,
+    workingRunId,
     projection?.runs ?? [],
   );
+  const generation = workingRunId ? { thread, runId: workingRunId } : null;
   const approval = requests?.approvals[0];
   const question = requests?.userInputs[0];
   const modelLabel = model?.name ?? selection?.model ?? gt("Choose model");
@@ -565,6 +570,7 @@ function TvStage({
                 progress={progress}
                 activeWorkStartedAt={shell?.latestRun?.startedAt ?? null}
                 environmentId={thread.environmentId}
+                generation={generation}
               />
             ) : null}
             {approval ? (
@@ -666,6 +672,9 @@ function TvStage({
               <SendIcon className="size-4" />
               <T>Send</T>
             </TvButton>
+            {generation && !progress?.isWorking ? (
+              <GenerationSpeedBadge {...generation} size="tv" />
+            ) : null}
             {working ? (
               <TvButton
                 disabled={!canOperate}

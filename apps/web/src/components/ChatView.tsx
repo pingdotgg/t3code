@@ -2169,18 +2169,19 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  const workingRunId = isWorking
+    ? (activeRunningTurnId ??
+      (activeActivityRun && ACTIVE_RUN_STATUSES.has(activeActivityRun.status)
+        ? activeActivityRun.runId
+        : null))
+    : null;
   const activeSteps = isDraftHeroState
     ? null
-    : deriveActiveSteps(
-        serverVisibleTurnItems,
-        isWorking
-          ? (activeRunningTurnId ??
-              (activeActivityRun && ACTIVE_RUN_STATUSES.has(activeActivityRun.status)
-                ? activeActivityRun.runId
-                : null))
-          : null,
-        serverProjection?.runs ?? [],
-      );
+    : deriveActiveSteps(serverVisibleTurnItems, workingRunId, serverProjection?.runs ?? []);
+  const generation =
+    routeThreadDetailRef && workingRunId
+      ? { thread: routeThreadDetailRef, runId: workingRunId }
+      : null;
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -3654,6 +3655,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              generation={activeSteps?.isWorking ? null : generation}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -3713,6 +3715,7 @@ export default function ChatView(props: ChatViewProps) {
                     progress={activeSteps}
                     activeWorkStartedAt={activeWorkStartedAt}
                     environmentId={activeThread.environmentId}
+                    generation={generation}
                   />
                 ) : null}
                 <ThreadTimeline

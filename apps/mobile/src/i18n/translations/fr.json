@@ -4221,6 +4221,7 @@
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
   "433e4a9af4b69ebb": "Votre prochain message démarre une nouvelle session. L’agent ne verra pas les messages précédents de ce fil.",
   "e1189d2e582b008d": "Garder la session actuelle",
+  "316c7ec15f89c75b": "Nombre estimé de jetons de sortie par seconde",
   "a4380762611c94e4": "Gestion de versions",
   "7b1660b4b27bdfbb": "Voir",
   "ce591b4de647ecda": "Ouvrir {title}",
