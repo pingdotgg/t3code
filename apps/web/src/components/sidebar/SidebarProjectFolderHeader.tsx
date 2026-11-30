@@ -51,6 +51,8 @@ export function sidebarFolderRowId(projectKey: string) {
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
+  /** The collection row this folder sits under, if any. */
+  navigationParent?: string | undefined;
   collapsed: boolean;
   threads: readonly EnvironmentThreadShell[];
   hiddenThreads: readonly EnvironmentThreadShell[];
@@ -118,6 +120,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
         {...threadFolderDropAttributes(group.projectKey, null)}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}

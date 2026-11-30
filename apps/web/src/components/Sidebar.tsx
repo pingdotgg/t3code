@@ -121,7 +121,7 @@ import {
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { type ProjectCollection, resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -173,7 +173,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
@@ -205,6 +205,10 @@ import {
   resolveAdjacentThreadId,
   resolveSidebarStatusShelf,
   resolveSidebarSweepKeys,
+  arrangeSidebarProjectCollections,
+  projectCollectionExpansionKey,
+  projectCollectionMemberKeys,
+  projectCollectionOf,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
@@ -245,6 +249,10 @@ import {
 import { ProjectFavicon } from "./ProjectFavicon";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
+import {
+  SidebarProjectCollectionHeader,
+  sidebarProjectCollectionRowId,
+} from "./sidebar/SidebarProjectCollectionHeader";
 import { useProjectFolderOrder } from "./sidebar/useProjectFolderOrder";
 import { type ThreadFolderMove, useThreadFolders } from "./sidebar/useThreadFolders";
 import {
@@ -382,6 +390,9 @@ const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const COLLAPSED_STATUS_SHELVES_KEY = "t3code:sidebar:collapsed-status-shelves";
 const CollapsedStatusShelves = Schema.Array(Schema.Literals(SIDEBAR_STATUS_SHELVES));
 
+const PROJECT_COLLECTION_NEW_ACTION = "collection:new";
+const PROJECT_COLLECTION_NONE_ACTION = "collection:none";
+
 const inboxReturns = createInboxReturnTracker();
 
 type SidebarOptimisticDrop = {
@@ -494,6 +505,9 @@ function useSidebarThreads(input: {
   readonly resolveThreadFolders: (
     group: SidebarProjectSnapshot,
   ) => ReturnType<typeof resolveGroupThreadFolders>;
+  readonly projectCollections: readonly ProjectCollection[];
+  // Off under a project scope, where an empty collection has nothing to offer.
+  readonly showEmptyCollections: boolean;
 }) {
   const {
     projectScopeKey,
@@ -508,6 +522,8 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders,
     resolveThreadFolders,
+    projectCollections,
+    showEmptyCollections,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -659,10 +675,19 @@ function useSidebarThreads(input: {
   // Empty thread folders keep their project folder, so threads can still be moved in.
   const keepEmpty = (group: SidebarProjectSnapshot) =>
     keepEmptyFolders(group) || resolveThreadFolders(group).folders.length > 0;
-  const projectFolders =
+  // Loose project folders lead; each collection follows under its own header.
+  const arrangement =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, topThreads, keepEmpty).map((folder) => {
+      : arrangeSidebarProjectCollections(folderGroups, projectCollections);
+  const projectFolders =
+    arrangement === null
+      ? null
+      : groupSidebarThreadsByProject(
+          [...arrangement.looseGroups, ...arrangement.collections.flatMap(({ groups }) => groups)],
+          topThreads,
+          keepEmpty,
+        ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -711,11 +736,40 @@ function useSidebarThreads(input: {
             ],
           };
         });
+  const folderByProjectKey = new Map(
+    (projectFolders ?? []).map((folder) => [folder.group.projectKey, folder] as const),
+  );
+  const looseProjectFolders =
+    arrangement?.looseGroups.flatMap((group) => folderByProjectKey.get(group.projectKey) ?? []) ??
+    [];
+  // A closed collection lists only the open thread, like a closed project folder.
+  const projectCollectionSections = (arrangement?.collections ?? []).flatMap(
+    ({ collection, groups }) => {
+      const folders = groups.flatMap((group) => folderByProjectKey.get(group.projectKey) ?? []);
+      if (folders.length === 0 && !showEmptyCollections) return [];
+      const collapsed = projectExpandedById[projectCollectionExpansionKey(collection.id)] === false;
+      const allThreads = folders.flatMap((folder) => folder.allThreads);
+      const { threads, hiddenThreads } = foldThreads(allThreads, collapsed);
+      return [
+        {
+          collection,
+          collapsed,
+          folders,
+          allThreads,
+          hiddenThreads,
+          rowThreads: collapsed ? threads : folders.flatMap((folder) => folder.rowThreads),
+        },
+      ];
+    },
+  );
   const orderedThreads = uniqueThreads([
     ...statusShelves.flatMap((shelf) => shelf.visibleThreads),
     ...(projectFolders === null
       ? topThreads
-      : projectFolders.flatMap((folder) => folder.rowThreads)),
+      : [
+          ...looseProjectFolders.flatMap((folder) => folder.rowThreads),
+          ...projectCollectionSections.flatMap((section) => section.rowThreads),
+        ]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -764,6 +818,12 @@ function useSidebarThreads(input: {
           : [...current, shelf],
       ),
     projectFolders,
+    looseProjectFolders,
+    projectCollectionSections,
+    toggleProjectCollection: (collectionId: string) => {
+      const key = projectCollectionExpansionKey(collectionId);
+      setProjectExpanded(key, projectExpandedById[key] === false);
+    },
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1525,6 +1585,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       })();
     },
   );
+  const projectCollections = useUiStateStore((store) => store.projectCollections);
+  const moveProjectFolderToCollection = async (group: SidebarProjectSnapshot, action: string) => {
+    const store = useUiStateStore.getState();
+    let targetId: string | null = null;
+    if (action === PROJECT_COLLECTION_NEW_ACTION) {
+      const name = await requestThreadFolderName("create");
+      if (name === null) return;
+      targetId = randomUUID();
+      store.createProjectCollection({ id: targetId, name });
+    } else if (action !== PROJECT_COLLECTION_NONE_ACTION) {
+      targetId = action.slice("collection:".length);
+    }
+    store.moveProjectsToCollection(projectCollectionMemberKeys(group), targetId);
+  };
+  const handleProjectCollectionContextMenu = useStableCallback(
+    (
+      collection: ProjectCollection,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              { id: "rename", label: gt("Rename folder…"), icon: "pencil" },
+              {
+                id: "delete",
+                label: gt("Delete folder"),
+                detail: gt("Projects stay in the sidebar"),
+                icon: "trash",
+                destructive: true,
+              },
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure") return;
+        const store = useUiStateStore.getState();
+        if (clicked.value === "rename") {
+          const name = await requestThreadFolderName("rename", collection.name);
+          if (name !== null && name !== collection.name) {
+            store.renameProjectCollection(collection.id, name);
+          }
+        } else if (clicked.value === "delete") {
+          store.removeProjectCollection(collection.id);
+        }
+      })();
+    },
+  );
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1534,6 +1646,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      const currentCollectionId = projectCollectionOf(group, projectCollections)?.id ?? null;
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1550,6 +1663,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
+              {
+                id: "move-to-collection",
+                label: gt("Move to folder"),
+                icon: "folder",
+                children: [
+                  ...projectCollections.map((collection) => ({
+                    id: `collection:${collection.id}`,
+                    label: collection.name,
+                    checked: collection.id === currentCollectionId,
+                  })),
+                  ...(currentCollectionId === null
+                    ? []
+                    : [
+                        {
+                          id: PROJECT_COLLECTION_NONE_ACTION,
+                          label: gt("Remove from folder"),
+                          separatorBefore: true,
+                        },
+                      ]),
+                  {
+                    id: PROJECT_COLLECTION_NEW_ACTION,
+                    label: gt("New folder…"),
+                    icon: "folder-plus",
+                    separatorBefore: projectCollections.length > 0 && currentCollectionId === null,
+                  },
+                ],
+              },
               { id: "copy-path", label: gt("Copy path") },
               ...(canPinProject(group)
                 ? [
@@ -1565,6 +1705,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure") return;
+        if (clicked.value?.startsWith("collection:")) {
+          void moveProjectFolderToCollection(group, clicked.value);
+          return;
+        }
         switch (clicked.value) {
           case "new-thread":
             void startThreadInProjectFolder(group);
@@ -1615,6 +1759,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     statusShelves,
     toggleStatusShelf,
     projectFolders,
+    looseProjectFolders,
+    projectCollectionSections,
+    toggleProjectCollection,
     toggleProjectFolder,
     toggleThreadFolder,
     toggleProjectFolderShowAll,
@@ -1651,6 +1798,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) => !group.archived,
     resolveThreadFolders: threadFolders.resolve,
+    projectCollections,
+    showEmptyCollections: scopedProjectGroups.length === 0,
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -2389,6 +2538,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             .join(",")}`,
       )
       .join("\n") ?? "",
+    projectCollectionSections
+      .map(
+        (section) =>
+          `${section.collection.id}:${section.collapsed}:${section.folders.map((folder) => folder.group.projectKey).join(",")}`,
+      )
+      .join("\n"),
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -4064,13 +4219,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        for (const folder of projectFolders) {
+                        const renderProjectFolder = (
+                          folder: (typeof looseProjectFolders)[number],
+                          collectionRow?: string,
+                        ) => {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
                             <SidebarProjectFolderHeader
                               key={`project-folder:${folder.group.projectKey}`}
                               group={folder.group}
+                              navigationParent={collectionRow}
                               collapsed={folder.collapsed}
                               threads={folder.allThreads}
                               hiddenThreads={folder.hiddenThreads}
@@ -4165,6 +4324,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 </button>
                               </li>,
                             );
+                          }
+                        };
+                        for (const folder of looseProjectFolders) renderProjectFolder(folder);
+                        for (const section of projectCollectionSections) {
+                          const collectionRow = sidebarProjectCollectionRowId(
+                            section.collection.id,
+                          );
+                          items.push(
+                            <SidebarProjectCollectionHeader
+                              key={collectionRow}
+                              collection={section.collection}
+                              collapsed={section.collapsed}
+                              projectCount={section.folders.length}
+                              hiddenThreads={section.hiddenThreads}
+                              isDropTarget={
+                                projectFolderOrder.collectionDropTargetId === section.collection.id
+                              }
+                              onToggle={toggleProjectCollection}
+                              onContextMenu={handleProjectCollectionContextMenu}
+                              onDragOver={projectFolderOrder.onCollectionDragOver}
+                              onDragLeave={projectFolderOrder.onCollectionDragLeave}
+                              onDrop={projectFolderOrder.onCollectionDrop}
+                            />,
+                          );
+                          if (section.collapsed) {
+                            for (const thread of section.rowThreads) {
+                              items.push(
+                                renderThreadRow(
+                                  thread,
+                                  thread.pinnedAt != null ? "pinned" : "active",
+                                  undefined,
+                                  collectionRow,
+                                ),
+                              );
+                            }
+                            continue;
+                          }
+                          for (const folder of section.folders) {
+                            renderProjectFolder(folder, collectionRow);
                           }
                         }
                         continue;

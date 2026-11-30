@@ -21,6 +21,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  projectCollections?: ProjectCollection[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -31,9 +32,20 @@ export interface PersistedUiState {
   pullRequestMergeMethod?: string;
 }
 
+/**
+ * A boring-sidebar folder of projects. It holds physical project keys, like
+ * `projectOrder`, so a grouped project is in it when any of its copies is.
+ */
+export interface ProjectCollection {
+  readonly id: string;
+  readonly name: string;
+  readonly projectKeys: readonly string[];
+}
+
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
+  projectCollections: readonly ProjectCollection[];
   sidebarProjectScopeKeys: string[];
 }
 
@@ -55,6 +67,7 @@ export interface UiState
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  projectCollections: [],
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
@@ -93,6 +106,21 @@ function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
 
 function sanitizeOptionalKey(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function sanitizeProjectCollections(value: unknown): ProjectCollection[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  return value.flatMap((entry): ProjectCollection[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const { id, name, projectKeys } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || id.length === 0 || seen.has(id)) return [];
+    if (typeof name !== "string" || name.length === 0) return [];
+    seen.add(id);
+    return [{ id, name, projectKeys: sanitizeStringArray(projectKeys) }];
+  });
 }
 
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
@@ -139,6 +167,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    projectCollections: sanitizeProjectCollections(parsed.projectCollections),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
@@ -182,6 +211,7 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
+        projectCollections: [...state.projectCollections],
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -360,6 +390,61 @@ export function reorderProjects(
   };
 }
 
+export function createProjectCollection(
+  state: UiState,
+  collection: Pick<ProjectCollection, "id" | "name">,
+): UiState {
+  if (state.projectCollections.some((existing) => existing.id === collection.id)) {
+    return state;
+  }
+  return {
+    ...state,
+    projectCollections: [...state.projectCollections, { ...collection, projectKeys: [] }],
+  };
+}
+
+export function renameProjectCollection(state: UiState, id: string, name: string): UiState {
+  if (!state.projectCollections.some((collection) => collection.id === id)) {
+    return state;
+  }
+  return {
+    ...state,
+    projectCollections: state.projectCollections.map((collection) =>
+      collection.id === id ? { ...collection, name } : collection,
+    ),
+  };
+}
+
+/** Deleting a collection leaves its projects loose in the sidebar. */
+export function removeProjectCollection(state: UiState, id: string): UiState {
+  const projectCollections = state.projectCollections.filter((collection) => collection.id !== id);
+  return projectCollections.length === state.projectCollections.length
+    ? state
+    : { ...state, projectCollections };
+}
+
+/** Takes the projects out of every collection, then adds them to `targetId` unless it is null. */
+export function moveProjectsToCollection(
+  state: UiState,
+  projectKeys: readonly string[],
+  targetId: string | null,
+): UiState {
+  const moving = new Set(projectKeys);
+  if (targetId !== null && !state.projectCollections.some(({ id }) => id === targetId)) {
+    return state;
+  }
+  return {
+    ...state,
+    projectCollections: state.projectCollections.map((collection) => {
+      const kept = collection.projectKeys.filter((key) => !moving.has(key));
+      return {
+        ...collection,
+        projectKeys: collection.id === targetId ? [...kept, ...projectKeys] : kept,
+      };
+    }),
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -372,6 +457,10 @@ interface UiStateStore extends UiState {
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
   ) => void;
+  createProjectCollection: (collection: Pick<ProjectCollection, "id" | "name">) => void;
+  renameProjectCollection: (id: string, name: string) => void;
+  removeProjectCollection: (id: string) => void;
+  moveProjectsToCollection: (projectKeys: readonly string[], targetId: string | null) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -391,6 +480,12 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
     ),
+  createProjectCollection: (collection) =>
+    set((state) => createProjectCollection(state, collection)),
+  renameProjectCollection: (id, name) => set((state) => renameProjectCollection(state, id, name)),
+  removeProjectCollection: (id) => set((state) => removeProjectCollection(state, id)),
+  moveProjectsToCollection: (projectKeys, targetId) =>
+    set((state) => moveProjectsToCollection(state, projectKeys, targetId)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

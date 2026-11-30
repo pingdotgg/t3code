@@ -2,13 +2,18 @@ import { ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  createProjectCollection,
   legacyProjectCwdPreferenceKey,
+  moveProjectsToCollection,
   markThreadUnread,
   markThreadVisited,
   parsePersistedState,
   PERSISTED_STATE_KEY,
   type PersistedUiState,
+  type ProjectCollection,
   persistState,
+  removeProjectCollection,
+  renameProjectCollection,
   reorderProjects,
   resolveProjectExpanded,
   setProjectExpanded,
@@ -19,6 +24,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
+    projectCollections: [],
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
@@ -93,6 +99,37 @@ describe("uiStateStore pure functions", () => {
   });
 });
 
+describe("project collections", () => {
+  it("moves projects between collections and leaves them loose when one is deleted", () => {
+    let state = createProjectCollection(makeUiState(), { id: "work", name: "Work" });
+    state = createProjectCollection(state, { id: "side", name: "Side" });
+    state = moveProjectsToCollection(state, ["a", "b"], "work");
+    state = moveProjectsToCollection(state, ["b"], "side");
+    expect(state.projectCollections).toEqual([
+      { id: "work", name: "Work", projectKeys: ["a"] },
+      { id: "side", name: "Side", projectKeys: ["b"] },
+    ]);
+
+    state = renameProjectCollection(state, "side", "Hobby");
+    state = moveProjectsToCollection(state, ["a"], null);
+    state = removeProjectCollection(state, "side");
+    expect(state.projectCollections).toEqual([{ id: "work", name: "Work", projectKeys: [] }]);
+    expect(moveProjectsToCollection(state, ["a"], "missing")).toBe(state);
+  });
+
+  it("drops malformed and duplicate collections when hydrating", () => {
+    const parsed = parsePersistedState({
+      projectCollections: [
+        { id: "work", name: "Work", projectKeys: ["a", "", "a", 3] },
+        { id: "work", name: "Again", projectKeys: [] },
+        { id: "", name: "Blank", projectKeys: [] },
+        { id: "nameless", name: "", projectKeys: [] },
+      ] as unknown as ProjectCollection[],
+    });
+    expect(parsed.projectCollections).toEqual([{ id: "work", name: "Work", projectKeys: ["a"] }]);
+  });
+});
+
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
@@ -113,6 +150,7 @@ describe("parsePersistedState", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      projectCollections: [],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -199,6 +237,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      projectCollections: [],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },

@@ -35,6 +35,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
+import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -195,6 +196,61 @@ describe("sidebar project folder new thread", () => {
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
+  });
+});
+
+describe("sidebar project collections", () => {
+  it("files a project under a folder header that hides it when closed", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const initialUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(initialUiState, true));
+    useUiStateStore.getState().createProjectCollection({ id: "work", name: "Work" });
+    const show = vi.fn().mockResolvedValue("collection:work");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([project("alpha"), project("beta")]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const headerOrder = () =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="sidebar-project-folder"], [data-testid="sidebar-project-collection"]',
+        ),
+      ].map((header) =>
+        header.matches('[data-testid="sidebar-project-collection"]')
+          ? `folder:${header.textContent}`
+          : header.textContent?.replace(/^[A-Z]+/, ""),
+      );
+
+    await expect.element(screen.getByText("beta")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("beta"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    const moveItem = show.mock.lastCall?.[0].find(
+      (item: { id: string }) => item.id === "move-to-collection",
+    );
+    expect(moveItem.children.map((item: { id: string }) => item.id)).toEqual([
+      "collection:work",
+      "collection:new",
+    ]);
+    await vi.waitFor(() => expect(headerOrder()).toEqual(["alpha", "folder:Work1", "beta"]));
+
+    await userEvent.click(screen.getByTestId("sidebar-project-collection").getByRole("button"));
+    await vi.waitFor(() => expect(headerOrder()).toEqual(["alpha", "folder:Work1"]));
   });
 });
 

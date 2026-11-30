@@ -1122,6 +1122,55 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+/** Folder open state shares the project folder store under its own key. */
+export function projectCollectionExpansionKey(collectionId: string): string {
+  return `project-collection:${collectionId}`;
+}
+
+/** The physical project keys a project folder files into a collection under. */
+export function projectCollectionMemberKeys(group: {
+  readonly memberProjects: ReadonlyArray<{ readonly physicalProjectKey: string }>;
+}): string[] {
+  return group.memberProjects.map((member) => member.physicalProjectKey);
+}
+
+/** The first collection holding any copy of a grouped project, which is where it shows. */
+export function projectCollectionOf<
+  TCollection extends { readonly projectKeys: readonly string[] },
+>(
+  group: { readonly memberProjects: ReadonlyArray<{ readonly physicalProjectKey: string }> },
+  collections: readonly TCollection[],
+): TCollection | undefined {
+  return collections.find((collection) =>
+    group.memberProjects.some((member) =>
+      collection.projectKeys.includes(member.physicalProjectKey),
+    ),
+  );
+}
+
+/** Splits ordered boring-sidebar project folders into the loose ones and each collection's, keeping order. */
+export function arrangeSidebarProjectCollections<
+  TGroup extends {
+    readonly memberProjects: ReadonlyArray<{ readonly physicalProjectKey: string }>;
+  },
+  TCollection extends { readonly id: string; readonly projectKeys: readonly string[] },
+>(
+  groups: readonly TGroup[],
+  collections: readonly TCollection[],
+): {
+  looseGroups: TGroup[];
+  collections: Array<{ collection: TCollection; groups: TGroup[] }>;
+} {
+  const arranged = collections.map((collection) => ({ collection, groups: [] as TGroup[] }));
+  const looseGroups: TGroup[] = [];
+  for (const group of groups) {
+    const collection = projectCollectionOf(group, collections);
+    if (collection === undefined) looseGroups.push(group);
+    else arranged.find((entry) => entry.collection === collection)!.groups.push(group);
+  }
+  return { looseGroups, collections: arranged };
+}
+
 /** Pinned running, pinned, running, then the rest; each keeps the order it came in. */
 export function orderSidebarFolderThreads<
   TThread extends Pick<SidebarThreadSummary, "pinnedAt" | "runtime">,

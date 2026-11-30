@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  arrangeSidebarProjectCollections,
   filterSidebarProjectScopeItems,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -161,6 +162,44 @@ function makeLatestRun(overrides?: {
       overrides?.completedAt !== undefined ? overrides.completedAt : "2026-03-09T10:05:00.000Z",
   };
 }
+
+describe("arrangeSidebarProjectCollections", () => {
+  const group = (name: string, ...keys: string[]) => ({
+    name,
+    memberProjects: keys.map((physicalProjectKey) => ({ physicalProjectKey })),
+  });
+
+  it("keeps folder order inside each collection and leaves the rest loose", () => {
+    const a = group("a", "a");
+    const b = group("b", "b-local", "b-remote");
+    const c = group("c", "c");
+    const d = group("d", "d");
+    const arranged = arrangeSidebarProjectCollections(
+      [a, b, c, d],
+      [
+        { id: "work", projectKeys: ["d", "b-remote"] },
+        { id: "empty", projectKeys: ["gone"] },
+      ],
+    );
+    expect(arranged.looseGroups).toEqual([a, c]);
+    expect(arranged.collections.map((entry) => [entry.collection.id, entry.groups])).toEqual([
+      ["work", [b, d]],
+      ["empty", []],
+    ]);
+  });
+
+  it("files a grouped project under the first collection holding any copy", () => {
+    const b = group("b", "b-local", "b-remote");
+    const arranged = arrangeSidebarProjectCollections(
+      [b],
+      [
+        { id: "first", projectKeys: ["b-remote"] },
+        { id: "second", projectKeys: ["b-local"] },
+      ],
+    );
+    expect(arranged.collections.map((entry) => entry.groups.length)).toEqual([1, 0]);
+  });
+});
 
 describe("withoutRemovedCheckout", () => {
   const worktree = { branch: "t3/task", worktreePath: "/worktrees/task" };
