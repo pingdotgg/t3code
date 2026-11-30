@@ -4,7 +4,6 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
-import * as DateTime from "effect/DateTime";
 
 /**
  * Rows the timeline skipped to show a page far back: the ones just before the row
@@ -284,14 +283,15 @@ export function applyHistoryRangeMeta(
   // A page carries the stop requests its results need from outside its range. They are
   // rows to show, and say nothing of where the page starts.
   const range = page.items.filter((row) => row.item.type !== "run_interrupt_request");
-  const index = new Map(visible.map((row, position) => [row.sourceItemId as string, position]));
+  const loaded = visible.filter((row) => row.item.type !== "run_interrupt_request");
+  const index = new Map(loaded.map((row, position) => [row.sourceItemId as string, position]));
   const fresh = range.filter((row) => !index.has(row.sourceItemId));
   const reachesStart = !page.hasMoreHistory || page.nextCursor === null;
   let historyCursor = current.historyCursor;
   let hasMoreHistory = current.hasMoreHistory;
   const gaps: ThreadHistoryGap[] = [];
   const stretches = [
-    ...(current.hasMoreHistory && current.historyCursor !== null && visible[0] !== undefined
+    ...(current.hasMoreHistory && current.historyCursor !== null && loaded.length > 0
       ? [{ top: true, cursor: current.historyCursor, seam: 0 }]
       : []),
     ...(current.gaps ?? []).flatMap((gap) => {
@@ -300,9 +300,9 @@ export function applyHistoryRangeMeta(
     }),
   ];
   for (const stretch of stretches) {
-    const seamRow = visible[stretch.seam]!;
+    const seamRow = loaded[stretch.seam]!;
     const below = seamRow.item.ordinal;
-    const above = stretch.seam === 0 ? -1 : visible[stretch.seam - 1]!.item.ordinal;
+    const above = stretch.seam === 0 ? -1 : loaded[stretch.seam - 1]!.item.ordinal;
     const landed = fresh.filter((row) => row.item.ordinal > above && row.item.ordinal < below);
     if (landed.length === 0) {
       // A page asked from this stretch that brought nothing new for it has closed it.
@@ -337,26 +337,38 @@ export function applyHistoryRangeMeta(
   };
 }
 
-/**
- * Where a timeline draws each gap: above its first row at or after `at`, the time the
- * gap's seam row began. A timeline folds and groups rows, so the seam has no row of its own.
- */
+export type ThreadHistoryGapSeam = { readonly seamItemId: string; readonly ordinal: number };
+
 export function historyGapSeams(
   history: ThreadHistoryMeta,
   visible: ReadonlyArray<{
     readonly sourceItemId: string;
-    /** A reader that skips streamed text holds message rows without `updatedAt`. */
-    readonly item: { readonly startedAt: DateTime.Utc | null; readonly updatedAt?: DateTime.Utc };
+    readonly item: { readonly ordinal: number };
   }>,
-): ReadonlyArray<{ readonly seamItemId: string; readonly at: string }> {
+): ReadonlyArray<ThreadHistoryGapSeam> {
   return (history.gaps ?? []).flatMap((gap) => {
-    const seam = visible.find((row) => row.sourceItemId === gap.seamItemId)?.item;
-    const began = seam?.startedAt ?? seam?.updatedAt;
-    // A seam with no time still shows its gap, above the first row, rather than hiding it.
-    return seam === undefined
-      ? []
-      : [{ seamItemId: gap.seamItemId, at: began === undefined ? "" : DateTime.formatIso(began) }];
+    const ordinal = visible.find((row) => row.sourceItemId === gap.seamItemId)?.item.ordinal;
+    return ordinal === undefined ? [] : [{ seamItemId: gap.seamItemId, ordinal }];
   });
+}
+
+/** A folded row can cover multiple seams. A seam past the last rendered item goes in the footer. */
+export function historyGapSeamsByRow<Row extends { readonly id: string }>(
+  seams: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
+  rows: ReadonlyArray<Row>,
+  endOrdinal: (row: Row) => number | undefined,
+): ReadonlyMap<string | null, ReadonlyArray<string>> {
+  const byRow = new Map<string | null, string[]>();
+  if (!seams?.length) return byRow;
+  const ordinals = rows.map(endOrdinal);
+  for (const seam of seams) {
+    const index = ordinals.findIndex((ordinal) => ordinal !== undefined && ordinal >= seam.ordinal);
+    const key = rows[index]?.id ?? null;
+    const existing = byRow.get(key);
+    if (existing) existing.push(seam.seamItemId);
+    else byRow.set(key, [seam.seamItemId]);
+  }
+  return byRow;
 }
 
 export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolean {

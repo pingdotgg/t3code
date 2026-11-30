@@ -520,7 +520,31 @@ const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
+  readonly historyEndOrdinal?: number | undefined;
 };
+
+export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
+  switch (row.kind) {
+    case "message":
+      return row.projectedItem?.item.ordinal;
+    case "event":
+      return row.subagents?.at(-1)?.item.ordinal ?? row.projectedItem.item.ordinal;
+    case "work":
+    case "work-live":
+      return row.groupedEntries.findLast((entry) => entry.projectedItem)?.projectedItem?.item
+        .ordinal;
+    default:
+      return row.historyEndOrdinal;
+  }
+}
+
+function timelineEntryHistoryOrdinal(entry: TimelineEntry | undefined): number | undefined {
+  if (entry?.kind === "work") return entry.entry.projectedItem?.item.ordinal;
+  if (entry?.kind === "message" || entry?.kind === "event") {
+    return entry.projectedItem?.item.ordinal;
+  }
+  return entry?.historyOrdinal;
+}
 
 type MessagesTimelineRowContent =
   | {
@@ -1955,6 +1979,7 @@ export function deriveMessagesTimelineRows(
 
     const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
     if (turnFold) {
+      const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
         const entry = timelineEntryById.get(entryId);
         return entry?.kind === "work" &&
@@ -1968,9 +1993,14 @@ export function deriveMessagesTimelineRows(
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
+        historyEndOrdinal: expanded
+          ? timelineEntryHistoryOrdinal(timelineEntry)
+          : timelineEntryHistoryOrdinal(
+              timelineEntryById.get([...turnFold.hiddenEntryIds].at(-1)!),
+            ),
         runId: turnFold.runId,
         label: turnFold.label,
-        expanded: input.expandedRunIds?.has(turnFold.runId) ?? false,
+        expanded,
       });
     }
 
@@ -1980,15 +2010,21 @@ export function deriveMessagesTimelineRows(
 
     const supersededFold = supersededFoldsByAnchorEntryId.get(timelineEntry.id);
     if (supersededFold) {
+      const expanded = input.expandedAttemptIds?.has(supersededFold.attemptId) ?? false;
       nextRows.push({
         kind: "attempt-fold",
         deferredWorkItemIds: supersededFold.deferredWorkItemIds,
         id: `attempt-fold:${supersededFold.attemptId}`,
         createdAt: supersededFold.createdAt,
+        historyEndOrdinal: expanded
+          ? timelineEntryHistoryOrdinal(timelineEntry)
+          : timelineEntryHistoryOrdinal(
+              timelineEntryById.get([...supersededFold.hiddenEntryIds].at(-1)!),
+            ),
         runId: supersededFold.runId,
         attemptId: supersededFold.attemptId,
         label: resolve(msg("Superseded attempt")),
-        expanded: input.expandedAttemptIds?.has(supersededFold.attemptId) ?? false,
+        expanded,
       });
     }
 
@@ -2027,6 +2063,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "context-compaction",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
         ...(title ? { title } : {}),
         ...(compacted ? { compacted: true } : {}),
         ...(failed ? { failed: true } : {}),
@@ -2171,6 +2208,7 @@ export function deriveMessagesTimelineRows(
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,
+            historyEndOrdinal: visibleGroupedEntries.at(-1)?.projectedItem?.item.ordinal,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
             groupId,
@@ -2209,6 +2247,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "proposed-plan",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         proposedPlan: timelineEntry.proposedPlan,
       });
@@ -2219,6 +2258,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "html-render",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         htmlRender: timelineEntry.htmlRender,
       });
@@ -2229,6 +2269,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "sent-message",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         text: timelineEntry.text,
       });
@@ -2239,6 +2280,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "mcp-app",
         id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         sourceThreadId: timelineEntry.sourceThreadId,
         itemId: timelineEntry.itemId,
@@ -2286,6 +2328,7 @@ export function deriveMessagesTimelineRows(
         nextRows.push({
           kind: "context-compaction",
           id: `compaction:${compactionRunId}`,
+          historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
           label: pending
             ? reason

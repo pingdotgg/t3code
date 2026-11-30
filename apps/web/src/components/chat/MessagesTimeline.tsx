@@ -1,7 +1,11 @@
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import {
+  historyGapSeamsByRow,
+  threadErrorText,
+  type ThreadHistoryGapSeam,
+} from "@t3tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -90,6 +94,7 @@ import {
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
+  timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -229,8 +234,7 @@ export interface MessagesTimelineHistoryControls {
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: (throughEntryId?: string) => void;
-  /** Turns a jump skipped, each above the first row at or after `at`. */
-  readonly gaps?: ReadonlyArray<{ readonly seamItemId: string; readonly at: string }>;
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
 
@@ -1318,26 +1322,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
-  // A gap sits above the first row at or after its seam. Rows fold and group entries,
-  // so the seam is found by time rather than by id.
-  const gapSeamByRowId = new Map<string, string>();
-  for (const gap of historyControls?.gaps ?? []) {
-    const row = rows.find(
-      (candidate) => candidate.createdAt !== null && candidate.createdAt >= gap.at,
-    );
-    if (row !== undefined && !gapSeamByRowId.has(row.id))
-      gapSeamByRowId.set(row.id, gap.seamItemId);
-  }
-  const gapRowsKey = [...gapSeamByRowId].join("\n");
+  const gapSeamsByRow = historyGapSeamsByRow(
+    historyControls?.gaps,
+    rows,
+    timelineRowHistoryEndOrdinal,
+  );
+  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const onLoadGap = historyControls?.onLoadGap;
+  const gapControls = (rowId: string | null) =>
+    onLoadGap
+      ? gapSeamsByRow
+          .get(rowId)
+          ?.map((seam) => <TimelineHistoryGap key={seam} onLoad={() => onLoadGap(seam)} />)
+      : null;
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
-      {onLoadGap && gapSeamByRowId.has(item.id) ? (
-        <TimelineHistoryGap
-          key={gapSeamByRowId.get(item.id)}
-          onLoad={() => onLoadGap(gapSeamByRowId.get(item.id)!)}
-        />
-      ) : null}
+      {gapControls(item.id)}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1368,6 +1368,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={onFooterGrow}
     >
+      {gapControls(null)}
       {footer}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>

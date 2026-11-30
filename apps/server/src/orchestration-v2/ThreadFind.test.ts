@@ -969,7 +969,13 @@ describe("V2 history materialization", () => {
           ...item(`answer:${turn}`, turn * 3 + 1, `answer ${turn}`),
           messageId: MessageId.make(`message:${turn}`),
         },
-        item(`note:${turn}`, turn * 3 + 2, `note ${turn}`),
+        {
+          ...item(`note:${turn}`, turn * 3 + 2, `note ${turn}`),
+          type: "command_execution" as const,
+          input: "echo note",
+          output: "note",
+          exitCode: 0,
+        },
       ]).flat();
       yield* putItems(items);
       const cursor = encodeThreadHistoryCursor({
@@ -999,6 +1005,20 @@ describe("V2 history materialization", () => {
       );
       assert.isTrue(around.hasMoreHistory);
       assert.notInclude(spans, "ProjectionStore.readTimelineIndex");
+      const conversation = yield* projection.getThreadHistoryPage(
+        threadId,
+        cursor,
+        "message:100",
+        true,
+        "detached",
+      );
+      assert.isTrue(conversation.detached);
+      assert.deepEqual(
+        conversation.items.map((row) => row.sourceItemId),
+        around.items
+          .filter((row) => row.item.type !== "command_execution")
+          .map((row) => row.sourceItemId),
+      );
       // The rows above it page on from its cursor.
       const above = yield* projection.getThreadHistoryPage(threadId, around.nextCursor!);
       assert.equal(above.items.at(-1)?.sourceItemId, "note:96");
@@ -1024,6 +1044,31 @@ describe("V2 history materialization", () => {
         "detached",
       );
       assert.isUndefined(absent.detached);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds a targeted history page by projected UTF-8 bytes", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const text = "漢".repeat(1_000_000);
+      const items = Array.from({ length: 4 }, (_, ordinal) =>
+        item(`wide:${ordinal}`, ordinal, text),
+      );
+      yield* putItems(items);
+      const snapshot = yield* projection.getThreadSnapshot(threadId);
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: snapshot.snapshotSequence,
+        sourceThreadId: threadId,
+        sourceItemId: "absent",
+        position: items.length,
+      });
+      const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0");
+      assert.deepEqual(
+        page.items.map((row) => row.sourceItemId),
+        ["wide:2", "wide:3"],
+      );
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(page.items)), 8 * 1_048_576);
+      assert.isTrue(page.hasMoreHistory);
     }).pipe(Effect.provide(layerTest)),
   );
 

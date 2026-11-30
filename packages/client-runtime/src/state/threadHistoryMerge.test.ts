@@ -10,6 +10,8 @@ import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyHistoryRangeMeta,
   EMPTY_THREAD_HISTORY_META,
+  historyGapSeams,
+  historyGapSeamsByRow,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
   type ThreadHistoryMeta,
@@ -19,7 +21,7 @@ import { derivePendingThreadRequests } from "./threadRequests.ts";
 
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 
-function row(index: number): OrchestrationV2ProjectedTurnItem {
+function row(index: number) {
   const id = `item-${index}` as never;
   return {
     position: index,
@@ -46,10 +48,53 @@ function row(index: number): OrchestrationV2ProjectedTurnItem {
       completedAt: NOW,
       updatedAt: NOW,
     },
-  };
+  } satisfies OrchestrationV2ProjectedTurnItem;
 }
 
 describe("threadHistoryMerge", () => {
+  it("keeps each seam at its canonical ordinal when rendered rows fold or disappear", () => {
+    const visible = [row(10), row(20), row(30)];
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      gaps: visible.map(({ sourceItemId }) => ({ seamItemId: sourceItemId, cursor: sourceItemId })),
+    };
+    const rows = [
+      { id: "earlier", endOrdinal: 5 },
+      { id: "folded", endOrdinal: 25 },
+    ];
+    expect([
+      ...historyGapSeamsByRow(historyGapSeams(history, visible), rows, (row) => row.endOrdinal),
+    ]).toEqual([
+      ["folded", ["item-10", "item-20"]],
+      [null, ["item-30"]],
+    ]);
+  });
+
+  it("keeps a gap below a detached page when a stop request precedes the loaded ranges", () => {
+    const dependency = row(1);
+    const request: OrchestrationV2ProjectedTurnItem = {
+      ...dependency,
+      item: { ...dependency.item, type: "run_interrupt_request", message: "Stopping" },
+    };
+    const history = {
+      ...EMPTY_THREAD_HISTORY_META,
+      historyCursor: "before-4000",
+      hasMoreHistory: true,
+    };
+    const page = {
+      items: [row(1000), row(1499)],
+      nextCursor: "before-1000",
+      hasMoreHistory: true,
+      detached: true as const,
+    };
+    expect(applyHistoryRangeMeta(history, [request, row(4000)], page, "before-4000")).toMatchObject(
+      {
+        historyCursor: "before-1000",
+        gaps: [{ seamItemId: "item-4000", cursor: "before-4000" }],
+      },
+    );
+  });
+
   it("fills activity around partial messages in canonical order and preserves live edits", () => {
     const initial = { ...v2Projection, turnItems: [row(4).item], visibleTurnItems: [row(4)] };
     const preview = [row(1), row(3)];

@@ -8074,7 +8074,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (row) => row.canonicalPosition < end && isThreadHistoryUserTurn(row.item),
               ) ||
                 (yield* olderUserTurn));
-            const storedBytes = new WeakMap<object, number>();
             const materialize = Effect.fn("ProjectionStore.materializeHistoryRows")(function* (
               rows: ReadonlyArray<IndexedTimelineRow>,
             ) {
@@ -8105,7 +8104,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     if (row.synthetic === undefined && payload === undefined)
                       throw new ProjectionStoreReadError({ threadId });
                     const item = row.synthetic ?? decodeTurnItemPayloadSync(payload);
-                    const materialized = {
+                    return {
                       position: row.canonicalPosition,
                       visibility: row.visibility,
                       sourceThreadId: row.sourceThreadId,
@@ -8116,8 +8115,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           : { ...item, deferredWork: row.item.deferredWork },
                       ),
                     };
-                    storedBytes.set(materialized, payload?.length ?? 0);
-                    return materialized;
                   }),
                 catch: (cause) =>
                   isProjectionStoreReadError(cause)
@@ -8134,11 +8131,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               items,
               snapshotSequence,
               policy,
-              // A jump page holds thousands of rows, and encoding each one to weigh it costs
-              // as much as reading them. Their stored size is at least their wire size.
-              ...(throughEntryId !== undefined && workMode !== "work"
-                ? { rowEncodedBytes: (row) => storedBytes.get(row) ?? 0 }
-                : {}),
             });
             const requests =
               workMode === "work"
@@ -8188,7 +8180,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
      * when the entry is near the cursor, absent, or not reached by that page.
      */
     const readDetachedHistoryPage = Effect.fn("ProjectionStore.readDetachedHistoryPage")(
-      function* (threadId: ThreadId, cursor: string, throughEntryId: string) {
+      function* (
+        threadId: ThreadId,
+        cursor: string,
+        throughEntryId: string,
+        conversationOnly?: boolean,
+      ) {
         const decoded = Result.try(() => decodeThreadHistoryCursor(cursor));
         if (Result.isFailure(decoded) || decoded.success.st !== threadId) return null;
         // A fork shows rows of other threads, which a client cannot place beside a gap.
@@ -8270,7 +8267,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               position: 0,
             }),
             undefined,
-            false,
+            conversationOnly,
             "deferred",
             THREAD_HISTORY_DETACHED_PAGE_POLICY,
           );
@@ -8295,7 +8292,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     ) =>
       mode === "detached" && throughEntryId !== undefined
         ? Effect.gen(function* () {
-            const around = yield* readDetachedHistoryPage(threadId, cursor, throughEntryId);
+            const around = yield* readDetachedHistoryPage(
+              threadId,
+              cursor,
+              throughEntryId,
+              conversationOnly,
+            );
             return (
               around ??
               (yield* readThreadHistoryPage(
