@@ -1952,8 +1952,8 @@ it.effect("does not release a prepared run after the project disables its provid
   });
 });
 
-it.effect.each(["fails", "is interrupted"] as const)(
-  "holds a message queued during setup when the workspace preparation %s",
+it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as const)(
+  "holds the queue until retry when workspace preparation %s",
   (ending) =>
     Effect.gen(function* () {
       const fetchEntered = yield* Deferred.make<void>();
@@ -2024,15 +2024,50 @@ it.effect.each(["fails", "is interrupted"] as const)(
         assert.equal(projection.runs.at(-1)?.status, "queued");
         assert.equal(projection.thread.worktreePath, null);
 
-        if (ending === "fails") {
-          yield* launches.retryPreparation({
-            commandId: CommandId.make("command:launch:queued-setup-retry"),
+        const firstRunId = launched.projection.runs[0]!.id;
+        if (ending === "is stopped again during retry") {
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const releaseCleanup = yield* tracker.holdWorkspace(launched.threadId);
+          const retry = yield* launches
+            .retryPreparation({
+              commandId: CommandId.make("command:launch:queued-setup-stopped-retry"),
+              threadId: launched.threadId,
+              runId: firstRunId,
+            })
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* threads.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:launch:queued-setup-second-stop"),
             threadId: launched.threadId,
-            runId: launched.projection.runs[0]!.id,
           });
-          const retried = yield* threads.getThreadProjection(launched.threadId);
-          assert.equal(retried.runs.at(-1)?.queueHeld, false);
+          const rejected = yield* Fiber.join(retry);
+          yield* releaseCleanup;
+          assert.include(String(rejected.cause), "Workspace preparation retry was stopped");
+          const stopped = yield* threads.getThreadProjection(launched.threadId);
+          assert.equal(stopped.runs[0]?.status, "interrupted");
+          assert.isTrue(stopped.runs.at(-1)?.queueHeld);
         }
+        yield* launches.retryPreparation({
+          commandId: CommandId.make("command:launch:queued-setup-retry"),
+          threadId: launched.threadId,
+          runId: firstRunId,
+        });
+        yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.commandId === "command:launch:queued-setup-retry:release" &&
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === firstRunId &&
+              stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+        );
+        const retried = yield* threads.getThreadProjection(launched.threadId);
+        assert.isNotNull(retried.thread.worktreePath);
+        assert.equal(retried.runs[0]?.id, firstRunId);
+        assert.equal(retried.runs.at(-1)?.queueHeld, false);
+        const shell = yield* threads.getShellSnapshot({ threadIds: [launched.threadId] });
+        assert.isFalse(shell.threads[0]?.latestRunStopRequested);
       }).pipe(Effect.provide(harness.layer));
     }),
 );
