@@ -306,6 +306,7 @@ const SPACED_PATH_LINKS: ReadonlyArray<readonly [string, ReadonlyArray<string>, 
     "`[a](/home/user/My Folder/a.pdf)`\n\n```\n[b](/home/user/My Folder/b.pdf)\n```",
   ],
   ["[a](/home/user/My\nFolder/a.pdf)", [], "[a](/home/user/My\nFolder/a.pdf)"],
+  ["[note] /home/user/My Folder/a.pdf)", [], "[note] /home/user/My Folder/a.pdf)"],
 ];
 
 describe("markdownWithSpacedPathDestinations", () => {

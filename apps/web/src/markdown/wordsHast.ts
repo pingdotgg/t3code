@@ -1297,9 +1297,14 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (insights || spaced.inserted.length > 0) {
     restorePositions(hast, (offset) => {
       const unwrapped = insights ? insights.toOriginal(offset) : offset;
-      let before = 0;
-      while (before < spaced.inserted.length && spaced.inserted[before]! < unwrapped) before++;
-      return unwrapped - before;
+      let low = 0;
+      let high = spaced.inserted.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (spaced.inserted[mid]! < unwrapped) low = mid + 1;
+        else high = mid;
+      }
+      return unwrapped - low;
     });
   }
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);

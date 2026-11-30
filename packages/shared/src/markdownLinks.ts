@@ -913,6 +913,7 @@ const SPACED_DESTINATION_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/])/;
  * overlap and the whole pass stays linear.
  */
 function spacedPathDestination(markdown: string, start: number) {
+  if (markdown[start] !== "(") return null;
   let hrefStart = start + 1;
   while (markdown[hrefStart] === " " || markdown[hrefStart] === "\t") hrefStart++;
   if (!SPACED_DESTINATION_ROOT_PATTERN.test(markdown.slice(hrefStart, hrefStart + 3))) return null;
