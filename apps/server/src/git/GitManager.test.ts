@@ -3933,6 +3933,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "truncates a typed commit subject without cutting a mark outside the BMP off its letter",
+    () =>
+      Effect.gen(function* () {
+        // Chakma KAA plus vowel sign A: both letter and mark are two code units each.
+        const syllable = "\u{11107}\u{11127}";
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "astral mark\n");
+        const { manager } = yield* makeManager();
+
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(67)}${syllable}bbbb`,
+        });
+
+        expect(result.toast.description).toBe(`${"a".repeat(67)}...`);
+      }),
+  );
+
   it.effect("truncates a typed commit subject and hook output without splitting a flag", () =>
     Effect.gen(function* () {
       const flag = "\uD83C\uDDEF\uD83C\uDDF5";
@@ -5785,6 +5806,72 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
     );
   });
+
+  it.effect(
+    "createPullRequest opens a named head branch from the worktree it is checked out in",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const siblingDir = NodePath.join(yield* makeTempDir("t3code-git-manager-sibling-"), "wt");
+        yield* runGit(repoDir, ["worktree", "add", "-b", "feature/sibling", siblingDir]);
+        NodeFS.writeFileSync(NodePath.join(siblingDir, "first.txt"), "first\n");
+        yield* runGit(siblingDir, ["add", "first.txt"]);
+        yield* runGit(siblingDir, ["commit", "-m", "First commit"]);
+        yield* runGit(repoDir, ["branch", "feature/idle", "feature/sibling"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/thread"]);
+        const remoteHead = (branch: string) =>
+          runGit(repoDir, ["ls-remote", "origin", `refs/heads/${branch}`]).pipe(
+            Effect.map((result) => result.stdout.split("\t")[0]),
+          );
+        const open = (
+          { manager }: { readonly manager: GitManager.GitManager["Service"] },
+          headBranch: string,
+          cwd = repoDir,
+        ) =>
+          manager.createPullRequest({
+            cwd,
+            headBranch,
+            projectId: ProjectId.make("project-1"),
+            title: "Feature",
+            body: "Body",
+          });
+
+        // A project opened through a symlink to a subdirectory is still this repository.
+        NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
+        const linkedDir = NodePath.join(yield* makeTempDir("t3code-git-manager-link-"), "app");
+        NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
+        const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
+        yield* open(sibling, "feature/sibling", linkedDir);
+        expect(yield* remoteHead("feature/sibling")).toBe(
+          (yield* runGit(siblingDir, ["rev-parse", "HEAD"])).stdout.trim(),
+        );
+        expect(created(sibling.providerCalls)).toMatchObject([{ headSelector: "feature/sibling" }]);
+
+        // A branch no worktree has checked out is refused, never swapped for the caller's own.
+        const refused = yield* makeManager();
+        expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
+          "feature/idle is not checked out in any worktree",
+        );
+        // A branch name that only prefixes another is not that branch.
+        expect((yield* open(refused, "feature").pipe(Effect.flip)).message).toContain(
+          "no local branch feature.",
+        );
+        // A worktree moved by hand leaves its old path listed; another repository there is not it.
+        NodeFS.renameSync(siblingDir, `${siblingDir}-moved`);
+        yield* initRepo(siblingDir);
+        yield* runGit(siblingDir, ["checkout", "-b", "feature/sibling"]);
+        expect((yield* open(refused, "feature/sibling").pipe(Effect.flip)).message).toContain(
+          "is not a worktree of this repository now",
+        );
+        expect(created(refused.providerCalls)).toEqual([]);
+        expect(yield* remoteHead("feature/idle")).toBe("");
+        expect(yield* remoteHead("feature/thread")).toBe("");
+      }),
+  );
 
   it.effect("createPullRequest pushes the branch before opening its PR", () =>
     Effect.gen(function* () {
