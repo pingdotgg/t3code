@@ -322,10 +322,21 @@ function odsColumnRunEnd(node: XmlNode, start: number): number {
   if (!Number.isSafeInteger(end)) throw new PreviewError({ code: "repeated-content-invalid" });
   return end;
 }
+
+type OdsPreviewSheet = Extract<OfficeWorkerResult, { type: "ods" }>["sheets"][number];
+
+export type ParsedOdsWorkbook = {
+  readonly type: "ods";
+  readonly sheets: (OdsPreviewSheet & {
+    /** Visible row and column offsets of signed numeric values. */
+    readonly signedNumberColumns: Partial<Record<number, number[]>>;
+  })[];
+};
+
 export async function openDocument(
   archive: JSZip,
   kind: "odt" | "ods" | "odp",
-): Promise<OfficeWorkerResult> {
+): Promise<Extract<OfficeWorkerResult, { type: "document" }> | ParsedOdsWorkbook> {
   markupBytes = 0;
   odfNotes.length = 0;
   const content = await archive.file("content.xml")?.async("uint8array");

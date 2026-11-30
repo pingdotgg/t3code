@@ -33,6 +33,7 @@ const PREVIEW_FAILURE_MESSAGES = {
   "text-too-many-rows": msg("Text previews support up to 5 million rows."),
   "text-download-incomplete": msg("The file download was incomplete. Close it and try again."),
   "text-copy-before-loaded": msg("Wait for the file to finish loading before copying."),
+  "sheet-unavailable": msg("This sheet is unavailable."),
   "xml-invalid": msg("This document contains invalid or unsupported XML."),
   "xml-too-deep": msg("This document is nested too deeply to preview."),
   "xml-too-much-content": msg("This document has too much content to preview."),

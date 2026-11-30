@@ -5882,6 +5882,7 @@
   "db5f3d5a0ced90a7": "Une ligne ou un enregistrement dépasse la limite d’aperçu de 1 Mo.",
   "271674459e9a4b71": "Les aperçus de texte prennent en charge jusqu’à 5 millions de lignes.",
   "516b00f7ec06dfca": "Le téléchargement du fichier est incomplet. Fermez-le et réessayez.",
+  "491421c22cb0180d": "Cette feuille n’est pas disponible.",
   "fc972a8b9d4ccfa8": "Ce document contient du XML non valide ou non pris en charge.",
   "1a0f3de91046e413": "Ce document est trop profondément imbriqué pour l’aperçu.",
   "bd4f737141eceb90": "Ce document a trop de contenu pour l’aperçu.",

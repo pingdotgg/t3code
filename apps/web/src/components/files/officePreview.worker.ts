@@ -1,14 +1,18 @@
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { isCompoundOfficeFile } from "./officeEncryptedStreams";
 import { previewUnlock } from "./previewUnlock";
 import { boundedArchive, prepareOffice } from "./officeArchive";
+import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import type { openEpub } from "./epubPreview";
+import type { ParsedOdsWorkbook } from "./extendedDocumentPreview";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 let epub: Awaited<ReturnType<typeof openEpub>> | undefined;
 let pendingEpubPage: number | undefined;
 let renderingEpub = false;
 let epubAssets: string[] = [];
+let workbook: ParsedOdsWorkbook["sheets"] = [];
 function reply(result: OfficeWorkerResult) {
   self.postMessage(result, { transfer: "bytes" in result ? [result.bytes] : [] });
 }
@@ -46,6 +50,31 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     }
     return;
   }
+  if (input.type === "sheet-page" || input.type === "sheet-copy") {
+    const sheet = workbook[input.sheet];
+    if (!sheet) throw new PreviewError({ code: "sheet-unavailable" });
+    if (input.type === "sheet-copy") {
+      const cells = sheet.rows.map((row, index) => {
+        const signedColumns = sheet.signedNumberColumns[index];
+        return row.map((input, column) => ({
+          input,
+          isFormula: signedColumns?.includes(column) ?? false,
+        }));
+      });
+      reply({ type: "sheet-copy", text: toTsv(cells) });
+      return;
+    }
+    reply({
+      type: "sheet-page",
+      sheet: input.sheet,
+      index: input.index,
+      rows: sheet.rows.slice(
+        input.index * PREVIEW_PAGE_ROWS,
+        (input.index + 1) * PREVIEW_PAGE_ROWS,
+      ),
+    });
+    return;
+  }
   if (input.kind === "docx" || input.kind === "xlsx" || input.kind === "pptx") {
     const bytes = isCompoundOfficeFile(input.bytes)
       ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)
@@ -69,7 +98,17 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
   const { archive } = await boundedArchive(input, password);
   const { unlockOpenDocument } = await import("./openDocumentEncryption");
   await unlockOpenDocument(archive, password);
-  reply(await openDocument(archive, input.kind));
+  const result = await openDocument(archive, input.kind);
+  if (result.type === "ods") {
+    workbook = result.sheets;
+    reply({
+      ...result,
+      sheets: result.sheets.map(({ signedNumberColumns: _signedNumberColumns, ...sheet }) => ({
+        ...sheet,
+        rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
+      })),
+    });
+  } else reply(result);
 }
 const receive = previewUnlock(handle, reply, "parse-failed");
 self.addEventListener("message", (event: MessageEvent<OfficeWorkerRequest>) => {

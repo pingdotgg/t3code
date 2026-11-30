@@ -1,5 +1,4 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { toTsv } from "@betteroffice/xlsx/headless";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -9,9 +8,9 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { toastManager } from "~/components/ui/toast";
 
 import VirtualTablePreview from "./VirtualTablePreview";
-import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 
 import {
@@ -31,6 +30,12 @@ const DocumentPages = lazy(() => import("./DocumentPages"));
 const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
+
+interface SheetClipboardSession {
+  sheet: number;
+  pending?: ReturnType<typeof Promise.withResolvers<string>>;
+  staged?: string;
+}
 
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
@@ -89,6 +94,8 @@ function ExtendedOfficeViewer(props: {
   > | null>(null);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
+  const pendingPages = useRef(new Set<string>());
   const [previewDocument, setDocument] = useState<Extract<
     OfficeWorkerResult,
     { type: "document" }
@@ -103,6 +110,7 @@ function ExtendedOfficeViewer(props: {
   const [page, setPage] = useState(0);
   const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
+  const clipboardSession = useRef<SheetClipboardSession>({ sheet: 0 });
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
@@ -119,6 +127,7 @@ function ExtendedOfficeViewer(props: {
     workerRef.current = worker;
     const fail = (message: string) => {
       if (!controller.signal.aborted) setError(message);
+      clipboardSession.current.pending?.reject(new Error(message));
       controller.abort();
       worker.terminate();
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -159,6 +168,17 @@ function ExtendedOfficeViewer(props: {
         if (timerRef.current) clearTimeout(timerRef.current);
         setWorkbook(result);
         setCount(result.sheets.length);
+      } else if (result.type === "sheet-copy") {
+        clipboardSession.current.pending?.resolve(result.text);
+      } else if (result.type === "sheet-page") {
+        const key = `${result.sheet}:${result.index}`;
+        pendingPages.current.delete(key);
+        setSheetPages((old) => {
+          const next = new Map(old);
+          next.set(key, result.rows);
+          if (next.size > 12) next.delete(next.keys().next().value!);
+          return next;
+        });
       }
     });
     void readOfficeFile(props.src, controller.signal)
@@ -173,13 +193,68 @@ function ExtendedOfficeViewer(props: {
       );
     return () => {
       submitPassword.current = null;
+      const session = clipboardSession.current;
+      clipboardSession.current = { sheet: session.sheet };
+      session.pending?.reject(new Error("Office preview closed"));
       controller.abort();
       worker.terminate();
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [props.src, props.kind, props.sizeBytes]);
-  const selectPage = setPage;
+  const selectPage = (index: number) => {
+    const session = clipboardSession.current;
+    if (session.sheet !== index) {
+      session.sheet = index;
+      delete session.staged;
+    }
+    setPage(index);
+  };
+  const copySheet = async (clipboard: DataTransfer) => {
+    const session = clipboardSession.current;
+    if (session.staged !== undefined && session.sheet === page) {
+      clipboard.setData("text/plain", session.staged);
+      delete session.staged;
+      return;
+    }
+    if (session.pending) {
+      toastManager.add({ type: "info", title: m(msg("Another copy is in progress.")) });
+      return;
+    }
+    const worker = workerRef.current;
+    if (!worker) return;
+    const pending = Promise.withResolvers<string>();
+    session.pending = pending;
+    try {
+      worker.postMessage({ type: "sheet-copy", sheet: page });
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        // Start the clipboard write during the gesture while the worker serializes the sheet.
+        const data = pending.promise.then((text) => new Blob([text], { type: "text/plain" }));
+        void data.catch(() => undefined);
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          return;
+        } catch {
+          // A second native copy can write the staged text when async clipboard access is denied.
+        }
+      }
+      const text = await pending.promise;
+      if (clipboardSession.current === session && session.sheet === page) {
+        session.staged = text;
+        toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
+      }
+    } catch (cause) {
+      if (clipboardSession.current === session) {
+        toastManager.add({
+          type: "error",
+          title: gt("Could not copy file"),
+          description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+        });
+      }
+    } finally {
+      delete session.pending;
+    }
+  };
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
   );
@@ -360,19 +435,13 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                onCopyAll={(clipboard) => {
-                  const cells = sheet.rows.map((row, index) => {
-                    const signedColumns = sheet.signedNumberColumns[index];
-                    return row.map((input, column) => ({
-                      input,
-                      isFormula: signedColumns?.includes(column) ?? false,
-                    }));
-                  });
-                  clipboard.setData("text/plain", toTsv(cells));
-                }}
-                getRows={(index) => {
-                  const start = index * PREVIEW_PAGE_ROWS;
-                  return sheet.rows.slice(start, start + PREVIEW_PAGE_ROWS);
+                onCopyAll={copySheet}
+                getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
+                loadPage={(index) => {
+                  const key = `${page}:${index}`;
+                  if (pendingPages.current.has(key)) return;
+                  pendingPages.current.add(key);
+                  workerRef.current?.postMessage({ type: "sheet-page", sheet: page, index });
                 }}
               />
             </PreviewPositionKey>
