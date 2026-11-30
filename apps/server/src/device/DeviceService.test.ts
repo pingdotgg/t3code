@@ -180,6 +180,22 @@ it.effect.each([
     }),
 );
 
+// `xcrun simctl list devices --json` for a simulator that was never booted:
+// no lastBootedAt, so expo-device-hub leaves it out of GET /api/devices.
+const neverBootedSimctlList = JSON.stringify({
+  devices: {
+    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+      {
+        udid: "06D7FCB6-0000-4000-8000-000000000000",
+        name: "iPhone 18 Pro",
+        state: "Shutdown",
+        isAvailable: true,
+        deviceTypeIdentifier: "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro",
+      },
+    ],
+  },
+});
+
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
   bootError?: string | { error?: string; errors?: Array<{ message: string; error?: string }> },
@@ -315,16 +331,18 @@ const fixture = Effect.fn("fixture")(function* (
   const run = (command: string, args: ReadonlyArray<string>) =>
     command === "emulator"
       ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
-      : command === "adb" && args.join(" ") === "devices"
-        ? Effect.sync(
-            () =>
-              connection.adbDevices ?? {
-                code: 0,
-                stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
-                stderr: "",
-              },
-          )
-        : Ref.get(encoderResult);
+      : command === "xcrun" && args.join(" ").startsWith("simctl list devices")
+        ? Effect.succeed({ code: 0, stdout: neverBootedSimctlList, stderr: "" })
+        : command === "adb" && args.join(" ") === "devices"
+          ? Effect.sync(
+              () =>
+                connection.adbDevices ?? {
+                  code: 0,
+                  stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
+                  stderr: "",
+                },
+            )
+          : Ref.get(encoderResult);
   const ready: DeviceHost.DeviceHostReady = {
     nodePath: process.execPath,
     hub: { origin: "http://device.test" },
@@ -624,6 +642,18 @@ describe("device setup consent", () => {
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
+  );
+
+  it.effect("explicit setup discovers never-booted iOS simulators the hub omits", () =>
+    Effect.gen(function* () {
+      const { service } = yield* fixture();
+      const state = yield* service.configure({ enabled: true });
+      expect(
+        state.devices
+          .filter((device) => device.platform === "ios")
+          .map((device) => [device.id, device.booted]),
+      ).toEqual([["06D7FCB6-0000-4000-8000-000000000000", false]]);
+    }),
   );
 
   it.effect("boots a stopped Android AVD and uses its emulator serial without duplicating it", () =>
