@@ -236,25 +236,40 @@ function shellCommandArgumentIndex(
   tokens: ReadonlyArray<string>,
   start: number,
 ): number | null {
+  // Bash reads every option before taking the script, so `-c` only marks command mode.
+  let commandMode = false;
   for (let index = start; index < tokens.length; index += 1) {
     const option = tokens[index]!;
-    if (option === "--" || !/^[-+]/.test(option)) return null;
+    if (option === "--") return commandMode ? index + 1 : null;
+    if (!/^[-+]/.test(option)) return commandMode ? index : null;
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
     const takesValue = attachesName
       ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
       : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
+    const flags = attachesName ? option.split("o", 1)[0]! : option;
+    // zsh honors `c` in `+` bundles too (`zsh +bc 'git status'`).
+    const hasShortCommand = (
+      shell === "zsh" ? /^[-+][a-zA-Z]*c[a-zA-Z]*$/ : /^-[a-zA-Z]*c[a-zA-Z]*$/
+    ).test(flags);
+    if (shell === "zsh" && /^[-+][a-zA-Z]*b[a-zA-Z]*$/.test(flags)) {
+      return commandMode || hasShortCommand ? index + 1 + Number(takesValue) : null;
+    }
+    if (hasShortCommand && shell !== "fish") {
+      index += attachesName ? Number(takesValue) : (flags.match(/[oO]/g)?.length ?? 0);
+      commandMode = true;
+      continue;
+    }
     if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
       index += 1;
       continue;
     }
-    const flags = attachesName ? option.split("o", 1)[0]! : option;
-    if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(flags)) {
+    if (option === "--command" || hasShortCommand) {
       // fish takes the next token as the script even when it is `--`.
       return index + (shell !== "fish" && tokens[index + 1] === "--" ? 2 : 1);
     }
   }
-  return null;
+  return commandMode ? tokens.length : null;
 }
 
 const COMMAND_WRAPPER_OPTIONS_WITH_VALUE: Record<CommandWrapper, ReadonlySet<string>> = {
@@ -933,7 +948,13 @@ function staticProgramName(value: string): string | null {
 function leadingPowerShellLiteral(command: string): string | null {
   const input = command.trimStart();
   const quote = input[0];
-  if (quote !== '"' && quote !== "'") return staticProgramName(input.match(/^\S+/u)?.[0] ?? "");
+  if (quote !== '"' && quote !== "'") {
+    const token = input.match(/^\S+/u)?.[0] ?? "";
+    // Quotes (including PowerShell's typographic ones), escapes and subexpressions
+    // can hide a delimiter, so only cut at a delimiter that comes before any of them.
+    const stop = token.match(/[;|&'"`$({‘’‚‛“”„]/u);
+    return staticProgramName(stop && /[;|&]/u.test(stop[0]) ? token.slice(0, stop.index) : token);
+  }
 
   let value = "";
   for (let index = 1; index < input.length; index += 1) {

@@ -734,6 +734,12 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 placeholder={gt("e.g. Living room iPad")}
                 disabled={isCreatingPairingLink}
                 autoFocus
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  if (event.keyCode === 229) return;
+                  event.preventDefault();
+                  if (selectedScopes.length > 0) void handleCreatePairingLink();
+                }}
               />
             </label>
             <section className="space-y-3">
