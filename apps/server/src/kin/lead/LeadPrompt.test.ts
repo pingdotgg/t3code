@@ -5116,7 +5116,7 @@ it.effect.each([
 );
 
 it.effect(
-  "an ask answered by Zoya that steers into a running turn is not introduced as the owner's",
+  "an ask's outcome skipped from a steer leaves the owner's own message introduced as hers",
   () =>
     Effect.gen(function* () {
       const repo = yield* leadWithOwner;
@@ -5139,7 +5139,7 @@ it.effect(
         editedAt: null,
         clientMessageId: null,
       });
-      // Zoya's answer to an ask, in the card's home lane: Kin's event, not the owner's words.
+      // Zoya's answer to an ask for another lane: not quoted here, so it changes nothing.
       const answered = decodeEvent({
         _tag: "deferral.due",
         orgId,
@@ -5158,7 +5158,8 @@ it.effect(
         events: [event("owner-meanwhile"), answered],
         first: true,
       });
-      expect(steered.startsWith("The owner sent this")).toBe(false);
+      expect(steered.startsWith("The owner sent this while you were working:")).toBe(true);
+      expect(steered).not.toContain("ASK-1");
     }).pipe(Effect.provide(layer)),
 );
 

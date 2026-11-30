@@ -1051,7 +1051,6 @@ export class KinLeadPrompt extends Context.Service<
             continue;
           }
           if (event._tag === "deferral.due" && event.subject.type === "ask") {
-            fromOwner = false;
             if (event.chatId === undefined || event.chatId !== input.laneChatId) continue;
             const text = yield* askTurnText({
               orgId,
@@ -1063,8 +1062,10 @@ export class KinLeadPrompt extends Context.Service<
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.orElseSucceed(() => undefined),
             );
-            if (text !== undefined)
+            if (text !== undefined) {
+              fromOwner = false;
               events.push(quote(QUOTE_LABELS.eventData, { event: event.eventId, ask: text }, true));
+            }
             continue;
           }
           if (event._tag === "deferral.due" && event.subject.type === "question") {
