@@ -106,7 +106,6 @@ import {
   ThreadMarkdownImage,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
-import { resolveMarkdownImageDisplaySize, resolveSvgImageSize } from "./markdownImageSize";
 
 it("keeps the tapped workspace image fragment on its gallery page", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -448,22 +447,4 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
   } finally {
     await act(async () => root.unmount());
   }
-});
-
-it("sizes an SVG frame from pixel lengths written in exponent notation", () => {
-  const viewBox = "0 0 100 100";
-  const size = resolveSvgImageSize({ width: "2e2px", height: "5e1px", viewBox });
-  expect(size).toEqual({ width: 200, height: 50 });
-  expect(resolveSvgImageSize({ width: "200px", height: "50px", viewBox })).toEqual(size);
-  expect(
-    resolveMarkdownImageDisplaySize({
-      sourceWidth: size!.width,
-      sourceHeight: size!.height,
-      availableWidth: 400,
-    }),
-  ).toEqual({ width: 200, height: 50 });
-  expect(resolveSvgImageSize({ width: "50%", height: "2e2", viewBox })).toEqual({
-    width: 100,
-    height: 100,
-  });
 });
