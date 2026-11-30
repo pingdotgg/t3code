@@ -1965,6 +1965,7 @@ const makeAliasedProject = Effect.fn(function* () {
   yield* fileSystem.symlink(realProjects, path.join(directory, "git-repos"));
   return {
     workspaceRoot: path.join(directory, "git-repos", "proj"),
+    aliasedPage: path.join(directory, "git-repos", "proj", "sub", "index.html"),
     page: path.join(realProjects, "proj", "sub", "index.html"),
     styleSheet: path.join(realProjects, "proj", "sub", "style.css"),
   };
@@ -2053,6 +2054,44 @@ const layerAliasedProjectAssets = Layer.mergeAll(
 
 describe.skipIf(!symlinksSupported)("a thread's HTML page linked by its real path", () => {
   it.effect("loads its stylesheet from the thread's project opened through a symlink", () =>
+    Effect.gen(function* () {
+      const project = yield* makeAliasedProject();
+
+      const token = yield* createThreadMediaFileUrl({
+        page: project.page,
+        projectWorkspaceRoot: project.workspaceRoot,
+      });
+
+      assert.deepEqual(yield* resolveAsset(token, "style.css"), {
+        kind: "file",
+        path: project.styleSheet,
+        renderIntent: "file-preview",
+      });
+    }).pipe(Effect.provide(layerAliasedProjectAssets)),
+  );
+
+  // The link is spelled with the project's alias, as the client sends the path the agent
+  // wrote, while the file it serves sits at the same place through the alias.
+  it.effect("loads its stylesheet when the link is spelled with the project's alias", () =>
+    Effect.gen(function* () {
+      const project = yield* makeAliasedProject();
+
+      const token = yield* createThreadMediaFileUrl({
+        page: project.aliasedPage,
+        projectWorkspaceRoot: project.workspaceRoot,
+      });
+
+      assert.deepEqual(yield* resolveAsset(token, "style.css"), {
+        kind: "file",
+        path: project.styleSheet,
+        renderIntent: "file-preview",
+      });
+    }).pipe(Effect.provide(layerAliasedProjectAssets)),
+  );
+
+  // The project is registered under the alias but the link is spelled with its real path, so
+  // the client picks media-file even though the page is inside the project.
+  it.effect("loads its stylesheet when the project's alias is only on the root", () =>
     Effect.gen(function* () {
       const project = yield* makeAliasedProject();
 
