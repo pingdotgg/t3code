@@ -38,6 +38,11 @@ import { ThreadAutomationsPanel } from "../chat/ThreadAutomationsPanel";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "~/composerDraftStore";
 import { useT3ProjectFileState } from "~/hooks/useT3ProjectFileScripts";
 import {
   useProjects,
@@ -350,7 +355,13 @@ function TvStage({
   const [details, setDetails] = useState(true);
   const [picker, setPicker] = useState(false);
   const [voiceHint, setVoiceHint] = useState(false);
-  const [prompt, setPrompt] = useState("");
+  const [newThreadPrompt, setNewThreadPrompt] = useState("");
+  const savedPrompt = useComposerThreadDraft(thread).prompt;
+  const prompt = shell ? savedPrompt : newThreadPrompt;
+  function setPrompt(text: string) {
+    if (shell) useComposerDraftStore.getState().setPrompt(thread, text);
+    else setNewThreadPrompt(text);
+  }
   const [{ quickReplies }] = useTvPreferences();
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -464,7 +475,7 @@ function TvStage({
     });
     setSending(false);
     if (result._tag === "Success") {
-      setPrompt("");
+      if (!shell || readComposerDraftPrompt(thread) === prompt) setPrompt("");
       if (!shell) {
         await navigate({
           to: "/tv/$environmentId/$threadId",
@@ -710,6 +721,7 @@ function TvStage({
           project={project}
           allThreads={allThreads}
           provider={provider}
+          subagentTasks={projection?.subagents ?? []}
         />
       ) : null}
       {voice.setup.open ? (

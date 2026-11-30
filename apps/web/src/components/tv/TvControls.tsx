@@ -4,6 +4,7 @@ import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { LedQuotaMeter } from "~/components/usage/LedQuotaMeter";
 import { tvFontSize, useTvPreferences } from "./tvPreferences";
 import { cn } from "~/lib/utils";
+import { dismissTvOverlayOnClick, useTvBackHandler } from "./tvOverlayBack";
 
 export const TV_GLASS =
   "rounded-2xl border border-(--silk-glass-border) bg-(image:--silk-settings-card-bg) shadow-(--silk-settings-card-shadow)";
@@ -48,10 +49,16 @@ export function TvModal({
   children: ReactNode;
 }) {
   const [{ tvScale, nightDimming }] = useTvPreferences();
+  const dismiss = () => onOpenChange(false);
+  useTvBackHandler(open, dismiss);
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={onOpenChange} disablePointerDismissal>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-tv-backdrop backdrop-blur-sm" />
+        <Dialog.Backdrop
+          data-tv-modal-backdrop
+          className="fixed inset-0 z-50 bg-tv-backdrop backdrop-blur-sm [-webkit-app-region:no-drag]"
+          onClick={(event) => dismissTvOverlayOnClick(event, dismiss)}
+        />
         <Dialog.Popup
           className={cn(
             TV_GLASS,
@@ -68,9 +75,9 @@ export function TvModal({
         >
           <header className="flex shrink-0 items-center justify-between gap-4 border-b border-(--silk-soft-edge) px-5 py-3">
             <Dialog.Title className="text-tv-title font-semibold text-tv-ink">{title}</Dialog.Title>
-            <Dialog.Close render={<TvButton compact />}>
+            <TvButton compact onClick={(event) => dismissTvOverlayOnClick(event, dismiss)}>
               <T>Close</T>
-            </Dialog.Close>
+            </TvButton>
           </header>
           {children}
         </Dialog.Popup>

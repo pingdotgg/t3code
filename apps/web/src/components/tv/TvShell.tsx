@@ -1,12 +1,12 @@
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { Link, useLocation, useParams } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { lastServerRoundTripMs, minuteTick } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import {
-  CircleDotIcon,
-  MessageSquareIcon,
+  CircleAlertIcon,
+  MessageSquareTextIcon,
   SettingsIcon,
   ActivityIcon,
   MoonIcon,
@@ -36,6 +36,8 @@ import {
   useTvPreferences,
 } from "./tvPreferences";
 import { TV_GLASS, TvButton } from "./TvControls";
+import { TvTaskAlertLayer, useTvTaskAlerts } from "./TvTaskAlerts";
+import { TvBackContext, useTvBackStack } from "./tvOverlayBack";
 
 const TvAmbientScreensaver = lazy(() => import("./TvAmbientScreensaver"));
 const IDLE_ACTIVITY = ["pointermove", "pointerdown", "touchstart", "keydown", "wheel"] as const;
@@ -47,13 +49,13 @@ declare global {
 }
 
 const NAVIGATION = [
-  { to: "/tv", label: msg("Threads", { $context: "tv navigation" }), icon: MessageSquareIcon },
+  { to: "/tv", label: msg("Threads", { $context: "tv navigation" }), icon: MessageSquareTextIcon },
   {
     to: "/tv/pull-requests",
     label: msg("PRs", { $context: "tv navigation" }),
     icon: PullRequestGlyph.pullRequest,
   },
-  { to: "/tv/issues", label: msg("Issues", { $context: "tv navigation" }), icon: CircleDotIcon },
+  { to: "/tv/issues", label: msg("Issues", { $context: "tv navigation" }), icon: CircleAlertIcon },
   { to: "/tv/usage", label: msg("Usage", { $context: "tv navigation" }), icon: ActivityIcon },
   { to: "/tv/settings", label: msg("Settings", { $context: "tv navigation" }), icon: SettingsIcon },
 ] as const;
@@ -65,10 +67,26 @@ export function TvShell({ children, paired = true }: { children: ReactNode; pair
     overscanSafeArea,
     nightDimming,
     keepScreenOn,
+    completionSoundEnabled,
     screensaverIdleMinutes,
     screensaverIntervalSeconds,
   } = preferences[0];
   const [standby, setStandby] = useState(false);
+  const back = useTvBackStack();
+  const navigate = useNavigate();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- standby owns Back even while the screensaver bundle loads
+  useLayoutEffect(() => {
+    if (paired && standby) return back.registerTvBackHandler(() => setStandby(false));
+  }, [back, paired, standby]);
+  const { alerts, dismiss } = useTvTaskAlerts(paired, completionSoundEnabled);
+  function openAlertThread(thread: ScopedThreadRef) {
+    setStandby(false);
+    void navigate({ to: "/tv/$environmentId/$threadId", params: thread });
+  }
+  const notifications =
+    paired && alerts.length > 0 ? (
+      <TvTaskAlertLayer alerts={alerts} dismiss={dismiss} onOpen={openAlertThread} />
+    ) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep body portals dark even when the app theme reapplies on system changes
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -91,17 +109,62 @@ export function TvShell({ children, paired = true }: { children: ReactNode; pair
       root.style.setProperty("color-scheme", scheme, schemePriority);
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirror the persisted preference into the HarmonyOS window bridge
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- apply the persisted preference to the native and browser screen locks
   useEffect(() => {
-    window.y3HarmonyTv?.setKeepScreenOn?.(keepScreenOn);
+    try {
+      window.y3HarmonyTv?.setKeepScreenOn?.(keepScreenOn);
+    } catch {
+      // An older ArkWeb shell or a restricted page may not expose the proxy.
+    }
+    const wakeLock = navigator.wakeLock;
+    if (!keepScreenOn || !wakeLock) return;
+    let active = true;
+    let requesting = false;
+    let lock: WakeLockSentinel | undefined;
+    function release() {
+      const previous = lock;
+      lock = undefined;
+      if (previous && !previous.released) void previous.release().catch(() => {});
+    }
+    async function sync() {
+      if (document.hidden) {
+        release();
+        return;
+      }
+      if (requesting || (lock && !lock.released)) return;
+      requesting = true;
+      try {
+        const next = await wakeLock.request("screen");
+        if (!active || document.hidden) await next.release();
+        else lock = next;
+      } catch {
+        // Insecure LAN origins and some platforms deny Wake Lock; ArkWeb uses the native bridge.
+      }
+      requesting = false;
+    }
+    document.addEventListener("visibilitychange", sync);
+    void sync();
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", sync);
+      release();
+    };
   }, [keepScreenOn]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- track browser input and visibility to start standby after inactivity
   useEffect(() => {
     if (!paired || standby || screensaverIdleMinutes === 0) return;
     const interval = screensaverIdleMinutes * 60_000;
     let lastActivity = 0;
+    let hidden = document.hidden;
     let timer: number | undefined;
-    function markActivity() {
+    let pointer: { x: number; y: number } | undefined;
+    function markActivity(event: Event) {
+      if (!event.isTrusted || document.hidden) return;
+      if (event.type === "pointermove" && event instanceof MouseEvent) {
+        const { clientX: x, clientY: y } = event;
+        if (pointer?.x === x && pointer.y === y) return;
+        pointer = { x, y };
+      }
       lastActivity = performance.now();
     }
     function checkIdle() {
@@ -112,17 +175,22 @@ export function TvShell({ children, paired = true }: { children: ReactNode; pair
     }
     function reset() {
       window.clearTimeout(timer);
-      markActivity();
+      lastActivity = performance.now();
       checkIdle();
+    }
+    function onVisibilityChange() {
+      if (hidden === document.hidden) return;
+      hidden = document.hidden;
+      reset();
     }
     reset();
     const options = { capture: true, passive: true };
     for (const event of IDLE_ACTIVITY) window.addEventListener(event, markActivity, options);
-    document.addEventListener("visibilitychange", reset);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.clearTimeout(timer);
       for (const event of IDLE_ACTIVITY) window.removeEventListener(event, markActivity, options);
-      document.removeEventListener("visibilitychange", reset);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [paired, screensaverIdleMinutes, standby]);
   return (
@@ -140,25 +208,30 @@ export function TvShell({ children, paired = true }: { children: ReactNode; pair
           } as CSSProperties
         }
       >
-        <div className="tv-chassis relative flex h-full w-full gap-3 overflow-hidden rounded-tv-chassis border border-tv-frame-edge p-2 text-tv-base 2xl:p-3">
-          {paired ? <TvNavigation onStandby={() => setStandby(true)} /> : null}
-          {children}
-          {paired && standby ? (
-            <Suspense fallback={null}>
-              <TvAmbientScreensaver
-                intervalSeconds={screensaverIntervalSeconds}
-                overscanSafeArea={overscanSafeArea}
-                onWake={() => setStandby(false)}
+        <TvBackContext value={back}>
+          <div className="tv-chassis relative flex h-full w-full gap-3 overflow-hidden rounded-tv-chassis border border-tv-frame-edge p-2 text-tv-base 2xl:p-3">
+            {paired ? <TvNavigation onStandby={() => setStandby(true)} /> : null}
+            {children}
+            {paired && standby ? (
+              <Suspense fallback={notifications}>
+                <TvAmbientScreensaver
+                  intervalSeconds={screensaverIntervalSeconds}
+                  overscanSafeArea={overscanSafeArea}
+                  onWake={() => setStandby(false)}
+                  notifications={notifications}
+                />
+              </Suspense>
+            ) : (
+              notifications
+            )}
+            {nightDimming > 0 ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-20 bg-black opacity-(--tv-dimming)"
               />
-            </Suspense>
-          ) : null}
-          {nightDimming > 0 ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-20 bg-black opacity-(--tv-dimming)"
-            />
-          ) : null}
-        </div>
+            ) : null}
+          </div>
+        </TvBackContext>
       </main>
     </TvPreferencesContext>
   );
@@ -169,10 +242,14 @@ function TvNavigation({ onStandby }: { onStandby: () => void }) {
   const messages = useMessages();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { environmentId } = useParams({ strict: false });
+  const workbenchEnvironment = useLocation({
+    select: (location) =>
+      location.pathname === "/tv/files" ? location.search.tvEnvironmentId : undefined,
+  });
   const { environments } = useEnvironments();
   const [{ preferredHost }] = useTvPreferences();
   const activeEnvironment =
-    environments.find((entry) => entry.environmentId === environmentId) ??
+    environments.find((entry) => entry.environmentId === (environmentId ?? workbenchEnvironment)) ??
     environments.find((entry) => entry.environmentId === preferredHost && entry.entry.enabled) ??
     environments.find((entry) => entry.connection.phase === "connected");
   const pullRequests = usePullRequestHostList(
@@ -218,7 +295,7 @@ function TvNavigation({ onStandby }: { onStandby: () => void }) {
       </span>
       <nav
         aria-label={gt("TV navigation")}
-        className="flex w-full flex-1 flex-col gap-2 overflow-y-auto"
+        className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto scrollbar-gutter-both px-0.5 py-1"
       >
         {NAVIGATION.map(({ to, label, icon: Icon }) => {
           const active =
@@ -233,17 +310,14 @@ function TvNavigation({ onStandby }: { onStandby: () => void }) {
             <Link
               key={to}
               to={to}
-              aria-current={active ? "page" : false}
-              className={cn(
-                "relative flex min-h-14 touch-manipulation flex-col items-center justify-center gap-1 rounded-xl border border-transparent text-center text-tv-small font-medium text-tv-ink hover:bg-(--silk-surface-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--silk-violet)",
-                active &&
-                  "silk-hairline-top border-(--silk-selection-edge) bg-tv-selection text-(--silk-violet)",
-              )}
+              inactiveProps={{ "aria-current": active ? "page" : false }}
+              activeOptions={{ exact: true, includeSearch: false }}
+              className="tv-rail-item relative flex size-[66px] shrink-0 touch-manipulation flex-col items-center justify-center gap-1 border text-center text-tv-small font-semibold text-tv-ink"
             >
-              <Icon className="size-5" aria-hidden="true" />
+              <Icon className="size-6" aria-hidden="true" />
               {messages(label)}
               {count > 0 ? (
-                <span className="absolute top-1 end-1 rounded-full bg-(--silk-cta-foreground) px-1 text-xs text-(--silk-rose)">
+                <span className="tv-rail-count absolute -top-0.5 -end-0.5 min-w-5 rounded-full px-1 text-xs tabular-nums">
                   {count}
                   {more ? "+" : null}
                 </span>

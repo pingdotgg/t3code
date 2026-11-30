@@ -23,6 +23,7 @@ import { Route as TvUsageRouteImport } from './routes/tv.usage'
 import { Route as TvSettingsRouteImport } from './routes/tv.settings'
 import { Route as TvPullRequestsRouteImport } from './routes/tv.pull-requests'
 import { Route as TvIssuesRouteImport } from './routes/tv.issues'
+import { Route as TvFilesRouteImport } from './routes/tv.files'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
@@ -130,6 +131,11 @@ const TvPullRequestsRoute = TvPullRequestsRouteImport.update({
 const TvIssuesRoute = TvIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
+  getParentRoute: () => TvRoute,
+} as any)
+const TvFilesRoute = TvFilesRouteImport.update({
+  id: '/files',
+  path: '/files',
   getParentRoute: () => TvRoute,
 } as any)
 const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
@@ -353,6 +359,7 @@ export interface FileRoutesByFullPath {
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/files': typeof TvFilesRoute
   '/tv/issues': typeof TvIssuesRoute
   '/tv/pull-requests': typeof TvPullRequestsRoute
   '/tv/settings': typeof TvSettingsRoute
@@ -405,6 +412,7 @@ export interface FileRoutesByTo {
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/files': typeof TvFilesRoute
   '/tv/issues': typeof TvIssuesRoute
   '/tv/pull-requests': typeof TvPullRequestsRoute
   '/tv/settings': typeof TvSettingsRoute
@@ -461,6 +469,7 @@ export interface FileRoutesById {
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
+  '/tv/files': typeof TvFilesRoute
   '/tv/issues': typeof TvIssuesRoute
   '/tv/pull-requests': typeof TvPullRequestsRoute
   '/tv/settings': typeof TvSettingsRoute
@@ -518,6 +527,7 @@ export interface FileRouteTypes {
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
+    | '/tv/files'
     | '/tv/issues'
     | '/tv/pull-requests'
     | '/tv/settings'
@@ -570,6 +580,7 @@ export interface FileRouteTypes {
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
+    | '/tv/files'
     | '/tv/issues'
     | '/tv/pull-requests'
     | '/tv/settings'
@@ -625,6 +636,7 @@ export interface FileRouteTypes {
     | '/_chat/usage'
     | '/_chat/workflows'
     | '/projects/$projectKey'
+    | '/tv/files'
     | '/tv/issues'
     | '/tv/pull-requests'
     | '/tv/settings'
@@ -776,6 +788,13 @@ declare module '@tanstack/react-router' {
       path: '/issues'
       fullPath: '/tv/issues'
       preLoaderRoute: typeof TvIssuesRouteImport
+      parentRoute: typeof TvRoute
+    }
+    '/tv/files': {
+      id: '/tv/files'
+      path: '/files'
+      fullPath: '/tv/files'
+      preLoaderRoute: typeof TvFilesRouteImport
       parentRoute: typeof TvRoute
     }
     '/projects/$projectKey': {
@@ -1148,6 +1167,7 @@ const ChatRouteChildren: ChatRouteChildren = {
 const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 
 interface TvRouteChildren {
+  TvFilesRoute: typeof TvFilesRoute
   TvIssuesRoute: typeof TvIssuesRoute
   TvPullRequestsRoute: typeof TvPullRequestsRoute
   TvSettingsRoute: typeof TvSettingsRoute
@@ -1157,6 +1177,7 @@ interface TvRouteChildren {
 }
 
 const TvRouteChildren: TvRouteChildren = {
+  TvFilesRoute: TvFilesRoute,
   TvIssuesRoute: TvIssuesRoute,
   TvPullRequestsRoute: TvPullRequestsRoute,
   TvSettingsRoute: TvSettingsRoute,

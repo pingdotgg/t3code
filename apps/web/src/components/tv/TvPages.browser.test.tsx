@@ -335,6 +335,33 @@ it("keeps PR rows and diff separate at 720p, and disables read-only mutations", 
   await expect.element(screen.getByRole("button", { name: "Merge PR" })).toBeDisabled();
 });
 
+it("lights touch-size TV controls and retains the same hover rule outside media queries", async () => {
+  await using _viewport = await tvTestViewport();
+  await using screen = await render(
+    <TvShell>
+      <TvIssuesPage />
+    </TvShell>,
+    { router: "/tv/issues" },
+  );
+  const refresh = screen.getByRole("button", { name: "Refresh", exact: true });
+  await userEvent.hover(refresh);
+  await vi.waitFor(() => {
+    expect(getComputedStyle(refresh.element()).borderTopColor).toBe("rgba(218, 192, 255, 0.52)");
+    expect(getComputedStyle(refresh.element()).boxShadow).toContain("rgba(139, 92, 246, 0.22)");
+  });
+  const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]);
+  expect(
+    rules.some(
+      (rule) =>
+        rule instanceof CSSStyleRule &&
+        rule.selectorText.includes("data-tv-surface") &&
+        rule.selectorText.includes(":hover") &&
+        rule.selectorText.includes('[role="option"]') &&
+        rule.style.borderColor === "rgba(218, 192, 255, 0.52)",
+    ),
+  ).toBe(true);
+});
+
 it("keeps issue rows separate and dispatch visible beside a long Markdown description at 720p", async () => {
   await using _viewport = await tvTestViewport();
   await using screen = await render(
@@ -354,7 +381,11 @@ it("keeps issue rows separate and dispatch visible beside a long Markdown descri
   await expect.element(hosts).toBeVisible();
   expectInside(hosts.element());
   expectDarkTvPopup(hosts.element());
-  await userEvent.click(dispatch);
+  const { x, y, width, height } = dispatch.element().getBoundingClientRect();
+  const position = { x: x + width / 2, y: y + height / 2 };
+  const backdrop = document.elementFromPoint(position.x, position.y);
+  expect(backdrop?.hasAttribute("data-tv-select-backdrop")).toBe(true);
+  await page.elementLocator(backdrop!).click({ position });
   await expect.element(hosts).not.toBeInTheDocument();
   expectStackedRows(screen.getByRole("button", { name: /^#\d+ · TV/ }).elements());
   await userEvent.click(screen.getByRole("button", { name: "In progress", exact: true }));
@@ -434,6 +465,12 @@ it("opens dark standby settings above the bottom edge in a light document at 720
     { router: "/tv/settings" },
   );
   await screen.getByRole("button", { name: "TV display and appearance" }).click();
+  const sound = screen.getByRole("button", { name: "Task completion sound" });
+  await expect.element(sound).toHaveAttribute("aria-pressed", "true");
+  await sound.click();
+  await expect.element(sound).toHaveAttribute("aria-pressed", "false");
+  expect(JSON.parse(localStorage.getItem(key)!).completionSoundEnabled).toBe(false);
+  await expect.element(screen.getByRole("button", { name: "Preview chime" })).toBeEnabled();
   expect(screen.container.querySelector("select")).toBeNull();
   for (const [name, option] of [
     ["Enter standby after", "10 min"],
@@ -540,6 +577,13 @@ it("switches the TV display language immediately and saves it as a client settin
   await expect.element(screen.getByRole("heading", { name: "大屏字号与外观" })).toBeVisible();
   expect(document.documentElement.lang).toBe("zh");
   expect(readBrowserClientSettings()?.language).toBe("zh");
+  await expect.element(screen.getByRole("link", { name: /议题/ })).toBeVisible();
+  const settings = screen.getByRole("link", { name: "设置" }).element();
+  const indicator = getComputedStyle(settings, "::before");
+  expect(indicator.width).toBe("3.5px");
+  expect(indicator.height).toBe("32px");
+  expect(indicator.backgroundImage).toContain("rgb(255, 179, 221)");
+  expect(indicator.backgroundImage).toContain("rgb(120, 232, 250)");
 
   const localizedLanguage = screen.getByRole("group", { name: "语言" });
   await userEvent.click(localizedLanguage.getByRole("button", { name: "English" }));

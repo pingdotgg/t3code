@@ -11,7 +11,8 @@ const MUTED = '#bcb3cc';
 const ERROR = '#ffc4cc';
 const SURFACE = '#382b51';
 const RESUME_EVENT = 'window.dispatchEvent(new CustomEvent("y3-tv-resume"));';
-const WAKE_AMBIENT = '(() => { const dialog = document.querySelector("dialog[data-tv-ambient][open]"); ' +
+const HANDLE_TV_BACK = '(() => { if (typeof window.y3TvBack === "function") return window.y3TvBack(); ' +
+  'const dialog = document.querySelector("dialog[data-tv-ambient][open]"); ' +
   'return dialog ? !dialog.dispatchEvent(new Event("cancel", { cancelable: true })) : false; })()';
 
 interface TvWebProxyUrl {
@@ -288,9 +289,9 @@ struct Index {
       }
     };
     try {
-      // Ask the standby overlay to handle Back before popping the last web page.
+      // Let the current TV overlay consume Back before traversing web history.
       session.controller.runJavaScript('location.origin === ' + JSON.stringify(session.origin) +
-        ' && ' + WAKE_AMBIENT).then((result: string) => finish(result === 'true')).catch(() => finish(false));
+        ' && ' + HANDLE_TV_BACK).then((result: string) => finish(result === 'true')).catch(() => finish(false));
     } catch {
       finish(false);
     }

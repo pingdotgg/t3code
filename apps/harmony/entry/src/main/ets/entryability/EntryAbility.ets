@@ -33,7 +33,6 @@ export default class EntryAbility extends UIAbility {
           this.applyKeepScreenOn(enabled);
         }
       };
-      this.applyKeepScreenOn(!this.wasBackgrounded && this.keepScreenOn);
       await mainWindow.setWindowLayoutFullScreen(true).catch(() => {
         hilog.warn(0, LOG_TAG, 'Cannot enable fullscreen layout');
       });
@@ -45,6 +44,7 @@ export default class EntryAbility extends UIAbility {
     }
     try {
       await stage.loadContent('pages/Index');
+      await this.applyKeepScreenOn(!this.wasBackgrounded && this.keepScreenOn);
     } catch {
       hilog.error(0, LOG_TAG, 'Cannot load the TV shell');
     }

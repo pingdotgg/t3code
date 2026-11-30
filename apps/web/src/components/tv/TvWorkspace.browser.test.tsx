@@ -1,7 +1,13 @@
+import { createBrowserHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthFilesystemReadScope,
+  EnvironmentId,
+  NodeId,
   ProjectId,
+  ThreadId,
+  type OrchestrationV2Subagent,
   type ScopedThreadRef,
   type VcsStatusResult,
 } from "@t3tools/contracts";
@@ -27,13 +33,38 @@ import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "~/test-fixtures";
 import { applyThemeColorPreview, getStandardThemeColors } from "~/themePalette";
 
-const workspace = vi.hoisted(() => ({ withThread: false }));
+const workspace = vi.hoisted(() => ({
+  withThread: false,
+  canAddProject: false,
+  projects: [] as EnvironmentProject[],
+  children: [] as ReturnType<typeof tvTestThread>[],
+  subagents: [] as OrchestrationV2Subagent[],
+  createProject: vi.fn(),
+  bindProject: vi.fn(),
+}));
+
+const projectHosts = [
+  {
+    environmentId: EnvironmentId.make("tv-test-secondary"),
+    label: "Workshop host",
+    entry: { enabled: true, target: { _tag: "PrimaryConnectionTarget" } },
+    connection: { phase: "connected" },
+  },
+  {
+    environmentId: tvTestId,
+    label: "Living room host",
+    entry: { enabled: true, target: { _tag: "RemoteConnectionTarget" } },
+    connection: { phase: "connected" },
+  },
+];
 
 function threadScenario() {
   workspace.withThread = true;
   return {
     [Symbol.dispose]() {
       workspace.withThread = false;
+      workspace.children = [];
+      workspace.subagents = [];
     },
   };
 }
@@ -71,9 +102,10 @@ const sidebarThreads = [
 
 vi.mock("~/state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/entities")>()),
-  useProjects: () => (workspace.withThread ? sidebarProjects : []),
+  useProjects: () => [...(workspace.withThread ? sidebarProjects : []), ...workspace.projects],
   useHiddenThreadKeys: () => new Set(),
-  useQuietThreadShells: () => (workspace.withThread ? sidebarThreads : []),
+  useQuietThreadShells: () =>
+    workspace.withThread ? [...sidebarThreads, ...workspace.children] : [],
   useQuietThreadShell: (ref: ScopedThreadRef | null) => (ref ? tvTestThread() : null),
   useThreadStatus: () => "empty",
   useQuietThreadProjection: (ref: ScopedThreadRef | null) => {
@@ -81,6 +113,7 @@ vi.mock("~/state/entities", async (importOriginal) => ({
     return {
       projection: {
         ...makeThreadProjectionFixture(),
+        subagents: workspace.subagents,
         providerTurns: [
           {
             tokenUsage: {
@@ -104,7 +137,7 @@ vi.mock("~/state/entities", async (importOriginal) => ({
 vi.mock("../ThreadRouteView", () => ({ useOpenThreadFamily: () => {} }));
 vi.mock("~/state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/environments")>()),
-  useEnvironments: () => ({ environments: [] }),
+  useEnvironments: () => ({ environments: workspace.canAddProject ? projectHosts : [] }),
   useConnectedEnvironmentIds: () => [],
   useEnvironment: () => ({ label: "Living room host" }),
   useEnvironmentIdentities: () => [{ environmentId: tvTestId, label: "Living room host" }],
@@ -114,6 +147,8 @@ vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
   useEnvironmentScope: (_id: unknown, scope: string) =>
     workspace.withThread && scope !== AuthFilesystemReadScope,
+  useEnvironmentsWithScope: () =>
+    new Set(workspace.canAddProject ? projectHosts.map(({ environmentId }) => environmentId) : []),
 }));
 vi.mock("~/state/vcs", async (importOriginal) => {
   const original = await importOriginal<typeof import("~/state/vcs")>();
@@ -144,7 +179,29 @@ vi.mock("~/state/query", () => ({
     refresh: () => {},
   }),
 }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("~/state/projects", async (importOriginal) => {
+  const original = await importOriginal<typeof import("~/state/projects")>();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...original,
+    projectEnvironment: {
+      ...original.projectEnvironment,
+      createNew: { ...original.projectEnvironment.createNew, permissionAtom: () => allowed },
+    },
+  };
+});
+vi.mock("~/state/use-atom-command", async () => {
+  const { projectEnvironment } = await import("~/state/projects");
+  return {
+    useAtomCommand: (command: unknown) =>
+      command === projectEnvironment.createNew
+        ? workspace.createProject
+        : command === projectEnvironment.create
+          ? workspace.bindProject
+          : vi.fn(),
+  };
+});
 vi.mock("~/state/sourceControlActions", () => ({
   useGitStackedAction: () => ({}),
   useVcsInitAction: () => ({}),
@@ -159,6 +216,103 @@ vi.mock("~/state/issues", () => ({ useIssueList: () => ({ answers: [] }) }));
 vi.mock("~/state/pullRequests", () => ({ usePullRequestHostList: () => ({ data: null }) }));
 vi.mock("../chat/ThreadAutomationsPanel", () => ({ ThreadAutomationsPanel: () => null }));
 
+it("opens the workbench with the active conversation and project next to Git actions", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  const thread = tvTestThread();
+  const selected = scopeThreadRef(thread.environmentId, thread.id);
+  await using screen = await render(
+    <TvShell>
+      <TvWorkspace selected={selected} />
+    </TvShell>,
+    {
+      router: `/tv/${selected.environmentId}/${selected.threadId}`,
+    },
+  );
+  const link = screen.getByRole("link", { name: "Files and Git workbench" });
+  const url = new URL(link.element().getAttribute("href")!, window.location.origin);
+  expect(url.pathname).toBe("/tv/files");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    tvEnvironmentId: selected.environmentId,
+    tvThreadId: selected.threadId,
+    tvProjectId: thread.projectId,
+  });
+  await link.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/tv/files"));
+});
+
+it("dismisses the model picker without leaving the current TV route", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  await page.viewport(1920, 1080);
+  const previousUrl = window.location.href;
+  const previousState = window.history.state;
+  window.history.replaceState(null, "", "/tv/pull-requests");
+  const history = createBrowserHistory();
+  using _history = {
+    [Symbol.dispose]() {
+      history.destroy();
+      window.history.replaceState(previousState, "", previousUrl);
+    },
+  };
+  const thread = tvTestThread();
+  await using screen = await render(
+    <TvShell>
+      <TvWorkspace selected={scopeThreadRef(thread.environmentId, thread.id)} />
+    </TvShell>,
+    { router: history },
+  );
+  const router = screen.router!;
+  await screen.getByRole("link", { name: "Threads" }).click();
+  await expect
+    .element(screen.getByRole("link", { name: "Threads" }))
+    .toHaveAttribute("aria-current", "page");
+  const url = window.location.href;
+  const state = window.history.state;
+  const prs = screen.getByRole("link", { name: "PRs" }).element();
+  const trigger = screen.getByRole("button", { name: /Codex.*GPT/ });
+  const picker = page.getByRole("dialog", { name: "Choose an agent model and effort" });
+  async function openPicker() {
+    await trigger.click();
+    await expect.element(picker).toBeVisible();
+  }
+  async function expectDismissedOnCurrentRoute() {
+    await expect.element(picker).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(window.location.href).toBe(url));
+    expect(router.state.location.pathname).toBe("/tv");
+    expect(window.history.state).toEqual(state);
+  }
+
+  await openPicker();
+  window.history.back();
+  await expectDismissedOnCurrentRoute();
+
+  await openPicker();
+  expect(window.y3TvBack?.()).toBe(true);
+  await expectDismissedOnCurrentRoute();
+  expect(window.y3TvBack?.()).toBe(false);
+
+  await openPicker();
+  const bounds = prs.getBoundingClientRect();
+  const position = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  const backdrop = document.elementFromPoint(position.x, position.y);
+  expect(backdrop?.hasAttribute("data-tv-modal-backdrop")).toBe(true);
+  backdrop?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  await expect.element(picker).toBeVisible();
+  await page.elementLocator(backdrop!).click({ position });
+  await expectDismissedOnCurrentRoute();
+
+  await openPicker();
+  await picker.getByRole("button", { name: "Close" }).click();
+  await expectDismissedOnCurrentRoute();
+
+  window.history.back();
+  await expect
+    .element(screen.getByRole("link", { name: "PRs" }))
+    .toHaveAttribute("aria-current", "page");
+  expect(window.location.pathname).toBe("/tv/pull-requests");
+});
+
 it("keeps the workspace, highlighted code, portaled menus, and model picker dark over a light app theme", async () => {
   using _thread = threadScenario();
   await using _viewport = await tvTestViewport();
@@ -166,6 +320,7 @@ it("keeps the workspace, highlighted code, portaled menus, and model picker dark
   using _theme = { [Symbol.dispose]: () => refreshTheme() };
   await getSyntaxHighlighterPromise("ts");
   const root = document.documentElement;
+  const originalColorScheme = root.style.colorScheme;
   const thread = tvTestThread();
   await using screen = await render(
     <TvShell>
@@ -181,10 +336,13 @@ it("keeps the workspace, highlighted code, portaled menus, and model picker dark
   expect(root.style.colorScheme).toBe("dark");
   expect(getComputedStyle(shell).backgroundImage).toContain("radial-gradient");
   const codeBlock = screen.container.querySelector('.chat-markdown-codeblock[data-language="ts"]')!;
-  expect(getComputedStyle(codeBlock).backgroundColor).toBe("rgb(12, 11, 22)");
-  await vi.waitFor(() => expect(codeBlock.querySelector("pre.shiki")).toHaveClass("pierre-dark"));
+  expect(getComputedStyle(codeBlock).backgroundColor).toBe("rgb(14, 10, 28)");
+  await vi.waitFor(() => {
+    const pre = codeBlock.querySelector(".chat-markdown-shiki pre");
+    expect(pre && getComputedStyle(pre).color).toBe("rgb(250, 250, 250)");
+  });
   const tokenColors = new Set(
-    [...codeBlock.querySelectorAll("pre.shiki .line span")].map(
+    [...codeBlock.querySelectorAll(".chat-markdown-shiki code span[style]")].map(
       (token) => getComputedStyle(token).color,
     ),
   );
@@ -204,6 +362,8 @@ it("keeps the workspace, highlighted code, portaled menus, and model picker dark
     "#f5f1ff",
   );
   await userEvent.keyboard("{Escape}");
+  await expect.element(gitMenu).not.toBeInTheDocument();
+  expect(window.y3TvBack?.()).toBe(false);
   const context = details.getByRole("heading", { name: "Context window" });
   expectInside(context.element(), details.element());
   expectInside(details.getByRole("meter", { name: "Context window" }).element(), details.element());
@@ -222,7 +382,8 @@ it("keeps the workspace, highlighted code, portaled menus, and model picker dark
   const displayMenu = page.getByRole("dialog", { name: "Display items" });
   await expect.element(displayMenu).toBeVisible();
   expectDarkTvPopup(displayMenu.element());
-  await userEvent.keyboard("{Escape}");
+  expect(window.y3TvBack?.()).toBe(true);
+  await expect.element(displayMenu).not.toBeInTheDocument();
 
   const model = screen.getByRole("button", { name: /Codex · GPT-6.2 Sol · Low/ });
   const quick = screen.getByRole("button", { name: "Continue" }).element();
@@ -257,7 +418,74 @@ it("keeps the workspace, highlighted code, portaled menus, and model picker dark
   await screen.unmount();
   expect(root.classList.contains("dark")).toBe(false);
   expect(root.dataset.tvSurface).toBeUndefined();
-  expect(root.style.colorScheme).toBe("light");
+  expect(root.style.colorScheme).toBe(originalColorScheme);
+});
+
+it("shows live and completed subagent status with provider brands and navigable rows", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  const parent = tvTestThread();
+  const ref = scopeThreadRef(parent.environmentId, parent.id);
+  const live = tvTestThread(99);
+  workspace.children = [
+    {
+      ...live,
+      title: "Working agent",
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+      },
+      source: { ...live.source, activityRunStatus: "starting" },
+    },
+  ];
+  const completed = ThreadId.make("completed-child");
+  workspace.subagents = [
+    {
+      id: NodeId.make("finished-agent"),
+      threadId: parent.id,
+      parentNodeId: NodeId.make("parent-agent"),
+      runId: null,
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: tvTestProvider.driver,
+      providerInstanceId: tvTestProvider.instanceId,
+      providerThreadId: null,
+      childThreadId: completed,
+      nativeTaskRef: null,
+      prompt: "Run the checks",
+      title: "Finished agent",
+      model: null,
+      status: "completed",
+      result: null,
+      startedAt: null,
+      completedAt: live.source.updatedAt,
+      updatedAt: live.source.updatedAt,
+    },
+  ];
+  await using screen = await render(
+    <TvShell>
+      <TvWorkspace selected={ref} />
+    </TvShell>,
+    { router: "/tv" },
+  );
+  const details = screen.getByRole("complementary", { name: "Thread details" });
+  await details.getByText("1 active · 2 total").click();
+  const running = details.getByRole("link", { name: /Working agent/ });
+  const done = details.getByRole("link", { name: /Finished agent/ });
+  await expect.element(running.getByRole("img", { name: "Codex" })).toBeVisible();
+  await expect.element(done.getByRole("img", { name: "Codex" })).toBeVisible();
+  const runningBadge = running.getByText("Running", { exact: true });
+  const doneBadge = done.getByText("Done", { exact: true });
+  await expect.element(runningBadge).toBeVisible();
+  await expect.element(doneBadge).toBeVisible();
+  expect(getComputedStyle(runningBadge.element()).color).not.toBe(
+    getComputedStyle(doneBadge.element()).color,
+  );
+  await done.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/tv/tv-test/completed-child"),
+  );
 });
 
 it("lists threads flat by pin and activity, filters by project icon, and pages the settled shelf", async () => {
@@ -336,6 +564,107 @@ it("lists threads flat by pin and activity, filters by project icon, and pages t
   await popover.getByRole("button", { name: "No project", exact: true }).click();
   await expect.element(currentLinks).toHaveLength(1);
   await expect.element(list.getByRole("link", { name: /Unattached work/ })).toBeVisible();
+});
+
+it("adds a project from the filter using the active host or a selected host folder", async () => {
+  using _thread = threadScenario();
+  await using _viewport = await tvTestViewport();
+  workspace.canAddProject = true;
+  using _projects = {
+    [Symbol.dispose]() {
+      workspace.canAddProject = false;
+      workspace.projects = [];
+      workspace.createProject.mockReset();
+      workspace.bindProject.mockReset();
+    },
+  };
+  const managed = {
+    ...tvTestProjects[0]!,
+    id: ProjectId.make("project-orbit"),
+    title: "Orbit",
+    workspaceRoot: "/repo/orbit",
+    projectIcon: { kind: "monogram", text: "OR", color: "blue" } as const,
+  };
+  workspace.createProject.mockImplementation(async () => {
+    workspace.projects = [managed];
+    return {
+      _tag: "Success",
+      value: { projectId: managed.id, workspaceRoot: managed.workspaceRoot },
+    };
+  });
+  workspace.bindProject.mockImplementation(async ({ environmentId, input }) => {
+    const bound = {
+      ...managed,
+      environmentId,
+      id: input.projectId,
+      title: input.title,
+      workspaceRoot: input.workspaceRoot,
+    };
+    workspace.projects = [...workspace.projects, bound];
+    return { _tag: "Success", value: bound };
+  });
+  const thread = tvTestThread();
+  const tv = () => (
+    <TvShell>
+      <TvWorkspace selected={scopeThreadRef(thread.environmentId, thread.id)} />
+    </TvShell>
+  );
+  await using screen = await render(tv(), { router: "/tv" });
+  const filter = screen.getByRole("button", { name: "Filter by project" });
+  const popover = page.getByRole("dialog", { name: "Filter by project" });
+  const add = popover.getByRole("button", { name: "Add project" });
+  const modal = page.getByRole("dialog", { name: "Add project" });
+  await filter.click();
+  await expect.element(add).toBeVisible();
+  expect(window.y3TvBack?.()).toBe(true);
+  await expect.element(popover).not.toBeInTheDocument();
+  await filter.click();
+  expect(add.element().nextElementSibling).toBe(
+    popover.getByRole("button", { name: "All projects" }).element(),
+  );
+  await add.click();
+  await expect.element(modal).toBeVisible();
+  const host = modal.getByRole("combobox", { name: "Host" });
+  const title = modal.getByRole("textbox", { name: "Project name" });
+  const path = modal.getByRole("textbox", { name: "Host folder path" });
+  const submit = modal.getByRole("button", { name: "Create project" });
+  await expect.element(host).toHaveTextContent("Living room host");
+  await host.click();
+  const listbox = page.getByRole("listbox", { name: "Host" });
+  await expect.element(listbox).toBeVisible();
+  expect(window.y3TvBack?.()).toBe(true);
+  await expect.element(listbox).not.toBeInTheDocument();
+  await expect.element(modal).toBeVisible();
+  await expect.element(submit).toBeDisabled();
+  expectInside(modal.element());
+  expect(getComputedStyle(modal.element()).backgroundColor).toBe("rgb(25, 19, 39)");
+  await title.fill(" Orbit ");
+  await submit.click();
+  await expect.element(modal).not.toBeInTheDocument();
+  expect(workspace.createProject).toHaveBeenCalledExactlyOnceWith({
+    environmentId: tvTestId,
+    input: { name: "Orbit" },
+  });
+  await screen.rerender(tv());
+  await filter.click();
+  const orbit = popover.getByRole("button", { name: /Orbit/ });
+  await expect.element(orbit).toHaveAttribute("aria-pressed", "true");
+  await expect.element(orbit.getByText("OR", { exact: true })).toBeVisible();
+  await add.click();
+  await host.click();
+  await page.getByRole("option", { name: "Workshop host" }).click();
+  await title.fill("Existing folder");
+  await path.fill("/mnt/projects/attached");
+  await submit.click();
+  await expect.element(modal).not.toBeInTheDocument();
+  expect(workspace.bindProject).toHaveBeenCalledExactlyOnceWith({
+    environmentId: projectHosts[0]!.environmentId,
+    input: {
+      projectId: expect.any(String),
+      title: "Existing folder",
+      workspaceRoot: "/mnt/projects/attached",
+    },
+  });
 });
 
 function ZoomControl() {

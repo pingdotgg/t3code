@@ -2584,6 +2584,8 @@ code {
   --contrast-toolbar-border: var(--border);
   --message-surface: var(--silk-surface-well);
   --contrast-message-foreground: var(--foreground);
+  --code-background: #0e0a1c;
+  --code-foreground: var(--foreground);
   --nebula-silk: 1;
   --app-scrollbar-width: 5px;
   --app-scrollbar-thumb: rgba(206, 192, 255, 0.24);
@@ -2657,6 +2659,99 @@ html[data-tv-surface="true"]
     [data-highlighted]
   ) {
   background-color: var(--color-tv-selection);
+}
+
+.tv-rail-item {
+  border-radius: 18px;
+  border-color: rgb(208 182 255 / 13%);
+  background-color: rgb(208 182 255 / 5%);
+}
+
+.tv-rail-item[aria-current="page"] {
+  border-color: rgb(218 192 255 / 49%);
+  background-image: linear-gradient(135deg, #ad579961, #7549b95e 70%, #6f66b04d);
+  background-color: #261a3d;
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 23%),
+    0 0 17px rgb(189 120 241 / 26%);
+}
+
+.tv-rail-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1px;
+  top: calc(50% - 16px);
+  width: 3.5px;
+  height: 32px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffb3dd, #c2adff 52%, #78e8fa);
+  box-shadow: 0 0 9px #c2adffb8;
+}
+
+.tv-rail-count {
+  border: 1px solid rgb(233 200 255 / 55%);
+  background: #432756;
+  color: #ffd8f1;
+  box-shadow: 0 2px 8px rgb(14 6 24 / 70%);
+}
+
+/* ArkWeb can report hover:none even while the Mate TV pointer dispatches mouse events. */
+:is(html[data-tv-surface="true"], .tv-shell, .tv-overlay)
+  :is(
+    button:enabled,
+    a[href],
+    [role="button"],
+    [role="option"],
+    [role^="menuitem"],
+    [role="tab"]
+  ):not(:disabled, [aria-disabled="true"], [data-disabled]) {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+:is(html[data-tv-surface="true"], .tv-shell, .tv-overlay)
+  :is(
+    button:enabled,
+    a[href],
+    [role="button"],
+    [role="option"],
+    [role^="menuitem"],
+    [role="tab"]
+  ):not(:disabled, [aria-disabled="true"], [data-disabled]):is(:hover, :focus-visible) {
+  border-color: rgba(218, 192, 255, 0.52);
+  background-color: color-mix(in srgb, var(--silk-surface-hover) 80%, #c2adff);
+  box-shadow:
+    0 0 0 1px rgba(218, 192, 255, 0.28),
+    0 8px 22px rgba(139, 92, 246, 0.22);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(html[data-tv-surface="true"], .tv-shell, .tv-overlay)
+    :is(
+      button:enabled,
+      a[href],
+      [role="button"],
+      [role="option"],
+      [role^="menuitem"],
+      [role="tab"]
+    ):not(:disabled, [aria-disabled="true"], [data-disabled]):is(:hover, :focus-visible) {
+    transform: translateY(-1px);
+  }
+
+  :is(html[data-tv-surface="true"], .tv-shell, .tv-overlay)
+    :is(
+      button:enabled,
+      a[href],
+      [role="button"],
+      [role="option"],
+      [role^="menuitem"],
+      [role="tab"]
+    ):not(:disabled, [aria-disabled="true"], [data-disabled]):active {
+    transform: scale(0.985);
+  }
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
@@ -3010,6 +3105,25 @@ html[data-tv-surface="true"]
   border: none;
   background: transparent;
   padding: 0;
+}
+
+html[data-tv-surface="true"]
+  .chat-markdown
+  :is(.chat-markdown-codeblock, pre:not(.chat-markdown-codeblock pre)) {
+  border-color: rgba(206, 192, 255, 0.18);
+  border-radius: 0.75rem;
+  background: var(--code-background);
+  color: var(--code-foreground);
+}
+
+html[data-tv-surface="true"] .chat-markdown pre {
+  font-size: 0.9375rem;
+}
+
+html[data-tv-surface="true"] .chat-markdown :not(pre) > code {
+  border-color: rgba(206, 192, 255, 0.18);
+  background: var(--code-background);
+  color: var(--code-foreground);
 }
 
 .chat-markdown pre::-webkit-scrollbar {

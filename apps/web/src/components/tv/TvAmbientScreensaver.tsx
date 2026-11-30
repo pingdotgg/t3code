@@ -1,76 +1,71 @@
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { isListedThreadLineage } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
 import { MoonIcon, RadioIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import { useHiddenThreadKeys, useProjects, useQuietThreadShells } from "~/state/entities";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, useEnvironmentProviders } from "~/state/environments";
-import {
-  AmbientSession,
-  type AmbientMission,
-  isAmbientMissionActive,
-  resolveAmbientMission,
-} from "./TvAmbientSession";
+import { AmbientSession, type AmbientMission, resolveAmbientThread } from "./TvAmbientSession";
 import { AmbientIdleWall } from "./TvAmbientIdleWall";
 import { AMBIENT_KICKER, AMBIENT_MUTED, useAmbientNow } from "./TvAmbientShared";
 import { TvButton } from "./TvControls";
 import { useVisibility } from "./tvAmbientVisibility";
+import { collectTvMissionActivity } from "./tvMissionActivity";
 import type { TvPreferences } from "./tvPreferences";
 import "./tvAmbientMotion.css";
 
-const shellKey = (shell: EnvironmentThreadShell) =>
-  scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
 const OVERVIEW = "overview";
 
 export default function TvAmbientScreensaver({
   intervalSeconds,
   overscanSafeArea,
   onWake,
+  notifications,
 }: {
   intervalSeconds: TvPreferences["screensaverIntervalSeconds"];
   overscanSafeArea: boolean;
   onWake: () => void;
+  notifications: ReactNode;
 }) {
   const gt = useGT();
   const threads = useQuietThreadShells();
-  const hidden = useHiddenThreadKeys();
   const projects = useProjects();
   const providers = useEnvironmentProviders();
   const { environments } = useEnvironments();
   const visible = useVisibility();
   const dialog = useRef<HTMLDialogElement>(null);
   const wake = useStableCallback(onWake);
-  const listed = threads.filter(
-    (shell) =>
-      isListedThreadLineage(shell.lineage) &&
-      !shell.archivedAt &&
-      !shell.deletedAt &&
-      !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))),
-  );
-  const resolveMission = (shell: EnvironmentThreadShell) =>
-    resolveAmbientMission(shell, projects, providers.get(shell.environmentId));
+  const listed = collectTvMissionActivity(threads);
+  const resolveThread = (shell: EnvironmentThreadShell) =>
+    resolveAmbientThread(shell, projects, providers.get(shell.environmentId));
   const missions = listed
-    .filter(isAmbientMissionActive)
-    .toSorted(
-      (a, b) => b.createdAt.localeCompare(a.createdAt) || shellKey(a).localeCompare(shellKey(b)),
+    .flatMap(({ shell, active, activeChildren, finishedChildren }) =>
+      active
+        ? [
+            {
+              ...resolveThread(shell),
+              children: activeChildren.map(resolveThread),
+              finishedChildren,
+            },
+          ]
+        : [],
     )
-    .map(resolveMission);
+    .sort(
+      (a, b) => b.shell.createdAt.localeCompare(a.shell.createdAt) || a.key.localeCompare(b.key),
+    );
   const recent =
     missions.length > 0 && missions.length < 3
       ? listed
-          .flatMap((shell) => {
+          .flatMap(({ shell, active }) => {
             const run = shell.latestRun;
-            return run?.status === "completed" && run.completedAt && !isAmbientMissionActive(shell)
+            return !active && run?.status === "completed" && run.completedAt
               ? [{ shell, completedAt: run.completedAt }]
               : [];
           })
           .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
           .slice(0, 3 - missions.length)
-          .map(({ shell }) => resolveMission(shell))
+          .map(({ shell }) => ({ ...resolveThread(shell), children: [] }))
       : [];
   const connected = environments.some(
     (environment) => environment.entry.enabled && environment.connection.phase === "connected",
@@ -83,6 +78,13 @@ export default function TvAmbientScreensaver({
     element.showModal();
     const pressed = new Set<string>();
     function consumeKey(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" &&
+        event.target instanceof Element &&
+        event.target.closest("[data-tv-task-alert]")
+      )
+        return;
+      if (event.key === "Tab" && element?.querySelector("[data-tv-task-alert]")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === "keydown") pressed.add(event.key);
@@ -112,7 +114,8 @@ export default function TvAmbientScreensaver({
         wake();
       }}
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button")) return;
+        if (event.target instanceof Element && event.target.closest("button, [data-tv-task-alert]"))
+          return;
         event.preventDefault();
         event.stopPropagation();
         wake();
@@ -141,6 +144,7 @@ export default function TvAmbientScreensaver({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-40 rounded-[inherit] bg-black opacity-(--tv-dimming)"
         />
+        {notifications}
       </div>
     </dialog>
   );

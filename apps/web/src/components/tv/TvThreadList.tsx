@@ -1,4 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
+import { dismissTvOverlayOnClick, useTvBackHandler } from "./tvOverlayBack";
 import { Link } from "@tanstack/react-router";
 import {
   scopeProjectRef,
@@ -48,6 +49,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { toastManager } from "../ui/toast";
+import { TvAddProjectModal, useTvProjectTargets } from "./TvAddProjectModal";
 import { TvButton, TV_FIELD, TV_MUTED } from "./TvControls";
 import { tvFontSize, useTvPreferences } from "./tvPreferences";
 
@@ -104,6 +106,8 @@ export function TvThreadList({
   const gt = useGT();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ProjectFilter>(ALL_PROJECTS);
+  const [addingProject, setAddingProject] = useState(false);
+  const projectTargets = useTvProjectTargets();
   const [expanded, setExpanded] = useState(false);
   const [limit, setLimit] = useState(SETTLED_INITIAL);
   const settledId = useId();
@@ -190,6 +194,7 @@ export function TvThreadList({
           hosts={hosts}
           filter={validFilter}
           onPick={chooseFilter}
+          onAdd={projectTargets.length ? () => setAddingProject(true) : undefined}
         />
         <TvButton
           silk
@@ -294,6 +299,17 @@ export function TvThreadList({
           </div>
         ) : null}
       </nav>
+      {addingProject ? (
+        <TvAddProjectModal
+          targets={projectTargets}
+          activeHost={selected?.environmentId ?? draftProject?.environmentId ?? null}
+          onClose={() => setAddingProject(false)}
+          onCreated={(project) => {
+            chooseFilter({ kind: "project", key: scopedProjectKey(project) });
+            setAddingProject(false);
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -303,11 +319,13 @@ function TvProjectFilter({
   hosts,
   filter,
   onPick,
+  onAdd,
 }: {
   projects: readonly EnvironmentProject[];
   hosts: ReadonlyMap<EnvironmentProject["environmentId"], string>;
   filter: ProjectFilter;
   onPick: (filter: ProjectFilter) => void;
+  onAdd: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [{ tvScale }] = useTvPreferences();
@@ -321,17 +339,22 @@ function TvProjectFilter({
       field?.toLocaleLowerCase().includes(term),
     ),
   );
+  function setFilterOpen(next: boolean) {
+    setOpen(next);
+    if (!next) setQuery("");
+  }
+  const dismiss = () => setFilterOpen(false);
   function pick(next: ProjectFilter) {
     onPick(next);
-    setOpen(false);
-    setQuery("");
+    dismiss();
   }
+  useTvBackHandler(open, dismiss);
   return (
     <Popover.Root
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
+      onOpenChange={(next, details) => {
+        if (details.reason === "outside-press") details.cancel();
+        else setFilterOpen(next);
       }}
     >
       <Popover.Trigger
@@ -348,6 +371,11 @@ function TvProjectFilter({
         ) : null}
       </Popover.Trigger>
       <Popover.Portal>
+        <Popover.Backdrop
+          className="fixed inset-0 z-50 [-webkit-app-region:no-drag]"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => dismissTvOverlayOnClick(event, dismiss)}
+        />
         <Popover.Positioner align="start" sideOffset={8} className="z-50">
           <Popover.Popup
             aria-labelledby={titleId}
@@ -372,6 +400,19 @@ function TvProjectFilter({
               role="group"
               aria-label={gt("Project")}
             >
+              {onAdd ? (
+                <TvButton
+                  compact
+                  className="min-h-10 shrink-0 justify-start text-start"
+                  onClick={() => {
+                    dismiss();
+                    onAdd();
+                  }}
+                >
+                  <PlusIcon className="size-5 shrink-0 text-(--silk-cyan)" aria-hidden="true" />
+                  <T>Add project</T>
+                </TvButton>
+              ) : null}
               <TvFilterOption
                 ref={allProjects}
                 selected={filter.kind === "all"}

@@ -21,6 +21,7 @@ import {
   HeadphonesIcon,
   MonitorIcon,
   ServerIcon,
+  Volume2Icon,
 } from "lucide-react";
 import { useId, useState } from "react";
 import { APP_VERSION } from "~/branding";
@@ -41,6 +42,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope, useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { playNotificationSound, unlockNotificationAudio } from "~/threadNotifications";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { TV_FIELD, TV_MUTED, TvButton } from "./TvControls";
 import { TvSelect } from "./TvSelect";
@@ -498,6 +500,33 @@ function TvDisplaySettings() {
   return (
     <>
       <TvLanguageSettings />
+      <TvCard className="space-y-2">
+        <h3 className="font-semibold">
+          <T>Task notifications</T>
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          <TvButton
+            aria-pressed={preferences.completionSoundEnabled}
+            onClick={() =>
+              setPreferences((previous) => ({
+                ...previous,
+                completionSoundEnabled: !previous.completionSoundEnabled,
+              }))
+            }
+          >
+            <T>Task completion sound</T>
+          </TvButton>
+          <TvButton
+            onClick={async () => {
+              await unlockNotificationAudio();
+              await playNotificationSound("completion", () => true);
+            }}
+          >
+            <Volume2Icon className="size-5" aria-hidden="true" />
+            <T>Preview chime</T>
+          </TvButton>
+        </div>
+      </TvCard>
       <TvCard className="space-y-3">
         <h3 className="font-semibold">
           <T>Ambient screensaver</T>
@@ -522,7 +551,12 @@ function TvDisplaySettings() {
               value={preferences.screensaverIdleMinutes}
               options={TV_IDLE_MINUTES.map((minutes) => ({
                 value: minutes,
-                label: minutes === 0 ? gt("Manual only") : gt("{minutes} min", { minutes }),
+                label:
+                  minutes === 0
+                    ? gt("Off", { $context: "TV automatic standby" })
+                    : minutes < 1
+                      ? gt("{seconds} sec", { seconds: minutes * 60 })
+                      : gt("{minutes} min", { minutes }),
               }))}
               onValueChange={(minutes) =>
                 setPreferences((previous) => ({ ...previous, screensaverIdleMinutes: minutes }))

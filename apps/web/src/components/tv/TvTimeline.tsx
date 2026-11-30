@@ -127,6 +127,7 @@ function TvTimelineRow({
           <p className="break-words whitespace-pre-wrap">{item.text}</p>
         ) : (
           <ChatMarkdown
+            appearance="dark"
             text={item.type === "proposed_plan" ? item.markdown : item.text}
             cwd={cwd}
             threadRef={thread ?? undefined}
@@ -205,6 +206,7 @@ function TvFileChange({
     <div className="mb-3 max-h-64 overflow-auto">
       {patch ? (
         <ChatMarkdown
+          appearance="dark"
           text={"~~~diff\n" + patch.slice(0, 16_000) + "\n~~~"}
           cwd={cwd}
           className="text-tv-small"

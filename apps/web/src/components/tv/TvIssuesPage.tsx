@@ -59,7 +59,7 @@ function TvIssueMarkdown({ text }: { text: string }) {
 }
 
 const FILTERS = [
-  { id: "open", label: msg("Open issues") },
+  { id: "open", label: msg("Open issues", { $context: "TV issue status filter" }) },
   { id: "active", label: msg("In progress") },
   { id: "closed", label: msg("Closed issues") },
 ] as const;
@@ -151,8 +151,8 @@ export function TvIssuesPage() {
               className={TV_FIELD}
               maxLength={200}
               value={search}
-              placeholder={gt("Search issues")}
-              aria-label={gt("Search issues")}
+              placeholder={gt("Search issues", { $context: "TV issue explorer" })}
+              aria-label={gt("Search issues", { $context: "TV issue explorer" })}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
                 setSelectedKey(null);

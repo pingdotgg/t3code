@@ -1,4 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
+import { dismissTvOverlayOnClick, useTvBackHandler } from "./tvOverlayBack";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -8,6 +9,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
+  type OrchestrationV2Subagent,
   type ProjectScript,
   type ScopedThreadRef,
   type ServerProvider,
@@ -15,7 +17,7 @@ import {
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { GitBranchIcon, SlidersHorizontalIcon } from "lucide-react";
+import { FolderGit2Icon, GitBranchIcon, SlidersHorizontalIcon } from "lucide-react";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -39,6 +41,7 @@ import { useT3ProjectFileState } from "~/hooks/useT3ProjectFileScripts";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { TV_ACTION, TV_GLASS, TV_MUTED, TvButton, TvDetail, TvModal } from "./TvControls";
 import { TvTelemetry } from "./TvTelemetry";
+import { TvSubagents } from "./TvSubagents";
 
 const VisibilitySchema = Schema.Record(Schema.String, Schema.Boolean);
 const NO_VISIBILITY_OVERRIDES: typeof VisibilitySchema.Type = {};
@@ -49,6 +52,7 @@ interface TvDetailsProps {
   project: EnvironmentProject;
   allThreads: readonly EnvironmentThreadShell[];
   provider: ServerProvider | undefined;
+  subagentTasks: readonly OrchestrationV2Subagent[];
 }
 
 export function TvThreadDetailsPanel({
@@ -57,6 +61,7 @@ export function TvThreadDetailsPanel({
   project,
   allThreads,
   provider,
+  subagentTasks,
 }: TvDetailsProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -68,6 +73,9 @@ export function TvThreadDetailsPanel({
     VisibilitySchema,
   );
   const [sideChats, setSideChats] = useState(false);
+  const [displayItems, setDisplayItems] = useState(false);
+  const dismissDisplayItems = () => setDisplayItems(false);
+  useTvBackHandler(displayItems, dismissDisplayItems);
   const visible = { ...desktopVisibility, context: true, usage: true, ...overrides };
   const path = shell.worktreePath ?? project.workspaceRoot;
   const linkedPr = shell.linkedPullRequest ?? shell.branchPullRequest ?? shell.pullRequests[0];
@@ -88,12 +96,23 @@ export function TvThreadDetailsPanel({
         <h2 className="min-w-0 font-semibold text-tv-ink">
           <T>Thread details</T>
         </h2>
-        <Popover.Root>
+        <Popover.Root
+          open={displayItems}
+          onOpenChange={(next, details) => {
+            if (details.reason === "outside-press") details.cancel();
+            else setDisplayItems(next);
+          }}
+        >
           <Popover.Trigger render={<TvButton compact className="shrink-0" />}>
             <SlidersHorizontalIcon className="size-4" />
             <T>Display items</T>
           </Popover.Trigger>
           <Popover.Portal>
+            <Popover.Backdrop
+              className="fixed inset-0 z-50 [-webkit-app-region:no-drag]"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={(event) => dismissTvOverlayOnClick(event, dismissDisplayItems)}
+            />
             <Popover.Positioner align="end" sideOffset={8} className="z-50">
               <Popover.Popup
                 aria-label={gt("Display items")}
@@ -170,18 +189,7 @@ export function TvThreadDetailsPanel({
         ) : null}
         {visible.lineage ? (
           <TvDetail title={gt("Thread lineage")}>
-            <details>
-              <summary className="min-h-12 cursor-pointer py-2.5">
-                {gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-                  count: subagents.length,
-                })}
-              </summary>
-              <div className="grid gap-2">
-                {subagents.map((child) => (
-                  <TvChildLink key={child.id} child={child} />
-                ))}
-              </div>
-            </details>
+            <TvSubagents thread={thread} shells={subagents} tasks={subagentTasks} />
             {shell.lineage.parentThreadId ? (
               <Link
                 className={TV_ACTION}
@@ -315,20 +323,33 @@ function TvGit({
   const { data: status } = useEnvironmentQuery(
     vcsEnvironment.status({ environmentId: thread.environmentId, input: { cwd: path } }),
   );
-  if (!status?.isRepo) return null;
   return (
     <TvDetail title={gt("Git actions")}>
-      <div className="[&_a]:min-h-10 [&_a]:text-tv-ink [&_button]:min-h-10 [&_button]:text-tv-small [&_button]:text-tv-ink">
-        <GitActionsControl
-          target={{ key: path, cwd: path, name: project.title }}
-          threadRef={thread}
-          owner={{ projectId: project.id, threadId: thread.threadId }}
-          showActions={showActions}
-          showChanges={showChanges}
-          onOpenChanges={() => setChanges(true)}
-        />
-      </div>
-      {changes ? (
+      <Link
+        to="/tv/files"
+        search={{
+          tvEnvironmentId: thread.environmentId,
+          tvThreadId: thread.threadId,
+          tvProjectId: project.id,
+        }}
+        className={`${TV_ACTION} w-full text-tv-small`}
+      >
+        <FolderGit2Icon className="size-4 shrink-0" aria-hidden="true" />
+        <T>Files and Git workbench</T>
+      </Link>
+      {status?.isRepo ? (
+        <div className="[&_a]:min-h-10 [&_a]:text-tv-ink [&_button]:min-h-10 [&_button]:text-tv-small [&_button]:text-tv-ink">
+          <GitActionsControl
+            target={{ key: path, cwd: path, name: project.title }}
+            threadRef={thread}
+            owner={{ projectId: project.id, threadId: thread.threadId }}
+            showActions={showActions}
+            showChanges={showChanges}
+            onOpenChanges={() => setChanges(true)}
+          />
+        </div>
+      ) : null}
+      {changes && status?.isRepo ? (
         <TvModal title={gt("Workspace changes")} open onOpenChange={setChanges}>
           <ul className="min-h-0 space-y-1 overflow-auto p-4 font-mono">
             {status.workingTree.files.map((file) => (

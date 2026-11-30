@@ -12,6 +12,7 @@ import type {
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type {
   OrchestrationV2ProjectedTurnItem,
+  RunId,
   ScopedThreadRef,
   ServerProvider,
 } from "@t3tools/contracts";
@@ -38,8 +39,10 @@ import {
   useTimelineVisibleTurnItems,
 } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
+import { useEnvironmentProviders } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { vcsEnvironment } from "~/state/vcs";
+import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { TvLedContextMeter } from "../usage/LedQuotaMeter";
 import {
@@ -51,20 +54,15 @@ import {
   AmbientQuotaReading,
   useAmbientNow,
 } from "./TvAmbientShared";
+import { isAwaitingInput, isOwnRunActive } from "./tvMissionActivity";
+import {
+  collectTvSubagentRows,
+  TvSubagentBadge,
+  TvSubagentBrand,
+  type TvSubagentRow,
+} from "./TvSubagents";
 
-const WORKING = new Set(["queued", "preparing", "starting", "running", "waiting"]);
-
-export function isAmbientMissionActive(shell: EnvironmentThreadShell) {
-  return (
-    shell.hasPendingApprovals ||
-    shell.hasPendingUserInput ||
-    shell.source.pendingRuntimeRequest !== null ||
-    shell.source.activityRunStatus != null ||
-    WORKING.has(shell.source.status)
-  );
-}
-
-export function resolveAmbientMission(
+export function resolveAmbientThread(
   shell: EnvironmentThreadShell,
   projects: readonly EnvironmentProject[],
   providers: readonly ServerProvider[] | undefined,
@@ -77,7 +75,24 @@ export function resolveAmbientMission(
   return { shell, ref, key: scopedThreadKey(ref), project, provider };
 }
 
-export type AmbientMission = ReturnType<typeof resolveAmbientMission>;
+type AmbientThread = ReturnType<typeof resolveAmbientThread>;
+export type AmbientMission = AmbientThread & {
+  children: readonly AmbientThread[];
+  finishedChildren?: readonly EnvironmentThreadShell[];
+};
+
+function delegatedSpotlight({ shell, children }: AmbientMission) {
+  const waitingOnAgent =
+    (shell.source.activityRunStatus ?? shell.source.status) === "waiting" &&
+    !isAwaitingInput(shell);
+  return !isOwnRunActive(shell) || shell.blockedOnThreadWait || waitingOnAgent
+    ? children[0]
+    : undefined;
+}
+
+function elapsedStart(shell: EnvironmentThreadShell) {
+  return shell.runtime?.activityStartedAt ?? shell.latestRun?.startedAt ?? shell.createdAt;
+}
 type FileRow = ThreadStructureVisibleTurnItem & {
   item: Extract<ThreadStructureVisibleTurnItem["item"], { type: "file_change" }>;
 };
@@ -96,14 +111,14 @@ export function AmbientSession({
 }) {
   const gt = useGT();
   const mission = focus ?? missions[0]!;
-  const { shell, ref, project, provider } = mission;
+  const spotlight = delegatedSpotlight(mission);
+  const { shell, ref, project, provider } = spotlight ?? mission;
   const data = useQuietThreadProjection(ref)?.projection;
   const runId = shell.runtime?.activeRunId ?? shell.latestRun?.runId ?? null;
-  const steps = deriveActiveSteps(data?.visibleTurnItems ?? [], runId, data?.runs ?? []);
-  const changes = (data?.visibleTurnItems ?? []).filter(
-    (row): row is FileRow =>
-      row.visibility === "local" && isFileChange(row) && row.item.runId === runId,
-  );
+  const rows = data?.visibleTurnItems ?? [];
+  const currentRows = rows.filter((row) => row.visibility === "local" && row.item.runId === runId);
+  const steps = deriveActiveSteps(spotlight ? currentRows : rows, runId, data?.runs ?? []);
+  const changes = currentRows.filter(isFileChange);
   const checkpoint = useThreadCheckpointSummaries(focus ? null : ref).findLast(
     (entry) => entry.runId === runId && turnHasChanges(entry),
   );
@@ -167,18 +182,28 @@ export function AmbientSession({
             </p>
             <MissionIdentity mission={mission} />
           </div>
-          <AmbientConversation thread={ref} provider={provider} label={label} />
+          <AmbientConversation
+            key={spotlight?.key ?? mission.key}
+            thread={ref}
+            provider={provider}
+            label={label}
+            spotlight={spotlight ? { title: spotlight.shell.title, runId } : null}
+          />
         </div>
         <div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 2xl:gap-4">
-          <section className={`${AMBIENT_PANEL} p-3 2xl:p-5`}>
+          <section className={`${AMBIENT_PANEL} grid gap-2 p-3 2xl:p-5`}>
             <AmbientSteps steps={steps} limit={3} />
+            <AmbientSubagents
+              childrenThreads={spotlight ? mission.children.slice(1) : mission.children}
+              limit={2}
+            />
           </section>
           <section className={`${AMBIENT_PANEL} flex flex-col gap-2 p-3 2xl:p-5`}>
             <h2 className="flex items-center gap-2 font-semibold">
               <CodeIcon className="size-4 text-(--silk-cyan)" aria-hidden="true" />
               <T>Live file changes</T>
             </h2>
-            <div className="flex min-h-0 flex-1 flex-col gap-2">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
               {changes.length ? (
                 <AmbientPatch thread={ref} row={changes.at(-1)!} />
               ) : git?.files.length ? (
@@ -218,7 +243,7 @@ export function AmbientSession({
                   />
                 ) : null}
               </div>
-              <SessionQuota mission={mission} name={label} />
+              <SessionQuota mission={spotlight ?? mission} name={label} />
             </div>
           </section>
         </div>
@@ -241,16 +266,23 @@ export function AmbientSession({
             <p className={AMBIENT_KICKER}>
               <T>Active mission overview</T>
             </p>
-            <MissionElapsed
-              startedAt={shell.latestRun?.startedAt ?? shell.runtime?.activityStartedAt ?? null}
-            />
+            <MissionElapsed startedAt={elapsedStart(shell)} />
           </div>
           <MissionIdentity mission={mission} />
         </div>
-        <div className="grid min-h-0 grid-cols-[minmax(0,.84fr)_minmax(0,1fr)] items-center gap-4 2xl:gap-6">
-          <AmbientDial steps={steps} />
-          <AmbientSteps steps={steps} limit={5} />
-        </div>
+        {spotlight ? (
+          <AmbientSubagentProgress mission={mission} />
+        ) : (
+          <div className="grid min-h-0 grid-cols-[minmax(0,.84fr)_minmax(0,1fr)] items-center gap-4 2xl:gap-6">
+            <AmbientDial steps={steps} />
+            <div className="grid min-w-0 gap-3">
+              {steps || !mission.children.length ? (
+                <AmbientSteps steps={steps} limit={mission.children.length ? 3 : 5} />
+              ) : null}
+              <AmbientSubagents childrenThreads={mission.children} limit={2} />
+            </div>
+          </div>
+        )}
         <dl className="grid grid-cols-3 divide-x divide-(--silk-soft-edge) border-t border-(--silk-soft-edge) pt-3 2xl:pt-4">
           <div className="min-w-0 pe-2">
             <dt className={`${AMBIENT_MUTED} truncate text-xs 2xl:text-sm`}>
@@ -303,7 +335,8 @@ export function AmbientSession({
   );
 }
 
-function MissionIdentity({ mission: { shell, project, provider } }: { mission: AmbientMission }) {
+function MissionIdentity({ mission }: { mission: AmbientMission }) {
+  const { shell, project, provider, children } = mission;
   return (
     <div className="mt-2 flex min-w-0 items-center gap-3 2xl:gap-4">
       <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-(--silk-glass-border) bg-(--silk-surface-selected) 2xl:size-14">
@@ -336,80 +369,292 @@ function MissionIdentity({ mission: { shell, project, provider } }: { mission: A
         >
           {shell.title}
         </h2>
+        {delegatedSpotlight(mission) ? (
+          <MissionStatus shell={shell} delegatedCount={children.length} />
+        ) : null}
       </div>
     </div>
   );
 }
 
 function MissionCard({
-  mission: { shell, project, provider },
+  mission,
   completed = false,
 }: {
   mission: AmbientMission;
   completed?: boolean;
 }) {
+  const { shell, project, provider, children } = mission;
   return (
     <article
       className={cn(
         AMBIENT_PANEL,
-        "flex shrink-0 items-center gap-3 px-3.5 py-2 2xl:px-5",
+        "grid shrink-0 gap-2 px-3.5 py-2 2xl:px-5",
         completed && AMBIENT_MUTED,
       )}
     >
-      {project ? <ProjectFavicon project={project} className="size-8 2xl:size-10" /> : null}
-      <div className="min-w-0 flex-1">
-        {project ? (
-          <p className={`${AMBIENT_MUTED} truncate text-xs 2xl:text-sm`}>{project.title}</p>
+      <div className="flex min-w-0 items-center gap-3">
+        {project ? <ProjectFavicon project={project} className="size-8 2xl:size-10" /> : null}
+        <div className="min-w-0 flex-1">
+          {project ? (
+            <p className={`${AMBIENT_MUTED} truncate text-xs 2xl:text-sm`}>{project.title}</p>
+          ) : null}
+          <h3 className="truncate font-semibold" dir="auto">
+            {shell.title}
+          </h3>
+          {!completed && !children.length && shell.source.latestVisibleMessage?.text ? (
+            <p className={`${AMBIENT_MUTED} truncate text-xs 2xl:text-sm`} dir="auto">
+              {shell.source.latestVisibleMessage.text}
+            </p>
+          ) : null}
+        </div>
+        {provider ? (
+          <AmbientProviderIcon
+            driver={provider.driver}
+            name={provider.displayName ?? provider.driver}
+            provider={provider}
+          />
         ) : null}
-        <h3 className="truncate font-semibold" dir="auto">
-          {shell.title}
-        </h3>
-        {!completed && shell.source.latestVisibleMessage?.text ? (
-          <p className={`${AMBIENT_MUTED} truncate text-xs 2xl:text-sm`} dir="auto">
-            {shell.source.latestVisibleMessage.text}
-          </p>
-        ) : null}
+        {completed ? (
+          <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <MissionStatus
+            shell={shell}
+            delegatedCount={delegatedSpotlight(mission) ? children.length : 0}
+          />
+        )}
       </div>
-      {provider ? (
-        <AmbientProviderIcon
-          driver={provider.driver}
-          name={provider.displayName ?? provider.driver}
-          provider={provider}
-        />
-      ) : null}
-      {completed ? (
-        <CheckIcon className="size-4 shrink-0" aria-hidden="true" />
-      ) : (
-        <MissionStatus shell={shell} />
-      )}
+      <AmbientSubagents childrenThreads={children} limit={2} />
     </article>
   );
 }
 
-function MissionStatus({ shell }: { shell: EnvironmentThreadShell }) {
-  const pending =
-    shell.hasPendingApprovals ||
-    shell.hasPendingUserInput ||
-    shell.source.pendingRuntimeRequest !== null;
+function AmbientSubagents({
+  childrenThreads,
+  limit,
+}: {
+  childrenThreads: readonly AmbientThread[];
+  limit: number;
+}) {
+  const gt = useGT();
+  if (!childrenThreads.length) return null;
+  return (
+    <section
+      aria-label={gt("Running subagents")}
+      className="grid min-w-0 gap-1.5 rounded-xl border border-(--silk-soft-edge) bg-(--silk-surface-deep) px-2.5 py-2"
+    >
+      <h3 className="flex min-w-0 items-center justify-between gap-2 text-xs font-medium text-(--silk-violet) 2xl:text-sm">
+        <T>Running subagents</T>
+        {childrenThreads.length > limit
+          ? gt("+{count} more", { count: childrenThreads.length - limit })
+          : null}
+      </h3>
+      <ul className="grid min-w-0 gap-1">
+        {childrenThreads.slice(0, limit).map(({ key, shell, provider }) => (
+          <li key={key} className="flex min-w-0 items-center gap-2 text-sm">
+            {provider ? (
+              <AmbientProviderIcon
+                driver={provider.driver}
+                name={provider.displayName ?? provider.driver}
+                provider={provider}
+              />
+            ) : null}
+            <span className="min-w-0 flex-1 truncate" dir="auto">
+              {shell.title}
+            </span>
+            <AmbientStatusDot
+              className={isAwaitingInput(shell) ? "text-(--silk-amber)" : "text-(--silk-green)"}
+            />
+            <MissionElapsed startedAt={elapsedStart(shell)} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function isLiveSubagent(row: TvSubagentRow) {
+  return row.state === "running" || row.state === "input";
+}
+
+function subagentFinishedAt(row: TvSubagentRow) {
+  if (row.task?.completedAt) return DateTime.formatIso(row.task.completedAt);
+  return row.shell?.latestRun?.completedAt ?? row.shell?.updatedAt ?? "";
+}
+
+function AmbientSubagentProgress({ mission }: { mission: AmbientMission }) {
+  const gt = useGT();
+  const providers = useEnvironmentProviders();
+  const tasks = useQuietThreadProjection(mission.ref)?.projection.subagents ?? [];
+  const rows = collectTvSubagentRows(
+    mission.ref,
+    [...mission.children.map(({ shell }) => shell), ...(mission.finishedChildren ?? [])],
+    tasks,
+  ).filter((row) => row.state !== "idle");
+  const live = rows.filter(isLiveSubagent);
+  const finished = rows
+    .filter((row) => !isLiveSubagent(row))
+    .sort((a, b) => subagentFinishedAt(b).localeCompare(subagentFinishedAt(a)));
+  const title = gt("Subagent progress");
+  return (
+    <section
+      aria-label={title}
+      className="grid min-h-0 content-center gap-2 overflow-y-auto overscroll-contain"
+    >
+      <h3 className="font-semibold text-(--silk-violet)">{title}</h3>
+      <ul className="grid min-w-0 grid-cols-2 gap-2 2xl:gap-3">
+        {[...live, ...finished].slice(0, 5).map((row) => (
+          <AmbientSubagentProgressCard
+            key={scopedThreadKey(row.ref)}
+            row={row}
+            providers={providers.get(row.ref.environmentId)}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function AmbientSubagentProgressCard({
+  row,
+  providers,
+}: {
+  row: TvSubagentRow;
+  providers: readonly ServerProvider[] | undefined;
+}) {
+  const gt = useGT();
+  const data = useQuietThreadProjection(row.ref)?.projection;
+  const runId =
+    row.shell?.runtime?.activeRunId ?? row.shell?.latestRun?.runId ?? data?.runs.at(-1)?.id ?? null;
+  const steps = deriveActiveSteps(
+    data?.visibleTurnItems.filter(
+      ({ visibility, item }) => visibility === "local" && (runId === null || item.runId === runId),
+    ) ?? [],
+    isLiveSubagent(row) ? runId : null,
+    data?.runs ?? [],
+  );
+  const startedAt = row.shell
+    ? elapsedStart(row.shell)
+    : row.task?.startedAt && DateTime.formatIso(row.task.startedAt);
+  const snippet =
+    row.shell?.source.latestVisibleMessage?.text ||
+    row.task?.progress ||
+    row.shell?.runtime?.lastError ||
+    row.task?.result;
+  const stepLabel =
+    steps && gt("Step {current}/{total}", { current: steps.currentNumber, total: steps.total });
+  const segments = steps ? Math.min(steps.total, 12) : 0;
+  return (
+    <li
+      className={cn(
+        "flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border bg-(--silk-surface-deep) px-2.5 py-2 2xl:px-3",
+        row.state === "running"
+          ? "border-(--silk-selection-edge-strong)"
+          : "border-(--silk-soft-edge)",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <TvSubagentBrand row={row} providers={providers} />
+        <span className="min-w-0 flex-1 truncate font-semibold" dir="auto">
+          {row.title}
+        </span>
+        <TvSubagentBadge state={row.state} />
+      </div>
+      {steps && stepLabel ? (
+        <div className="grid min-w-0 gap-1.5">
+          <div className={`${AMBIENT_MUTED} flex min-w-0 items-center gap-2 text-sm 2xl:text-base`}>
+            <span className="shrink-0 font-semibold tabular-nums text-(--silk-cyan)">
+              {stepLabel}
+            </span>
+            <span className="min-w-0 truncate" dir="auto">
+              {steps.activeStep?.text}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={stepLabel}
+            aria-valuemin={0}
+            aria-valuemax={steps.total}
+            aria-valuenow={steps.completedCount}
+            className="flex gap-1"
+          >
+            {Array.from({ length: segments }, (_, index) => (
+              <span
+                key={index}
+                className={cn(
+                  "h-1 flex-1 rounded-full",
+                  index < Math.floor((steps.completedCount * segments) / steps.total)
+                    ? "bg-(image:--silk-accent)"
+                    : "bg-(--silk-surface-selected)",
+                )}
+              />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className={`${AMBIENT_MUTED} flex min-w-0 items-center gap-2 text-sm 2xl:text-base`}>
+          {startedAt && isLiveSubagent(row) ? <MissionElapsed startedAt={startedAt} /> : null}
+          {snippet ? (
+            <span className="min-w-0 truncate" dir="auto">
+              {snippet}
+            </span>
+          ) : null}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AmbientStatusDot({ className }: { className?: string | undefined }) {
   return (
     <span
       className={cn(
-        "flex max-w-[45%] shrink-0 items-center gap-1.5 rounded-full border border-current/25 px-2 py-1 text-xs",
-        pending ? "text-(--silk-amber)" : "text-(--silk-green)",
+        "size-1.5 shrink-0 rounded-full bg-current shadow-(--silk-violet-glyph-glow)",
+        className,
+      )}
+      aria-hidden="true"
+    />
+  );
+}
+
+function MissionStatus({
+  shell,
+  delegatedCount = 0,
+}: {
+  shell: EnvironmentThreadShell;
+  delegatedCount?: number;
+}) {
+  const gt = useGT();
+  const pending = isAwaitingInput(shell);
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-[60%] shrink-0 items-center gap-1.5 rounded-full border border-current/25 px-2 py-1 text-xs",
+        delegatedCount > 0
+          ? "bg-(--tv-ambient-prompt) text-(--silk-cyan) shadow-(--silk-violet-glyph-glow)"
+          : pending
+            ? "text-(--silk-amber)"
+            : "text-(--silk-green)",
       )}
     >
-      <span
-        className="size-1.5 shrink-0 rounded-full bg-current shadow-(--silk-violet-glyph-glow)"
-        aria-hidden="true"
-      />
-      <span className="truncate">{pending ? <T>Awaiting input</T> : <T>In progress</T>}</span>
+      <AmbientStatusDot className={delegatedCount > 0 ? "text-(--silk-violet)" : undefined} />
+      <span className="truncate">
+        {delegatedCount > 0 ? (
+          gt("Delegating · {count, plural, one {{count} subagent} other {{count} subagents}}", {
+            count: delegatedCount,
+          })
+        ) : pending ? (
+          <T>Awaiting input</T>
+        ) : (
+          <T>In progress</T>
+        )}
+      </span>
     </span>
   );
 }
 
-function MissionElapsed({ startedAt }: { startedAt: string | null }) {
+function MissionElapsed({ startedAt }: { startedAt: string }) {
   const now = useAmbientNow();
-  if (!startedAt) return null;
   const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
   const elapsed = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((segment) => String(segment).padStart(2, "0"))
@@ -424,7 +669,10 @@ function AmbientDial({ steps }: { steps: Steps }) {
   const gradient = useId();
   const percent = steps ? Math.round((steps.completedCount / steps.total) * 100) : 0;
   return (
-    <div className="relative isolate grid aspect-square h-full max-h-[clamp(13rem,23vw,25rem)] max-w-full place-items-center justify-self-center">
+    <div
+      data-tv-ambient-dial
+      className="relative isolate grid aspect-square h-full max-h-[clamp(13rem,23vw,25rem)] max-w-full place-items-center justify-self-center"
+    >
       <svg aria-hidden="true" className="absolute inset-0 size-full" viewBox="0 0 200 200">
         <defs>
           <linearGradient id={gradient}>
@@ -537,12 +785,19 @@ function AmbientConversation({
   thread,
   provider,
   label,
+  spotlight,
 }: {
   thread: ScopedThreadRef;
   provider: ServerProvider | undefined;
   label: string;
+  spotlight: { title: string; runId: RunId | null } | null;
 }) {
-  const rows = useTimelineVisibleTurnItems(thread);
+  const visibleRows = useTimelineVisibleTurnItems(thread);
+  const rows = spotlight
+    ? visibleRows.filter(
+        ({ visibility, item }) => visibility === "local" && item.runId === spotlight.runId,
+      )
+    : visibleRows;
   const promptIndex = rows.findLastIndex(({ item }) => item.type === "user_message");
   const prompt = rows[promptIndex]?.item;
   const recent = rows.slice(promptIndex + 1);
@@ -581,11 +836,19 @@ function AmbientConversation({
         </p>
       </article>
       <article className="flex min-h-0 min-w-0 flex-col gap-2 rounded-xl border border-(--silk-glass-border) border-s-(--silk-violet) bg-(--silk-surface-glass) p-3 2xl:gap-4 2xl:p-4">
-        <h3 className="flex shrink-0 items-center gap-2 border-b border-(--silk-soft-edge) pb-2 font-semibold">
+        <h3 className="flex min-w-0 shrink-0 items-center gap-2 border-b border-(--silk-soft-edge) pb-2 font-semibold">
+          {spotlight ? (
+            <span className="shrink-0 text-(--silk-violet)">
+              <span aria-hidden="true">↳ </span>
+              <T>Subagent</T> ·
+            </span>
+          ) : null}
           {provider ? (
             <AmbientProviderIcon driver={provider.driver} name={label} provider={provider} />
           ) : null}
-          {label}
+          <span className="truncate" dir="auto">
+            {spotlight?.title ?? label}
+          </span>
         </h3>
         <div className="grid min-h-0 flex-1 auto-rows-fr gap-2">
           {messages.length ? (
@@ -627,16 +890,14 @@ function AmbientAgentMessage({
 }) {
   const text = useAssistantMessageText(item.streaming ? thread : null, item.id) ?? item.text;
   return (
-    <div className="min-h-0 min-w-0">
-      <p className="line-clamp-4 wrap-anywhere whitespace-pre-wrap 2xl:line-clamp-5" dir="auto">
-        {text.length > 1000 ? `…${text.slice(-1000)}` : text}
-        {item.streaming ? (
-          <span
-            className="ms-1 inline-block h-[.8em] w-0.5 rounded-full bg-(--silk-violet) shadow-(--silk-selection-mark)"
-            aria-hidden="true"
-          />
-        ) : null}
-      </p>
+    <div className="min-h-0 min-w-0 overflow-hidden" dir="auto">
+      <ChatMarkdown
+        appearance="dark"
+        text={text.length > 4000 ? `…${text.slice(-4000)}` : text}
+        cwd={undefined}
+        parseRawHtml={false}
+        isStreaming={item.streaming}
+      />
     </div>
   );
 }
@@ -715,7 +976,7 @@ function SessionQuota({
   mission: { shell, provider },
   name,
 }: {
-  mission: AmbientMission;
+  mission: AmbientThread;
   name: string;
 }) {
   const now = useAmbientNow();

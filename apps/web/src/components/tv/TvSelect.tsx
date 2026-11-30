@@ -1,7 +1,9 @@
 import { Select } from "@base-ui/react/select";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { TV_FIELD } from "./TvControls";
+import { dismissTvOverlayOnClick, useTvBackHandler } from "./tvOverlayBack";
 
 export function TvSelect<Value extends string | number>({
   className,
@@ -24,8 +26,16 @@ export function TvSelect<Value extends string | number>({
   disabled?: boolean;
   onValueChange: (value: NoInfer<Value>) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const dismiss = () => setOpen(false);
+  useTvBackHandler(open, dismiss);
   return (
     <Select.Root<Value>
+      open={open}
+      onOpenChange={(next, details) => {
+        if (details.reason === "outside-press") details.cancel();
+        else setOpen(next);
+      }}
       disabled={disabled}
       items={options}
       modal={false}
@@ -50,6 +60,12 @@ export function TvSelect<Value extends string | number>({
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
+        <Select.Backdrop
+          data-tv-select-backdrop
+          className="fixed inset-0 z-50 [-webkit-app-region:no-drag]"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => dismissTvOverlayOnClick(event, dismiss)}
+        />
         <Select.Positioner
           align="start"
           alignItemWithTrigger={false}
