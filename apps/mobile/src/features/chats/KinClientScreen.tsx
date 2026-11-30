@@ -504,7 +504,7 @@ function KinClientBody(
     </ListSection>
   );
   const contactsFooter = [
-    view.contacts.length === 0 || !full ? null : KIN_CLIENTS.detailsPrivate,
+    view.contacts.length === 0 || !full ? null : KIN_WORK_FORM_COPY.contact.detailsHint,
     view.contactsWho,
   ]
     .filter((line) => line !== null)
@@ -948,11 +948,11 @@ function KinClientBody(
             {can.owner ? (
               <KinWorkToggleRow
                 icon="lock"
-                label={KIN_CLIENTS.privateLabel}
+                label={KIN_CLIENTS.visibleLabel}
                 description={view.privacy.note}
-                value={view.privacy.private}
+                value={!view.privacy.private}
                 disabled={busy || view.privacy.inherited}
-                onValueChange={(sensitive) => void change({ sensitive })}
+                onValueChange={(visible) => void change({ sensitive: !visible })}
               />
             ) : null}
           </KinFoldSection>

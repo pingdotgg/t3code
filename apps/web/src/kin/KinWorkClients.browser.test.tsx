@@ -365,7 +365,7 @@ describe("a client's page", () => {
     expect(page.getByText(/^Renews /).elements()).toHaveLength(0);
   });
 
-  it("keeps terms, Keep private and closing from a teammate the host says may only edit", async () => {
+  it("keeps terms, who sees it and closing from a teammate the host says may only edit", async () => {
     setup({
       page: clientPage(
         { prospect: true, notes: "Prefers mornings" },
@@ -377,7 +377,7 @@ describe("a client's page", () => {
     await userEvent.click(page.getByRole("button", { name: "More" }));
     await expect.element(page.getByRole("menuitem", { name: "Make it a client" })).toBeVisible();
     expect(page.getByRole("menuitem", { name: "Close client" }).elements()).toHaveLength(0);
-    expect(page.getByText("Keep private").elements()).toHaveLength(0);
+    expect(page.getByText("Visible to the team").elements()).toHaveLength(0);
     expect(page.getByText("Terms", { exact: true }).elements()).toHaveLength(0);
   });
 });

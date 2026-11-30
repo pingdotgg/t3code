@@ -1269,14 +1269,14 @@ function ClientPage(
                 <>
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex min-w-0 flex-col gap-0.5">
-                      <Label htmlFor={privateId}>{KIN_CLIENTS.privateLabel}</Label>
+                      <Label htmlFor={privateId}>{KIN_CLIENTS.visibleLabel}</Label>
                       <p className="text-xs text-muted-foreground">{view.privacy.note}</p>
                     </div>
                     <Switch
                       id={privateId}
-                      checked={view.privacy.private}
+                      checked={!view.privacy.private}
                       disabled={busy}
-                      onCheckedChange={(checked) => void change({ sensitive: checked })}
+                      onCheckedChange={(visible) => void change({ sensitive: !visible })}
                     />
                   </div>
                 </>
@@ -1395,7 +1395,7 @@ function ClientPage(
             {view.contacts.length === 0 || !full ? null : (
               <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                 <KinWorkPrivateMark />
-                {KIN_CLIENT_PAGE.whoSeesDetails}
+                {KIN_WORK_FORM_COPY.contact.detailsHint}
               </p>
             )}
             {view.contactsWho === null ? null : (

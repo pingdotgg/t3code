@@ -1263,7 +1263,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "",
+    "note": "A new client asks for its name, type and main contact; came from, tags, terms, address, tax and who sees it wait behind More details. Who sees it is the \"Visible to the team\" switch, off for a private client.",
     "form": true
   },
   {

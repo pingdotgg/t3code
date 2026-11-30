@@ -625,7 +625,7 @@ function ClientForm(props: ClientFormProps & { readonly member: boolean }) {
           <ListSection key={which}>
             <KinWorkToggleRow
               icon="lock"
-              label={KIN_CLIENTS.privateLabel}
+              label={KIN_CLIENTS.visibleLabel}
               description={named(
                 kinClientPrivateNote({
                   private: draft.private,
@@ -633,9 +633,9 @@ function ClientForm(props: ClientFormProps & { readonly member: boolean }) {
                   hides: props.privateHides,
                 }),
               )}
-              value={draft.private}
+              value={!draft.private}
               disabled={state.saving}
-              onValueChange={(on) => form.edit({ private: on })}
+              onValueChange={(visible) => form.edit({ private: !visible })}
             />
           </ListSection>
         );

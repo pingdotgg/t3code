@@ -222,6 +222,8 @@ export const KIN_CLIENTS = {
   active: "Active",
   closed: "Closed",
   privateLabel: "Keep private",
+  /** The switch is on while the team sees it: off is what Keep private was. */
+  visibleLabel: "Visible to the team",
   privateOn: "Private. Only the owner and co-owners see this client, its projects and what's owed.",
   privateOff: "Your team will be able to see this client. Terms and contact details stay private.",
   kindProspect: "Prospect",
@@ -240,7 +242,7 @@ export const KIN_CLIENTS = {
   addNextStep: "Add one",
   nextStepTitle: "Next step",
   nextStepPlaceholder: "What happens next, if anything",
-  nextStepWhen: "By",
+  nextStepWhen: "Due",
   cameFrom: "Came from",
   tags: "Tags",
   makeClient: "Make it a client",
@@ -1189,9 +1191,6 @@ export const KIN_CLIENT_PAGE = {
   files: "Files",
   lastContact: "Last contact",
   detailsAndHistory: "Details and history",
-  /** Who sees a contact's emails and phone numbers, said once for every contact. */
-  whoSeesDetails:
-    "Only the owner, co-owners and teammates with Clients access see emails and phone numbers. Others see names.",
   contactsSummary: (names: ReadonlyArray<string>, total: number) => {
     const shown = names.slice(0, 2);
     const rest = total - shown.length;
@@ -1989,7 +1988,7 @@ const SHORT_FORM_FIELDS = {
       address: "address",
       tax: "tax details",
       notes: "notes",
-      private: "keep private",
+      private: "who sees it",
     },
   },
   deal: {
