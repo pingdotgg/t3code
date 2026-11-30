@@ -158,6 +158,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { type ForkBotRowView, forkBotRowItemClassName } from "./forkBotRow"; // fork: bots
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -633,19 +634,9 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "bot"; // fork: bots
+  variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
-  bot?:
-    | {
-        readonly icon: ReactNode;
-        readonly label?: ReactNode;
-        readonly inGroup?: boolean;
-        readonly dimmed: boolean;
-        readonly urgent: boolean;
-        readonly status: ReactNode;
-        readonly tooltipLine: ReactNode;
-      }
-    | undefined; // fork: bots
+  bot?: ForkBotRowView | undefined; // fork: bots
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -1487,7 +1478,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </SharedTooltipTrigger>
     ) : null;
   // The status takes the time's place, wherever the layout puts the time.
-  const statusNode = pendingSync ? (
+  const threadStatusNode = pendingSync ? ( // fork: bots
     <PendingSyncLabel />
   ) : topStatus ? (
     isWokeStatus ? (
@@ -1538,6 +1529,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     )
   ) : null;
+  const statusNode = props.bot && !props.bot.urgent ? props.bot.status : threadStatusNode; // fork: bots
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
@@ -1609,7 +1601,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
-            {title}
+            {(!isRenaming && props.bot?.label) || title /* fork: bots */}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1617,6 +1609,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
           </>
         );
+      default:
+        return props.bot?.item(token) ?? null; // fork: bots
     }
   };
   // Each item is built once per render, though line folding asks for it before the line draws it.
@@ -1718,7 +1712,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
-    const bot = variant === "bot"; // fork: bots
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
     return (
@@ -1729,11 +1722,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
-          bot && "[contain-intrinsic-size:auto_--spacing(7)]", // fork: bots
           sortable?.isDragging && "relative z-20",
-          bot && "-mb-px bg-sidebar-control-surface px-0.5 pb-px", // fork: bots
-          props.bot?.inGroup && // fork: bots
-            "relative ps-10.5 before:absolute before:inset-y-0 before:start-8.75 before:w-px before:bg-sidebar-border",
         )}
       >
         <ThreadHoverCardTrigger
@@ -1748,17 +1737,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
-              data-testid={
-                bot ? "sidebar-row-bot" : inFolder ? "sidebar-row-folder" : "sidebar-row-slim" // fork: bots
-              }
+              data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
-                bot && "h-7", // fork: bots
-                props.bot?.dimmed && "opacity-55", // fork: bots
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1774,9 +1759,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : bot ? ( // fork: bots
-              props.bot?.icon
-            ) : (
+            {inFolder ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1790,12 +1773,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {draftIndicator}
-            {(!isRenaming && props.bot?.label) || title /* fork: bots */}
+            {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
             {hostPressureIcon}
-            {multiline || bot || !shows("terminals") ? null : terminalStatusIcon /* fork: bots */}
-            {multiline || bot || !shows("issues") ? null : issueBadge /* fork: bots */}
+            {multiline || !shows("terminals") ? null : terminalStatusIcon}
+            {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1849,9 +1832,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-                  ) : bot && props.bot?.status ? ( // fork: bots
-                    props.bot.status
-                  ) : (inFolder || props.bot?.urgent) && topStatus ? ( // fork: bots
+                  ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
@@ -1957,6 +1938,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
+        props.bot && forkBotRowItemClassName(props.bot), // fork: bots
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
@@ -1974,7 +1956,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
-            className={rowSurfaceClassName}
+            className={cn(rowSurfaceClassName, props.bot?.dimmed && "opacity-55") /* fork: bots */}
             onClick={handleClick}
             onPointerEnter={intentPrefetch.onPointerEnter}
             onPointerLeave={intentPrefetch.onPointerLeave}

@@ -12537,3 +12537,76 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 });
+
+// fork: bots
+it.effect("shells flag a latest run another thread's agent sent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("agent-sent");
+    const initial = yield* store.getThreadProjection(threadId);
+    const at = initial.updatedAt;
+    let ordinal = 1;
+    for (const [id, sender, expected] of [
+      ["agent", { senderThreadId: ThreadId.make("thread:other-bot") }, true],
+      [
+        "linked",
+        {
+          linkedSender: {
+            environmentId: EnvironmentId.make("environment:linked"),
+            threadId: ThreadId.make("thread:linked-bot"),
+            title: "Linked bot",
+          },
+        },
+        true,
+      ],
+      ["user", {}, false],
+    ] as const) {
+      const messageId = MessageId.make(`message:agent-sent:${id}`);
+      yield* store.apply({
+        id: EventId.make(`event:agent-sent:${id}:message`),
+        type: "message.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id: messageId,
+          threadId,
+          runId: null,
+          nodeId: null,
+          createdBy: id === "user" ? "user" : "agent",
+          creationSource: id === "user" ? "web" : "mcp",
+          role: "user",
+          text: id,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+          ...sender,
+        },
+      });
+      ordinal += 1;
+      yield* store.apply({
+        id: EventId.make(`event:agent-sent:${id}:run`),
+        type: "run.created",
+        threadId,
+        occurredAt: at,
+        payload: {
+          ...initial.runs[0]!,
+          id: RunId.make(`run:agent-sent:${id}`),
+          ordinal,
+          userMessageId: messageId,
+          status: "failed",
+          completedAt: at,
+        },
+      });
+      const shells = [
+        yield* store.getThreadShell(threadId),
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      assert.deepEqual(
+        shells.map((shell) => shell?.latestRunAgentSent === true),
+        [expected, expected],
+        id,
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);

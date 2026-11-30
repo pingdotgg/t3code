@@ -253,7 +253,7 @@ it.layer(NodeServices.layer)("forkBotInstructions", (it) => {
         const bots = yield* ForkBots.ForkBots;
         assert.equal(
           yield* ForkBots.forkBotInstructions(bots, "needs-you"),
-          '<bot id="needs-you">\nThis thread holds a standing bot. Its brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>',
+          '<bot id="needs-you">\nThis thread holds a standing bot. End every run with `t3_bot_status`: your open asks for the user and a one-line status. Its brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>',
         );
         assert.isUndefined(yield* ForkBots.forkBotInstructions(bots, "gone"));
         assert.isUndefined(yield* ForkBots.forkBotInstructions(bots, null));
@@ -276,7 +276,7 @@ it.layer(NodeServices.layer)("forkBotInstructions", (it) => {
           const bots = yield* ForkBots.ForkBots;
           assert.equal(
             yield* ForkBots.forkBotInstructions(bots, "needs-you"),
-            '<bot id="needs-you">\nThis thread holds a standing bot. Every bot works under the fleet charter, from _fleet/charter.md:\n\n# Bot charter\n\nSearch before you ask.\n\nThis bot\'s brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>',
+            '<bot id="needs-you">\nThis thread holds a standing bot. End every run with `t3_bot_status`: your open asks for the user and a one-line status. Every bot works under the fleet charter, from _fleet/charter.md:\n\n# Bot charter\n\nSearch before you ask.\n\nThis bot\'s brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>',
           );
           assert.deepEqual(
             (yield* bots.list).bots.map((bot) => bot.id),

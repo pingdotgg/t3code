@@ -33,6 +33,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { ForkBotStatusTool } from "./forkBotStatus.ts"; // fork: bots
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -280,4 +281,5 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ForkBotStatusTool, // fork: bots
 );

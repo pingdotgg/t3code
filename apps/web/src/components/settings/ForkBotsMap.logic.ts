@@ -1,7 +1,7 @@
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ForkBot } from "@t3tools/contracts";
 
-import { type BotThread, botTitleCount } from "../Sidebar.forkBots.logic";
+import { type BotThread, botAsks } from "../Sidebar.forkBots.logic";
 import type { FleetRect } from "./environmentsMap.logic";
 
 export interface BotsMapNode<T> {
@@ -9,7 +9,7 @@ export interface BotsMapNode<T> {
   readonly bot: ForkBot;
   /** The bot's own thread; a settled helper that still carries its bot never stands in for it. */
   readonly thread: T | null;
-  /** What the sidebar shows: the live count the bot keeps in its title. */
+  /** What the sidebar shows: the asks the bot last reported. */
   readonly count: number;
   readonly running: boolean;
   readonly lastRunAt: string | null;
@@ -57,7 +57,7 @@ export function buildBotsMap<T extends BotThread>(
       id: bot.id,
       bot,
       thread,
-      count: thread === null ? 0 : botTitleCount(thread.title),
+      count: thread === null ? 0 : botAsks(thread),
       running: thread !== null && isThreadWorking(thread),
       lastRunAt: thread?.latestRun?.completedAt ?? thread?.latestRun?.startedAt ?? null,
     });

@@ -1,4 +1,7 @@
 import { msg } from "gt-i18n";
+import { FORK_BOT_ROW_ITEMS, type ForkBotRowItemId } from "./forkBotRowLayout.ts"; // fork: bots
+
+export * from "./forkBotRowLayout.ts"; // fork: bots
 
 const SIDEBAR_ROW_LINES = ["top", "middle", "bottom", "hidden"] as const;
 export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number];
@@ -29,7 +32,7 @@ export const SIDEBAR_ROW_ITEMS = [
   { id: "spacer", label: msg("Spacer", { $context: "flexible empty space in a layout" }) },
 ] as const;
 
-export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"];
+export type SidebarRowItemId = (typeof SIDEBAR_ROW_ITEMS)[number]["id"] | ForkBotRowItemId; // fork: bots
 export type SidebarRowItemForm = "wide" | "compact" | "truncate" | "wrap";
 
 /**
@@ -69,7 +72,7 @@ type MutableLayout = Record<SidebarRowLine, SidebarRowToken[]> & {
 };
 
 export type StoredSidebarRowLayout = Readonly<Record<string, ReadonlyArray<string>>>;
-type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
+export type DefaultStoredLayout = Readonly<Record<SidebarRowLine, ReadonlyArray<string>>> & {
   readonly keep?: ReadonlyArray<SidebarRowCollapsibleLine>;
 };
 
@@ -91,7 +94,9 @@ const DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   hidden: ["branch:wide"],
 };
 
-const ITEM_IDS = new Set<string>(SIDEBAR_ROW_ITEMS.map((item) => item.id));
+const ITEM_IDS = new Set<string>(
+  [...SIDEBAR_ROW_ITEMS, ...FORK_BOT_ROW_ITEMS].map((item) => item.id),
+); // fork: bots
 
 function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   const [id, form] = stored.split(":");

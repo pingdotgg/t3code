@@ -3,25 +3,48 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import type { EnvironmentId, ForkBot, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { BotIcon, ChevronRightIcon, EyeIcon, EyeOffIcon, HistoryIcon } from "lucide-react";
+import {
+  BotIcon,
+  CalendarClockIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  EyeIcon,
+  EyeOffIcon,
+  HistoryIcon,
+} from "lucide-react";
 import { createElement, lazy, Suspense, useState } from "react";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
-import { useForkBot, useForkBotsLookup, useForkBotsPrefetch } from "../state/forkBots";
 import {
+  useForkBot,
+  useForkBotNextRuns,
+  useForkBotsLookup,
+  useForkBotsPrefetch,
+} from "../state/forkBots";
+import {
+  type BotGrouping,
   type BotGroupView,
   type BotNotice,
   type BotSectionRow,
   type BotThread,
+  botAsks,
+  botAsksDue,
   botNotice,
   botRowState,
-  botWantsYou,
   resolveBotsSection,
 } from "./Sidebar.forkBots.logic";
 import type { SidebarListItem, SidebarListMarker } from "./Sidebar.logic";
+import { ScheduledRelativeLabel } from "./settings/ScheduledTasksSettings";
+import type { ForkBotRowView } from "./sidebar/forkBotRow";
 import { RelativeTimeLabel } from "./sidebar/SidebarThreadRow";
 import { SortableSidebarMarker } from "./sidebar/SidebarListMarkers";
+import {
+  FORK_BOT_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+  type SidebarRowToken,
+} from "./sidebar/sidebarRowLayout";
 import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { Spinner } from "./ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
@@ -47,6 +70,11 @@ export function useBotsSection(
   );
   useForkBotsPrefetch();
   const grouping = useForkBotsLookup(bots);
+  const nextRunAt = useForkBotNextRuns(bots);
+  const layout = resolveSidebarRowLayout(
+    useClientSettings((settings) => settings.forkBotRowLayout),
+    FORK_BOT_DEFAULT_STORED_LAYOUT,
+  );
   const section = resolveBotsSection(bots, {
     expanded,
     showAll,
@@ -66,18 +94,27 @@ export function useBotsSection(
     setExpandedGroups((names) =>
       names.includes(name) ? names.filter((open) => open !== name) : [...names, name],
     );
+  const rowsByKey = new Map(section.rows.map((row) => [threadKeyOf(row.thread), row]));
   return {
     ...section,
     threads: bots,
     expanded,
     showAll,
     listItems,
-    rowsByKey: new Map(section.rows.map((row) => [threadKeyOf(row.thread), row])),
+    layout,
     groupHeaders,
     groupsKey: expandedGroups.join("\n"),
     toggleGroup,
     toggle: () => setExpanded((value) => !value),
     toggleShowAll: () => setShowAll((value) => !value),
+    /** The bot-only parts of one bot thread's row. */
+    rowView: (thread: EnvironmentThreadShell) =>
+      sidebarBotRow(thread, {
+        row: rowsByKey.get(threadKeyOf(thread)),
+        grouping,
+        nextRunAt,
+        onToggleGroup: toggleGroup,
+      }),
   };
 }
 
@@ -167,7 +204,7 @@ function BotDockChip(props: {
 }) {
   const { thread } = props;
   const bot = useForkBot(thread.environmentId, thread.botId);
-  const notice = botNotice(botRowState(thread), thread) ?? "done";
+  const notice = botNotice(botRowState(thread));
   return (
     <Tooltip>
       <TooltipTrigger
@@ -181,13 +218,15 @@ function BotDockChip(props: {
         }
       >
         <ForkBotIcon bot={bot} className="size-3" />
-        <span
-          aria-hidden
-          className={cn(
-            "absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-sidebar-control-surface",
-            NOTICE_DOT_CLASS[notice],
-          )}
-        />
+        {notice === null ? null : (
+          <span
+            aria-hidden
+            className={cn(
+              "absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-sidebar-control-surface",
+              NOTICE_DOT_CLASS[notice],
+            )}
+          />
+        )}
       </TooltipTrigger>
       <TooltipPopup side="bottom">{thread.title}</TooltipPopup>
     </Tooltip>
@@ -233,23 +272,43 @@ function SidebarBotIcon(props: {
   return <ForkBotIcon bot={useForkBot(props.environmentId, props.botId)} />;
 }
 
-/** The one status a bot row shows: a spinner while it runs, a dot in its color while it needs you. */
 const NOTICE_DOT_CLASS = {
   asking: "bg-warning",
   failed: "bg-error",
-  done: "bg-success",
 } satisfies Record<BotNotice, string>;
 
-function SidebarBotStatus(props: { readonly notice: Exclude<BotNotice, "asking"> | null }) {
+function BotFailedStatus() {
   const gt = useGT();
-  if (props.notice === null) return <Spinner size="xs" tone="muted" />;
   return (
-    <span className={cn("size-1.5 shrink-0 rounded-full", NOTICE_DOT_CLASS[props.notice])}>
-      <span className="sr-only">
-        {props.notice === "failed"
-          ? gt("Failed, needs you", { $context: "bot row status" })
-          : gt("Needs you", { $context: "bot row status" })}
-      </span>
+    <span className="inline-flex items-center gap-1 font-medium text-error-foreground">
+      <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      {gt("Failed", { $context: "thread status" })}
+    </span>
+  );
+}
+
+/** How many questions the bot has for the user; tinted when one is due within 48 hours. */
+function BotAsksBadge(props: { readonly count: number; readonly due: boolean }) {
+  const gt = useGT();
+  if (props.count === 0) return null;
+  return (
+    <span
+      role="img"
+      aria-label={
+        props.due
+          ? gt("{count, plural, one {{count} ask, due soon} other {{count} asks, due soon}}", {
+              count: props.count,
+            })
+          : gt("{count, plural, one {{count} ask} other {{count} asks}}", { count: props.count })
+      }
+      className={cn(
+        "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1.5 text-2xs font-semibold tabular-nums",
+        props.due
+          ? "bg-warning/20 text-warning-foreground"
+          : "bg-secondary text-secondary-foreground",
+      )}
+    >
+      {props.count}
     </span>
   );
 }
@@ -280,11 +339,12 @@ function BotGroupChevron(props: { readonly open: boolean }) {
   );
 }
 
-/** A collapsed group's dots for each waiting member and the sum of their counts. */
-function BotGroupSummary(props: { readonly group: BotGroupView<BotThread> }) {
+/** A collapsed group's spinner, and a dot for each member waiting on the user or failed. */
+function BotGroupSignal(props: { readonly group: BotGroupView<BotThread> }) {
   const { group } = props;
+  if (!group.working && group.notices.length === 0) return null;
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-sidebar-muted-foreground tabular-nums">
+    <span className="inline-flex items-center gap-1.5">
       {group.working ? <Spinner size="xs" tone="muted" /> : null}
       {group.notices.length > 0 ? (
         <span aria-hidden className="inline-flex items-center gap-0.5">
@@ -297,7 +357,6 @@ function BotGroupSummary(props: { readonly group: BotGroupView<BotThread> }) {
           ))}
         </span>
       ) : null}
-      {group.count > 0 ? group.count : null}
     </span>
   );
 }
@@ -322,7 +381,11 @@ export function BotGroupHeader(props: {
         onClick={() => props.onToggle(group.name)}
         className={cn(
           "flex h-7 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-start text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          !group.open && group.notices.length === 0 && "opacity-55",
+          !group.open &&
+            group.notices.length === 0 &&
+            group.asks === 0 &&
+            !group.working &&
+            "opacity-55",
         )}
       >
         <span className="inline-flex shrink-0 items-center gap-1">
@@ -330,52 +393,97 @@ export function BotGroupHeader(props: {
           <ForkBotIcon bot={bot} />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{group.name}</span>
-        {group.open ? null : <BotGroupSummary group={group} />}
+        {group.open ? null : (
+          <span className="inline-flex items-center gap-1.5 text-xs text-sidebar-muted-foreground">
+            <BotGroupSignal group={group} />
+            <BotAsksBadge count={group.asks} due={group.due} />
+          </span>
+        )}
       </button>
     </SortableSidebarMarker>
   );
 }
 
-/** What a bot row draws beyond an ordinary row: its icon, its status slot, and its last run on hover. */
+const TEXT_ITEM_CLASS_NAME =
+  "min-w-0 max-w-max basis-0 grow-[100] truncate text-secondary-label text-xs";
+
+/** What a bot row draws beyond an ordinary thread card: its own items, status, and dimming. */
 export function sidebarBotRow(
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "botId" | "latestRun">,
-  row: BotSectionRow<BotThread> | undefined,
-  onToggleGroup: (name: string) => void,
-) {
-  const botState = row?.state ?? "quiet";
-  const notice = botNotice(botState, thread);
-  const lastRun = thread.latestRun?.completedAt ?? thread.latestRun?.startedAt ?? null;
+  thread: BotThread,
+  input: {
+    readonly row: BotSectionRow<BotThread> | undefined;
+    readonly grouping: (thread: BotThread) => BotGrouping | null;
+    readonly nextRunAt: (thread: BotThread) => string | null;
+    readonly onToggleGroup: (name: string) => void;
+  },
+): ForkBotRowView {
+  const { row } = input;
+  const state = row?.state ?? botRowState(thread);
   const group = row?.group;
+  const collapsed = group !== undefined && !group.open;
+  const lastRun = thread.latestRun?.completedAt ?? thread.latestRun?.startedAt ?? null;
   const icon = <SidebarBotIcon environmentId={thread.environmentId} botId={thread.botId} />;
-  return {
-    icon:
-      group === undefined ? (
-        row?.gutter ? (
+  const item = (token: SidebarRowToken) => {
+    switch (token.id) {
+      case "botIcon":
+        if (group !== undefined) {
+          return (
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label={group.name}
+                aria-expanded={group.open}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  input.onToggleGroup(group.name);
+                }}
+                onKeyDown={(event) => event.stopPropagation()}
+                className="-m-1 inline-flex cursor-pointer rounded-sm p-1 hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <BotGroupChevron open={group.open} />
+              </button>
+              {icon}
+            </span>
+          );
+        }
+        // An ungrouped row keeps a chevron's width beside groups, so the icons line up.
+        return row?.gutter ? (
           <span className="inline-flex shrink-0 items-center gap-1">
             <span aria-hidden className="size-3 shrink-0" />
             {icon}
           </span>
         ) : (
           icon
-        )
-      ) : (
-        <span className="inline-flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label={group.name}
-            aria-expanded={group.open}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleGroup(group.name);
-            }}
-            onKeyDown={(event) => event.stopPropagation()}
-            className="-m-1 inline-flex cursor-pointer rounded-sm p-1 hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <BotGroupChevron open={group.open} />
-          </button>
-          {icon}
-        </span>
-      ),
+        );
+      case "botAsks":
+        return collapsed ? (
+          <BotAsksBadge count={group.asks} due={group.due} />
+        ) : (
+          <BotAsksBadge count={botAsks(thread)} due={botAsksDue(thread)} />
+        );
+      case "botStatus":
+        return thread.botReport?.status ? (
+          <span className={TEXT_ITEM_CLASS_NAME}>{thread.botReport.status}</span>
+        ) : null;
+      case "botNextRun": {
+        const next = input.nextRunAt(thread);
+        return next === null ? null : (
+          <span className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs">
+            <CalendarClockIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+            <ScheduledRelativeLabel value={next} />
+          </span>
+        );
+      }
+      case "botGroup": {
+        const name = input.grouping(thread)?.group;
+        return name === undefined ? null : <span className={TEXT_ITEM_CLASS_NAME}>{name}</span>;
+      }
+      // ponytail: "botHubReport" renders nothing until a hub report reaches the client.
+      default:
+        return null;
+    }
+  };
+  return {
     label:
       group === undefined ? undefined : (
         <span className="min-w-0 flex-1 truncate text-start text-sm font-medium text-foreground">
@@ -383,17 +491,17 @@ export function sidebarBotRow(
         </span>
       ),
     inGroup: row?.inGroup ?? false,
-    dimmed: row?.dimmed ?? !botWantsYou(botState),
-    urgent: botState === "asking",
-    // An asking bot shows the row's own "Awaiting Input" or "Pending Approval" status instead.
+    dimmed: row?.dimmed ?? state === "quiet",
+    urgent: state === "asking",
     status:
-      group !== undefined && !group.open ? (
-        <BotGroupSummary group={group} />
-      ) : botState === "working" ? (
-        <SidebarBotStatus notice={null} />
-      ) : notice === "done" || notice === "failed" ? (
-        <SidebarBotStatus notice={notice} />
+      collapsed && (group.working || group.notices.length > 0) ? (
+        <BotGroupSignal group={group} />
+      ) : state === "failed" ? (
+        <BotFailedStatus />
+      ) : state === "working" ? (
+        <Spinner size="xs" tone="muted" />
       ) : null,
+    item,
     tooltipLine: <SidebarBotLastRun timestamp={lastRun} />,
   };
 }

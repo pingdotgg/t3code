@@ -1,9 +1,15 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ForkBotReport,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type BotThread,
+  botAsks,
   botNotice,
   resolveBotsSection,
   botRowState,
@@ -49,50 +55,100 @@ function bot(title: string, overrides: Partial<BotThread> = {}): BotThread {
   } as BotThread;
 }
 
-const unread = bot("Unread", {
-  lastVisitedAt: "2026-11-23T09:00:00.000Z",
-  latestRun: { ...bot("x").latestRun!, status: "failed" },
+const report = (asks: number, due = false): ForkBotReport => ({
+  asks,
+  status: "status",
+  due,
+  reportedAt: completedAt,
 });
-const completed = bot("Completed");
-const settled = bot("Settled", { settledOverride: "settled" });
-const working = bot("Working", {
-  runtime: {
-    status: "running",
-    activeRunId: null,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    providerName: null,
-    lastError: null,
-    updatedAt: completedAt,
-  },
-});
+const failedRun = { ...bot("x").latestRun!, status: "failed" as const };
+const runtimeRunning = {
+  status: "running" as const,
+  activeRunId: null,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerName: null,
+  lastError: null,
+  updatedAt: completedAt,
+};
+const failed = bot("Failed", { latestRun: failedRun });
+const asks = bot("Asks", { botReport: report(2) });
+const quiet = bot("Quiet");
+const settled = bot("Settled", { settledOverride: "settled", botReport: report(5) });
+const working = bot("Working", { runtime: runtimeRunning });
 const keyOf = (thread: BotThread) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 const titles = (section: ReturnType<typeof resolveBotsSection<BotThread>>) =>
   section.rows.map(({ thread, dimmed }) => `${thread.title}${dimmed ? " (dim)" : ""}`);
-const all = [working, settled, unread, completed];
+const all = [working, settled, failed, asks, quiet];
 const closed = { expanded: true, showAll: false, routeThreadKey: null };
 
 describe("botRowState", () => {
-  it("needs the user when unread, even if the run failed", () => {
-    expect(botRowState(unread)).toBe("needs-you");
+  it("shows one signal: asking, then failed, then running, then asks, else quiet", () => {
+    const asking = bot("Asking", {
+      hasPendingUserInput: true,
+      latestRun: failedRun,
+      runtime: runtimeRunning,
+      botReport: report(3),
+    });
+    expect(botRowState(asking)).toBe("asking");
+    expect(botRowState(bot("F", { latestRun: failedRun, botReport: report(3) }))).toBe("failed");
+    expect(botRowState(bot("W", { runtime: runtimeRunning, botReport: report(3) }))).toBe(
+      "working",
+    );
+    expect(botRowState(asks)).toBe("asks");
+    expect(botRowState(quiet)).toBe("quiet");
   });
 
-  it("needs the user when its latest run completed, read or not", () => {
-    expect(botRowState(completed)).toBe("needs-you");
+  it("no longer lights up for a completed or unread run", () => {
+    expect(botRowState(bot("Unread", { lastVisitedAt: "2026-11-23T09:00:00.000Z" }))).toBe("quiet");
   });
 
-  it("is quiet once settled, and working while it runs", () => {
+  it("lights nothing for a run another bot started", () => {
+    expect(botRowState(bot("F", { latestRun: failedRun, latestRunAgentSent: true }))).toBe("quiet");
+    expect(botRowState(bot("W", { runtime: runtimeRunning, latestRunAgentSent: true }))).toBe(
+      "quiet",
+    );
+    // Its own asks still show, and a question it puts to the user still comes first.
+    expect(
+      botRowState(
+        bot("A", { latestRunAgentSent: true, latestRun: failedRun, botReport: report(1) }),
+      ),
+    ).toBe("asks");
+    expect(botRowState(bot("Q", { latestRunAgentSent: true, hasPendingUserInput: true }))).toBe(
+      "asking",
+    );
+  });
+
+  it("is quiet once settled, whatever it last reported", () => {
     expect(botRowState(settled)).toBe("quiet");
-    expect(botRowState(working)).toBe("working");
+    expect(botRowState(bot("S", { settledOverride: "settled", latestRun: failedRun }))).toBe(
+      "quiet",
+    );
+  });
+});
+
+describe("botAsks", () => {
+  it("reads the reported asks before the count in the title", () => {
+    expect(botAsks(bot("Needs you · 81", { botReport: report(4) }))).toBe(4);
+    expect(botAsks(bot("Needs you · 81", { botReport: report(0) }))).toBe(0);
+  });
+
+  it("falls back to the title count until the bot reports", () => {
+    expect(botAsks(bot("Needs you · 81"))).toBe(81);
+    expect(botAsks(bot("Needs you"))).toBe(0);
+  });
+
+  it("counts nothing on a settled helper thread", () => {
+    expect(botAsks(settled)).toBe(0);
   });
 });
 
 describe("botNotice", () => {
-  it("colors by the kind of notice, not by the bot", () => {
-    const of = (thread: BotThread) => botNotice(botRowState(thread), thread);
-    expect(of(completed)).toBe("done");
-    expect(of(unread)).toBe("failed");
+  it("dots only a bot asking or failed; asks show as a count instead", () => {
+    const of = (thread: BotThread) => botNotice(botRowState(thread));
+    expect(of(failed)).toBe("failed");
     expect(of(bot("Asking", { hasPendingUserInput: true }))).toBe("asking");
+    expect(of(asks)).toBeNull();
     expect(of(settled)).toBeNull();
     expect(of(working)).toBeNull();
   });
@@ -123,24 +179,25 @@ describe("a bot waiting on the user", () => {
 describe("resolveBotsSection", () => {
   it("lists only bots that need the user, counts them, and flags a working bot", () => {
     const section = resolveBotsSection(all, closed);
-    expect(titles(section)).toEqual(["Completed", "Unread"]);
+    expect(titles(section)).toEqual(["Asks", "Failed"]);
     expect(section.needsYouCount).toBe(2);
     expect(section.working).toBe(true);
   });
 
-  it("reveals quiet and working bots dimmed under show all", () => {
+  it("reveals quiet bots dimmed and working bots lit under show all", () => {
     expect(titles(resolveBotsSection(all, { ...closed, showAll: true }))).toEqual([
-      "Completed",
+      "Asks",
+      "Failed",
+      "Quiet (dim)",
       "Settled (dim)",
-      "Unread",
-      "Working (dim)",
+      "Working",
     ]);
   });
 
   it("lists every bot that needs the user for the collapsed dock, even with no rows shown", () => {
     const section = resolveBotsSection(all, { ...closed, expanded: false });
     expect(section.rows).toEqual([]);
-    expect(section.needsYou.map((thread) => thread.title)).toEqual(["Completed", "Unread"]);
+    expect(section.needsYou.map((thread) => thread.title)).toEqual(["Asks", "Failed"]);
   });
 
   it("gives each row the state its one status slot shows", () => {
@@ -148,24 +205,25 @@ describe("resolveBotsSection", () => {
       ({ thread, state }) => [thread.title, state],
     );
     expect(states).toEqual([
-      ["Completed", "needs-you"],
+      ["Asks", "asks"],
+      ["Failed", "failed"],
+      ["Quiet", "quiet"],
       ["Settled", "quiet"],
-      ["Unread", "needs-you"],
       ["Working", "working"],
     ]);
   });
 
   it("keeps the routed bot visible while hidden or collapsed", () => {
     expect(titles(resolveBotsSection(all, { ...closed, routeThreadKey: keyOf(settled) }))).toEqual([
-      "Completed",
+      "Asks",
+      "Failed",
       "Settled (dim)",
-      "Unread",
     ]);
     expect(
       titles(
         resolveBotsSection(all, { ...closed, expanded: false, routeThreadKey: keyOf(working) }),
       ),
-    ).toEqual(["Working (dim)"]);
+    ).toEqual(["Working"]);
   });
 
   it("collapses to its header when no bot needs the user", () => {
@@ -177,8 +235,8 @@ describe("resolveBotsSection", () => {
 
 describe("bot groups", () => {
   const lead = bot("UW27 · 1");
-  const bookings = bot("Bookings · 8", { lastVisitedAt: "2026-11-23T09:00:00.000Z" });
-  const marketing = bot("Marketing", { settledOverride: "settled" });
+  const bookings = bot("Bookings", { botReport: report(8, true) });
+  const marketing = bot("Marketing", { settledOverride: "settled", botReport: report(6) });
   const organizer = bot("Expense Organizer · 3");
   const reconciler = bot("Expense Reconciliation", { settledOverride: "settled" });
   const grouping = (thread: BotThread) =>
@@ -189,7 +247,7 @@ describe("bot groups", () => {
         : thread === organizer || thread === reconciler
           ? { group: "Finance" }
           : null;
-  const threads = [lead, bookings, marketing, organizer, reconciler, completed];
+  const threads = [lead, bookings, marketing, organizer, reconciler, asks];
   const shape = (section: ReturnType<typeof resolveBotsSection<BotThread>>) =>
     section.entries.map((entry) =>
       entry.kind === "group-header"
@@ -197,12 +255,31 @@ describe("bot groups", () => {
         : `${entry.row.inGroup ? "  " : ""}${entry.row.group ? `<${entry.row.group.name}> ` : ""}${entry.row.thread.title}`,
     );
 
-  it("collapses each group to one row that sums its members' counts", () => {
+  it("collapses each group to one row that sums its members' asks, skipping settled helpers", () => {
     const section = resolveBotsSection(threads, { ...closed, grouping });
-    expect(shape(section)).toEqual(["Completed", "[Finance]", "<UW27> UW27 · 1"]);
+    expect(shape(section)).toEqual(["Asks", "[Finance]", "<UW27> UW27 · 1"]);
     const uw27 = section.rows.find((row) => row.group)!.group!;
-    expect(uw27).toMatchObject({ count: 9, open: false, notices: ["done", "done"] });
+    expect(uw27).toMatchObject({ asks: 9, due: true, open: false, notices: [] });
     expect(section.needsYouCount).toBe(4);
+    const finance = section.entries.find((entry) => entry.kind === "group-header");
+    expect(finance).toMatchObject({ group: { asks: 3, due: false } });
+  });
+
+  it("dots a collapsed group for a member asking or failed, and dims it when all are quiet", () => {
+    const failing = bot("Expense Organizer", { latestRun: failedRun });
+    const section = resolveBotsSection([lead, failing, reconciler], {
+      ...closed,
+      showAll: true,
+      grouping: (thread) => (thread === lead ? null : { group: "Finance" }),
+    });
+    const header = section.entries.find((entry) => entry.kind === "group-header");
+    expect(header).toMatchObject({ group: { notices: ["failed"], asks: 0 } });
+    const leadRow = resolveBotsSection([bot("Lead"), reconciler], {
+      ...closed,
+      showAll: true,
+      grouping: (thread) => ({ group: "Finance", lead: thread !== reconciler }),
+    }).rows[0];
+    expect(leadRow).toMatchObject({ dimmed: true, group: { asks: 0 } });
   });
 
   it("indents an open group's members under its lead or header", () => {
@@ -213,12 +290,12 @@ describe("bot groups", () => {
       expandedGroups: new Set(["UW27", "Finance"]),
     });
     expect(shape(section)).toEqual([
-      "Completed",
+      "Asks",
       "[Finance]",
       "  Expense Organizer · 3",
       "  Expense Reconciliation",
       "<UW27> UW27 · 1",
-      "  Bookings · 8",
+      "  Bookings",
       "  Marketing",
     ]);
   });
@@ -288,7 +365,7 @@ describe("bot groups", () => {
       routeThreadKey: keyOf(bookings),
       grouping,
     });
-    expect(shape(folded)).toEqual(["Bookings · 8"]);
+    expect(shape(folded)).toEqual(["Bookings"]);
   });
 });
 

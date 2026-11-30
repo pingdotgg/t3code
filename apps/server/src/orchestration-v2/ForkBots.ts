@@ -226,7 +226,8 @@ export const forkBotInstructions = Effect.fn("ForkBots.instructions")(function* 
   const brief = yield* bots.readBrief(botId);
   if (brief === undefined) return undefined;
   const charter = yield* bots.readCharter;
-  const header = "This thread holds a standing bot.";
+  const header =
+    "This thread holds a standing bot. End every run with `t3_bot_status`: your open asks for the user and a one-line status.";
   const body =
     charter === undefined
       ? `${header} Its brief, from ${botId}.md:\n\n${brief}`

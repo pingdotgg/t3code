@@ -31,6 +31,7 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { forkBotToSet } from "../../../orchestration-v2/ForkBots.ts"; // fork: bots
+import { forkBotStatusHandler } from "./forkBotStatus.ts"; // fork: bots
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -301,6 +302,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
+  t3_bot_status: forkBotStatusHandler, // fork: bots
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();

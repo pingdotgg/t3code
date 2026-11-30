@@ -144,13 +144,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { LaterShelfHeader, useLaterShelf } from "./Sidebar.forkLater"; // fork: later-shelf
 import { timedSnoozePresets } from "@t3tools/client-runtime/state/thread-settled"; // fork: later-shelf
 import { laterMenuItem } from "./threadActionMenu.forkLater"; // fork: later-shelf
-import {
-  BotGroupHeader,
-  BotsEnd,
-  BotsHeader,
-  sidebarBotRow,
-  useBotsSection,
-} from "./Sidebar.forkBots"; // fork: bots
+import { BotGroupHeader, BotsEnd, BotsHeader, useBotsSection } from "./Sidebar.forkBots"; // fork: bots
 import { splitBotThreads } from "./Sidebar.forkBots.logic"; // fork: bots
 import { readForkBotMenuState, useForkBotMenuHandler } from "../state/forkBots"; // fork: bots
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -3651,17 +3645,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             optimisticDrop !== null
                           }
                           thread={thread}
-                          variant={section === "bots" ? "bot" : rowVariant} // fork: bots
-                          bot={
-                            section === "bots" // fork: bots
-                              ? sidebarBotRow(
-                                  thread,
-                                  botsSection.rowsByKey.get(threadKey),
-                                  botsSection.toggleGroup,
-                                )
-                              : undefined
-                          }
-                          layout={rowLayout}
+                          variant={section === "bots" ? "card" : rowVariant} // fork: bots
+                          bot={section === "bots" ? botsSection.rowView(thread) : undefined} // fork: bots
+                          layout={section === "bots" ? botsSection.layout : rowLayout} // fork: bots
                           navigationParent={
                             folderRow ??
                             (section === "bots" || // fork: bots
@@ -3680,8 +3666,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
-                          snoozeSupported={serverConfigs.has(thread.environmentId)}
-                          pinningSupported={serverConfigs.has(thread.environmentId)}
+                          snoozeSupported={
+                            section !== "bots" && serverConfigs.has(thread.environmentId) // fork: bots
+                          }
+                          pinningSupported={
+                            section !== "bots" && serverConfigs.has(thread.environmentId) // fork: bots
+                          }
                           isPinned={thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey

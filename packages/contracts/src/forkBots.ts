@@ -1,6 +1,7 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** A bot file's stem. A plain file name, so `<botsDirectory>/<id>.md` never leaves the directory. */
 export const ForkBotId = TrimmedNonEmptyString.check(
@@ -33,3 +34,38 @@ export const ForkBotsListResult = Schema.Struct({
   bots: Schema.Array(ForkBot),
 });
 export type ForkBotsListResult = typeof ForkBotsListResult.Type;
+
+/** The longest status line a bot keeps; the server cuts a longer one. */
+const FORK_BOT_STATUS_MAX_LENGTH = 80;
+
+/** What a bot said at the end of its last run: a note on its door, not the record. */
+export const ForkBotReport = Schema.Struct({
+  /** Open questions or decisions waiting on the user. */
+  asks: NonNegativeInt,
+  /** One line, at most `FORK_BOT_STATUS_MAX_LENGTH` characters. */
+  status: Schema.String,
+  /** Something is due within 48 hours. */
+  due: Schema.Boolean,
+  reportedAt: IsoDateTime,
+});
+export type ForkBotReport = typeof ForkBotReport.Type;
+
+/** A bot's report as stored: the status flattened to one line and cut to fit. */
+export function forkBotReport(
+  input: Pick<ForkBotReport, "asks" | "status" | "due">,
+  now: DateTime.Utc,
+): ForkBotReport {
+  const line = Array.from(input.status.replace(/\s+/g, " ").trim());
+  return {
+    asks: input.asks,
+    status:
+      line.length > FORK_BOT_STATUS_MAX_LENGTH
+        ? `${line
+            .slice(0, FORK_BOT_STATUS_MAX_LENGTH - 1)
+            .join("")
+            .trimEnd()}…`
+        : line.join(""),
+    due: input.due,
+    reportedAt: DateTime.formatIso(now),
+  };
+}

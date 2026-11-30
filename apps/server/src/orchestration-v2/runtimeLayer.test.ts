@@ -3859,6 +3859,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(untaggedShell.updatedAt),
       );
 
+      // fork: bots. A report is flattened to one line, cut to fit, and is not activity.
+      yield* orchestrator.dispatch({
+        type: "thread.bot.report",
+        commandId: CommandId.make("runtime-layer-lifecycle-bot-report"),
+        threadId,
+        asks: 3,
+        status: `Two invoices\n  disagree ${"x".repeat(120)}`,
+        due: true,
+      });
+      const reportedShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.deepInclude(reportedShell.botReport, { asks: 3, due: true });
+      assert.equal(Array.from(reportedShell.botReport!.status).length, 80);
+      assert.match(reportedShell.botReport!.status, /^Two invoices disagree x+…$/);
+      assert.equal(
+        DateTime.toEpochMillis(reportedShell.updatedAt),
+        DateTime.toEpochMillis(untaggedShell.updatedAt),
+      );
+
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
         .dispatch({
@@ -3889,6 +3907,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         botId: null,
       });
       assert.isUndefined(shellOf(yield* orchestrator.getShellSnapshot()).botId);
+      assert.isUndefined(shellOf(yield* orchestrator.getShellSnapshot()).botReport); // fork: bots
       yield* orchestrator.dispatch({
         type: "thread.unsettle",
         commandId: CommandId.make("runtime-layer-lifecycle-auto-unsettle"),

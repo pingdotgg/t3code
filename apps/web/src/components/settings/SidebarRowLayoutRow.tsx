@@ -27,6 +27,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  useContext, // fork: bots
   useEffect,
   useLayoutEffect,
   useRef,
@@ -53,6 +54,11 @@ import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import { previewThreads } from "./sidebarRowPreviewThreads";
+import {
+  FORK_BOT_ITEM_ICONS,
+  type ForkRowLayoutTarget,
+  ForkRowLayoutTargetContext,
+} from "./forkRowLayoutTarget"; // fork: bots
 
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -103,14 +109,20 @@ import {
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-function saveLayout(layout: SidebarRowLayout) {
+function saveLayout(layout: SidebarRowLayout, target?: ForkRowLayoutTarget | null) {
+  if (target) return target.save(layout); // fork: bots
   updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
 }
 
 function useItemLabel() {
   const m = useMessages();
+  const target = useContext(ForkRowLayoutTargetContext); // fork: bots
   return (id: SidebarRowItemId) =>
-    m(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
+    m(
+      target?.label(id) ?? // fork: bots
+        SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ??
+        SIDEBAR_ROW_ITEMS[0].label,
+    );
 }
 
 export function SidebarRowLayoutRow() {
@@ -178,11 +190,14 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor() {
+export function SidebarRowLayoutEditor() {
   const gt = useGT();
   const label = useItemLabel();
+  const layoutTarget = useContext(ForkRowLayoutTargetContext); // fork: bots
+  const threadLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
+    layoutTarget?.stored ?? threadLayout, // fork: bots
+    layoutTarget?.defaults,
   );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
@@ -231,6 +246,7 @@ function SidebarRowLayoutEditor() {
     if (current?.target)
       saveLayout(
         moveSidebarRowToken(layout, current.key, current.target.line, current.target.index),
+        layoutTarget, // fork: bots
       );
     endDrag();
   };
@@ -301,7 +317,7 @@ function SidebarRowLayoutEditor() {
         }),
       );
     }
-    saveLayout(next);
+    saveLayout(next, layoutTarget); // fork: bots
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
   const lineLabels: Record<SidebarRowLine, string> = {
@@ -345,7 +361,11 @@ function SidebarRowLayoutEditor() {
           {announcement}
         </div>
         <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} />
+          {layoutTarget ? (
+            <layoutTarget.Preview layout={layout} /> // fork: bots
+          ) : (
+            <PreviewSidebar layout={layout} />
+          )}
         </section>
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -359,6 +379,7 @@ function SidebarRowLayoutEditor() {
               onClick={() =>
                 saveLayout(
                   insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY).layout,
+                  layoutTarget, // fork: bots
                 )
               }
             >
@@ -525,6 +546,7 @@ function useFormLabel() {
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
 function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken; name: string }) {
   const gt = useGT();
+  const target = useContext(ForkRowLayoutTargetContext); // fork: bots
   const formLabel = useFormLabel();
   return (
     <Menu>
@@ -546,7 +568,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
           <MenuRadioGroup
             value={props.token.form}
             onValueChange={(form: SidebarRowItemForm) =>
-              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
+              saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form), target)
             }
           >
             {sidebarRowItemForms(props.token.id).map((form) => (
@@ -830,6 +852,7 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> =
   issues: IssueGlyph.issue,
   agents: CpuIcon,
   time: ClockIcon,
+  ...FORK_BOT_ITEM_ICONS, // fork: bots
 };
 
 function ItemFace(props: { token: SidebarRowToken }) {
@@ -851,10 +874,12 @@ function ItemFace(props: { token: SidebarRowToken }) {
 /** Two sketched choices: rows that fold empty lines, or rows that all keep every line. */
 function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
+  const target = useContext(ForkRowLayoutTargetContext); // fork: bots
   const fixed = props.layout.keepLines.length > 0;
   const setFixed = (kept: boolean) =>
     saveLayout(
       setSidebarRowLineKept(setSidebarRowLineKept(props.layout, "middle", kept), "bottom", kept),
+      target, // fork: bots
     );
   return (
     <section className="flex flex-col gap-2">

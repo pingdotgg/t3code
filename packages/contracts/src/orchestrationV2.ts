@@ -52,7 +52,7 @@ import { AuthClientMetadataDeviceType, AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
-import { ForkBotId } from "./forkBots.ts"; // fork: bots
+import { ForkBotId, ForkBotReport } from "./forkBots.ts"; // fork: bots
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -602,6 +602,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
+  botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2548,6 +2549,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
+  /** fork: bots. Another thread's agent sent the latest run's message. */
+  latestRunAgentSent: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
@@ -2594,6 +2597,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
+  botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3585,6 +3589,15 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     botId: Schema.NullOr(ForkBotId),
+  }),
+  // fork: bots
+  Schema.Struct({
+    type: Schema.Literal("thread.bot.report"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    asks: NonNegativeInt,
+    status: Schema.String,
+    due: Schema.Boolean,
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */

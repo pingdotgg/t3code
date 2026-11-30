@@ -61,7 +61,7 @@ const bots = (listing: ForkBotsListResult) =>
     readCharter: Effect.undefined,
   });
 
-const withServer = (dispatched: Array<OrchestrationV2ServerCommand>) =>
+const withServer = (dispatched: Array<OrchestrationV2ServerCommand>, botId?: string) =>
   McpHttpServer.layerThreadToolkit.pipe(
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
     Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
@@ -74,10 +74,12 @@ const withServer = (dispatched: Array<OrchestrationV2ServerCommand>) =>
     Layer.provide(
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-        getProjectThreadRecords: ({ threadId: id }) =>
-          Effect.succeed(
-            McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
-          ),
+        getProjectThreadRecords: ({ threadId: id }) => {
+          const projection = McpToolAccessTestkit.idleThreadProjection(
+            McpToolAccessTestkit.liveThreadShell(id),
+          );
+          return Effect.succeed({ ...projection, thread: { ...projection.thread, botId } });
+        },
         dispatch: (command) => {
           dispatched.push(command);
           return Effect.succeed({ sequence: 1 } as never);
@@ -136,6 +138,42 @@ it.effect("set_bot refuses a missing bot file and lists the available ids", () =
     expect(declaredFailure(off)).toMatchObject({
       message: expect.stringContaining("No bots directory is set"),
     });
+    expect(dispatched).toEqual([]);
+  }).pipe(Effect.provide(withServer(dispatched)));
+});
+
+const reportStatus = (args: Record<string, unknown>) =>
+  Effect.flatMap(McpServer.McpServer, (server) =>
+    server.callTool({ name: "t3_bot_status", arguments: args }),
+  ).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(bots(listing)),
+  );
+
+it.effect("t3_bot_status reports asks, status, and due on the calling bot thread", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const reported = yield* reportStatus({ asks: 2, status: "Two offers wait on you", due: true });
+    expect(reported.isError).toBe(false);
+    yield* reportStatus({ asks: 0, status: "Nothing for you" });
+    expect(dispatched).toMatchObject([
+      { type: "thread.bot.report", threadId, asks: 2, status: "Two offers wait on you", due: true },
+      { type: "thread.bot.report", threadId, asks: 0, status: "Nothing for you", due: false },
+    ]);
+  }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+});
+
+it.effect("t3_bot_status refuses a thread with no bot, and a negative count", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const plain = yield* reportStatus({ asks: 1, status: "hi" });
+    expect(declaredFailure(plain)).toMatchObject({
+      code: "invalid_request",
+      message: "This thread has no bot. Only a bot thread reports its status.",
+    });
+    const negative = yield* Effect.flip(reportStatus({ asks: -1, status: "hi" }));
+    expect(negative).toBeInstanceOf(McpSchema.InvalidParams);
     expect(dispatched).toEqual([]);
   }).pipe(Effect.provide(withServer(dispatched)));
 });

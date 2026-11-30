@@ -111,6 +111,18 @@ describe("buildBotsMap", () => {
   });
 });
 
+it("reads the asks a bot reported over the count in its title", () => {
+  const map = buildBotsMap(
+    [bot("cfo")],
+    [
+      thread("cfo", "CFO · 3", {
+        botReport: { asks: 5, status: "", due: false, reportedAt: "2026-11-28T10:05:00.000Z" },
+      }),
+    ],
+  );
+  expect(map.nodes.get("cfo")?.count).toBe(5);
+});
+
 describe("botsMapNeighbors", () => {
   it("lights a bot's links in and out, and nothing else", () => {
     const { edges } = buildBotsMap(

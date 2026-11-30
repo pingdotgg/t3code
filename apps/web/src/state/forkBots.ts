@@ -86,6 +86,39 @@ export function useForkBotsLookup(
     thread.botId ? (lookup.get(`${thread.environmentId}\n${thread.botId}`) ?? null) : null;
 }
 
+const botNextRunsAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => {
+    const next = new Map<string, string>();
+    for (const environmentId of environmentIds.split(",").filter(Boolean)) {
+      const tasks = get(
+        serverEnvironment.scheduledTasksLive({
+          environmentId: environmentId as EnvironmentId,
+          input: {},
+        }),
+      );
+      for (const task of AsyncResult.getOrElse(tasks, () => null)?.tasks ?? []) {
+        if (!task.enabled || task.threadId === null || task.nextRunAt === null) continue;
+        const key = `${environmentId}\n${task.threadId}`;
+        const earliest = next.get(key);
+        if (earliest === undefined || task.nextRunAt < earliest) next.set(key, task.nextRunAt);
+      }
+    }
+    return next;
+  }),
+);
+
+/** When each bot thread's schedule runs next: the soonest enabled task bound to that thread. */
+export function useForkBotNextRuns(
+  threads: readonly Pick<EnvironmentThreadShell, "environmentId" | "id">[],
+) {
+  const environmentIds = [...new Set(threads.map((thread) => thread.environmentId))]
+    .toSorted()
+    .join(",");
+  const next = useAtomValue(botNextRunsAtom(environmentIds));
+  return (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
+    next.get(`${thread.environmentId}\n${thread.id}`) ?? null;
+}
+
 /** Reading starts the fetch, so a menu opened before the first answer shows bots as loading. */
 export function readForkBotMenuState(
   environmentId: EnvironmentId,

@@ -2,30 +2,45 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 
-import { hasUnseenCompletion, type SidebarListItem } from "./Sidebar.logic";
+import type { hasUnseenCompletion, SidebarListItem } from "./Sidebar.logic";
 
 export type BotThread = Parameters<typeof hasUnseenCompletion>[0] &
   Parameters<typeof isThreadWorking>[0] &
-  Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "botId" | "settledOverride">;
+  Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "id"
+    | "title"
+    | "botId"
+    | "settledOverride"
+    | "botReport"
+    | "latestRunAgentSent"
+  >;
 
-/** "asking" waits on the user's answer or approval, so it outranks everything. */
-export type BotRowState = "asking" | "needs-you" | "working" | "quiet";
+/** The one signal a bot row's status slot shows, strongest first. */
+export type BotRowState = "asking" | "failed" | "working" | "asks" | "quiet";
 
-/** A bot the user should look at: shown, undimmed, counted, and docked. */
-export function botWantsYou(state: BotRowState): boolean {
-  return state === "asking" || state === "needs-you";
+/** A bot the user should look at: shown, counted, and docked. */
+function botWantsYou(state: BotRowState): boolean {
+  return state === "asking" || state === "failed" || state === "asks";
 }
 
 /** What a bot's dot says, colored by the kind of notice rather than by the bot. */
-export type BotNotice = "asking" | "failed" | "done";
+export type BotNotice = "asking" | "failed";
 
-export function botNotice(
-  state: BotRowState,
-  thread: Pick<BotThread, "latestRun">,
-): BotNotice | null {
-  if (state === "asking") return "asking";
-  if (state !== "needs-you") return null;
-  return thread.latestRun?.status === "failed" ? "failed" : "done";
+export function botNotice(state: BotRowState): BotNotice | null {
+  return state === "asking" || state === "failed" ? state : null;
+}
+
+/** The asks a bot reported at the end of its last run. A settled helper thread has none. */
+export function botAsks(thread: Pick<BotThread, "botReport" | "title" | "settledOverride">) {
+  if (thread.settledOverride === "settled") return 0;
+  // ponytail: bots used to keep the count in their title; drop this once every bot calls t3_bot_status.
+  return thread.botReport?.asks ?? botTitleCount(thread.title);
+}
+
+export function botAsksDue(thread: Pick<BotThread, "botReport" | "title" | "settledOverride">) {
+  return botAsks(thread) > 0 && thread.botReport?.due === true;
 }
 
 export function botRowState(thread: BotThread): BotRowState {
@@ -39,11 +54,13 @@ export function botRowState(thread: BotThread): BotRowState {
   ) {
     return "asking";
   }
-  if (isThreadWorking(thread)) return "working";
-  if (thread.settledOverride === "settled") return "quiet";
-  return hasUnseenCompletion(thread) || thread.latestRun?.status === "completed"
-    ? "needs-you"
-    : "quiet";
+  // A run another bot started is between the two bots, so it lights nothing here.
+  const ownRun = thread.latestRunAgentSent !== true;
+  if (ownRun && thread.settledOverride !== "settled" && thread.latestRun?.status === "failed") {
+    return "failed";
+  }
+  if (ownRun && isThreadWorking(thread)) return "working";
+  return botAsks(thread) > 0 ? "asks" : "quiet";
 }
 
 /** Bot threads leave every other section, so settling or pinning a bot never moves it. */
@@ -63,8 +80,8 @@ export interface BotGrouping {
   readonly lead?: boolean | undefined;
 }
 
-/** The live count a bot keeps in its title, as in `Needs you · 81`. */
-export function botTitleCount(title: string): number {
+/** The count bots kept in their title before they reported asks, as in `Needs you · 81`. */
+function botTitleCount(title: string): number {
   const match = /\s·\s*(\d+)\s*$/.exec(title);
   return match ? Number(match[1]) : 0;
 }
@@ -77,13 +94,16 @@ export interface BotGroupView<T> {
   /** The lead, or the first member when the group has none. */
   readonly iconThread: T;
   readonly notices: readonly BotNotice[];
-  readonly count: number;
+  /** Every member's asks, shown on the group's row while it is collapsed. */
+  readonly asks: number;
+  readonly due: boolean;
   readonly working: boolean;
 }
 
 export interface BotSectionRow<T> {
   readonly thread: T;
   readonly state: BotRowState;
+  /** Nothing for the user here. */
   readonly dimmed: boolean;
   /** Set on a group's lead, whose row stands for the whole group. */
   readonly group?: BotGroupView<T>;
@@ -117,7 +137,7 @@ export function resolveBotsSection<T extends BotThread>(
   const plain = ({ thread, state }: { thread: T; state: BotRowState }): BotSectionRow<T> => ({
     thread,
     state,
-    dimmed: !botWantsYou(state),
+    dimmed: state === "quiet",
     inGroup: false,
     gutter: false,
   });
@@ -144,6 +164,7 @@ export function resolveBotsSection<T extends BotThread>(
     // A settled helper thread that shares the lead's bot never stands in for the lead.
     const lead = leads.find(({ thread }) => thread.settledOverride !== "settled") ?? leads[0];
     const wantsYou = members.some(({ state }) => botWantsYou(state));
+    const quiet = members.every(({ state }) => state === "quiet");
     if (!input.showAll && !wantsYou && !members.some(({ thread }) => isRoute(thread))) continue;
     const open = input.expandedGroups?.has(name) ?? false;
     const group: BotGroupView<T> = {
@@ -151,8 +172,9 @@ export function resolveBotsSection<T extends BotThread>(
       label: (lead && input.grouping?.(lead.thread)?.name) || name,
       open,
       iconThread: (lead ?? members[0]!).thread,
-      notices: members.flatMap(({ thread, state }) => botNotice(state, thread) ?? []),
-      count: members.reduce((sum, { thread }) => sum + botTitleCount(thread.title), 0),
+      notices: members.flatMap(({ state }) => botNotice(state) ?? []),
+      asks: members.reduce((sum, { thread }) => sum + botAsks(thread), 0),
+      due: members.some(({ thread }) => botAsksDue(thread)),
       working: members.some(({ state }) => state === "working"),
     };
     const entries: BotSectionEntry<T>[] = [
@@ -161,7 +183,7 @@ export function resolveBotsSection<T extends BotThread>(
             kind: "row",
             row: {
               ...plain(lead),
-              dimmed: open ? !botWantsYou(lead.state) : !wantsYou,
+              dimmed: open ? lead.state === "quiet" : quiet,
               group,
             },
           }

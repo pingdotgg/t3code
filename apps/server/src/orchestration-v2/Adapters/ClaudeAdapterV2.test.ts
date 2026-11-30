@@ -1716,7 +1716,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
         assert.isTrue(Exit.isSuccess(bot.exit));
         assert.equal(
           appendSystemPrompt(bot.opened[0]),
-          `${appendSystemPrompt(plain.opened[0])}\n\n<bot id="needs-you">\nThis thread holds a standing bot. Its brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>`,
+          `${appendSystemPrompt(plain.opened[0])}\n\n<bot id="needs-you">\nThis thread holds a standing bot. End every run with \`t3_bot_status\`: your open asks for the user and a one-line status. Its brief, from needs-you.md:\n\nTriage the needs-you queue.\n</bot>`,
         );
         const missing = yield* startTurnWithLaunchArgs("", cwd, [], yield* botTurn("gone"));
         assert.isTrue(Exit.isSuccess(missing.exit));

@@ -1060,7 +1060,7 @@ it.effect("passes a bot thread's brief to the provider on each turn", () =>
     const input = yield* Deferred.await(started);
     assert.equal(
       input.botInstructions,
-      '<bot id="needs-you">\nThis thread holds a standing bot. Its brief, from needs-you.md:\n\nTriage the queue.\n</bot>',
+      '<bot id="needs-you">\nThis thread holds a standing bot. End every run with `t3_bot_status`: your open asks for the user and a one-line status. Its brief, from needs-you.md:\n\nTriage the queue.\n</bot>',
     );
   }).pipe(
     Effect.provide(
