@@ -747,20 +747,46 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
     bankList === undefined
       ? []
       : yield* sql<{
+          recordId: string;
           key: string;
           title: string;
           state: string;
+          category: string | null;
           minor: number;
           currency: string | null;
           at: number;
           fieldsJson: string;
-        }>`SELECT r.key, r.title, r.state, r.amount_minor AS minor, r.currency,
-          ${moneyDay(sql)} AS at, r.fields_json AS "fieldsJson"
+        }>`SELECT r.record_id AS "recordId", r.key, r.title, r.state, r.category,
+          r.amount_minor AS minor, r.currency, ${moneyDay(sql)} AS at, r.fields_json AS "fieldsJson"
         FROM kin_records r
         WHERE r.org_id = ${orgId} AND r.register_id = ${bankList.id} AND ${keptEntry(sql)}
           AND r.amount_minor IS NOT NULL
         ORDER BY at DESC, r.key DESC LIMIT ${RECENT}`;
-  if (rows.length > 0)
+  if (rows.length > 0) {
+    const ids = rows.map((row) => row.recordId);
+    // What a row was explained by: the entry it links, or the one a statement confirmed it as.
+    const linked = yield* sql<{ bank: string; key: string }>`SELECT x.bank, r.key FROM (
+        SELECT l.record_id AS bank, l.target FROM kin_record_links l
+        WHERE l.org_id = ${orgId} AND l.kind = 'record' AND l.relation = 'relates'
+          AND l.record_id IN ${sql.in(ids)}
+        UNION SELECT e.bank_record_id, e.target_record_id FROM kin_bank_statement_entries e
+        WHERE e.org_id = ${orgId} AND e.target_record_id IS NOT NULL
+          AND e.bank_record_id IN ${sql.in(ids)}) x
+      JOIN kin_records r ON r.org_id = ${orgId} AND r.record_id = x.target AND ${countedEntry(sql)}
+      ORDER BY x.bank, r.key`;
+    const explanation = (row: (typeof rows)[number]) => {
+      if (row.state !== "done" && row.state !== "dropped") return undefined;
+      const keys = linked.filter((one) => one.bank === row.recordId).map((one) => one.key);
+      const said = [
+        ...(row.category === null || row.category === ""
+          ? []
+          : [`${row.category.charAt(0).toUpperCase()}${row.category.slice(1)}`]),
+        ...(keys.length === 0
+          ? []
+          : [keys.length === 1 ? keys[0]! : `${keys[0]!} and ${keys.length - 1} more`]),
+      ];
+      return said.length === 0 ? undefined : said.join(" · ");
+    };
     return rows.map((row) => {
       const fields = parseFields(row.fieldsJson);
       const direction = directionOf(fields);
@@ -768,7 +794,7 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
       return {
         key: row.key,
         title: row.title,
-        line: fieldText(fields, "account") ?? bankList!.name,
+        line: explanation(row) ?? fieldText(fields, "account") ?? bankList!.name,
         money: {
           minor: direction === "debit" ? -size : direction === "credit" ? size : row.minor,
           currency: row.currency ?? home,
@@ -778,6 +804,7 @@ export const recentMoney = Effect.fn("KinMoneyAnswers.recent")(function* (
           row.state === "done" || row.state === "dropped" ? BANK_STATE[row.state] : "unexplained",
       } as const;
     });
+  }
   const today = dayIn(now, zone);
   // Cut and ordered by the day money moved, newest first, ties by key: what the owner sees.
   const received = yield* sql<{

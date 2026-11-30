@@ -8225,6 +8225,74 @@ describe("money answers", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("a recent bank row says what it was explained as", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* Clock.currentTimeMillis;
+      yield* defined(1, { template: "invoices" });
+      yield* ensureBankList(orgId, now);
+      const records = yield* KinRecords.KinRecords;
+      const invoice = (key: string) =>
+        records.create(orgId, system, {
+          list: "invoices",
+          title: `Invented ${key}`,
+          owner,
+          amount: inr(50_000),
+          originKey: key,
+        });
+      const { row: paidByLink } = yield* invoice("linked");
+      const { row: paidByStatement } = yield* invoice("statement");
+      const bankRow = (key: string, day: string, direction: string) =>
+        records.create(orgId, system, {
+          list: "bank_transactions",
+          title: `Invented ${key}`,
+          owner,
+          amount: inr(50_000),
+          dateAt: on(day),
+          originKey: `alert:${key}`,
+          fields: { direction, account: "HDFC Bank ••4821" },
+        });
+      // Explained from the list as paying an invoice: the row links it.
+      const { row: credit } = yield* bankRow("credit", "2026-11-10", "credit");
+      yield* records.update(orgId, system, credit.key, {
+        state: "done",
+        category: "payment received",
+      });
+      yield* records.link(orgId, system, credit.recordId, {
+        kind: "record",
+        target: paidByLink.recordId,
+        relation: "relates",
+        label: paidByLink.key,
+      });
+      // Confirmed against an invoice from a statement: its entry names the invoice.
+      const { row: confirmed } = yield* bankRow("confirmed", "2026-11-09", "credit");
+      yield* records.update(orgId, system, confirmed.key, {
+        state: "done",
+        category: "payment received",
+      });
+      yield* hdfc("2026-11-09", 100_000_00);
+      yield* sql`INSERT INTO kin_bank_statement_entries (org_id, statement_id, seq, row_index,
+          bank_record_id, action, target_record_id)
+        VALUES (${orgId}, 'st_2026-11-09', 1, 0, ${confirmed.recordId}, 'payment',
+          ${paidByStatement.recordId})`;
+      // Explained by its category alone, and not explained at all.
+      const { row: fee } = yield* bankRow("fee", "2026-11-08", "debit");
+      yield* records.update(orgId, system, fee.key, { state: "done", category: "charges" });
+      yield* bankRow("open", "2026-11-07", "debit");
+      const cash = yield* OwnerMoneyAnswers.cash(people, { orgId });
+      assert.deepStrictEqual(
+        cash.recent?.map((one) => [one.title, one.line, one.state]),
+        [
+          ["Invented credit", `Payment received · ${paidByLink.key}`, "explained"],
+          ["Invented confirmed", `Payment received · ${paidByStatement.key}`, "explained"],
+          ["Invented fee", "Charges", "explained"],
+          ["Invented open", "HDFC Bank ••4821", "unexplained"],
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "read one account's monthly CSV statements as one account, whatever each said of its digits",
     () =>
