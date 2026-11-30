@@ -63,6 +63,8 @@ export interface WordsHastOptions {
   readonly escapeHtml: boolean;
   /** `★ Insight ───` blocks render as insight callouts. */
   readonly insights: boolean;
+  /** A single `~` strikes as in GFM unless false; agent replies write ranges like `1~3月`. */
+  readonly singleTilde?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -1277,7 +1279,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    singleTilde: options.singleTilde !== false && !extensions.userMessage,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,

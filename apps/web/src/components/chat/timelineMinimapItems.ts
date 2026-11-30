@@ -104,7 +104,9 @@ function markdownNodeText(node: Nodes): string {
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(markdown: string, options?: { escapeHtml?: boolean }): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
+  return markdownNodeText(markdownTree(markdown, { ...options, singleTilde: false }))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.

@@ -145,12 +145,17 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkNormalizeLinksAndTagInlineCode,
 ];
 
-// Users type paths like ~/a and (~/b, which GFM's single-tilde strikethrough hides as <del>.
-// Appended after the base list, this reconfigures its remark-gfm entry; ~~double~~ still strikes.
-// Users also indent lines with spaces, which CommonMark drops from a paragraph.
-export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
+// Users type paths like ~/a and (~/b, and agents ranges like 1~3月, which GFM's single-tilde
+// strikethrough hides as <del>. Appended after the base list, this reconfigures its remark-gfm
+// entry; ~~double~~ still strikes.
+export const CHAT_DOUBLE_TILDE_REMARK_PLUGINS: PluggableList = [
   [remarkGfm, { singleTilde: false }],
   [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
+];
+
+// Users also indent lines with spaces, which CommonMark drops from a paragraph.
+export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
+  ...CHAT_DOUBLE_TILDE_REMARK_PLUGINS,
   remarkEnableLeadingWhitespace,
 ];
 

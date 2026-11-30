@@ -1777,7 +1777,7 @@ describe("MessagesTimeline messages", () => {
     ).toBe(ranges.length);
   });
 
-  it("keeps single tildes in user paths literal without changing double tildes or assistant text", async () => {
+  it("keeps single tildes in user and assistant paths literal without changing double tildes", async () => {
     const source =
       "Install the skill as ~/folder-a/skills/x, then follow the guide (~/folder-a/guide.md).";
     await using screen = await renderTimeline([
@@ -1791,9 +1791,8 @@ describe("MessagesTimeline messages", () => {
     expect(user?.textContent).toContain(source);
     expect(user?.querySelector("del")).toBeNull();
     expect(doubleTilde?.querySelector("del")?.textContent).toBe("the old plan");
-    expect(assistant?.querySelector("del")?.textContent).toBe(
-      "/folder-a/skills/x, then follow the guide (",
-    );
+    expect(assistant?.textContent).toContain(source);
+    expect(assistant?.querySelector("del")).toBeNull();
   });
 
   it("renders sanitized raw HTML in assistant messages", async () => {

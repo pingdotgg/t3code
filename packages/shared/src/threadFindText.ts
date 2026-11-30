@@ -38,6 +38,7 @@ import {
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
+  CHAT_DOUBLE_TILDE_REMARK_PLUGINS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
   chatMarkdownImageSource,
   decodeMarkdownLinkEscapes,
@@ -46,18 +47,19 @@ import {
 
 // Inline wrappers (including Shiki token spans) must not split a search phrase.
 
-function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
+function assistantTextProcessor(lineBreaks = false, assistantReply = false) {
   return unified()
     .use(remarkParse)
-    .use(renderInsights ? [remarkAssistantInsights] : [])
+    .use(assistantReply ? [remarkAssistantInsights] : [])
     .use(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(assistantReply ? CHAT_DOUBLE_TILDE_REMARK_PLUGINS : [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
 const assistantProcessor = assistantTextProcessor();
 const assistantBreaksProcessor = assistantTextProcessor(true);
-const insightProcessor = assistantTextProcessor(false, true);
-const insightBreaksProcessor = assistantTextProcessor(true, true);
+const replyProcessor = assistantTextProcessor(false, true);
+const replyBreaksProcessor = assistantTextProcessor(true, true);
 const userProcessor = unified()
   .use(remarkParse)
   .use(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS)
@@ -82,14 +84,15 @@ function markdownThreadFindText(
     cwd,
     skills = [],
     lineBreaks = false,
-    renderInsights = false,
+    assistantReply = false,
     theme,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
     skills?: readonly InlineSkill[];
     lineBreaks?: boolean;
-    renderInsights?: boolean;
+    /** Renders insight callouts and keeps a single `~`, as the reply's ChatMarkdown does. */
+    assistantReply?: boolean;
     theme: "dark" | "light" | undefined;
   },
 ): string[] {
@@ -98,10 +101,10 @@ function markdownThreadFindText(
     : lineBreaks
       ? assistantBreaksProcessor
       : assistantProcessor;
-  const renderer = renderInsights
+  const renderer = assistantReply
     ? lineBreaks
-      ? insightBreaksProcessor
-      : insightProcessor
+      ? replyBreaksProcessor
+      : replyProcessor
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const paths = [
@@ -237,7 +240,7 @@ export function searchableMessageSegments(
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
-    renderInsights: true,
+    assistantReply: true,
     theme,
   });
 }

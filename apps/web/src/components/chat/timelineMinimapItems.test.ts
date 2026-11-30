@@ -51,6 +51,16 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.assistantText).toBe("Started a thread and Fix CI.");
   });
 
+  it("previews a single tilde as text and double tildes as their words", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: null,
+      assistantText: "1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~删除~~",
+    });
+    expect(preview?.assistantText).toBe("1~3月的数据不完整，建议使用4~9月的数据进行对比。 删除");
+  });
+
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
     const quote = serializeAssistantCitation({
       version: 1,
