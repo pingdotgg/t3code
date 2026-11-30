@@ -141,7 +141,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "Direct chats with an agent, while it works. The host never sees a waiting message until it goes as an ordinary message; the pill on the phone and the rows above the composer on the computer list them with Send now, Edit and Remove.",
+    "note": "Direct chats with an agent, while it works. The host never sees a waiting message until it goes as an ordinary message; the pill on the phone and the rows above the composer on the computer list them with Send now, Edit and Remove. They keep waiting when the person leaves the chat, and its Chats list row says how many wait or are held.",
     "form": false
   },
   {
