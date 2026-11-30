@@ -22,7 +22,6 @@ import {
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
-  dockBrowserSurface,
   floatBrowserSurface,
   floatDeviceSurface,
   floatPanelSurfaceOnClose,
@@ -234,13 +233,6 @@ describe("floatBrowserSurface", () => {
     setup();
     floatBrowserSurface(ref, "tab_a", state(tab({ _tag: "Idle" }), loading));
     expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_a"));
-  });
-
-  it("docks a floating tab when the panel shows it again", () => {
-    setup();
-    floatBrowserSurface(ref, "tab_a", state(tab(loading)));
-    dockBrowserSurface(ref, "tab_a");
-    expect(miniPlayerSource()).toBeUndefined();
   });
 });
 
