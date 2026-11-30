@@ -22,4 +22,31 @@ describe("formatWorkspaceRelativePath", () => {
       "~/.claude/CLAUDE.md:3",
     );
   });
+
+  it("keeps backslashes in POSIX file names literal", () => {
+    expect(formatWorkspaceRelativePath(String.raw`/repo/back\slash.txt`, "/repo")).toBe(
+      String.raw`repo/back\slash.txt`,
+    );
+    expect(formatWorkspaceRelativePath("/repo/back/slash.txt", "/repo")).toBe(
+      "repo/back/slash.txt",
+    );
+    expect(formatWorkspaceRelativePath(String.raw`/C:\repo/a.txt`, String.raw`/C:\repo`)).toBe(
+      String.raw`C:\repo/a.txt`,
+    );
+    expect(formatWorkspaceRelativePath(String.raw`/c:\repo/a.txt`, String.raw`/C:\repo`)).toBe(
+      String.raw`/c:\repo/a.txt`,
+    );
+    expect(formatWorkspaceRelativePath("/c:/repo/src/a.ts:2", String.raw`C:\repo`)).toBe(
+      "repo/src/a.ts:2",
+    );
+    expect(formatWorkspaceRelativePath(String.raw`/C:/repo/back\slash.txt`, "/C:")).toBe(
+      String.raw`C:/repo/back\slash.txt`,
+    );
+    expect(
+      formatWorkspaceRelativePath(String.raw`//server/share/repo/src\a.ts`, "//server/share/repo"),
+    ).toBe("repo/src/a.ts");
+    expect(formatWorkspaceRelativePath(String.raw`/\repo/back\slash.txt`, String.raw`/\repo`)).toBe(
+      String.raw`\repo/back\slash.txt`,
+    );
+  });
 });

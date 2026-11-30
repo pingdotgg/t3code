@@ -68,4 +68,23 @@ describe("FileSearchResults", () => {
     expect(screen.container.textContent).toContain("const needle = 2;");
     expect(screen.container.textContent).toContain(`${"a".repeat(100)}!needle`);
   });
+
+  it("keeps a backslash in a POSIX file name out of the folder label", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="needle"
+        workspaceRoot="/repo"
+        results={[
+          { fileName: String.raw`/repo/back\slash.txt`, line: 1, preview: "needle" },
+          { fileName: "/repo/back/slash.txt", line: 2, preview: "needle" },
+        ]}
+      />,
+      { router: false },
+    );
+    const names = Array.from(
+      screen.container.querySelectorAll("section > div > span > span:last-child"),
+      (name) => name.textContent,
+    );
+    expect(names).toEqual([String.raw`back\slash.txt`, "slash.txt"]);
+  });
 });
