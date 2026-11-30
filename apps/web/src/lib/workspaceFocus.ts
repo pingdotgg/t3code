@@ -136,11 +136,15 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   doc.addEventListener("focusin", remember);
 
-  const focusArea = (area: HTMLElement, restore = true, nested = true) => {
+  const focusArea = (area: HTMLElement, restore = true, nested = true, keepScroll = false) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
     const previous = restore ? lastFocused.get(key) : undefined;
+    // Recovering from a removed row lands on a control already in view instead of
+    // scrolling the list back to its first one.
     const usable = (element: HTMLElement) =>
-      isWorkspaceElementVisible(element) && !element.matches(":disabled");
+      isWorkspaceElementVisible(element) &&
+      !element.matches(":disabled") &&
+      (!keepScroll || element === area || isInScrollView(element));
     const belongs = (element: HTMLElement) => workspaceArea(element) === area && usable(element);
     // A side chat's message input sits in its own area inside the panel. Opening the
     // panel focuses it, but F6 visits that area on its own, so it moves past it here.
@@ -200,7 +204,7 @@ export function createWorkspaceFocusController(doc: Document) {
       const root = target.getRootNode();
       const active = root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
       if (active === target || (active && target.contains(active))) {
-        if (target !== area && !isConversation) revealInScrollers(target);
+        if (target !== area && !isConversation && !keepScroll) revealInScrollers(target);
         // Focusing the already focused area fires no focusin, as when F6 has nowhere else to go.
         if (standsInFor(target, area)) markKeyboardArea(target);
         return true;
@@ -208,7 +212,7 @@ export function createWorkspaceFocusController(doc: Document) {
     }
     return false;
   };
-  const focus = (name: string, restore = true, selector?: string) => {
+  const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
       isWorkspaceElementVisible,
     );
@@ -234,7 +238,7 @@ export function createWorkspaceFocusController(doc: Document) {
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
-    return focusArea(area, restore);
+    return focusArea(area, restore, true, keepScroll);
   };
   const move = (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
     // HTML context menus close on blur, unlike modal dialogs and Base UI popups.
@@ -312,7 +316,7 @@ export function createWorkspaceFocusController(doc: Document) {
           !element.matches(":disabled"),
       );
       if (remounted) remounted.focus({ preventScroll: true });
-      else if (!recoveryArea || !focus(recoveryArea)) focus("content");
+      else if (!recoveryArea || !focus(recoveryArea, true, undefined, true)) focus("content");
     });
   };
   doc.addEventListener("focusout", recover);

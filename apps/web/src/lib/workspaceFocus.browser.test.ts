@@ -278,6 +278,33 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(expected));
   });
 
+  it("recovers focus from a removed list row without scrolling the list", async () => {
+    using fixture = setup();
+    fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const content = document.createElement("div");
+    content.setAttribute("data-right-panel-surface-content", "");
+    const list = document.createElement("div");
+    list.style.cssText = "height: 100px; overflow-y: auto";
+    const rows = Array.from({ length: 20 }, (_, index) => {
+      const row = document.createElement("button");
+      row.textContent = `Row ${index}`;
+      row.style.cssText = "display: block; height: 30px";
+      list.append(row);
+      return row;
+    });
+    content.append(list);
+    panel.element.append(content);
+    list.scrollTop = list.scrollHeight;
+    const removed = rows[18]!;
+    removed.focus({ preventScroll: true });
+    removed.remove();
+    const scrolled = list.scrollTop;
+    await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(list.scrollTop).toBe(scrolled);
+    expect(rows.slice(15)).toContain(document.activeElement);
+  });
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
