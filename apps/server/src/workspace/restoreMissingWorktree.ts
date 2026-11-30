@@ -3,7 +3,6 @@ import {
   type OrchestrationV2LinkOrigin,
   type Project,
   type ProjectId,
-  TaskFolderError,
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -24,8 +23,6 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
-const isTaskFolderError = Schema.is(TaskFolderError);
-
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
   {
@@ -35,12 +32,7 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   },
 ) {
   override get message(): string {
-    // Only a task folder's own words are shown; one that wraps a failure keeps its text in the cause.
-    const detail =
-      isTaskFolderError(this.cause) && this.cause.cause === undefined
-        ? ` ${this.cause.detail}`
-        : "";
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.${detail}`;
+    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
   }
 }
 
@@ -234,7 +226,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === "WorktreeRecreateNoBaseError"
+            cause._tag === "WorktreeRecreateNoBaseError" ||
+            cause._tag === "TaskFolderCheckoutBlockedError"
               ? cause
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
@@ -270,7 +263,12 @@ export class ThreadWorktreeRestore extends Context.Service<
   {
     readonly restore: (
       thread: WorktreeThread,
-    ) => Effect.Effect<void, WorktreeRecreateError | WorktreeRecreateNoBaseError>;
+    ) => Effect.Effect<
+      void,
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolders.TaskFolderCheckoutBlockedError
+    >;
     /** A checkout this service recreated for the thread whose setup has not run yet. */
     readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
   }
