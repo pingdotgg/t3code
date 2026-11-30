@@ -203,6 +203,25 @@ describe("AddProjectToMachineDialog", () => {
     await expect.element(screen.getByText("Add to another machine")).not.toBeInTheDocument();
   });
 
+  it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
+    project.setup(PROJECT);
+    const ready = Promise.withResolvers<ProjectId>();
+    clone.mockImplementationOnce(() => ready.promise);
+    const onReady = vi.fn();
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+    expect(onReady).not.toHaveBeenCalled();
+    const projectId = ProjectId.make("cloned-project");
+    await act(() => ready.resolve(projectId));
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
+  });
+
   it("clears the ignored file search on Escape before closing", async () => {
     project.setup({
       ...PROJECT,

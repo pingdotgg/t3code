@@ -24,7 +24,7 @@ import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -37,6 +37,7 @@ import { usePullRequestList } from "./usePullRequestList";
 import { usePullRequestListControls } from "./usePullRequestListControls";
 import { usePullRequestListActions } from "./usePullRequestListActions";
 import {
+  distinctIgnoringCase,
   filterPullRequestList,
   pullRequestListFacets,
   pullRequestListInput,
@@ -47,7 +48,10 @@ import {
   pullRequestProjectChoices,
 } from "./pullRequestList";
 import { useDebouncedValue } from "../../state/queries";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
@@ -100,9 +104,11 @@ export function PullRequestsScreen(
   const navigation = useNavigation();
   const gt = useGT();
   const primaryColumn = use(NativePrimaryColumnContext);
-  const workspace = useWorkspaceTabs()!;
+  const workspace = useWorkspaceTabControls()!;
+  const tab = useWorkspaceTabsSelector((state) => state.tabs.pullRequests)!;
   const { environments } = useWorkspaceState();
-  const configs = useAtomValue(environmentServerConfigsAtom);
+  // Without providers, so a provider status check does not re-render the list.
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
@@ -110,7 +116,6 @@ export function PullRequestsScreen(
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
-  const tab = workspace.state.tabs.pullRequests;
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("pullRequests"));
   useSearchScrollRestoration(tab.searchMode, () => {
     void listRef.current?.scrollToOffset({
@@ -200,18 +205,14 @@ export function PullRequestsScreen(
     setKnownFacets((previous) => ({
       source: facets,
       environmentId,
-      authors: [
-        ...new Set([
-          ...(previous.environmentId === environmentId ? previous.authors : []),
-          ...facets.authors,
-        ]),
-      ].sort(),
-      labels: [
-        ...new Set([
-          ...(previous.environmentId === environmentId ? previous.labels : []),
-          ...facets.labels,
-        ]),
-      ].sort(),
+      authors: distinctIgnoringCase([
+        ...(previous.environmentId === environmentId ? previous.authors : []),
+        ...facets.authors,
+      ]).sort(),
+      labels: distinctIgnoringCase([
+        ...(previous.environmentId === environmentId ? previous.labels : []),
+        ...facets.labels,
+      ]).sort(),
       labelColors: {
         ...facets.labelColors,
         ...(previous.environmentId === environmentId ? previous.labelColors : {}),
