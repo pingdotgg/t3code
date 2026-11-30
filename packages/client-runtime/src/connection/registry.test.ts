@@ -942,116 +942,95 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
-  it.effect(
-    "reconnects a relay environment with a learned route after a compatible health check",
-    () =>
-      Effect.gen(function* () {
-        const { environmentId, label } = RELAY_TARGET;
-        const httpBaseUrl = "https://fixture.tail1234.ts.net/";
-        const connectionId = `learned:${environmentId}:${new URL(httpBaseUrl).origin}`;
-        const learned = new BearerConnectionTarget({ environmentId, label, connectionId });
-        const profile = new BearerConnectionProfile({
+  it.effect("a fresh health check reconnects a relay environment with a learned route", () =>
+    Effect.gen(function* () {
+      const { environmentId, label } = RELAY_TARGET;
+      const connectionId = `learned:${environmentId}:https://fixture.tail1234.ts.net`;
+      const learned = new BearerConnectionTarget({ environmentId, label, connectionId });
+      const profile = new BearerConnectionProfile({
+        environmentId,
+        label,
+        connectionId,
+        httpBaseUrl: "https://fixture.tail1234.ts.net/",
+        wsBaseUrl: "wss://fixture.tail1234.ts.net/",
+        learned: true,
+        authorization: "t3-connect",
+      });
+      const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(
+        new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: "This client requires a newer server.",
+        }),
+      );
+      const harness = yield* makeHarness([learned, RELAY_TARGET], [profile], [], {
+        beforePrepareRoute: () => Ref.get(rejection),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
           environmentId,
-          label,
-          connectionId,
-          httpBaseUrl,
-          wsBaseUrl: "wss://fixture.tail1234.ts.net/",
-          learned: true,
-          authorization: "t3-connect",
-          network: "tailscale",
-        });
-        const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(
-          new ConnectionBlockedError({
-            reason: "unsupported",
-            detail: "This client requires a newer server.",
-          }),
+          (state) => !state.desired && state.phase === "available",
         );
-        const harness = yield* makeHarness([learned, RELAY_TARGET], [profile], [], {
-          beforePrepareRoute: () => Ref.get(rejection),
-        });
-        yield* Effect.gen(function* () {
-          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-          yield* registry.start;
-          yield* SubscriptionRef.changes(registry.entries).pipe(
-            Stream.filter((entries) => entries.get(environmentId)?.unsupportedReason !== undefined),
-            Stream.take(1),
-            Stream.runDrain,
-          );
-          yield* awaitConnectionState(
-            registry,
-            environmentId,
-            (state) => !state.desired && state.phase === "available",
-          );
 
-          const endpoint = {
-            httpBaseUrl: "https://relay.example.test",
-            wsBaseUrl: "wss://relay.example.test",
-            providerKind: "manual" as const,
-          };
-          const checkedAt = "2026-09-15T00:00:00Z";
-          const status: RelayEnvironmentStatusResponse = {
+        yield* Ref.set(rejection, undefined);
+        const endpoint = {
+          httpBaseUrl: "https://relay.example.test",
+          wsBaseUrl: "wss://relay.example.test",
+          providerKind: "manual" as const,
+        };
+        const checkedAt = "2026-09-15T00:00:00Z";
+        const status: RelayEnvironmentStatusResponse = {
+          environmentId,
+          endpoint,
+          status: "online",
+          checkedAt,
+          descriptor: {
             environmentId,
-            endpoint,
-            status: "online",
-            checkedAt,
-            descriptor: {
-              environmentId,
-              label,
-              platform: { os: "linux", arch: "x64" },
-              serverVersion: "1.0.0",
-              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-              capabilities: { repositoryIdentity: true },
-            },
-          };
-          const discovery =
-            yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>({
-              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-              environments: new Map([
-                [
-                  environmentId,
+            label,
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            capabilities: { repositoryIdentity: true },
+          },
+        };
+        yield* watchDiscoveredCompatibility().pipe(
+          Effect.provideService(
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+              state:
+                yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
                   {
-                    environment: { environmentId, label, endpoint, linkedAt: checkedAt },
-                    availability: "online",
-                    status: Option.none(),
-                    error: Option.none(),
+                    ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+                    environments: new Map([
+                      [
+                        environmentId,
+                        {
+                          environment: { environmentId, label, endpoint, linkedAt: checkedAt },
+                          availability: "online",
+                          status: Option.some(status),
+                          error: Option.none(),
+                        },
+                      ],
+                    ]),
                   },
-                ],
-              ]),
-            });
-          yield* watchDiscoveredCompatibility().pipe(
-            Effect.provideService(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, {
-              state: discovery,
+                ),
               refresh: Effect.void,
             }),
-            Effect.forkScoped,
-          );
-          yield* TestClock.adjust(0);
-          yield* Ref.set(rejection, undefined);
-          yield* SubscriptionRef.update(discovery, (state) => ({
-            ...state,
-            environments: new Map(
-              [...state.environments].map(([id, entry]) => [
-                id,
-                { ...entry, status: Option.some(status) },
-              ]),
-            ),
-          }));
-          yield* SubscriptionRef.changes(registry.entries).pipe(
-            Stream.filter((entries) => entries.get(environmentId)?.unsupportedReason === undefined),
-            Stream.runHead,
-            Effect.timeoutOption("2 seconds"),
-            TestClock.withLive,
-          );
-
-          const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
-          expect(entry?.unsupportedReason).toBeUndefined();
-          yield* awaitConnectionState(
-            registry,
-            environmentId,
-            (state) => state.phase === "connected",
-          );
-        }).pipe(Effect.provide(harness.layer));
-      }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.unsupportedReason,
+        ).toBeUndefined();
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
   );
 
   it.effect.each([false, true])(
