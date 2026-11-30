@@ -413,9 +413,12 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  it("ends the edit once its queued message is removed for the stash", async () => {
+  it.each([
+    { tag: "Success" as const, removed: true },
+    { tag: "Failure" as const, removed: false },
+  ])("ends the edit only once its queued message is removed ($tag)", async ({ tag, removed }) => {
     const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Success" });
+    mocks.cancelQueuedRun.mockResolvedValue({ _tag: tag });
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
       composerRef: { current: null },
@@ -424,27 +427,16 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const editTarget = requireHook(hook).draftTarget;
 
-    await expect(act(() => requireHook(hook).removeEditedRun())).resolves.toBe(true);
+    await expect(act(() => requireHook(hook).removeEditedRun())).resolves.toBe(removed);
 
-    expect(requireHook(hook).isEditing).toBe(false);
-    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)).toBeNull();
+    expect(requireHook(hook).isEditing).toBe(!removed);
+    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe(
+      removed ? undefined : "changed",
+    );
     expect(mocks.cancelQueuedRun).toHaveBeenCalledExactlyOnceWith({
       environmentId: THREAD_A.environmentId,
       input: { threadId: THREAD_A.threadId, runId: RUN },
     });
-  });
-
-  it("keeps the edit open when its queued message could not be removed", async () => {
-    const { hook } = setup();
-    mocks.cancelQueuedRun.mockResolvedValue({ _tag: "Failure" });
-    await using _screen = await render(view(THREAD_A, "queued", hook));
-    await beginChangedEdit(hook);
-    const editTarget = requireHook(hook).draftTarget;
-
-    await expect(act(() => requireHook(hook).removeEditedRun())).resolves.toBe(false);
-
-    expect(requireHook(hook).isEditing).toBe(true);
-    expect(useComposerDraftStore.getState().getComposerDraft(editTarget)?.prompt).toBe("changed");
   });
 
   it("lets an edit move to the stash only when the stash can hold all of the message", async () => {
