@@ -395,6 +395,14 @@ it.each(["cancellation", "failure"])(
 
     await expect.element(chooseFiles).toBeEnabled();
     expect(wasReading).toBe(true);
+    const alert = page.getByRole("alert");
+    if (outcome === "failure") {
+      await expect
+        .element(alert)
+        .toHaveTextContent("Could not read that file. Paste the JSON below instead.");
+    } else {
+      await expect.element(alert).not.toBeInTheDocument();
+    }
   },
 );
 
