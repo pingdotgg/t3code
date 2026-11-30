@@ -5871,5 +5871,14 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "920e5e1ecc65d131": "Kolejkuj",
+  "f16732ca84ce9294": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db372ca1745275fa": "Steruj lub rozpocznij",
+  "f176841f32adda9c": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "69b59703c82dd97c": "Tylko steruj",
+  "df54b31e0b20e6b1": "Steruje bieżącą turą, tak jak sterowanie z kompozytora. Gdy nie ma tury do sterowania, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "8ed8273b7efed209": "Uruchom ponownie",
+  "be893732a86f79eb": "Zatrzymuje bieżącą turę i zaczyna od nowa z tym promptem, tak jak ponowne uruchomienie z kompozytora. Gdy nie ma tury do ponownego uruchomienia, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "7f62a49b219003ce": "Dostarczanie"
 }
