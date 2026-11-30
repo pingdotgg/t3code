@@ -5,7 +5,6 @@ import {
 } from "./terminalOutput.ts";
 
 const ERASE_IN_LINE = /(?:\u001b\0*\[|\u009b)[\d;\0]*K/u;
-const SAVED_CSI = /(?:\u001b\0*\[|\u009b)[0-?\0]*(?:[ -/][ -/\0]*)?[@-~]/gu;
 
 export function notebookStreamText(
   text: string,
@@ -22,10 +21,8 @@ export function notebookStreamText(
       lines[index] = stripControls(line);
       continue;
     }
-    // Cursor commands that position an erase can contain NUL padding too.
-    const replay = line.includes("\0")
-      ? line.replaceAll(SAVED_CSI, (sequence) => sequence.replaceAll("\0", ""))
-      : line;
+    // NUL padding can appear inside cursor commands and string delimiters as well as erases.
+    const replay = line.replaceAll("\0", "");
     lines[index] = terminalOutputReplayLineEdits(replay) ?? stripControls(replay);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
