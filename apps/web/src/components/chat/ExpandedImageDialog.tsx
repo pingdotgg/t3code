@@ -173,10 +173,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     if (!editStatus.saving) exitEdit();
   };
 
-  const navigationBlocked = editing && editStatus.blocksNavigation;
   const navigateImage = (direction: -1 | 1) => {
-    if (navigationBlocked) return;
-    if (editing) exitEdit();
+    if (editing) {
+      if (editStatus.blocksNavigation) return;
+      exitEdit();
+    }
     setImageOffset((current) => current + direction);
   };
 
@@ -286,7 +287,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="left-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt("Previous media")}
-            disabled={navigationBlocked}
+            disabled={editing && editStatus.blocksNavigation}
             onClick={() => navigateImage(-1)}
           >
             <ChevronLeftIcon className="size-5" />
@@ -398,7 +399,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             variant="media-navigation"
             className="right-0 top-auto bottom-0 translate-y-0 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2"
             aria-label={gt("Next media")}
-            disabled={navigationBlocked}
+            disabled={editing && editStatus.blocksNavigation}
             onClick={() => navigateImage(1)}
           >
             <ChevronRightIcon className="size-5" />
