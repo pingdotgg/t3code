@@ -92,6 +92,46 @@ describe("openCodeToolTurnItem", () => {
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
+  it.each([
+    { names: ["first", "second"], listed: true },
+    { names: ["first"], listed: false },
+  ])("names the files an apply_patch added: $names", ({ names, listed }) => {
+    const patch = (name: string) =>
+      `Index: /workspace/${name}.txt\n${"=".repeat(67)}\n--- /workspace/${name}.txt\n+++ /workspace/${name}.txt\n@@ -0,0 +1,1 @@\n+${name}\n`;
+    const diff = `${names.map(patch).join("\n")}\n`;
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("patch-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "apply_patch",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      // Captured from OpenCode 1.19.4.
+      {
+        name: "apply_patch",
+        input: { patchText: names.map((name) => `*** Add File: ${name}.txt\n+${name}`).join("\n") },
+        output: "Success. Updated the following files",
+        completedMetadata: {
+          diff,
+          files: names.map((name) => ({ filePath: `/workspace/${name}.txt`, type: "add" })),
+        },
+      },
+    );
+    const changes = names.map((name) => ({ operation: "add", path: `/workspace/${name}.txt` }));
+    expect(item).toMatchObject({ fileName: "/workspace/first.txt", diffStr: diff });
+    expect(item.type === "file_change" && item.changes).toEqual(listed ? changes : undefined);
+  });
+
   it("splits grep output into one result per matched line", () => {
     const item = openCodeToolTurnItem(
       {
@@ -127,5 +167,73 @@ describe("openCodeToolTurnItem", () => {
         { fileName: "/repo/src/two.ts", line: 1, preview: "export const second = 2;" },
       ],
     });
+  });
+
+  it("keeps glob paths that look like grep matches", () => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("glob-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "glob",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: "glob",
+        input: { pattern: "*.ts", path: "/workspace/src" },
+        // Captured from OpenCode 1.19.4.
+        output: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+        completedMetadata: { count: 2, truncated: false },
+      },
+    );
+    expect(item).toMatchObject({
+      type: "file_search",
+      results: [
+        {
+          fileName: "/workspace/src",
+          preview: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+        },
+      ],
+    });
+  });
+
+  it.each([
+    { toolName: "grep", field: "preview" },
+    { toolName: "websearch", field: "snippet" },
+  ])("keeps the $toolName preview clip on a whole character", ({ toolName, field }) => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("search-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: toolName,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: toolName,
+        input: { query: "example" },
+        output: `${"a".repeat(7_999)}😀a`,
+        completedMetadata: undefined,
+      },
+    );
+    expect(item).toMatchObject({ results: [{ [field]: "a".repeat(7_999) }] });
   });
 });
