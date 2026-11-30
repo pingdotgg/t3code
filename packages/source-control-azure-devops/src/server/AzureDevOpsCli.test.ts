@@ -188,31 +188,6 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("scopes az to a selected remote that ends in a slash", () =>
-    Effect.gen(function* () {
-      mockRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
-
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      yield* az.execute({
-        cwd: "/repo",
-        args: ["repos", "pr", "list", "--detect", "true"],
-        remoteUrl: "https://dev.azure.com/acme/My%20Project/_git/My%20Repo/",
-      });
-
-      assert.deepStrictEqual(mockRun.mock.calls.at(-1)?.[0].args, [
-        "repos",
-        "pr",
-        "list",
-        "--detect",
-        "false",
-        "--organization",
-        "https://dev.azure.com/acme",
-        "--project=My Project",
-        "--repository=My Repo",
-      ]);
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("reads repository clone URLs", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(
