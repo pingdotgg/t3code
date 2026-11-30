@@ -208,6 +208,20 @@ const make = Effect.gen(function* () {
         detail: "Commit or stash the uncommitted changes in a Git submodule before moving.",
       });
     }
+    if (
+      !(yield* ok(input.cwd, [
+        "submodule",
+        "foreach",
+        "--quiet",
+        "--recursive",
+        'test -n "$(git for-each-ref --contains HEAD --format="%(refname)" refs/remotes/origin/)"',
+      ]))
+    ) {
+      return yield* new HandoffGitStepError({
+        step: "pack",
+        detail: "Push the unpushed commits in a Git submodule to origin before moving.",
+      });
+    }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,

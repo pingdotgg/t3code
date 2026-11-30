@@ -124,6 +124,15 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           handoff.pack({ cwd: laptop, handoffId: "dirty-module", outDir }),
         );
         assert.match(refused.message, /uncommitted changes in a Git submodule/);
+        const modulePath = path.join(laptop, "module");
+        yield* sh(modulePath, ["add", "new.txt"]);
+        yield* sh(modulePath, ["commit", "--quiet", "-m", "Unpublished module work"]);
+        yield* sh(laptop, ["add", "module"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Update module pointer"]);
+        const unpublished = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "unpublished-module", outDir }),
+        );
+        assert.match(unpublished.message, /unpushed commits in a Git submodule/);
       }),
     ),
   );

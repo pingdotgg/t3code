@@ -103,8 +103,8 @@ const make = Effect.gen(function* () {
         Effect.mapError(
           (error) =>
             new OrchestratorMcpFailure({
-              code:
-                error._tag === "HandoffGitStepError" ? "orchestration_error" : "invalid_request",
+              // Git setup failures occur before the imported thread is written.
+              code: "invalid_request",
               message: error.message,
             }),
         ),
