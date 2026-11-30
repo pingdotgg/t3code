@@ -1,9 +1,12 @@
+import { Atom } from "effect/reactivity";
+import { useGT } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   LayoutDashboardIcon,
   SettingsIcon,
+  SlackIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { memo } from "react";
@@ -20,6 +23,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { slackEnvironment } from "../../state/slack";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -41,6 +45,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { useSlackPageEnvironmentId } from "../slack/page/useSlackPageEnvironmentId";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -205,18 +210,29 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  count,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  count?: { text: string; accessibleLabel: string } | undefined;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <Tooltip>
         <TooltipTrigger
           render={
-            <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+            <SidebarMenuButton
+              aria-label={count?.accessibleLabel ?? label}
+              onClick={onClick}
+              size={count ? "default" : "icon"}
+            >
               {icon}
+              {count ? (
+                <span aria-hidden className="text-xs tabular-nums">
+                  {count.text}
+                </span>
+              ) : null}
             </SidebarMenuButton>
           }
         />
@@ -225,6 +241,40 @@ function SidebarUtilityItem({
     </SidebarMenuItem>
   );
 }
+
+const noSlackUnseenCountAtom = Atom.make(0);
+
+const SidebarSlackItem = memo(function SidebarSlackItem({
+  closeMobileSidebar,
+}: {
+  closeMobileSidebar: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const environmentId = useSlackPageEnvironmentId();
+  const count = useAtomValue(
+    environmentId ? slackEnvironment.unseenCount(environmentId) : noSlackUnseenCountAtom,
+  );
+
+  return (
+    <SidebarUtilityItem
+      icon={<SlackIcon />}
+      label="Slack"
+      count={
+        count > 0
+          ? {
+              text: count > 99 ? "99+" : String(count),
+              accessibleLabel: gt("Slack, {count, plural, one {# new} other {# new}}", { count }),
+            }
+          : undefined
+      }
+      onClick={() => {
+        closeMobileSidebar();
+        void navigate({ to: "/slack" });
+      }}
+    />
+  );
+});
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
@@ -302,6 +352,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarUtilityItem
             icon={<LayoutDashboardIcon />}
             label="Board"

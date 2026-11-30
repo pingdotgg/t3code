@@ -1,0 +1,724 @@
+import "~/index.css";
+
+import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import {
+  EnvironmentId,
+  SlackChannelId,
+  SlackError,
+  SlackTeamId,
+  SlackTs,
+  SlackUserId,
+  slackConversationKey,
+  type SlackActivityState,
+  type SlackConnectionStatus,
+  type SlackConversationList,
+  type SlackConversationRef,
+  type SlackConversationSummary,
+  type SlackListTab,
+  type SlackRow,
+  type SlackSearchResult,
+} from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { act, render, type Screen } from "../../../../test/render";
+
+type Result<A> = AsyncResult.AsyncResult<A, unknown>;
+
+const state = vi.hoisted(() => ({
+  environmentId: "environment" as string | null,
+  activity: null as unknown,
+  lists: {} as Record<string, unknown>,
+  searches: {} as Record<string, unknown>,
+  listReads: [] as Array<string>,
+  searchReads: [] as Array<string>,
+  atoms: null as null | {
+    readonly activity: unknown;
+    readonly list: (tab: string) => unknown;
+    readonly search: (query: string) => unknown;
+  },
+  dismiss: null as unknown as ReturnType<typeof vi.fn>,
+}));
+
+vi.mock(import("~/state/slack"), async () => {
+  const { Atom: A, AsyncResult: R } = await import("effect/reactivity");
+  const allowed = A.make(true).pipe(A.keepAlive);
+  const always = () => allowed;
+  const activity = A.make(() => state.activity).pipe(A.keepAlive);
+  const listAtoms = new Map<string, Atom.Atom<unknown>>();
+  const list = (tab: string) => {
+    let atom = listAtoms.get(tab);
+    if (atom === undefined) {
+      atom = A.make(() => {
+        state.listReads.push(tab);
+        return state.lists[tab] ?? R.initial(true);
+      }).pipe(A.keepAlive);
+      listAtoms.set(tab, atom);
+    }
+    return atom;
+  };
+  const searchAtoms = new Map<string, Atom.Atom<unknown>>();
+  const search = (query: string) => {
+    let atom = searchAtoms.get(query);
+    if (atom === undefined) {
+      atom = A.make(() => {
+        state.searchReads.push(query);
+        return state.searches[query] ?? R.initial(true);
+      }).pipe(A.keepAlive);
+      searchAtoms.set(query, atom);
+    }
+    return atom;
+  };
+  state.atoms = { activity, list, search };
+  return {
+    slackEnvironment: {
+      activity: () => activity,
+      conversations: ({ input }: { readonly input: { readonly tab: string } }) => list(input.tab),
+      search: ({ input }: { readonly input: { readonly query: string } }) => search(input.query),
+      refreshStatus: { label: "refresh-status", permissionAtom: always },
+      dismiss: { label: "dismiss", permissionAtom: always },
+      undismiss: { label: "undismiss", permissionAtom: always },
+    } as never,
+  };
+});
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: ((command: { readonly label: string }) =>
+    command.label === "dismiss"
+      ? state.dismiss
+      : vi.fn(async () => AsyncResult.success(undefined))) as never,
+}));
+vi.mock(import("./useSlackPageEnvironmentId"), () => ({
+  useSlackPageEnvironmentId: () => state.environmentId as EnvironmentId | null,
+}));
+vi.mock(import("../SlackConversationReader"), async () => {
+  const { slackConversationKey: key } = await import("@t3tools/contracts");
+  return {
+    SlackConversationReader: ({
+      conversation,
+      placement,
+    }: {
+      readonly conversation: SlackConversationRef;
+      readonly placement: string;
+    }) => <div data-testid="slack-reader">{`${placement} ${key(conversation)}`}</div>,
+  } as never;
+});
+
+import { ToastProvider } from "../../ui/toast";
+import { SlackPage } from "./SlackPage";
+import { slackPageSearchFromUrl } from "./slackPage.logic";
+
+const environmentId = EnvironmentId.make("environment");
+const teamId = SlackTeamId.make("T0000000001");
+const userId = SlackUserId.make("U0000000009");
+const NOW_SECONDS = 1_800_000_000;
+const ago = (seconds: number) => SlackTs.make(`${NOW_SECONDS - seconds}.000100`);
+
+const channel = (id: string, name: string): SlackConversationSummary => ({
+  id: SlackChannelId.make(id),
+  kind: "channel",
+  name,
+  teamId,
+});
+const dm = (id: string): SlackConversationSummary => ({
+  id: SlackChannelId.make(id),
+  kind: "dm",
+  name: null,
+  teamId,
+});
+
+function row(
+  author: string,
+  conversation: SlackConversationSummary,
+  secondsAgo: number,
+  overrides: Partial<SlackRow> = {},
+): SlackRow {
+  const ts = ago(secondsAgo);
+  return {
+    key: `${conversation.id}@${ts}`,
+    ref: {
+      channelId: conversation.id,
+      ...(conversation.kind === "channel" ? { threadTs: ts } : {}),
+    },
+    conversation,
+    author: { name: author, isBot: false },
+    ts,
+    preview: `${author} wrote this`,
+    unread: true,
+    unreadCount: null,
+    readable: true,
+    permalink: `https://example.slack.com/archives/${conversation.id}`,
+    ...overrides,
+  };
+}
+
+const dana = row("Dana Okafor", channel("C0000000001", "deploys"), 120, { reason: "mention" });
+const marcus = row("Marcus Lindqvist", dm("D0000000002"), 540, { reason: "dm" });
+const priya = row("Priya Raman", channel("C0000000005", "ci-flaky"), 3600, {
+  reason: "mention",
+  unread: false,
+});
+const activityRows = [dana, marcus, priya];
+
+const dmRows = [
+  row("Marcus Lindqvist", dm("D0000000002"), 540, { unreadCount: 2 }),
+  row("Sam Whitaker", dm("D0000000003"), 7200, { unread: false, unreadCount: 0 }),
+];
+const threadRows = [
+  row("Elena Vasquez", channel("C0000000004", "oncall-payments"), 900, { unread: false }),
+];
+const channelRows = [
+  row("Dana Okafor", channel("C0000000001", "deploys"), 60, {
+    ref: { channelId: SlackChannelId.make("C0000000001") },
+  }),
+  row("Priya Raman", channel("C0000000005", "ci-flaky"), 180, {
+    ref: { channelId: SlackChannelId.make("C0000000005") },
+  }),
+];
+
+const connected: SlackConnectionStatus = { _tag: "connected", userId, teamId };
+
+const activity = (
+  rows: ReadonlyArray<SlackRow>,
+  status: SlackConnectionStatus = connected,
+): Result<SlackActivityState> =>
+  AsyncResult.success({ status, rows, listsVersion: { dms: 0, threads: 0, channels: 0 } });
+
+const list = (
+  tab: SlackListTab,
+  rows: ReadonlyArray<SlackRow>,
+  stale = false,
+): Result<SlackConversationList> =>
+  AsyncResult.success({
+    tab,
+    rows,
+    fetchedAt: "2027-01-15T08:00:00.000Z" as never,
+    stale,
+    degraded: false,
+  });
+
+const searchResult = (query: string, rows: ReadonlyArray<SlackRow>): Result<SlackSearchResult> =>
+  AsyncResult.success(
+    { query, hits: rows.map((hit) => ({ row: hit })) },
+    { timestamp: NOW_SECONDS * 1000 },
+  );
+
+const failure = (error: unknown): Result<never> => AsyncResult.failure(Cause.fail(error));
+const busy = (retryAfterSeconds?: number) =>
+  failure(
+    new SlackError({
+      reason: "rate-limited",
+      message: "busy",
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    }),
+  );
+const dropped = () =>
+  failure(new EnvironmentRpcUnavailableError({ environmentId, message: "offline" }));
+
+function setup(initial: Result<SlackActivityState> = activity(activityRows)) {
+  state.environmentId = environmentId;
+  state.activity = initial;
+  state.lists = { dms: list("dms", dmRows), threads: list("threads", threadRows) };
+  state.searches = {};
+  state.listReads = [];
+  state.searchReads = [];
+  state.dismiss = vi.fn(async () => AsyncResult.success(undefined));
+  const registry = AtomRegistry.make();
+  const atoms = state.atoms!;
+  const refresh = (atom: unknown) =>
+    act(() => registry.refresh(atom as Atom.Atom<Result<unknown>>));
+  return {
+    registry,
+    setActivity: (next: Result<SlackActivityState>) => {
+      state.activity = next;
+      return refresh(atoms.activity);
+    },
+    setList: (tab: SlackListTab, next: Result<SlackConversationList>) => {
+      state.lists[tab] = next;
+      return refresh(atoms.list(tab));
+    },
+  };
+}
+
+async function renderPage(
+  registry: AtomRegistry.AtomRegistry,
+  { path = "/slack", width = 1200 }: { readonly path?: string; readonly width?: number } = {},
+) {
+  const root = createRootRoute({
+    component: () => (
+      <ToastProvider>
+        <Outlet />
+      </ToastProvider>
+    ),
+  });
+  const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+  const slack = createRoute({
+    getParentRoute: () => chat,
+    path: "slack",
+    validateSearch: slackPageSearchFromUrl,
+    component: SlackPage,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([chat.addChildren([slack])]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  await router.load();
+  const container = document.createElement("div");
+  container.style.width = `${width}px`;
+  container.style.height = "700px";
+  container.style.display = "flex";
+  // The page reads its own route's search params, which the default test router lacks.
+  const screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <RouterProvider router={router} />
+    </RegistryContext.Provider>,
+    { router: false, container },
+  );
+  return { ...screen, router };
+}
+
+const tabTexts = (screen: Screen) =>
+  [...screen.container.querySelectorAll("[data-slot=toggle-group] button")].map(
+    (button) => button.textContent,
+  );
+const pressedTabs = (screen: Screen) =>
+  [...screen.container.querySelectorAll("[data-slot=toggle-group] button[aria-pressed=true]")].map(
+    (button) => button.textContent,
+  );
+const tab = (screen: Screen, label: string) =>
+  screen.getByRole("button", { name: new RegExp(`^${label}`) });
+const searchBox = (screen: Screen) => screen.getByRole("searchbox", { name: "Search Slack" });
+const skeletons = (screen: Screen) =>
+  screen.container.querySelectorAll("[data-slot=skeleton]").length;
+const listItem = (screen: Screen, author: string) => {
+  const item = [...screen.container.querySelectorAll<HTMLElement>("[role=listitem]")].find(
+    (element) => element.textContent?.includes(author),
+  );
+  if (item === undefined) throw new Error(`No row for ${author}`);
+  return item;
+};
+
+it("opens on Activity grouped New and Earlier, with an idle reader pane", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByRole("heading", { name: "Slack", level: 1 })).toBeVisible();
+  const fresh = screen.getByRole("region", { name: "New" });
+  await expect.element(fresh).toBeVisible();
+  expect(fresh.element().textContent).toContain("Dana Okafor");
+  expect(fresh.element().textContent).toContain("Marcus Lindqvist");
+  expect(screen.getByRole("region", { name: "Earlier" }).element().textContent).toContain(
+    "Priya Raman",
+  );
+  expect(pressedTabs(screen)).toEqual(["Activity2"]);
+  await expect.element(screen.getByText("Pick a conversation to read it here")).toBeVisible();
+});
+
+it("shows each tab's count only above zero, and never one on Channels", async () => {
+  const { registry, setList } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(tab(screen, "Activity")).toBeVisible();
+  expect(tabTexts(screen)).toEqual(["Activity2", "DMs1", "Threads", "Channels"]);
+
+  await setList("threads", list("threads", [{ ...threadRows[0]!, unread: true }]));
+  await userEvent.click(tab(screen, "Channels"));
+  await setList("channels", list("channels", channelRows));
+  expect(tabTexts(screen)).toEqual(["Activity2", "DMs1", "Threads1", "Channels"]);
+});
+
+it("reads DMs and Threads on mount but Channels only once its tab is shown", async () => {
+  const { registry } = setup();
+  state.lists.channels = list("channels", channelRows);
+  await using screen = await renderPage(registry);
+  await expect.element(tab(screen, "DMs")).toHaveTextContent("DMs1");
+  expect(state.listReads.toSorted()).toEqual(["dms", "threads"]);
+
+  await userEvent.click(tab(screen, "Channels"));
+  await expect.element(screen.getByText("Recent", { exact: true })).toBeVisible();
+  expect(state.listReads).toContain("channels");
+  await expect
+    .element(screen.getByText("Showing channels you've been active in recently."))
+    .toBeVisible();
+  expect(screen.router.state.location.search).toMatchObject({ tab: "channels" });
+});
+
+it("shows skeleton rows until the Activity snapshot arrives", async () => {
+  const { registry, setActivity } = setup(AsyncResult.initial(true));
+  await using screen = await renderPage(registry);
+  expect(skeletons(screen)).toBeGreaterThan(0);
+  expect(screen.container.querySelectorAll("[role=listitem]")).toHaveLength(0);
+  expect(screen.container.textContent).not.toContain("Pick a conversation");
+
+  await setActivity(activity(activityRows));
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  expect(skeletons(screen)).toBe(0);
+});
+
+it("shows skeleton rows while reconnecting without a user, then the not-connected view across the page", async () => {
+  const { registry, setActivity } = setup(activity([], { _tag: "reconnecting" }));
+  await using screen = await renderPage(registry);
+  expect(skeletons(screen)).toBeGreaterThan(0);
+
+  await setActivity(
+    activity([], { _tag: "not-connected", reason: "unauthenticated", command: "mcp-gateway" }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Connect Slack" })).toBeVisible();
+  expect(skeletons(screen)).toBe(0);
+  expect(screen.container.querySelector("[data-slot=toggle-group]")).toBeNull();
+  expect(screen.container.querySelector("input")).toBeNull();
+  expect(screen.container.textContent).not.toContain("Pick a conversation");
+  await expect.element(screen.getByRole("heading", { name: "Slack", level: 1 })).toBeVisible();
+});
+
+it("shows You're all caught up when Activity has no rows", async () => {
+  const { registry } = setup(activity([]));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("You're all caught up")).toBeVisible();
+  await expect
+    .element(screen.getByText("Mentions, replies in your threads and direct messages show up here"))
+    .toBeVisible();
+  expect(tabTexts(screen)[0]).toBe("Activity");
+});
+
+it("shows the reconnecting banner over a usable page, and removes it once connected", async () => {
+  const { registry, setActivity } = setup(
+    activity(activityRows, { _tag: "reconnecting", userId, teamId }),
+  );
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Live updates paused. Reconnecting…")).toBeVisible();
+  await expect.element(searchBox(screen)).toBeVisible();
+  await userEvent.click(listItem(screen, "Dana Okafor").querySelector("button")!);
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+
+  await setActivity(activity(activityRows));
+  await expect
+    .element(screen.getByText("Live updates paused. Reconnecting…"))
+    .not.toBeInTheDocument();
+});
+
+it("shows Slack isn't available without an environment", async () => {
+  const { registry } = setup();
+  state.environmentId = null;
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Slack isn't available here right now.")).toBeVisible();
+  expect(screen.container.querySelector("[data-slot=toggle-group]")).toBeNull();
+});
+
+it("shows Slack isn't available when the subscription fails, and Try again shows the page", async () => {
+  const { registry } = setup(failure(new Error("no read grant")));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Slack isn't available here right now.")).toBeVisible();
+
+  state.activity = activity(activityRows);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+});
+
+it("shows skeleton rows while a list is pending, then its empty state", async () => {
+  const { registry, setList } = setup();
+  state.lists.dms = AsyncResult.initial(true);
+  await using screen = await renderPage(registry);
+  await userEvent.click(tab(screen, "DMs"));
+  expect(skeletons(screen)).toBeGreaterThan(0);
+
+  await setList("dms", list("dms", []));
+  await expect.element(screen.getByText("No direct messages yet")).toBeVisible();
+  expect(skeletons(screen)).toBe(0);
+});
+
+it.each([
+  ["threads", "No threads yet", "Threads you've replied in show up here"],
+  ["channels", "No recent channels", "Channels you've posted or been mentioned in show up here"],
+] as const)("shows the %s empty state", async (listTab, title, description) => {
+  const { registry } = setup();
+  state.lists[listTab] = list(listTab, []);
+  await using screen = await renderPage(registry, { path: `/slack?tab=${listTab}` });
+  await expect.element(screen.getByText(title)).toBeVisible();
+  await expect.element(screen.getByText(description)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Recent");
+});
+
+it("says Slack is busy for a rate-limited list, and Try again shows the rows", async () => {
+  const { registry } = setup();
+  state.lists.threads = busy(30);
+  await using screen = await renderPage(registry, { path: "/slack?tab=threads" });
+  await expect.element(screen.getByText("Slack is busy. Try again in 30 seconds.")).toBeVisible();
+  const reads = state.listReads.filter((read) => read === "threads").length;
+
+  state.lists.threads = list("threads", threadRows);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await expect.element(screen.getByText("Elena Vasquez wrote this")).toBeVisible();
+  expect(state.listReads.filter((read) => read === "threads")).toHaveLength(reads + 1);
+});
+
+it("says Slack is busy in a moment when the wait is unknown", async () => {
+  const { registry } = setup();
+  state.lists.dms = busy();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Slack is busy. Try again in a moment.")).toBeVisible();
+});
+
+it.each([
+  ["a dropped connection", dropped],
+  ["a request that ended with no result", () => AsyncResult.initial(false)],
+  ["a defect", () => AsyncResult.failure(Cause.die(new Error("boom")))],
+])(
+  "says Couldn't load conversations after %s, and Try again re-reads that list",
+  async (_, outcome) => {
+    const { registry } = setup();
+    state.lists.channels = outcome();
+    await using screen = await renderPage(registry, { path: "/slack?tab=channels" });
+    await expect.element(screen.getByText("Couldn't load conversations")).toBeVisible();
+    expect(skeletons(screen)).toBe(0);
+
+    state.lists.channels = list("channels", channelRows);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await expect.element(screen.getByText("Recent", { exact: true })).toBeVisible();
+  },
+);
+
+it("marks a stale list as possibly out of date", async () => {
+  const { registry } = setup();
+  state.lists.dms = list("dms", dmRows, true);
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect
+    .element(screen.getByText("Slack's search limit was reached, so this list may be out of date."))
+    .toBeVisible();
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+});
+
+it("searches once on Enter with the trimmed text, never while typing, and groups the hits", async () => {
+  const { registry } = setup();
+  state.searches.readiness = searchResult("readiness", [
+    row("Ravi Menon", channel("C0000000001", "deploys"), 3600),
+    row("Kofi Mensah", channel("C0000000006", "platform-infra"), 5 * 86_400),
+    row("Alex Moreau", channel("C0000000007", "payments-eng"), 9 * 86_400),
+  ]);
+  await using screen = await renderPage(registry);
+  await userEvent.type(searchBox(screen), "  readiness  ");
+  expect(state.searchReads).toEqual([]);
+  await expect.element(screen.getByRole("region", { name: "New" })).toBeVisible();
+
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByRole("region", { name: "Today and yesterday · 1" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3 results");
+  const older = screen.getByRole("region", { name: "Older · 2" });
+  expect(older.element().textContent).toContain("Kofi Mensah");
+  expect(older.element().textContent).toContain("Alex Moreau");
+  expect(screen.container.textContent).not.toContain("Unread");
+  expect(state.searchReads).toEqual(["readiness"]);
+  expect(screen.router.state.location.search).toMatchObject({ q: "readiness" });
+  expect(pressedTabs(screen)).toEqual([]);
+  await userEvent.hover(listItem(screen, "Ravi Menon"));
+  expect(screen.container.querySelector("[aria-label='Dismiss']")).toBeNull();
+
+  await userEvent.keyboard("{Enter}");
+  expect(state.searchReads).toEqual(["readiness"]);
+});
+
+it("shows No messages match with a filter hint when a search finds nothing", async () => {
+  const { registry } = setup();
+  state.searches.nothing = searchResult("nothing", []);
+  await using screen = await renderPage(registry, { path: "/slack?q=nothing" });
+  await expect.element(screen.getByText("No messages match")).toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("No results");
+  await expect
+    .element(screen.getByText("Try fewer words, or Slack filters like in:#channel or from:@name"))
+    .toBeVisible();
+});
+
+it("announces Searching… while a search is pending, then the result count", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Searching…");
+
+  state.searches.deploys = searchResult("deploys", [dana]);
+  await act(() => registry.refresh(state.atoms!.search("deploys") as Atom.Atom<Result<unknown>>));
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1 result");
+  expect(screen.getByRole("status").element().textContent).not.toContain("Searching");
+});
+
+it("says Slack is busy for a rate-limited search", async () => {
+  const { registry } = setup();
+  state.searches.deploys = busy(12);
+  await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
+  await expect.element(screen.getByText("Slack is busy. Try again in 12 seconds.")).toBeVisible();
+});
+
+it("says Couldn't search Slack after a dropped connection, and Try again re-runs the query", async () => {
+  const { registry } = setup();
+  state.searches.deploys = dropped();
+  await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
+  await expect.element(screen.getByText("Couldn't search Slack").last()).toBeVisible();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Couldn't search Slack");
+
+  state.searches.deploys = searchResult("deploys", [dana]);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  expect(state.searchReads).toEqual(["deploys", "deploys"]);
+});
+
+it.each([
+  ["Escape", (screen: Screen) => userEvent.type(searchBox(screen), "{Escape}")],
+  [
+    "the clear button",
+    (screen: Screen) => userEvent.click(screen.getByRole("button", { name: "Clear search" })),
+  ],
+  ["picking a tab", (screen: Screen) => userEvent.click(tab(screen, "DMs"))],
+])("leaves the search results on %s", async (_, leave) => {
+  const { registry } = setup();
+  state.searches.deploys = searchResult("deploys", [dana]);
+  await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
+  await expect.element(searchBox(screen)).toHaveValue("deploys");
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+
+  await leave(screen);
+  await expect.element(searchBox(screen)).toHaveValue("");
+  expect(screen.router.state.location.search).not.toHaveProperty("q");
+  expect(pressedTabs(screen)).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("button", { name: "Clear search" }))
+    .not.toBeInTheDocument();
+});
+
+it("opens a row in the page reader, writes it to the URL and highlights it", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(listItem(screen, "Dana Okafor").querySelector("button")!);
+  await expect
+    .element(screen.getByTestId("slack-reader"))
+    .toHaveTextContent(`page ${slackConversationKey(dana.ref)}`);
+  expect(screen.router.state.location.search).toMatchObject({
+    channel: dana.ref.channelId,
+    thread: dana.ref.threadTs,
+  });
+  expect(
+    listItem(screen, "Dana Okafor").querySelector("button")!.getAttribute("aria-current"),
+  ).toBe("true");
+  expect(screen.container.textContent).not.toContain("Pick a conversation");
+});
+
+it("opens the reader for a channel and thread named in the URL", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, {
+    // The router writes a thread ts as a JSON string, so a link it made keeps the trailing zeros.
+    path: `/slack?channel=${priya.ref.channelId}&thread=${encodeURIComponent(JSON.stringify(priya.ref.threadTs))}`,
+  });
+  await expect
+    .element(screen.getByTestId("slack-reader"))
+    .toHaveTextContent(`page ${priya.ref.channelId}/${priya.ref.threadTs}`);
+});
+
+it("keeps the open Activity row under New until another row is opened", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(listItem(screen, "Dana Okafor").querySelector("button")!);
+  const readDana = { ...dana, unread: false };
+  await setActivity(activity([readDana, marcus, priya]));
+  const fresh = screen.getByRole("region", { name: "New" });
+  const earlier = screen.getByRole("region", { name: "Earlier" });
+  expect(fresh.element().textContent).toContain("Dana Okafor");
+  expect(earlier.element().textContent).not.toContain("Dana Okafor");
+
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  await setActivity(activity([readDana, { ...marcus, unread: false }, priya]));
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).toContain(
+    "Marcus Lindqvist",
+  );
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).not.toContain(
+    "Dana Okafor",
+  );
+  expect(screen.getByRole("region", { name: "Earlier" }).element().textContent).toContain(
+    "Dana Okafor",
+  );
+});
+
+it("keeps a row that arrives in the open conversation under New once it is seen", async () => {
+  const { registry, setActivity } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  const followUp = row("Marcus Lindqvist", dm("D0000000002"), 60, {
+    reason: "dm",
+    preview: "Marcus follow-up",
+  });
+  await setActivity(activity([dana, marcus, followUp, priya]));
+  await setActivity(
+    activity([dana, { ...marcus, unread: false }, { ...followUp, unread: false }, priya]),
+  );
+  expect(screen.getByRole("region", { name: "New" }).element().textContent).toContain(
+    "Marcus follow-up",
+  );
+  expect(screen.getByRole("region", { name: "Earlier" }).element().textContent).not.toContain(
+    "Marcus follow-up",
+  );
+});
+
+it("dismisses an Activity row with Undo, and offers no Dismiss on list rows", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await userEvent.hover(listItem(screen, "Marcus Lindqvist"));
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }).nth(1));
+  expect(state.dismiss).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: { key: marcus.key },
+  });
+  await expect.element(page.getByText("Dismissed")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
+
+  await userEvent.click(tab(screen, "DMs"));
+  await userEvent.hover(listItem(screen, "Sam Whitaker"));
+  expect(screen.container.querySelector("[aria-label='Dismiss']")).toBeNull();
+});
+
+it("shows the list or the reader on a narrow page, and Back returns to the list", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { width: 600 });
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Pick a conversation to read it here")).not.toBeVisible();
+
+  const danaButton = listItem(screen, "Dana Okafor").querySelector("button")!;
+  await userEvent.click(danaButton);
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+  await expect.element(screen.getByText("Dana Okafor wrote this")).not.toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back" })).toHaveFocus();
+
+  await userEvent.click(screen.getByRole("button", { name: "Back" }));
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(page.elementLocator(danaButton)).toHaveFocus();
+  expect(screen.router.state.location.search).not.toHaveProperty("channel");
+  await expect.element(screen.getByTestId("slack-reader")).not.toBeInTheDocument();
+});
+
+it("moves focus to the search box when Back closes a conversation that is not in Activity", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, {
+    path: "/slack?channel=C0000000042",
+    width: 600,
+  });
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Back" }));
+  await expect.element(searchBox(screen)).toHaveFocus();
+});
+
+it("shows both columns on a wide page with no Back", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: `/slack?channel=${dana.ref.channelId}` });
+  await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
+  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  const back = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Back",
+  );
+  await expect.element(page.elementLocator(back!)).not.toBeVisible();
+});

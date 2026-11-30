@@ -43,6 +43,25 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+it("defaults missing or blank Slack commands and accepts trimmed executable paths", () => {
+  expect(DEFAULT_SERVER_SETTINGS.slack.command).toBe("mcp-gateway");
+  expect(decodeServerSettings({}).slack.command).toBe("mcp-gateway");
+  expect(decodeServerSettings({ slack: {} }).slack.command).toBe("mcp-gateway");
+  expect(decodeServerSettings({ slack: { command: "" } }).slack.command).toBe("mcp-gateway");
+  expect(decodeServerSettings({ slack: { command: "  " } }).slack.command).toBe("mcp-gateway");
+  expect(decodeServerSettings({ slack: { command: " /opt/bin/mcp-gateway " } }).slack.command).toBe(
+    "/opt/bin/mcp-gateway",
+  );
+  expect(decodeServerSettingsPatch({ slack: { command: "/opt/bin/mcp-gateway" } })).toEqual({
+    slack: { command: "/opt/bin/mcp-gateway" },
+  });
+  expect(decodeServerSettingsPatch({ slack: { command: "  " } })).toEqual({
+    slack: { command: "" },
+  });
+  expect(() => decodeServerSettings({ slack: null })).toThrow();
+  expect(() => decodeServerSettings({ slack: { command: 123 } })).toThrow();
+});
+
 it("drops theme defaults from a client's settings patch", () => {
   expect(
     decodeClientServerSettingsPatch({

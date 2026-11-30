@@ -23,6 +23,7 @@ const CHIP_ACCENTS = [
         "skill",
         "thread",
         "environment",
+        "slack",
       ].map((kind) => contextChipPresentation(kind)),
       ...[
         { state: "open", isDraft: false },
@@ -107,10 +108,27 @@ describe("contextChipAccent", () => {
     const theme = getMobileThemeVariables("t3-code", "dark");
     expect(contextChipAccent("#009f6e", theme, theme["--color-md-body"])).toBe("#009f6e");
   });
+
+  it("uses the highest-contrast foreground for Slack on a surface capped below 5:1", () => {
+    const theme = getMobileThemeVariables("t3-code", "light", {
+      "--color-user-bubble": "#777777",
+      "--color-thread-canvas": "#777777",
+      "--color-composer-surface": "#777777",
+      "--color-user-bubble-foreground": "#000000",
+      "--color-md-body": "#000000",
+      "--color-foreground": "#000000",
+    });
+    const { accent } = contextChipPresentation("slack");
+    expect(contextChipAccent(accent, theme, "#000000")).toBe("#000000");
+  });
 });
 
 describe("contextChipPresentation", () => {
   it("draws a mentioned machine as a machine, not the generic file chip", () => {
     expect(contextChipPresentation("environment")).toEqual({ accent: "#3f9a4f", icon: "server" });
+  });
+
+  it("draws Slack with the Slack icon and the web palette's raspberry accent", () => {
+    expect(contextChipPresentation("slack")).toEqual({ accent: "#c25485", icon: "slack" });
   });
 });

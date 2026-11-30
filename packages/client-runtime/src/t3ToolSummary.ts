@@ -494,6 +494,12 @@ export function summarizeT3ToolCalls(
         `linked issues${selected.length === 1 ? "" : ` ${times}`}`,
       );
       break;
+    case "slack-read":
+      label = phrase("Read", "read", quantity(selected.length, "Slack conversation"));
+      break;
+    case "slack-search":
+      label = phrase("Searched", "search", `Slack ${times}`);
+      break;
     case "browser":
       label = phrase("Used", "use", `browser ${times}`);
       break;

@@ -194,6 +194,20 @@ import {
   IssueUpdateInput,
 } from "./issue.ts";
 import {
+  SlackActivityKeyInput,
+  SlackConnectionStatus,
+  SlackConversation,
+  SlackConversationList,
+  SlackConversationRef,
+  SlackError,
+  SlackListInput,
+  SlackMarkSeenInput,
+  SlackReadInput,
+  SlackSearchInput,
+  SlackSearchResult,
+  SlackStreamEvent,
+} from "./slack.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -701,6 +715,17 @@ export const WS_METHODS = {
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
+
+  // Slack methods
+  slackSubscribe: "slack.subscribe",
+  slackRefreshStatus: "slack.refreshStatus",
+  slackListConversations: "slack.listConversations",
+  slackSearch: "slack.search",
+  slackReadConversation: "slack.readConversation",
+  slackMarkSeen: "slack.markSeen",
+  slackMarkUnseen: "slack.markUnseen",
+  slackDismiss: "slack.dismiss",
+  slackUndismiss: "slack.undismiss",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1477,6 +1502,63 @@ const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProje
   payload: IssueTrackerBindProjectInput,
   success: Schema.Void,
   error: IssueTrackerRpcError,
+});
+
+const SlackRpcError = Schema.Union([SlackError, EnvironmentAuthorizationError]);
+
+const WsSlackSubscribeRpc = Rpc.make(WS_METHODS.slackSubscribe, {
+  payload: Schema.Struct({}),
+  success: SlackStreamEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsSlackRefreshStatusRpc = Rpc.make(WS_METHODS.slackRefreshStatus, {
+  payload: Schema.Struct({}),
+  success: SlackConnectionStatus,
+  error: SlackRpcError,
+});
+
+const WsSlackListConversationsRpc = Rpc.make(WS_METHODS.slackListConversations, {
+  payload: SlackListInput,
+  success: SlackConversationList,
+  error: SlackRpcError,
+});
+
+const WsSlackSearchRpc = Rpc.make(WS_METHODS.slackSearch, {
+  payload: SlackSearchInput,
+  success: SlackSearchResult,
+  error: SlackRpcError,
+});
+
+const WsSlackReadConversationRpc = Rpc.make(WS_METHODS.slackReadConversation, {
+  payload: SlackReadInput,
+  success: SlackConversation,
+  error: SlackRpcError,
+});
+
+const WsSlackMarkSeenRpc = Rpc.make(WS_METHODS.slackMarkSeen, {
+  payload: SlackMarkSeenInput,
+  success: Schema.Void,
+  error: SlackRpcError,
+});
+
+const WsSlackMarkUnseenRpc = Rpc.make(WS_METHODS.slackMarkUnseen, {
+  payload: SlackConversationRef,
+  success: Schema.Void,
+  error: SlackRpcError,
+});
+
+const WsSlackDismissRpc = Rpc.make(WS_METHODS.slackDismiss, {
+  payload: SlackActivityKeyInput,
+  success: Schema.Void,
+  error: SlackRpcError,
+});
+
+const WsSlackUndismissRpc = Rpc.make(WS_METHODS.slackUndismiss, {
+  payload: SlackActivityKeyInput,
+  success: Schema.Void,
+  error: SlackRpcError,
 });
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
@@ -2447,6 +2529,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsSlackSubscribeRpc,
+  WsSlackRefreshStatusRpc,
+  WsSlackListConversationsRpc,
+  WsSlackSearchRpc,
+  WsSlackReadConversationRpc,
+  WsSlackMarkSeenRpc,
+  WsSlackMarkUnseenRpc,
+  WsSlackDismissRpc,
+  WsSlackUndismissRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

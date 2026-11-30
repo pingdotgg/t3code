@@ -3,7 +3,14 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RunId,
+  SlackConversationRef,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -23,8 +30,16 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "issue",
   "side-chat",
+  "slack",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+
+/** Holds ids only: Slack's API terms bar persisting message text. */
+export interface SlackSurface {
+  readonly id: "slack";
+  readonly kind: "slack";
+  readonly conversation?: SlackConversationRef;
+}
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
@@ -94,7 +109,10 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId };
+  | { id: `side-chat:${string}`; kind: "side-chat"; threadId: ThreadId }
+  | SlackSurface;
+
+const isSlackConversationRef = Schema.is(SlackConversationRef);
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 15;
@@ -183,6 +201,10 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  /** Omitting `conversation` keeps whatever view the Slack surface already shows. */
+  openSlack: (ref: ScopedThreadRef, conversation?: SlackConversationRef) => void;
+  /** `null` goes back to the list. */
+  setSlackConversation: (ref: ScopedThreadRef, conversation: SlackConversationRef | null) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -256,7 +278,32 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "slack":
+      return { id: "slack", kind };
   }
+};
+
+const withSlackConversation = (
+  current: ThreadRightPanelState,
+  conversation: SlackConversationRef | null | undefined,
+): ThreadRightPanelState => {
+  const existing = current.surfaces.find((surface) => surface.kind === "slack");
+  const shown =
+    conversation === undefined
+      ? existing?.kind === "slack"
+        ? existing.conversation
+        : undefined
+      : (conversation ?? undefined);
+  const next: SlackSurface = {
+    id: "slack",
+    kind: "slack",
+    ...(shown === undefined ? {} : { conversation: shown }),
+  };
+  const upserted = upsertSurface(current, next);
+  return {
+    ...upserted,
+    surfaces: upserted.surfaces.map((surface) => (surface.kind === "slack" ? next : surface)),
+  };
 };
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
@@ -546,6 +593,58 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
+const isPersistedSurface = (surface: unknown): surface is RightPanelSurface =>
+  typeof surface === "object" &&
+  surface !== null &&
+  typeof (surface as { id?: unknown }).id === "string" &&
+  typeof (surface as { kind?: unknown }).kind === "string";
+
+/** Drops non-surface entries and invalid Slack conversations, and keeps only the first Slack surface with the singleton id. */
+function withValidSlackSurface(surfaces: ReadonlyArray<unknown>): RightPanelSurface[] {
+  let kept = false;
+  return surfaces.flatMap<RightPanelSurface>((surface) => {
+    if (!isPersistedSurface(surface)) return [];
+    if (surface.kind !== "slack") return [surface];
+    if (surface.id !== "slack" || kept) return [];
+    kept = true;
+    const conversation = (surface as { conversation?: unknown }).conversation;
+    return [
+      {
+        id: "slack",
+        kind: "slack",
+        ...(isSlackConversationRef(conversation) ? { conversation } : {}),
+      },
+    ];
+  });
+}
+
+function withValidSlackThreadStates(
+  byThreadKey: Record<string, ThreadRightPanelState>,
+): Record<string, ThreadRightPanelState> {
+  return Object.fromEntries(
+    Object.entries(byThreadKey).map(([threadKey, threadState]) => {
+      if (!Array.isArray(threadState?.surfaces)) return [threadKey, threadState];
+      const surfaces = withValidSlackSurface(threadState.surfaces);
+      const droppedActive =
+        surfaces.length !== threadState.surfaces.length &&
+        !surfaces.some((surface) => surface.id === threadState.activeSurfaceId);
+      return [
+        threadKey,
+        {
+          ...threadState,
+          surfaces,
+          ...(droppedActive
+            ? {
+                activeSurfaceId: surfaces[0]?.id ?? null,
+                isOpen: threadState.isOpen && surfaces.length > 0,
+              }
+            : {}),
+        },
+      ];
+    }),
+  );
+}
+
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
@@ -563,8 +662,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
-              const surfaces = Array.isArray(validThreadState?.surfaces)
+              const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
+                    if (!isPersistedSurface(surface)) return [];
                     const kind = (surface as { kind?: string }).kind;
                     if (kind === "plan" || kind === "agents") return [];
                     if (
@@ -658,6 +758,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
+              const surfaces = withValidSlackSurface(migratedSurfaces);
               const rawActiveSurfaceId = validThreadState?.activeSurfaceId;
               const persistedActiveSurfaceId = surfaces.some(
                 (surface) => surface.id === rawActiveSurfaceId,
@@ -858,6 +959,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               }),
             };
           }),
+        ),
+      openSlack: (ref, conversation) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            withSlackConversation(current, conversation),
+          ),
+        ),
+      setSlackConversation: (ref, conversation) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            withSlackConversation(current, conversation),
+          ),
         ),
       openIssue: (ref, target) =>
         set((state) =>
@@ -1307,6 +1420,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<RightPanelStoreState>;
+        return {
+          ...current,
+          ...saved,
+          byThreadKey:
+            saved.byThreadKey && typeof saved.byThreadKey === "object"
+              ? withValidSlackThreadStates(saved.byThreadKey)
+              : current.byThreadKey,
+        };
+      },
     },
   ),
 );

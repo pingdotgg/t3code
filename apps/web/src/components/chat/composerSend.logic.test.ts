@@ -1,10 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ComposerContextId, EnvironmentId, SlackChannelId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
-import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import { useComposerDraftStore, type ComposerThreadDraftState } from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { threadContextReference } from "../../lib/composerContextRecords";
+import { buildMessageContext, threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { snapshotComposerSend } from "../ChatView.logic";
+import { restoreComposerDraft } from "./chatViewSend";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
@@ -17,6 +19,13 @@ const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
 const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
+const slack = {
+  version: 1,
+  kind: "slack",
+  contextId: ComposerContextId.make("slack_C0000000001"),
+  label: "#deploys",
+  channelId: SlackChannelId.make("C0000000001"),
+} as const;
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const draft: ComposerThreadDraftState = {
@@ -39,6 +48,7 @@ it("detects draft edits during upload preparation without treating upload metada
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
+    slackContexts: [],
     replyTo: null,
     modelSelectionByProvider: {},
     activeProvider: null,
@@ -56,6 +66,40 @@ it("detects draft edits during upload preparation without treating upload metada
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(
     true,
   );
+  expect(composerDraftContentChanged(draft, { ...draft, slackContexts: [slack] })).toBe(true);
+});
+
+it("sends the Slack identity with the inline reference and restores both after a failed send", () => {
+  const target = scopeThreadRef(local, ThreadId.make("slack-send"));
+  const store = useComposerDraftStore.getState();
+  const prompt = "Check [#deploys](t3-context://v1/slack/slack_C0000000001) for details";
+  const contents = {
+    prompt,
+    images: [],
+    files: [],
+    terminalContexts: [],
+    sendableTerminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+    slackContexts: [slack],
+    replyTo: null,
+  };
+  try {
+    const snapshot = snapshotComposerSend(contents);
+    contents.slackContexts.pop();
+    expect(snapshot.messageText).toBe(prompt);
+    expect(buildMessageContext({ ...snapshot, attachments: [] })).toEqual({
+      version: 1,
+      records: [slack],
+    });
+
+    restoreComposerDraft(target, snapshot);
+    expect(store.getComposerDraft(target)).toMatchObject({ prompt, slackContexts: [slack] });
+  } finally {
+    store.clearComposerContent(target);
+  }
 });
 
 describe("referencedThreadContexts", () => {

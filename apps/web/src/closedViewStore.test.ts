@@ -65,7 +65,7 @@ describe("closedViewStore", () => {
     const { storage, name } = useClosedViewStore.persist.getOptions();
     await storage!.setItem(name!, {
       state: { entries: [entry as ClosedViewEntry, ...useClosedViewStore.getState().entries] },
-      version: 1,
+      version: useClosedViewStore.persist.getOptions().version!,
     });
     await useClosedViewStore.persist.rehydrate();
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
@@ -132,4 +132,44 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
   });
+
+  it.each(["the current version", "an earlier version"] as const)(
+    "keeps a closed Slack tab across a reload at %s and drops malformed ones",
+    async (saved) => {
+      const slack = (id: string) =>
+        ({ kind: "panel-tab", threadRef: refA, surface: { kind: "slack", id } }) as const;
+      const kept = {
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { kind: "slack", id: "slack" },
+      } as const;
+      const keptId = useClosedViewStore.getState().remember(kept);
+      const { storage, name } = useClosedViewStore.persist.getOptions();
+      await storage!.setItem(name!, {
+        state: {
+          entries: [
+            null,
+            "slack",
+            7,
+            { ...slack("slack"), id: "bad-null-surface", surface: null },
+            { ...slack("slack"), id: "bad-string-surface", surface: "slack" },
+            { ...slack("slack"), id: "bad-number-surface", surface: 7 },
+            { ...slack("slack"), id: "bad-no-id", surface: { kind: "slack" } },
+            { ...slack("slack"), id: "bad-numeric-id", surface: { kind: "slack", id: 1 } },
+            { ...slack("slack:other"), id: "bad" } as unknown as ClosedViewEntry,
+            {
+              ...slack("slack"),
+              id: "bad-conversation",
+              surface: { kind: "slack", id: "slack", conversation: { channelId: "nope" } },
+            } as unknown as ClosedViewEntry,
+            ...useClosedViewStore.getState().entries,
+          ],
+        },
+        version:
+          saved === "the current version" ? useClosedViewStore.persist.getOptions().version! : 0,
+      });
+      await useClosedViewStore.persist.rehydrate();
+      expect(useClosedViewStore.getState().entries).toEqual([{ ...kept, id: keptId }]);
+    },
+  );
 });

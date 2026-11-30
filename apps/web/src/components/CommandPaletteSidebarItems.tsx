@@ -1,5 +1,6 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { BellIcon, FolderIcon, ListIcon } from "lucide-react";
+import { BellIcon, FolderIcon, ListIcon, SlackIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
@@ -8,6 +9,7 @@ const SEARCH_TERMS = ["sidebar layout list projects folders needs you"] as const
 
 export function useCommandPaletteSidebarItems(): CommandPaletteActionItem[] {
   const gt = useGT();
+  const navigate = useNavigate();
   const sidebarLayout = useClientSettings((settings) => settings.sidebarLayout);
   const needsYouFirst = useClientSettings((settings) => settings.sidebarNeedsYouFirst);
   const layoutOptions = [
@@ -35,6 +37,15 @@ export function useCommandPaletteSidebarItems(): CommandPaletteActionItem[] {
       title: needsYouFirst ? gt('Hide "Needs you" first') : gt('Show "Needs you" first'),
       icon: <BellIcon className={ITEM_ICON_CLASS} />,
       run: () => updateClientSettings({ sidebarNeedsYouFirst: !needsYouFirst }),
+    },
+    {
+      kind: "action",
+      value: "action:slack",
+      title: gt("Open Slack"),
+      searchTerms: ["slack", "messages", "mentions", "dms", "threads", "channels"],
+      icon: <SlackIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "slack.open",
+      run: () => navigate({ to: "/slack" }),
     },
   ];
 }

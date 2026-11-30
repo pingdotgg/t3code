@@ -254,6 +254,7 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as SlackService from "./slack/SlackService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ProjectActionSuggestions from "./projectActions/ProjectActionSuggestions.ts";
@@ -1506,6 +1507,7 @@ export const layerWsRpc = (
       );
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
+      const slack = yield* SlackService.SlackService;
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const projectActionSuggestions = yield* ProjectActionSuggestions.ProjectActionSuggestions;
@@ -2010,6 +2012,15 @@ export const layerWsRpc = (
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
+        [WS_METHODS.slackSubscribe]: () => slack.subscribe,
+        [WS_METHODS.slackRefreshStatus]: () => slack.refreshStatus,
+        [WS_METHODS.slackListConversations]: (input) => slack.listConversations(input),
+        [WS_METHODS.slackSearch]: (input) => slack.search(input),
+        [WS_METHODS.slackReadConversation]: (input) => slack.readConversation(input),
+        [WS_METHODS.slackMarkSeen]: (input) => slack.markSeen(input),
+        [WS_METHODS.slackMarkUnseen]: (input) => slack.markUnseen(input),
+        [WS_METHODS.slackDismiss]: (input) => slack.dismiss(input),
+        [WS_METHODS.slackUndismiss]: (input) => slack.undismiss(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
@@ -3669,6 +3680,7 @@ export const layer = Layer.unwrap(
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
+    const slack = yield* SlackService.SlackService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -3760,6 +3772,7 @@ export const layer = Layer.unwrap(
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+              Layer.provide(Layer.succeed(SlackService.SlackService, slack)),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),

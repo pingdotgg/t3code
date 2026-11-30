@@ -7,6 +7,8 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
+  SlackPermalink,
+  slackConversationKey,
 } from "@t3tools/contracts";
 import type {
   ComposerContextId,
@@ -22,10 +24,13 @@ import type {
   PreviewAnnotationPayload,
   ResponseContextRecord,
   ReviewCommentContextRecord,
+  SlackContextRecord,
+  SlackConversationRef,
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
@@ -47,6 +52,8 @@ import {
   type TerminalContextDraft,
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
+
+const isSlackPermalink = Schema.is(SlackPermalink);
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
 const RESPONSE_LABEL_MAX_CHARS = 64;
@@ -235,6 +242,28 @@ export function environmentContextRecord(
   };
 }
 
+export function slackContextReference(record: SlackContextRecord): ComposerContextReference {
+  return { kind: "slack", contextId: record.contextId, label: record.label };
+}
+
+export function slackContextRecord(input: {
+  readonly ref: SlackConversationRef;
+  readonly label: string;
+  readonly permalink: string | null;
+}): SlackContextRecord {
+  return {
+    version: 1,
+    kind: "slack",
+    contextId: toKindScopedComposerContextId("slack", slackConversationKey(input.ref)),
+    label: sanitizeComposerContextLabel(input.label, "slack"),
+    channelId: input.ref.channelId,
+    ...(input.ref.threadTs !== undefined ? { threadTs: input.ref.threadTs } : {}),
+    ...(input.permalink !== null && isSlackPermalink(input.permalink)
+      ? { permalink: input.permalink }
+      : {}),
+  };
+}
+
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
   return {
     version: 1,
@@ -382,6 +411,7 @@ export function buildMessageContext(input: {
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  slackContexts?: ReadonlyArray<SlackContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -395,6 +425,7 @@ export function buildMessageContext(input: {
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
+    ...(input.slackContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

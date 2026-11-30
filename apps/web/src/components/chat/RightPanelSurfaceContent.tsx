@@ -26,6 +26,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { SlackInbox } from "../slack/SlackInbox";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -210,6 +211,17 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "slack":
+      return (
+        <SlackInbox
+          environmentId={props.environmentId}
+          conversation={surface.conversation ?? null}
+          onOpenConversation={(conversation) =>
+            useRightPanelStore.getState().openSlack(threadRef, conversation)
+          }
+          onBack={() => useRightPanelStore.getState().setSlackConversation(threadRef, null)}
+        />
+      );
     case "side-chat":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

@@ -288,6 +288,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { slackChipUrl } from "./slackChip";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -2660,6 +2662,11 @@ function UserMessageContent(props: UserMessageContentProps) {
         mimeType: document.mimeType,
         sizeBytes: String(document.sizeBytes),
       });
+      return;
+    }
+    const slackUrl = record ? slackChipUrl(record) : null;
+    if (slackUrl !== null) {
+      void tryOpenExternalUrl(slackUrl, "markdown-link");
       return;
     }
     setSelected({ contextId: reference.contextId, label: record?.label ?? "Context unavailable" });

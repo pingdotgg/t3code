@@ -21,6 +21,7 @@ import {
   WsRpcGroup,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -68,6 +69,32 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.previewStopLocalServer,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalOperateScope);
+    }
+  });
+
+  it.each([
+    {
+      scope: AuthOrchestrationReadScope,
+      methods: [
+        WS_METHODS.slackSubscribe,
+        WS_METHODS.slackRefreshStatus,
+        WS_METHODS.slackListConversations,
+        WS_METHODS.slackSearch,
+        WS_METHODS.slackReadConversation,
+      ],
+    },
+    {
+      scope: AuthOrchestrationOperateScope,
+      methods: [
+        WS_METHODS.slackMarkSeen,
+        WS_METHODS.slackMarkUnseen,
+        WS_METHODS.slackDismiss,
+        WS_METHODS.slackUndismiss,
+      ],
+    },
+  ])("requires $scope for its Slack methods", ({ scope, methods }) => {
+    for (const method of methods) {
+      expect(requiredScopeForRpcMethod(method)).toBe(scope);
     }
   });
 
@@ -201,6 +228,57 @@ it.effect("allows issue reads but requires a source-control grant before comment
     );
     yield* writer[WS_METHODS.issuesComment](comment);
     expect(comments).toEqual(["Repro attached."]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("allows Slack reads but requires the operate grant before dismissing", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.slackListConversations, WS_METHODS.slackDismiss] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const dismissed: string[] = [];
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.slackListConversations, ({ tab }) =>
+        Effect.succeed({
+          tab,
+          rows: [],
+          fetchedAt: "2026-01-01T00:00:00.000Z",
+          stale: false,
+          degraded: false,
+        }),
+      ),
+      group.toLayerHandler(WS_METHODS.slackDismiss, ({ key }) =>
+        Effect.sync(() => {
+          dismissed.push(key);
+        }),
+      ),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    const input = { key: "C1:1700000000.000100" };
+
+    expect((yield* reader[WS_METHODS.slackListConversations]({ tab: "dms" })).rows).toEqual([]);
+    expect(yield* reader[WS_METHODS.slackDismiss](input).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(dismissed).toEqual([]);
+
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    yield* operator[WS_METHODS.slackDismiss](input);
+    expect(dismissed).toEqual([input.key]);
   }).pipe(Effect.scoped),
 );
 

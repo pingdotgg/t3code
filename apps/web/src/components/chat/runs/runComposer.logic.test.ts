@@ -327,6 +327,7 @@ function draft(overrides: Partial<Parameters<typeof runSendPayload>[0]> = {}) {
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
+    slackContexts: [],
     replyTo: null,
     ...overrides,
   };
@@ -392,6 +393,7 @@ describe("runSendPayload", () => {
     { name: "a review comment", overrides: { reviewComments: [{}] } },
     { name: "a thread context", overrides: { threadContexts: [{}] } },
     { name: "an environment context", overrides: { environmentContexts: [{}] } },
+    { name: "a Slack context", overrides: { slackContexts: [{}] } },
     { name: "a reply context", overrides: { replyTo: { contextId: "reply" } } },
   ])("refuses $name", ({ overrides }) => {
     expect(runSendPayload(draft(overrides))).toEqual({
