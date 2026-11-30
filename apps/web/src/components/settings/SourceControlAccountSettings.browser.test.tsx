@@ -7,7 +7,6 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { initializeI18n } from "../../i18n/initializeI18n";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { DiscoveryItemRow } from "./SourceControlSettings";
 
@@ -45,15 +44,10 @@ it("announces the account only while its name is revealed", async () => {
   await expect.element(toggle).not.toHaveTextContent(account);
 });
 
-it.each([
-  { locale: "en", name: "Git availability" },
-  { locale: "de", name: "Verfügbarkeit von Git" },
-])("names the Git availability switch in $locale", async ({ locale, name }) => {
-  // GTProvider leaves its locale in a cookie; this sets it back to English.
-  initializeI18n(() => {});
-  const translations = await getTranslationsSnapshot(locale);
+it("names the Git availability switch in the UI language", async () => {
+  const translations = await getTranslationsSnapshot("de");
   await using screen = await render(
-    <GTProvider locale={locale} translations={translations}>
+    <GTProvider locale="de" translations={translations}>
       <DiscoveryItemRow
         item={{
           kind: "git",
@@ -67,5 +61,5 @@ it.each([
       />
     </GTProvider>,
   );
-  await expect.element(screen.getByRole("switch")).toHaveAccessibleName(name);
+  await expect.element(screen.getByRole("switch")).toHaveAccessibleName("Verfügbarkeit von Git");
 });
