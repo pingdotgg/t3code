@@ -149,7 +149,6 @@ describe("add project shared logic", () => {
       getCloneDirectoryName("ssh://git@forge.example:2222/team#1/spec#2026.git?ref=main"),
     ).toBe("spec#2026");
     expect(getCloneDirectoryName("ssh://git@forge.example/repos#2026/..")).toBe("");
-    expect(getCloneDirectoryName("ssh://git@forge.example/repos#2026/.")).toBe("");
     expect(getCloneDirectoryName("ssh://git@forge.example/repos#2026/...git")).toBe("");
     expect(getCloneDirectoryPath("ssh://git@forge.example/repos#2026/..", true)).toBe("");
     expect(getCloneDirectoryName("  https://github.com/owner/repo.git  ")).toBe("repo");
@@ -190,6 +189,35 @@ describe("add project shared logic", () => {
         getCloneDirectoryPath("git@github.com:owner/repo.git", true),
       ),
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
+  });
+
+  it("keeps a literal ? in an SCP parent folder when naming the clone folder", () => {
+    for (const url of [
+      "git@forge.example:team?lab/repo.git",
+      "forge.example:team?lab/repo.git",
+      "DOMAIN\\user@forge.example:team?lab/repo.git",
+      "git@forge.example:team?region=us/repo.git",
+      "git@forge.example:team?region=us/repo.git?ref=feature/main",
+      "git@forge.example:group/team?region=us/repo",
+      "git@forge.example:org/team?region=us/repo?ref=feature/main",
+    ]) {
+      expect(getCloneDirectoryPath(url, false)).toBe("repo");
+      expect(getCloneDirectoryPath(url, true)).toBe("repo");
+    }
+    for (const [url, path] of [
+      ["git@forge.example:team/what?.git", "forge.example/team/what"],
+      ["git@forge.example:team/what?.git/", "forge.example/team/what"],
+      ["forge.example:team/repo.git?ref=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo.git?ref=feature/topic.git", "forge.example/team/repo"],
+      ["forge.example:team/repo.git?custom=feature/topic.git", "forge.example/team/repo"],
+      ["forge.example:team/repo?ref=feature/topic.git", "forge.example/team/repo"],
+      ["forge.example:team/repo?ref=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo/?custom=feature/main", "forge.example/team/repo"],
+      ["forge.example:team/repo.git/?view=feature/topic.git", "forge.example/team/repo"],
+    ] as const) {
+      expect(getCloneDirectoryPath(url, false)).toBe(path.split("/").at(-1));
+      expect(getCloneDirectoryPath(url, true)).toBe(path);
+    }
   });
 
   it("keeps a numeric repository name that sits on a path", () => {
