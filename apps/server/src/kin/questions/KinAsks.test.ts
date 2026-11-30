@@ -417,6 +417,17 @@ it.effect(
         new Set([first.askId, changedQuestion.askId, changedRecipient.askId]).size,
         3,
       );
+      const pay = (amountMinor: number) =>
+        open({
+          clientId: "payment",
+          to: { level: "owner" },
+          plans: [
+            { plan: { ...payment, amountMinor }, label: "Record payment", line: "Record it" },
+          ],
+        });
+      const told = (detail: string) => open({ clientId: "detail", to: arjun.personId, detail });
+      assert.notStrictEqual((yield* pay(200)).askId, (yield* pay(300)).askId);
+      assert.notStrictEqual((yield* told("Juniper first")).askId, (yield* told("Neither")).askId);
       for (const clientId of ["a", "b", "c", "d"]) yield* open({ clientId });
       assert.match(
         (yield* Effect.flip(open({ clientId: "sixth" }))).message,

@@ -47,7 +47,7 @@ import {
   isStalePlan,
   planFor,
   sealPlans,
-  type CardPlan,
+  CardPlan,
 } from "../widgets/cardPlans.ts";
 import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
@@ -168,6 +168,7 @@ const StoredAnswer = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   outcome: Schema.optionalKey(Schema.String),
 });
+const encodePlan = Schema.encodeEffect(CardPlan);
 const AnswerJson = Schema.fromJsonString(StoredAnswer);
 const encodeAnswer = Schema.encodeEffect(AnswerJson);
 const decodeAnswer = Schema.decodeUnknownEffect(AnswerJson);
@@ -233,7 +234,7 @@ const make = Effect.gen(function* () {
   ) {
     const recipient =
       typeof input.to === "string" ? ["person", input.to] : ["level", input.to?.level];
-    // Tool retries use decoded arguments, not labels or keys the draw derives from current records.
+    // Tool retries use decoded arguments; card callers, the whole sealed plan, not its draw-time labels.
     const content =
       input.source === "agent" && "toolInput" in input
         ? ["tool", input.toolInput]
@@ -242,8 +243,15 @@ const make = Effect.gen(function* () {
             [...about].sort(),
             card?.question,
             card?.options.map(({ label }) => label),
+            card?.detail,
             card?.blocks?.buttons.map(({ label }) => label),
-            card?.plans?.map((one) => (one === undefined ? null : [one.plan.kind, one.label])),
+            card === undefined || card.plans === undefined
+              ? undefined
+              : yield* Effect.forEach(card.plans, (one) =>
+                  one === undefined
+                    ? Effect.succeed(null)
+                    : encodePlan(one.plan).pipe(Effect.orDie),
+                ),
           ];
     const hash = NodeCrypto.createHash("sha256")
       .update(stableStringify([input.askerChatId, recipient, content]))
