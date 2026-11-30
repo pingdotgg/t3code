@@ -1708,9 +1708,17 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
+        const folder =
+          checkout.worktreePath === taskFolder.projectPath
+            ? "The thread's worktree"
+            : `The ${
+                isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
+                  ? path.relative(taskFolder.projectPath, checkout.worktreePath)
+                  : checkout.worktreePath
+              } folder`;
         return yield* new TaskFolderError({
           operation: "create",
-          detail: `${checkout.worktreePath} holds a checkout that is not a worktree of ${checkout.repositoryPath}. Move it away to restore the thread's worktree.`,
+          detail: `${folder} holds a checkout that is not a worktree of the project's repository. Move it away and try again.`,
         });
       }
       yield* fileSystem

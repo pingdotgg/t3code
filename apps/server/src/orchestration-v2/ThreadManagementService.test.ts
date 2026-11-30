@@ -318,7 +318,7 @@ it.effect.each([
 
 it("names the task folder checkout that blocks recreating a worktree", () => {
   const detail =
-    "/worktrees/gone/site holds a checkout that is not a worktree of /project/site. Move it away to restore the thread's worktree.";
+    "The site folder holds a checkout that is not a worktree of the project's repository. Move it away and try again.";
   const error = new WorktreeRecreateError({
     worktreePath: "/worktrees/gone",
     branch: "t3/gone",

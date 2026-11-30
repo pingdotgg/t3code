@@ -1060,7 +1060,10 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "is not a worktree of");
+      assert.equal(
+        refused.detail,
+        "The web folder holds a checkout that is not a worktree of the project's repository. Move it away and try again.",
+      );
     }),
   ),
 );
