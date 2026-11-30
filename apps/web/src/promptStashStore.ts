@@ -159,20 +159,18 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
-  return stored
-
-    .map((entry) => {
-      const local = memoryById.get(entry.id);
-      if (
-        local &&
-        (local.pendingImageCount ||
-          entry.pendingImageCount ||
-          unpersistedFinalizedEntryIds.has(entry.id))
-      ) {
-        return local;
-      }
-      return clearOrphanedPendingImages(entry);
-    });
+  return stored.map((entry) => {
+    const local = memoryById.get(entry.id);
+    if (
+      local &&
+      (local.pendingImageCount ||
+        entry.pendingImageCount ||
+        unpersistedFinalizedEntryIds.has(entry.id))
+    ) {
+      return local;
+    }
+    return clearOrphanedPendingImages(entry);
+  });
 }
 
 interface PromptStashStoreState {
