@@ -324,7 +324,8 @@ export const KinTurnChanges = Schema.Struct({
 });
 export type KinTurnChanges = typeof KinTurnChanges.Type;
 
-const KinAskId = KinTrimmedText.check(Schema.isMaxLength(80));
+export const KinAskId = KinTrimmedText.check(Schema.isMaxLength(80));
+export type KinAskId = typeof KinAskId.Type;
 
 export const KinMessage = Schema.Struct({
   orgId: KinOrgId,
@@ -355,7 +356,12 @@ export const KinMessage = Schema.Struct({
   // A plain kin_ask card in its own turn's chat, not the Team room or a confirmation.
   ordinaryTurnAsk: Schema.optional(Schema.Boolean),
   /** A pointer for the asked person; the group's message contains no private card content. */
-  askRef: Schema.optionalKey(Schema.Struct({ askId: KinAskId, personId: KinPersonId })),
+  askRef: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ askId: KinAskId, personId: KinPersonId, ownerLevel: Schema.Literal(true) }),
+      Schema.Struct({ askId: KinAskId, personId: KinPersonId }),
+    ]),
+  ),
   intent: Schema.NullOr(KinAgentIntent),
   mentions: Schema.Array(KinMemberId),
   replyTo: Schema.NullOr(KinMessageId),
@@ -558,6 +564,12 @@ export const KinChoiceCardState = Schema.Struct({
   blocks: Schema.optionalKey(Schema.Unknown),
   /** The ask this card represents; absent on legacy cards. */
   askId: Schema.optionalKey(KinAskId),
+  addressedTo: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("person"), personId: KinPersonId }),
+      Schema.Struct({ kind: Schema.Literal("owner_level") }),
+    ]),
+  ),
   /**
    * Asked for someone else: who asks, and through which agent, as the card's first line, above
    * the question. `detail` opens with the same line for older clients.
@@ -1304,7 +1316,6 @@ export const KIN_CHAT_WS_METHODS = {
   messagesReact: "kin.messages.react",
 } as const;
 
-// Register only when the host can check that the signed-in reader is the ask's person.
 export const KinAsksGetRpc = Rpc.make(KIN_CHAT_WS_METHODS.asksGet, {
   payload: Schema.Struct({ askId: KinAskId }),
   success: Schema.Struct({ askId: KinAskId, chatId: KinChatId, widget: KinWidget }),
@@ -1312,6 +1323,7 @@ export const KinAsksGetRpc = Rpc.make(KIN_CHAT_WS_METHODS.asksGet, {
 });
 
 export const KinChatRpcs = [
+  KinAsksGetRpc,
   Rpc.make(KIN_CHAT_WS_METHODS.orgsList, {
     payload: KinOrgsListInput,
     success: KinOrgsListResult,

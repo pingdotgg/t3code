@@ -93,6 +93,8 @@ const enabled = Layer.effect(
     const chat = yield* KinChatService;
     yield* (yield* KinRecords.KinRecords).attachClosing({
       subject: (subject) => closeSubject(subject, chat).pipe(Effect.provide(services)),
+      mootAsks: ({ orgId, key, state }) =>
+        chat.mootAsks({ orgId, reason: { kind: "record", key, state } }).pipe(Effect.asVoid),
       savedFacts: (orgId, recordId, fields) =>
         closeSavedFacts(orgId, recordId, fields).pipe(Effect.provide(services)),
     });

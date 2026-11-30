@@ -83,6 +83,13 @@ const message = {
   editedAt: null,
 };
 const decodeMessage = Schema.decodeUnknownSync(Kin.KinMessage);
+const decodeChoiceCard = Schema.decodeUnknownSync(Kin.KinChoiceCardState);
+const decodeWaitingNew = Schema.decodeUnknownSync(Kin.KinWaitingItem);
+const decodePersonalRef = Schema.decodeUnknownSync(
+  Schema.Struct({ askId: Kin.KinAskId, personId: Kin.KinPersonId }),
+);
+const decodeAskReadInput = Schema.decodeSync(Kin.KinAsksGetRpc.payloadSchema);
+const decodeAskReadResult = Schema.decodeUnknownSync(Kin.KinAsksGetRpc.successSchema);
 const visualEmbed = {
   _tag: "visual",
   title: "This week",
@@ -253,6 +260,7 @@ const samples = {
   KinOrgId: ["org-1"],
   KinPersonId: ["person-1"],
   KinAgentId: ["agent-1"],
+  KinAskId: ["ASK-1"],
   KinChatId: ["chat-1"],
   KinMemberId: ["member-1"],
   KinMessageId: ["message-1"],
@@ -762,13 +770,18 @@ describe("Kin chat contracts", () => {
     const askRef = { askId, personId: "person-1" };
     const lineWithRef = { ...line, askRef };
     expect(decodeMessageBefore(lineWithRef)).toStrictEqual(line);
+    const ownerRef = { ...line, askRef: { askId, personId: "person-1", ownerLevel: true } };
+    expect(decodeMessageBefore(ownerRef)).toStrictEqual(line);
+    expect(decodeMessage(ownerRef)).toStrictEqual(ownerRef);
+    expect(decodePersonalRef(ownerRef.askRef)).toStrictEqual(askRef);
+    const ownerCard = { ...card, blocks, askId, addressedTo: { kind: "owner_level" } };
+    expect(decodeCardBefore(ownerCard)).toStrictEqual(before);
+    expect(decodeChoiceCard(ownerCard)).toStrictEqual(ownerCard);
 
     expect
-      .soft(Schema.decodeUnknownSync(Kin.KinChoiceCardState)({ ...card, blocks, askId }))
+      .soft(decodeChoiceCard({ ...card, blocks, askId }))
       .toStrictEqual({ ...card, blocks, askId });
-    expect
-      .soft(Schema.decodeUnknownSync(Kin.KinWaitingItem)(waitingWithAsk))
-      .toStrictEqual(waitingWithAsk);
+    expect.soft(decodeWaitingNew(waitingWithAsk)).toStrictEqual(waitingWithAsk);
     expect.soft(decodeMessage(lineWithRef)).toStrictEqual(lineWithRef);
   });
 
@@ -779,6 +792,7 @@ describe("Kin chat contracts", () => {
     }
     expect(Kin.KIN_CHAT_WS_METHODS).toHaveProperty("asksGet", method);
     expect(Kin.KinAsksGetRpc._tag).toBe(method);
+    expect(Kin.KinChatRpcs).toContain(Kin.KinAsksGetRpc);
     expect(Kin.KIN_CHAT_RPC_SCOPES[method]).toBe(AuthKinChatScope);
     expect(
       sessionGrantsScope(
@@ -788,11 +802,11 @@ describe("Kin chat contracts", () => {
     ).toBe(false);
     expect(kinRpcAccess(method)).toBe("person");
     expect(KIN_RPC_AGGREGATES[method]).toBe("kin-chat");
-    expect(Schema.decodeSync(Kin.KinAsksGetRpc.payloadSchema)({ askId: "ask-1" })).toStrictEqual({
+    expect(decodeAskReadInput({ askId: "ask-1" })).toStrictEqual({
       askId: "ask-1",
     });
     const result = { askId: "ask-1", chatId: widget.chatId, widget };
-    expect(Schema.decodeUnknownSync(Kin.KinAsksGetRpc.successSchema)(result)).toStrictEqual(result);
+    expect(decodeAskReadResult(result)).toStrictEqual(result);
   });
 });
 

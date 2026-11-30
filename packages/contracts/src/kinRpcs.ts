@@ -1,7 +1,6 @@
 import { KinShellRpcs, KIN_SHELL_RPC_SCOPES } from "./kinShell.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 import {
   KinAgentCharacterSetInput,
   KinAgentDefaults,
@@ -59,7 +58,6 @@ import {
   KinLeadInterruptInput,
   KinLeadInterruptResult,
   KIN_CHAT_RPC_SCOPES,
-  KIN_CHAT_WS_METHODS,
   type KinPersonAccess,
 } from "./kinChat.ts";
 import { KinPushRpcs, KIN_PUSH_RPC_SCOPES } from "./kinPush.ts";
@@ -237,8 +235,7 @@ export const KinRpcs = [
   ...KinBillRpcs,
 ] as const;
 export const KIN_RPC_SCOPES = {
-  // Keep the live scope table in sync with the live RPCs until the private ask read has a handler.
-  ...Struct.omit(KIN_CHAT_RPC_SCOPES, [KIN_CHAT_WS_METHODS.asksGet]),
+  ...KIN_CHAT_RPC_SCOPES,
   ...KIN_APPROVAL_RPC_SCOPES,
   ...KIN_LEVEL_RPC_SCOPES,
   ...KIN_MEMORY_RPC_SCOPES,
@@ -649,10 +646,7 @@ const KIN_RPC_ACCESS = {
   "kin.social.link": "owner_level",
   "kin.pictures.get": "owner_level",
   "kin.pictures.set": "owner_level",
-} as const satisfies Record<
-  (typeof KinRpcs)[number]["_tag"] | typeof KIN_CHAT_WS_METHODS.asksGet,
-  KinRpcAccess
->;
+} as const satisfies Record<(typeof KinRpcs)[number]["_tag"], KinRpcAccess>;
 export const kinRpcAccess = (method: string): KinRpcAccess | undefined =>
   (KIN_RPC_ACCESS as Record<string, KinRpcAccess>)[method];
 

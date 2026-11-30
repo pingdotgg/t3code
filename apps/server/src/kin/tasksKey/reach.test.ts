@@ -484,6 +484,7 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
     "not reached yet: an agent's words and a chat's history can carry private entries",
   "kin.messages.send": ["ask_agent"],
   "kin.messages.markRead": "not a person action (screens only: read receipts)",
+  "kin.asks.get": "stays in the app: 1 (reads the signed-in person's ask)",
   "kin.widgets.act": "stays in the app: 1 (tapping a card)",
   "kin.messages.react":
     "stays in the app: 1 (tapping a card) (a reaction is an answer to an agent's ask)",

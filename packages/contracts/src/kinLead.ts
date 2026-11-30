@@ -18,6 +18,7 @@ import {
 import { KIN_BILLS_PER_TURN, KinBillBox } from "./kinBills.ts";
 import {
   KinAgentId,
+  KinAskId,
   KinAuthor,
   KinChatId,
   KinMessageId,
@@ -917,6 +918,11 @@ export const KinEvent = Schema.Union([
         at: Schema.optional(NonNegativeInt),
         // Asked for another chat, it lapsed unanswered: the turn there carries on without it.
         lapsed: Schema.optional(Schema.Literal(true)),
+      }),
+      Schema.Struct({
+        type: Schema.Literal("ask"),
+        askId: KinAskId,
+        ending: Schema.Literals(["answered", "withdrawn", "replaced", "expired", "moot", "due"]),
       }),
       // One run of a scheduled task; `runId` names the fire or Run now tap that started it.
       Schema.Struct({

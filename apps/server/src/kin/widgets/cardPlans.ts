@@ -1,3 +1,4 @@
+import type { KinChoiceOutcome } from "@t3tools/contracts";
 import {
   type KinChatId,
   KinMessageId,
@@ -15,6 +16,19 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /** The fixed actions a `kin_ask` option may run (`cardActions.ts`), and what each names. */
+export const ASK_ACTIONS = {
+  "task.done": "done",
+  "task.drop": "drop",
+  "list.create": "create_list",
+} as const;
+
+const stalePlan = Symbol("staleCardPlan");
+export const markStalePlan = (outcome: KinChoiceOutcome) => ({
+  ...outcome,
+  [stalePlan]: true,
+});
+export const isStalePlan = (outcome: KinChoiceOutcome) => stalePlan in outcome;
+
 const CARD_ACTIONS = [
   "done",
   "drop",
@@ -59,16 +73,6 @@ const RecordPlan = Schema.Struct({
   rev: Schema.Number,
   /** A meeting whose time has passed: its buttons say what happened, not the verb. */
   heldMeeting: Schema.optional(Schema.Literal(true)),
-  draw: CardDraw,
-});
-const StartPlan = Schema.Struct({
-  kind: Schema.Literal("start"),
-  itemId: Schema.String,
-  dueAt: Schema.Number,
-  title: Schema.String,
-  /** The deferral's own chat and source event, read from memory at draw: who its work goes to. */
-  chat: Schema.NullOr(Schema.String),
-  sourceEvent: Schema.NullOr(Schema.String),
   draw: CardDraw,
 });
 const ListPlan = Schema.Struct({
@@ -236,7 +240,6 @@ const BillPaidPlan = Schema.Struct({
 export type BillPaidPlan = typeof BillPaidPlan.Type;
 const RunPlan = Schema.Union([
   RecordPlan,
-  StartPlan,
   ListPlan,
   PaymentPlan,
   RepaidPlan,
@@ -473,7 +476,6 @@ export type QuietPlan = typeof QuietPlan.Type;
 export const isQuiet = Schema.is(QuietPlan);
 export const CardPlan = Schema.Union([
   RecordPlan,
-  StartPlan,
   ListPlan,
   PaymentPlan,
   ApplyPlan,

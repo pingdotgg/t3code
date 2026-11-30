@@ -55,6 +55,7 @@ import { partnersOwed } from "../work/partnersOwed.ts";
 import { presetList } from "../work/registers.ts";
 import * as BankSenders from "../work/statements/bankSenders.ts";
 import { viewerOfPeople } from "../work/teamView.ts";
+import { KinAsks } from "../questions/KinAsks.ts";
 import * as People from "./KinPeople.ts";
 
 // Invented: Rhea's Ambermill. Zoya sells and leaves; Arjun sells too; Meera is a co-owner; Dev
@@ -975,6 +976,44 @@ it.effect("a co-owner's bank sender decision stays company history after access 
   ),
 );
 
+it.effect("removal moots only the leaver's personal asks", () =>
+  run((ctx) =>
+    Effect.gen(function* () {
+      const { orgId } = ctx.owner;
+      const asks = yield* KinAsks;
+      const open = (personId: KinPersonId) =>
+        asks.open({
+          orgId,
+          agentId: chief,
+          askerChatId: ctx.ownerChat,
+          to: personId,
+          clientId: personId,
+          question: "Is this ready?",
+          options: [{ label: "Yes" }, { label: "No" }],
+          about: [],
+        });
+      const personal = yield* open(zoyaId);
+      const other = yield* open(arjunId);
+      yield* ctx.people.removeAccess(ownerSession, { orgId, personId: zoyaId });
+      assert.propertyVal(
+        yield* Effect.flip(asks.read(personal.askId, [ctx.person(zoyaId)])),
+        "reason",
+        "not_found",
+      );
+      assert.isNull((yield* asks.read(other.askId, [ctx.person(arjunId)])).widget.closedAt);
+      const rows = yield* ctx.sql<{
+        ending: string;
+      }>`SELECT ending FROM kin_asks WHERE ask_id = ${personal.askId}`;
+      assert.deepStrictEqual(rows, [{ ending: "moot" }]);
+      assert.lengthOf(
+        yield* ctx.sql`SELECT 1 FROM kin_events WHERE org_id = ${orgId}
+        AND dedupe_key = ${`ask:${personal.askId}:moot`}`,
+        1,
+      );
+    }),
+  ),
+);
+
 // Every column that holds a person or an agent, as last reviewed. A new one fails here until
 // someone decides what removing the person (`KinPeople.removeAccess`) and retiring the agent
 // (`lead/Retirement.ts`) do to it, tests that, and lists it.
@@ -982,6 +1021,8 @@ const HOLDS_SOMEONE: Record<string, string> = {
   kin_agent_threads: "agent_id",
   kin_agents: "agent_id owner_person_id retired_by_person_id",
   kin_arrivals: "agent_id",
+  // Removal moots personal asks; an owner-level ask still belongs to the current owner level.
+  kin_asks: "agent_id person_id",
   // Past decisions stay company history; they are not ongoing authority for the decider.
   kin_bank_senders: "decided_by_person_id",
   kin_bank_statements: "agent_id applied_by",

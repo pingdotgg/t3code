@@ -21,7 +21,6 @@ import * as KinShell from "../shell/KinShell.ts";
 import { looksLikeRecordReference, resolveSections } from "../shell/sections.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous fingerprint hash.
 import * as NodeCrypto from "node:crypto";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -228,14 +227,6 @@ export function nextMondayDue(now: number, timeZone: string): string {
   });
   return DateTime.formatIsoOffset(monday);
 }
-
-// LEAD-11's stop switch isn't built; until it is every org reads as stopped, so an agent's own
-// start of deferred work is refused. A person's own [Start now] doesn't read this.
-export const KinDeferralStopSwitch = Context.Reference<{
-  readonly isStopped: (orgId: KinOrgId) => Effect.Effect<boolean>;
-}>("t3/kin/triggers/deferrals/KinDeferralStopSwitch", {
-  defaultValue: () => ({ isStopped: () => Effect.succeed(true) }),
-});
 
 /** The lead level work may start at by itself; an owner-level person's own [Start now] needs none. */
 export const startsAtLevel = (level: string) => level === "L2" || level === "L3";

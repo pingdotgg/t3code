@@ -276,6 +276,7 @@ export const helperRefusal = (holder: string, key: string) =>
 
 type Closing = {
   readonly subject: (subject: ClosedSubject) => Effect.Effect<void, { readonly _tag: string }>;
+  readonly mootAsks?: (subject: ClosedSubject) => Effect.Effect<void, { readonly _tag: string }>;
   readonly savedFacts: (
     orgId: KinOrgId,
     recordId: string,
@@ -1177,8 +1178,8 @@ const make = Effect.gen(function* () {
       closed?.to != null &&
       closed.to !== closed.from &&
       (CLOSED as ReadonlyArray<string>).includes(closed.to)
-    )
-      yield* closing.subject({
+    ) {
+      const subject = {
         orgId,
         recordId: row.recordId,
         key: row.key,
@@ -1186,7 +1187,10 @@ const make = Effect.gen(function* () {
         state: closed.to,
         sparing: writer.answering ?? [],
         now,
-      });
+      };
+      yield* closing.subject(subject);
+      if (closing.mootAsks !== undefined) yield* closing.mootAsks(subject);
+    }
     if (
       closing !== undefined &&
       stored?.registerId === "clients" &&

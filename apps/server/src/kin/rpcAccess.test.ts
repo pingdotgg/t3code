@@ -59,6 +59,7 @@ const session = (person: string): AuthenticatedSession => ({
 // them only their places.
 const MEMBER = [
   "kin.access.me",
+  "kin.asks.get",
   // Their own briefs; the service shows and changes only the ones they receive.
   "kin.briefs.list",
   "kin.briefs.save",
