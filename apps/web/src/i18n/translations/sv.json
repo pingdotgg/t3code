@@ -11555,6 +11555,7 @@
   "d4d21ada26ceeb4e": "Använd temat {label}, aktivt nu",
   "1ad8f0ea72e46432": "Använd temat {label}",
   "8ef2b7c62fc504fa": "Duplicera {label}",
+  "e5096c7976a98844": "{label} kopia",
   "885721ab59f2647b": "Exportera {label}",
   "161ae90f23219c76": "Ta bort teman från {collectionLabel}",
   "0a539f726e6982d3": "Ta bort {label}",
@@ -13283,5 +13284,8 @@
   "c9df28d0ed60a48e": "Det gick inte att göra den till en vanlig tråd",
   "028a5f6cf861a4da": "Gör till vanlig tråd",
   "ebf7cdb4da8f6c59": "Det finns inget tillgängligt projekt på den här maskinen.",
-  "38785e57e9d383b9": "Lägg till projekt och flytta"
+  "38785e57e9d383b9": "Lägg till projekt och flytta",
+  "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
 }

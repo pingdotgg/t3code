@@ -11556,6 +11556,7 @@
   "d4d21ada26ceeb4e": "Use {label} theme, currently active",
   "1ad8f0ea72e46432": "Use {label} theme",
   "8ef2b7c62fc504fa": "Duplicate {label}",
+  "e5096c7976a98844": "{label} copy",
   "885721ab59f2647b": "Export {label}",
   "161ae90f23219c76": "Remove themes from {collectionLabel}",
   "0a539f726e6982d3": "Remove {label}",
@@ -13284,5 +13285,8 @@
   "c9df28d0ed60a48e": "Could not make it a normal thread",
   "028a5f6cf861a4da": "Make it a normal thread",
   "ebf7cdb4da8f6c59": "No project is available on this machine.",
-  "38785e57e9d383b9": "Add project and move"
+  "38785e57e9d383b9": "Add project and move",
+  "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
 }
