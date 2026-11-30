@@ -20,6 +20,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -825,7 +826,7 @@ export const make = Effect.gen(function* () {
       if (
         Result.isFailure(gtResult) &&
         (aliasLogin === undefined ||
-          (gtResult.failure.reason !== "missing-cli" && gtResult.failure.reason !== "wrong-cli"))
+          (!isMissingExecutable(gtResult.failure.cause) && gtResult.failure.reason !== "wrong-cli"))
       )
         return yield* gtResult.failure;
       const gtLogins = Result.isSuccess(gtResult) ? gtResult.success : [];

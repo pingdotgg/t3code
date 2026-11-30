@@ -2518,6 +2518,7 @@ describe("a project whose identity still names its SSH alias host", () => {
     readonly aliases: Record<string, string>;
     readonly gtAccounts?: string;
     readonly gtIsGraphite?: boolean;
+    readonly gtCannotRun?: boolean;
     readonly fjMissing?: boolean;
     readonly repository?: string;
     readonly path?: string;
@@ -2613,6 +2614,13 @@ describe("a project whose identity still names its SSH alias host", () => {
       gtAccounts: "not json",
       commands: ["git", "gt"],
       error: "could not read",
+    },
+    {
+      name: "refuses the alias when gt is installed but cannot run",
+      remotes: `${origin} (fetch)`,
+      aliases: { "alias.example:2222": "forge.example.com" },
+      gtCannotRun: true,
+      commands: ["git", "gt"],
     },
     {
       name: "ignores the alias when the checkout has a web remote on the requested host",
@@ -2727,7 +2735,10 @@ describe("a project whose identity still names its SSH alias host", () => {
                   command: input.command,
                   cwd: input.cwd,
                   cause: PlatformError.systemError({
-                    _tag: "NotFound",
+                    _tag:
+                      input.command === "gt" && testCase.gtCannotRun
+                        ? "PermissionDenied"
+                        : "NotFound",
                     module: "ChildProcess",
                     method: "spawn",
                     pathOrDescriptor: input.command,
