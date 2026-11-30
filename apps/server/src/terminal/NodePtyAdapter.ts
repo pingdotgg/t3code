@@ -86,7 +86,12 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
 
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
-const waitForWindowsPid = (process: NodePtyProcess, socket: unknown, shell: string) =>
+const waitForWindowsPid = (
+  process: NodePtyProcess,
+  output: unknown,
+  sockets: readonly NodeNet.Socket[],
+  shell: string,
+) =>
   Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
     const hasPid = () => Number.isInteger(process.pid) && process.pid > 0;
     const failure = (cause: unknown) =>
@@ -97,7 +102,7 @@ const waitForWindowsPid = (process: NodePtyProcess, socket: unknown, shell: stri
       return;
     }
 
-    if (!(socket instanceof NodeNet.Socket)) {
+    if (!(output instanceof NodeNet.Socket)) {
       resume(failure(new Error("Windows PTY readiness socket is unavailable.")));
       return;
     }
@@ -117,14 +122,14 @@ const waitForWindowsPid = (process: NodePtyProcess, socket: unknown, shell: stri
     const onClose = () => onError(new Error("Windows PTY closed before its PID was available."));
     let stopExit = () => {};
     const cleanup = () => {
-      socket.off("ready_datapipe", onReady);
-      socket.off("error", onError);
-      socket.off("close", onClose);
+      output.off("ready_datapipe", onReady);
+      for (const socket of sockets) socket.off("error", onError);
+      output.off("close", onClose);
       stopExit();
     };
-    socket.once("ready_datapipe", onReady);
-    socket.once("error", onError);
-    socket.once("close", onClose);
+    output.once("ready_datapipe", onReady);
+    for (const socket of sockets) socket.once("error", onError);
+    output.once("close", onClose);
     stopExit = process.onExit(({ exitCode }) =>
       onError(
         new Error(`Windows PTY exited before its PID was available (exit code ${exitCode}).`),
@@ -384,7 +389,7 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
         const ignorePipeError = () => {};
         for (const socket of sockets) socket.on("error", ignorePipeError);
 
-        yield* waitForWindowsPid(process, output, input.shell).pipe(
+        yield* waitForWindowsPid(process, output, sockets, input.shell).pipe(
           // Terminal startup runs uninterruptibly under its thread lock; a stalled pipe must not hold it.
           Effect.interruptible,
           Effect.timeoutOrElse({

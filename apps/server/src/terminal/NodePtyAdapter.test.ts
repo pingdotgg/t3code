@@ -132,6 +132,26 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("fails Windows startup when its input pipe errors before readiness", () =>
+  Effect.gen(function* () {
+    const { nativeProcess, subscribed } = preparePendingProcess();
+    const adapter = yield* PtyAdapter.PtyAdapter;
+    const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.flip, Effect.forkChild);
+    yield* subscribed;
+
+    const cause = new Error("input pipe failed");
+    nativeProcess._agent.inSocket.emit("error", cause);
+    nativeProcess.pid = 12345;
+    nativeProcess._socket.emit("ready_datapipe");
+
+    const error = yield* Fiber.join(fiber);
+    assert.instanceOf(error, PtyAdapter.PtySpawnError);
+    assert.strictEqual(error.cause, cause);
+    assert.isTrue(nativeProcess._socket.destroyed);
+    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("fails a Windows startup that never reports readiness and closes its pipes", () =>
   Effect.gen(function* () {
     const { nativeProcess, subscribed } = preparePendingProcess();
