@@ -1557,11 +1557,15 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       status: "proposed",
       key: input.invoice.key,
       proposal: input.proposal,
-      shown: cardLines(snapshot, {
-        received,
-        version: 2,
-        ...(input.noBankEvidence === true ? { noBankEvidence: true } : {}),
-      }),
+      shown: cardLines(
+        snapshot,
+        {
+          received,
+          version: 2,
+          ...(input.noBankEvidence === true ? { noBankEvidence: true } : {}),
+        },
+        paidOn.slice(0, 7),
+      ),
       next: paymentProposedNext(input.noBankEvidence === true),
       sensitive: true,
     };
@@ -1587,6 +1591,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
         recorded: [],
       },
       { key: input.entry, against: input.invoice.key, version: 2 },
+      input.receivedOn.slice(0, 7),
     ),
     next: RECEIPT_PROPOSED_NEXT,
     sensitive: true,
@@ -1638,7 +1643,7 @@ const MOCK_RENDERERS: Record<string, (input: never) => unknown> = {
       status: "proposed",
       key: input.invoice.key,
       proposal: input.proposal,
-      shown: cardLines(snapshot, request),
+      shown: cardLines(snapshot, request, input.payment.paidOn.slice(0, 7)),
       next: TAKE_BACK_PROPOSED_NEXT,
       sensitive: true,
     };
