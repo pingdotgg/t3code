@@ -191,6 +191,26 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("skips the unset name after a grouped env -iu option", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const groupedScript = "#!/usr/bin/env -S -iu PYTHONPATH python3\nprint(42)\n";
+        yield* writeTextFile(cwd, "run-grouped", groupedScript);
+        const ungroupedScript = "#!/usr/bin/env -S -i -u PYTHONPATH python3\nprint(42)\n";
+        yield* writeTextFile(cwd, "run-ungrouped", ungroupedScript);
+        expect(
+          (yield* service.getMetadata({
+            paths: [path.join(cwd, "run-grouped"), path.join(cwd, "run-ungrouped")],
+          })).entries,
+        ).toEqual([
+          { kind: "file", byteLength: groupedScript.length, mimeType: "text/x-python" },
+          { kind: "file", byteLength: ungroupedScript.length, mimeType: "text/x-python" },
+        ]);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>
