@@ -84,21 +84,22 @@ export function createOptimisticThreadLifecycle(
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
-          // A restored shell can rewind past the event log this reply refers to.
+          // Stays applied after the reply until a snapshot at or past its sequence replaces it,
+          // or the shell rewinds (a restored backup) past the event log the reply refers to.
           const confirm = (sequence: number) => {
             update.sequence = sequence;
-            let previousSequence = registry.get(source)?.snapshotSequence;
             registry.update(pending, (current) => [...current]);
+            let latestSequence = -Infinity;
             const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
               if (
                 snapshot === null ||
                 snapshot.snapshotSequence >= sequence ||
-                (previousSequence !== undefined && snapshot.snapshotSequence < previousSequence)
+                snapshot.snapshotSequence < latestSequence
               ) {
                 remove();
                 unsubscribe();
               } else {
-                previousSequence = snapshot.snapshotSequence;
+                latestSequence = snapshot.snapshotSequence;
               }
             };
             const unsubscribe = registry.subscribe(source, reconcile);
