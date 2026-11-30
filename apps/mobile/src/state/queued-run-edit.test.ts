@@ -34,6 +34,7 @@ import { threadComposerErrorsAtom } from "./thread-composer-error";
 import {
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  removeComposerDraftAttachment,
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
@@ -297,6 +298,76 @@ describe("beginQueuedRunEdit", () => {
     expect(draft.context?.records.map((record) => record.contextId)).toEqual([
       keptRecord!.contextId,
     ]);
+  });
+
+  describe("removing a server file from the edit's draft", () => {
+    const file: ChatAttachment = {
+      type: "file",
+      id: ChatAttachmentId.make("notes"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 10,
+    };
+    const fileContext: OrchestrationMessageContext = {
+      version: 1,
+      records: [
+        {
+          version: 1,
+          kind: "file",
+          contextId: ComposerContextId.make("ctx-notes"),
+          label: "notes.txt",
+          attachmentId: "notes",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 10,
+        },
+      ],
+    };
+    const chip = formatComposerContextReference(fileContext.records[0]!);
+
+    function beginFileEdit(threadKey: string) {
+      const runId = RunId.make("run-1");
+      const runs = Atom.make<ReadonlyArray<{
+        readonly id: RunId;
+        readonly status: string;
+      }> | null>([{ id: runId, status: "queued" }]);
+      beginQueuedRunEdit(
+        threadKey,
+        { ...edit([file]), originalText: `Read ${chip}`, context: fileContext },
+        runs,
+      );
+      return queuedEditDraftKey(threadKey, runId);
+    }
+
+    function savedAttachmentIds(threadKey: string, draftKey: string) {
+      const draft = getComposerDraftSnapshot(draftKey);
+      return resolveQueuedEditPayload({
+        edit: getQueuedRunEdit(threadKey)!,
+        draftContext: draft.context,
+        draftAttachments: draft.attachments,
+        uploaded: [],
+      }).attachments.map((attachment) => attachment.id);
+    }
+
+    it("drops the file from the saved message after Remove from draft", () => {
+      const threadKey = "env-exit:thread-remove-file-from-draft";
+      const draftKey = beginFileEdit(threadKey);
+
+      // AttachmentFileScreen's "Remove from draft" action.
+      removeComposerDraftAttachment(draftKey, "notes");
+
+      expect(getComposerDraftSnapshot(draftKey).text).not.toContain(chip);
+      expect(savedAttachmentIds(threadKey, draftKey)).toEqual([]);
+    });
+
+    it("drops the file from the saved message when its chip is deleted from the text", () => {
+      const threadKey = "env-exit:thread-delete-file-chip";
+      const draftKey = beginFileEdit(threadKey);
+
+      setComposerDraftText(draftKey, "Read ");
+
+      expect(savedAttachmentIds(threadKey, draftKey)).toEqual([]);
+    });
   });
 
   it("treats a removed server attachment as a change when the run starts", () => {
