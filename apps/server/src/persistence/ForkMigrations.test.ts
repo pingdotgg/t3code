@@ -522,13 +522,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))("fork migra
       yield* message("deleted", "deleted-1", "2026-11-01T00:00:01.000Z", fired);
       yield* thread("stamped", { scheduledTaskId: "task-new" });
       yield* message("stamped", "stamped-1", "2026-11-01T00:00:01.000Z", fired);
+      yield* thread("malformed-message", {});
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+        ) VALUES ('bad-1', 'malformed-message', 'user', 0, '2026-11-01T00:00:01.000Z',
+          '2026-11-01T00:00:01.000Z', '{not json')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES ('malformed-thread', 'project', 'malformed', 'codex', 'full-access', 'default',
+          '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '{not json')
+      `;
+      yield* message("malformed-thread", "malformed-thread-1", "2026-11-01T00:00:01.000Z", fired);
 
       const [, , migration] = forkMigrationEntries[12];
       yield* migration;
       yield* migration;
 
       const rows = yield* sql<{ readonly thread_id: string; readonly task: string | null }>`
-        SELECT thread_id, json_extract(payload_json, '$.scheduledTaskId') AS task
+        SELECT thread_id, CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.scheduledTaskId') ELSE 'unchanged' END AS task
         FROM orchestration_v2_projection_threads ORDER BY thread_id
       `;
       assert.deepStrictEqual(Object.fromEntries(rows.map((row) => [row.thread_id, row.task])), {
@@ -536,6 +552,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))("fork migra
         deleted: null,
         fired: "task-triage",
         forked: null,
+        "malformed-message": null,
+        "malformed-thread": "unchanged",
         stamped: "task-new",
       });
     }).pipe(Effect.provide(memory)),
