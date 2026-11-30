@@ -263,6 +263,67 @@ function isolateThemes() {
   };
 }
 
+it("names a batch copy after its theme when an unrelated file is in the editor", async () => {
+  using _themes = isolateThemes();
+  installCustomTheme(parseThemeFile(theme("Nyx")));
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, themeFile("Unrelated Draft"));
+  await expect.element(page.getByText("Unrelated Draft.json", { exact: true })).toBeVisible();
+  await userEvent.upload(input, [themeFile("Dawn"), themeFile("Nyx")]);
+  await page.getByRole("button", { name: "Keep both" }).click();
+
+  expect(getCustomThemes().map(({ label }) => label)).toContain("Nyx (1)");
+});
+
+it("keeps pasted theme JSON when a pending single-file read finishes", async () => {
+  using _themes = isolateThemes();
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const pending = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<void>();
+  const file = Object.assign(themeFile("Unrelated Draft"), {
+    text() {
+      started.resolve();
+      return pending.promise;
+    },
+  });
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const files = new DataTransfer();
+  files.items.add(file);
+  await act(async () => {
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await started.promise;
+  });
+
+  const editor = page.getByRole("textbox", { name: "Theme JSON" });
+  const pasted = JSON.stringify(theme("Nyx"));
+  const submit = page.getByRole("button", { name: "Add theme", exact: true });
+  await userEvent.fill(editor, pasted);
+  const submitWasEnabled = !(submit.element() as HTMLButtonElement).disabled;
+  await act(async () => {
+    pending.resolve(JSON.stringify(theme("Unrelated Draft")));
+    await pending.promise;
+  });
+
+  await expect.element(editor).toHaveValue(pasted);
+  expect(submitWasEnabled).toBe(true);
+});
+
 it("keeps a numbered copy when the theme name expands in its ID", async () => {
   using _themes = isolateThemes();
   const name = "İstanbul İncisi İzmir İskenderun İnegöl İpsala";
