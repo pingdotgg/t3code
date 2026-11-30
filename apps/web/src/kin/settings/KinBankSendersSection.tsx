@@ -41,7 +41,7 @@ import {
 } from "./KinSettingsLayout";
 import { KinSenderAddress } from "./KinSenderAddress";
 
-/** Settings → Company details → Bank alert addresses, for owner and co-owners only. */
+/** Settings → Connections → Bank alert addresses, for owner and co-owners only. */
 export function KinBankSendersSection(props: KinWorkTarget) {
   const { environmentId, orgId } = props;
   const searchableSetting = useSearchableSetting();

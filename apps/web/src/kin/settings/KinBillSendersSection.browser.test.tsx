@@ -138,7 +138,7 @@ describe("Settings → Billing senders", () => {
   it("approves a waiting sender only through its question, and shows the host's refusal", async () => {
     setup();
     await using _screen = await render(section());
-    const waiting = page.getByRole("heading", { name: "Waiting for an answer" });
+    const waiting = page.getByRole("heading", { name: /^Waiting for you · \d+$/ });
     await expect.element(waiting).toBeVisible();
     await expect.element(page.getByText(/^3 mails seen, the newest on /)).toBeVisible();
     expect(page.getByText("Inkspot Cloud").elements()).toHaveLength(0);

@@ -113,14 +113,27 @@ describe("billing sender groups", () => {
       OPTIONS,
     );
     expect(groups.map((group) => [group.title, group.rows.map((row) => row.address)])).toEqual([
-      ["Waiting for an answer", ["a@inkspot.example", "billing@inkspot.example"]],
-      ["Approved", ["bills@harborpower.example"]],
-      ["Declined", ["z@harborpower.example"]],
+      ["Waiting for you", ["a@inkspot.example", "billing@inkspot.example"]],
+      ["Reading bills", ["bills@harborpower.example"]],
+      ["Not reading", ["z@harborpower.example"]],
     ]);
     expect(
       kinBillSenderGroups([makeRow({ state: "approved" })], OPTIONS).map((g) => g.state),
     ).toEqual(["approved"]);
     expect(kinBillSenderGroups([], OPTIONS)).toEqual([]);
+    // A search keeps only the senders whose address has every word typed.
+    expect(
+      kinBillSenderGroups([makeRow({ address: "bills@harborpower.example", state: "approved" })], {
+        ...OPTIONS,
+        query: "HARBOR bills",
+      }).map((group) => group.rows.length),
+    ).toEqual([1]);
+    expect(
+      kinBillSenderGroups([makeRow({ address: "a@inkspot.example" })], {
+        ...OPTIONS,
+        query: "harbor",
+      }),
+    ).toEqual([]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { KIN_RETRY } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_SETTINGS_COPY } from "@t3tools/client-runtime/kin/kinSettingsSpread";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { SettingsGroup } from "../../components/settings/SettingsGroup";
@@ -271,4 +271,44 @@ function KinSettingsProblem(props: { readonly children: ReactNode }) {
       {props.children}
     </p>
   );
+}
+
+/**
+ * Finished or quiet rows folded into one counted row that opens in place and closes from the same
+ * row, or from `hideLabel` under what it opened: "Paused · 6".
+ */
+export function KinSettingsFold(props: {
+  readonly title: string;
+  readonly count: number;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly hideLabel: string;
+  readonly children: ReactNode;
+}) {
+  const Chevron = props.open ? ChevronUpIcon : ChevronDownIcon;
+  return (
+    <KinSettingsSection>
+      <button
+        type="button"
+        aria-expanded={props.open}
+        onClick={() => props.onOpenChange(!props.open)}
+        className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-start text-sm outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+      >
+        <span className="text-foreground">{props.title}</span>
+        <span className="text-muted-foreground">{`· ${props.count}`}</span>
+        <Chevron aria-hidden className="ms-auto size-4 shrink-0 text-muted-foreground" />
+      </button>
+      {props.open ? (
+        <>
+          {props.children}
+          <KinSettingsShowAll label={props.hideLabel} onShow={() => props.onOpenChange(false)} />
+        </>
+      ) : null}
+    </KinSettingsSection>
+  );
+}
+
+/** The honest last line of a list that is the whole page: how many, and that nothing is cut off. */
+export function KinSettingsEnd(props: { readonly children: ReactNode }) {
+  return <p className="px-1 text-xs text-muted-foreground">{props.children}</p>;
 }

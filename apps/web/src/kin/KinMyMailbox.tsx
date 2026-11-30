@@ -42,7 +42,8 @@ type Target = { readonly environmentId: EnvironmentId; readonly orgId: KinOrgId 
  * Settings › Connections › Your mailbox, for everyone: connect your own Google or Microsoft mail,
  * see which address is connected, sign in again, disconnect. Nobody else's is shown here.
  */
-export function KinMyMailbox(props: Target) {
+export function KinMyMailbox(props: Target & { readonly title?: string }) {
+  const title = props.title ?? COPY.title;
   const { environmentId, orgId } = props;
   const atom = kinClient.myMailbox({ environmentId, input: { orgId } });
   const result = useAtomValue(atom);
@@ -62,7 +63,7 @@ export function KinMyMailbox(props: Target) {
   const [problem, setProblem] = useState<string | null>(null);
   if (view === null)
     return (
-      <KinSettingsSection title={COPY.title}>
+      <KinSettingsSection title={title}>
         {AsyncResult.isFailure(result) ? (
           <KinSettingsLoadFailed onRetry={reload}>{COPY.loadFailed}</KinSettingsLoadFailed>
         ) : (
@@ -122,7 +123,7 @@ export function KinMyMailbox(props: Target) {
   };
   return (
     <KinSettingsSection
-      title={COPY.title}
+      title={title}
       description={
         all.length === 0 ? line.text : `${line.text} ${kinOwnMailboxReads(viewer, all.length)}`
       }

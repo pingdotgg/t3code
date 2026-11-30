@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { KIN_OFFLINE_PAGE, kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import {
   KIN_BILL_SENDERS,
+  KIN_BILL_SENDER_LIST as LIST,
   kinBillSenderAddInput,
   kinBillSenderConfirm,
   kinBillSenderGroups,
@@ -14,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinBillSenders";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
 import { kinNow } from "@t3tools/client-runtime/kin/kinNow";
-import { Fragment, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { useSearchableSetting } from "../../components/settings/settingsSearch";
 import { Button } from "../../components/ui/button";
@@ -31,6 +32,8 @@ import { KinSenderAddress } from "./KinSenderAddress";
 import { KinSettingsField, KinSettingsFormDialog } from "./KinSettingsControls";
 import {
   KinSettingsEmpty,
+  KinSettingsEnd,
+  KinSettingsFold,
   KinSettingsLoadFailed,
   KinSettingsLoading,
   KinSettingsRow,
@@ -46,7 +49,7 @@ type ReadLine = {
   readonly since: string;
 };
 
-/** Settings → Company details → Billing senders, for the owner and co-owners only. */
+/** Settings → Connections → Billing senders, for the owner and co-owners only. */
 export function KinBillSendersSection(props: KinWorkTarget) {
   const { environmentId, orgId } = props;
   const searchableSetting = useSearchableSetting();
@@ -94,19 +97,20 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const [picking, setPicking] = useState<{ address: string; since: string } | null>(null);
   const [reading, setReading] = useState<ReadonlySet<string>>(() => new Set());
   const [readLines, setReadLines] = useState<Readonly<Record<string, ReadLine>>>({});
+  const [query, setQuery] = useState("");
+  const [notReadingOpen, setNotReadingOpen] = useState(false);
   const moneyOn = useKinSectionOn(environmentId, "money");
   const moneyOffId = useId();
 
   if (!permissions.visible || state._tag === "refused") return null;
 
-  const section = (children: ReactNode, action?: ReactNode) => (
+  const section = (children: ReactNode) => (
     <KinSettingsSection
       title={KIN_BILL_SENDERS.title}
       description={KIN_BILL_SENDERS.description}
       searchId={searchId}
       problem={problem}
       said={said}
-      action={action}
     >
       {children}
     </KinSettingsSection>
@@ -125,7 +129,10 @@ export function KinBillSendersSection(props: KinWorkTarget) {
     return section(<KinSettingsLoadFailed onRetry={refresh}>{text}</KinSettingsLoadFailed>);
   }
 
-  const groups = kinBillSenderGroups(state.value.rows, { now });
+  const total = state.value.rows.length;
+  const searching = query.trim() !== "";
+  const groups = kinBillSenderGroups(state.value.rows, { now, query });
+  const shown = groups.reduce((sum, group) => sum + group.rows.length, 0);
 
   const act = async ({ action, address }: Ask) => {
     setBusy(address);
@@ -199,42 +206,83 @@ export function KinBillSendersSection(props: KinWorkTarget) {
     </p>
   );
 
+  const senderRow = (row: KinBillSenderRowView) => (
+    <BillSenderRow
+      key={row.address}
+      row={row}
+      can={permissions.can}
+      busy={busy !== null}
+      onAct={(action) => setAsk({ action, address: row.address })}
+      reading={reading.has(row.address)}
+      readOffReason={moneyOn ? null : moneyOffId}
+      readLine={readLines[row.address] ?? null}
+      onReadSince={() =>
+        setPicking({
+          address: row.address,
+          since: readLines[row.address]?.since ?? kinBillSenderSinceDefault(now),
+        })
+      }
+    />
+  );
+
   return (
     <>
-      {section(
-        <>
-          {moneyOff}
-          {groups.length === 0 ? (
+      {total === 0 ? (
+        section(
+          <>
+            {moneyOff}
             <KinSettingsEmpty action={addButton}>{KIN_BILL_SENDERS.empty}</KinSettingsEmpty>
-          ) : (
-            groups.map((group) => (
-              <Fragment key={group.state}>
-                <h4 className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
-                  {group.title}
-                </h4>
-                {group.rows.map((row) => (
-                  <BillSenderRow
-                    key={row.address}
-                    row={row}
-                    can={permissions.can}
-                    busy={busy !== null}
-                    onAct={(action) => setAsk({ action, address: row.address })}
-                    reading={reading.has(row.address)}
-                    readOffReason={moneyOn ? null : moneyOffId}
-                    readLine={readLines[row.address] ?? null}
-                    onReadSince={() =>
-                      setPicking({
-                        address: row.address,
-                        since: readLines[row.address]?.since ?? kinBillSenderSinceDefault(now),
-                      })
-                    }
-                  />
-                ))}
-              </Fragment>
-            ))
+          </>,
+        )
+      ) : (
+        <>
+          {section(
+            <>
+              {moneyOff}
+              {total < LIST.searchFrom && addButton === undefined ? null : (
+                <div className="flex items-center gap-2 px-4 py-3">
+                  {total < LIST.searchFrom ? null : (
+                    <Input
+                      type="search"
+                      value={query}
+                      placeholder={LIST.search}
+                      aria-label={LIST.search}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  )}
+                  {addButton === undefined ? null : (
+                    <div className="ms-auto shrink-0">{addButton}</div>
+                  )}
+                </div>
+              )}
+            </>,
           )}
-        </>,
-        groups.length === 0 ? undefined : addButton,
+          {groups.map((group) =>
+            group.state === "declined" ? (
+              <KinSettingsFold
+                key={group.state}
+                title={group.title}
+                count={group.rows.length}
+                open={notReadingOpen || (searching && groups.length === 1)}
+                onOpenChange={setNotReadingOpen}
+                hideLabel={LIST.hide}
+              >
+                {group.rows.map(senderRow)}
+              </KinSettingsFold>
+            ) : (
+              <KinSettingsSection key={group.state} title={`${group.title} · ${group.rows.length}`}>
+                {group.rows.map(senderRow)}
+              </KinSettingsSection>
+            ),
+          )}
+          <KinSettingsEnd>
+            {searching
+              ? shown === 0
+                ? LIST.noMatch(query.trim())
+                : LIST.matched(shown, total)
+              : LIST.end(total)}
+          </KinSettingsEnd>
+        </>
       )}
       <KinConfirm
         ask={question}
@@ -329,12 +377,17 @@ function BillSenderRow(props: {
       stack
       title={<KinSenderAddress segments={row.addressSegments} />}
       detail={
-        lines.length === 0 && readLine === null ? null : (
+        lines.length === 0 && readLine === null && !props.reading ? null : (
           <span className="flex flex-col gap-0.5">
             {lines.map((line) => (
               <span key={line}>{line}</span>
             ))}
-            {readLine === null || !canRead ? null : (
+            {props.reading ? (
+              <span role="status" className="text-foreground">
+                {KIN_BILL_SENDERS.readSince.reading}
+              </span>
+            ) : null}
+            {readLine === null || !canRead || props.reading ? null : (
               <span
                 role={readLine.problem ? "alert" : "status"}
                 className={readLine.problem ? "text-destructive-foreground" : "text-foreground"}

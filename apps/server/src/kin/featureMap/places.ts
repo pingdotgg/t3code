@@ -1914,7 +1914,8 @@ export const KIN_PLACES = [
     "name": "Bank alert addresses",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Connections",
+      "section:What agents do with company mail",
       "dialog:Add bank alert address"
     ],
     "phone": [
@@ -1936,7 +1937,8 @@ export const KIN_PLACES = [
     "name": "Billing senders",
     "web": [
       "settings",
-      "section:Company details",
+      "section:Connections",
+      "section:What agents do with company mail",
       "dialog:Add a billing sender"
     ],
     "phone": [
@@ -1950,7 +1952,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "Every address whose mailed bills Kin may read, in three groups: waiting for an answer (Approve, Decline), approved (Remove) and declined (Add back), each with mails seen and who decided when. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
+    "note": "Every address whose mailed bills Kin may read, in three groups: Waiting for you (Approve, Decline), Reading bills (Remove) and Not reading (Add back, folded at the end), each with mails seen and who decided when; a search once the list is long, and how many there are at the end. Connections says how many wait on its Billing senders row. Approve and Add ask first with what reading means; only an owner's or a co-owner's tap changes the list, here or on the card \"Read bills from {address}?\" in chat. An approved row's \"Read this sender's bills since…\" reads its past mail from a picked day and shows the host's sentence under the row; pressing again continues. Teammates do not see the section.",
     "form": true
   },
   {
@@ -2142,8 +2144,8 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Company mail and calendar",
-      "section:Rules"
+      "section:What agents do with company mail",
+      "section:Mail rules"
     ],
     "phone": [
       "SettingsKin",
@@ -2156,7 +2158,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A lead proposes a rule as a card in the asker's direct chat; only that person's Turn on makes it. Its runs post in that chat, and Settings lists each rule under its mailbox with Pause, Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed in the last 30 days read-only. A teammate sees none of it.",
+    "note": "A lead proposes a rule as a card in the asker's direct chat; only that person's Turn on makes it. Its runs post in that chat. Connections' Mail rules row says how many wait and opens every company mailbox's rules: waiting, turned on, and paused folded, searchable once long, with Pause, Resume, Remove, Preview, Run now, Change limit and its last 30 days, and rules removed in the last 30 days read-only. A mailbox's own page lists its rules too. A teammate sees none of it.",
     "form": false
   },
   {
@@ -2169,7 +2171,7 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Your mailboxes"
+      "section:Your own mail"
     ],
     "phone": [
       "SettingsKin",
@@ -2279,8 +2281,8 @@ export const KIN_PLACES = [
     "web": [
       "settings",
       "section:Connections",
-      "section:Company mail and calendar",
-      "button:Add company account"
+      "section:Company mail",
+      "button:Add company mail"
     ],
     "phone": [
       "KinConnections",
@@ -2336,7 +2338,7 @@ export const KIN_PLACES = [
       "lead": "none",
       "member": "none"
     },
-    "note": "A mail account's dialog reads Rename account.",
+    "note": "A mail account's dialog reads Name in Kin; its page says when its sign-in stopped, and Sign in again asks first, naming what it keeps. Connections shows a stopped sign-in first.",
     "form": true
   },
   {
