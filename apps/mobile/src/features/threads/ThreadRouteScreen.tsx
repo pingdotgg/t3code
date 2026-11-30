@@ -216,11 +216,13 @@ function ThreadUnavailableScreen(props: {
 /** A thread that can't load opens a new task in its environment instead of a dead end. */
 function UnavailableThreadDraftRedirect(props: { readonly environmentId: EnvironmentId }) {
   const navigation = useNavigation();
+  const route = useRoute();
   const projects = useProjects();
   const openDraft = useEffectEvent(() => {
     const project = projects.find((candidate) => candidate.environmentId === props.environmentId);
-    navigation.dispatch(
-      StackActions.replace("Thread", {
+    // Without a target, replace swaps the focused route, such as a sheet opened over this thread.
+    navigation.dispatch((state) => ({
+      ...StackActions.replace("Thread", {
         draft: project
           ? {
               requestId: uuidv4(),
@@ -229,7 +231,9 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
             }
           : { requestId: uuidv4() },
       }),
-    );
+      source: route.key,
+      target: state.key,
+    }));
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces this route with a new draft thread route for the environment's project on mount
   useEffect(() => {
