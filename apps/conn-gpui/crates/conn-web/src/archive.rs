@@ -6,6 +6,7 @@ use sha1::{Digest as _, Sha1};
 use sha2::Sha256;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Pinned CEF build version matching `cef = "=156.4.0"` (`156.4.0+156.0.26`).
@@ -127,7 +128,8 @@ impl Layout {
     /// `~/Library/Application Support/conn-gpui/cef`.
     pub(crate) fn default_root() -> Result<PathBuf, WebError> {
         if let Some(dir) = std::env::var_os(CEF_DIR_ENV).filter(|d| !d.is_empty()) {
-            return Ok(PathBuf::from(dir));
+            // CEF rejects relative paths, and the helpers' framework link must be absolute.
+            return Ok(std::path::absolute(dir)?);
         }
         let home = std::env::var_os("HOME")
             .filter(|d| !d.is_empty())
@@ -147,8 +149,9 @@ impl Layout {
         self.root.join(format!("{CEF_VERSION}.partial"))
     }
 
-    pub(crate) fn runtime_bundle(&self) -> PathBuf {
-        self.version_dir().join(RUNTIME_BUNDLE_NAME)
+    /// Per-build helper folders; see [`make_helpers`].
+    fn helpers_root(&self) -> PathBuf {
+        self.version_dir().join("helpers")
     }
 
     fn frameworks_in(dir: &Path) -> PathBuf {
@@ -184,10 +187,6 @@ impl Layout {
 
     pub(crate) fn log_file(&self) -> PathBuf {
         self.root.join("cef.log")
-    }
-
-    pub(crate) fn helper_executable(&self) -> PathBuf {
-        helper_executable_in(&Self::frameworks_in(&self.version_dir()), "")
     }
 }
 
@@ -423,47 +422,194 @@ fn set_mode(path: &Path, mode: u32) {
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) {}
 
-/// Stages the five macOS helper `.app` bundles beside the CEF framework using
-/// `binary` (the host executable itself, which dispatches subprocesses via
-/// `crate::maybe_run_subprocess()`).
+/// Keeps this process's shared locks on the helper folders it uses, so another build's
+/// [`prune_helpers`] never deletes them while this process may still launch helpers.
+static HELD: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
+
+/// Lock file inside each helper folder; a shared lock on it marks the folder in use.
+const IN_USE: &str = "in-use.lock";
+
+/// Stages the five macOS helper `.app` bundles in a folder of their own under
+/// `<version>/helpers/`, keyed by `binary` and `bundle_id`, using `binary` (the host
+/// executable itself, which dispatches subprocesses via `crate::maybe_run_subprocess()`).
+/// Returns the runtime bundle (CEF's `main_bundle_path`) and the main helper executable.
+///
+/// Each build gets its own folder: Chromium names its Mach rendezvous service after the main
+/// bundle id, so rewriting another running build's helpers leaves its renderers unable to
+/// connect. A folder is built under a temporary name and renamed into place, so it is complete
+/// whenever it is visible, and it is never changed afterwards.
 ///
 /// Re-signs each helper `.app` bundle ad-hoc on macOS so a signed host binary
 /// (whose embedded CodeDirectory seals the host's `Info.plist`) is not killed
 /// with `SIGKILL (Code Signature Invalid)` when launched inside a helper bundle
 /// with a different `Info.plist`.
-///
-/// Reuses existing bundles when `binary`'s SHA-256 and `bundle_id` are unchanged.
 pub(crate) fn make_helpers(
     layout: &Layout,
     binary: &Path,
     bundle_id: &str,
-) -> Result<PathBuf, WebError> {
-    // The stamp names the binary by its size and modification time, so a start that finds the
-    // helpers current reads and hashes nothing (the dev binary alone is over 100 MB).
-    let stamped = binary_stamp(binary, bundle_id)?;
-    let stamp = layout.version_dir().join("helpers.stamp");
-    let dir = Layout::frameworks_in(&layout.version_dir());
-    let all_there = HELPER_KINDS
-        .iter()
-        .all(|(suffix, _)| helper_executable_in(&dir, suffix).is_file());
-    if all_there && std::fs::read_to_string(&stamp).is_ok_and(|s| s == stamped) {
-        return Ok(layout.helper_executable());
+) -> Result<(PathBuf, PathBuf), WebError> {
+    let root = layout.helpers_root();
+    let key = helpers_key(&binary_stamp(binary, bundle_id)?, bundle_id);
+    let dir = root.join(&key);
+    if claim_complete(&dir) {
+        return Ok(helper_paths(&dir));
     }
+    std::fs::create_dir_all(&root)?;
+    let partial = root.join(format!("{key}.partial.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&partial);
+    std::fs::create_dir_all(&partial)?;
+    let built = claim(&partial)
+        .ok_or_else(|| WebError::Runtime("could not lock the new CEF helper folder".into()))
+        .and_then(|lock| build_helpers(layout, &partial, binary, bundle_id).map(|()| lock));
+    let lock = match built {
+        Ok(lock) => lock,
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(err);
+        }
+    };
+    let mut renamed = std::fs::rename(&partial, &dir);
+    if renamed.is_err() && !claim_complete(&dir) && retire(&root, &dir, &key) {
+        // The folder there had lost files and nobody was using it.
+        renamed = std::fs::rename(&partial, &dir);
+    }
+    if let Err(err) = renamed {
+        // Another process of this same build finished first, or the folder is in use.
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&partial);
+        if !claim_complete(&dir) {
+            return Err(err.into());
+        }
+    } else {
+        hold(lock);
+    }
+    prune_helpers(&root, &key);
+    Ok(helper_paths(&dir))
+}
+
+/// Folder name for one build's helpers: its bundle id plus a hash of its stamp.
+fn helpers_key(stamp: &str, bundle_id: &str) -> String {
+    let readable: String = bundle_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let hash = hex(&Sha256::digest(stamp.as_bytes()));
+    format!("{readable}-{}", &hash[..16])
+}
+
+fn helper_paths(dir: &Path) -> (PathBuf, PathBuf) {
+    (
+        dir.join(RUNTIME_BUNDLE_NAME),
+        helper_executable_in(&Layout::frameworks_in(dir), ""),
+    )
+}
+
+/// Takes a shared lock on `dir` for this process's lifetime when its helpers are all there.
+fn claim_complete(dir: &Path) -> bool {
+    let Some(lock) = claim(dir) else {
+        return false;
+    };
+    // Checked after locking: a pruner moves a folder away before it lets go of its lock.
+    let frameworks = Layout::frameworks_in(dir);
+    let complete = HELPER_KINDS
+        .iter()
+        .all(|(suffix, _)| helper_executable_in(&frameworks, suffix).is_file());
+    if complete {
+        hold(lock);
+    }
+    complete
+}
+
+fn claim(dir: &Path) -> Option<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(IN_USE))
+        .ok()?;
+    file.try_lock_shared().ok()?;
+    Some(file)
+}
+
+fn hold(lock: std::fs::File) {
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(lock);
+}
+
+/// Deletes helper folders, other than `keep`, that no running process holds.
+fn prune_helpers(root: &Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if name == keep {
+            continue;
+        }
+        if name.starts_with(".trash.") {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+        retire(root, &path, &name);
+    }
+}
+
+/// Deletes the helper folder at `path` when no process holds it. A folder without a lock file
+/// is still being set up and is left alone.
+fn retire(root: &Path, path: &Path, name: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path.join(IN_USE))
+    else {
+        return false;
+    };
+    if file.try_lock().is_err() {
+        return false;
+    }
+    let trash = root.join(format!(".trash.{}.{name}", std::process::id()));
+    let moved = std::fs::rename(path, &trash).is_ok();
+    drop(file);
+    if moved {
+        let _ = std::fs::remove_dir_all(&trash);
+    }
+    moved
+}
+
+/// Writes the runtime bundle into `dir`: its `Info.plist`, a link to the shared CEF framework,
+/// and the helpers.
+fn build_helpers(
+    layout: &Layout,
+    dir: &Path,
+    binary: &Path,
+    bundle_id: &str,
+) -> Result<(), WebError> {
     let bytes = std::fs::read(binary)?;
     let web_bundle_id = format!("{bundle_id}.web");
-    let contents = layout.runtime_bundle().join("Contents");
-    std::fs::create_dir_all(&contents)?;
+    let frameworks = Layout::frameworks_in(dir);
+    std::fs::create_dir_all(&frameworks)?;
     std::fs::write(
-        contents.join("Info.plist"),
+        dir.join(RUNTIME_BUNDLE_NAME)
+            .join("Contents")
+            .join("Info.plist"),
         runtime_bundle_plist(&web_bundle_id),
     )?;
+    // Helpers load the framework from `../../../` of their executable.
+    link_framework(&layout.framework(), &frameworks.join(FRAMEWORK_NAME))?;
     // Each helper is a copy of the binary that is signed ad hoc, about a second apiece, so they
     // are made side by side.
     let results: Vec<Result<(), WebError>> = std::thread::scope(|scope| {
         let handles: Vec<_> = HELPER_KINDS
             .iter()
             .map(|(suffix, id_end)| {
-                let (bytes, dir, web_bundle_id) = (&bytes, &dir, &web_bundle_id);
+                let (bytes, dir, web_bundle_id) = (&bytes, &frameworks, &web_bundle_id);
                 scope.spawn(move || make_helper(bytes, dir, web_bundle_id, suffix, id_end))
             })
             .collect();
@@ -476,14 +622,21 @@ pub(crate) fn make_helpers(
             })
             .collect()
     });
-    for result in results {
-        result?;
-    }
-    std::fs::write(&stamp, &stamped)?;
-    Ok(layout.helper_executable())
+    results.into_iter().collect()
 }
 
-/// Names `binary` for the helpers stamp: size, modification time and bundle id.
+#[cfg(unix)]
+fn link_framework(framework: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(framework, link)
+}
+
+#[cfg(not(unix))]
+fn link_framework(_framework: &Path, _link: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Names `binary` for the helper folder: size, modification time and bundle id. Reading only
+/// metadata keeps a start that finds its helpers cheap (the dev binary alone is over 100 MB).
 fn binary_stamp(binary: &Path, bundle_id: &str) -> Result<String, WebError> {
     let meta = std::fs::metadata(binary)?;
     let modified = meta
@@ -633,6 +786,52 @@ mod tests {
                 "expected relative framework binary path {expected:?}, got {extracted:?}"
             )));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn helpers_key_separates_builds() {
+        let app = helpers_key("v3\n10\n1\ncom.nckrtl.conn.dev", "com.nckrtl.conn.dev");
+        assert_eq!(
+            app,
+            helpers_key("v3\n10\n1\ncom.nckrtl.conn.dev", "com.nckrtl.conn.dev")
+        );
+        assert!(app.starts_with("com.nckrtl.conn.dev-"), "{app}");
+        assert_ne!(
+            app,
+            helpers_key("v3\n10\n1\ndev.conn.gpui", "dev.conn.gpui")
+        );
+        assert_ne!(
+            app,
+            helpers_key("v3\n10\n2\ncom.nckrtl.conn.dev", "com.nckrtl.conn.dev")
+        );
+        assert!(!helpers_key("x", "../a/b").contains('/'));
+    }
+
+    #[test]
+    #[expect(clippy::panic_in_result_fn, reason = "test assertions")]
+    fn prune_helpers_spares_folders_in_use() -> io::Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("conn-web-helpers-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["keep", "used", "stale", "settingup"] {
+            std::fs::create_dir_all(root.join(name))?;
+        }
+        std::fs::write(root.join("stale").join(IN_USE), "")?;
+        let used = claim(&root.join("used"));
+        assert!(used.is_some());
+        // An incomplete folder is never taken for current helpers.
+        assert!(!claim_complete(&root.join("keep")));
+
+        prune_helpers(&root, "keep");
+
+        let mut left: Vec<String> = std::fs::read_dir(&root)?
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(left, ["keep", "settingup", "used"]);
         Ok(())
     }
 

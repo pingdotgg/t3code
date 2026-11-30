@@ -62,7 +62,7 @@ pub(crate) fn prepare() -> Result<(), WebError> {
     prepare_helpers().map(|_| ())
 }
 
-fn prepare_helpers() -> Result<(Layout, std::path::PathBuf), WebError> {
+fn prepare_helpers() -> Result<(Layout, (std::path::PathBuf, std::path::PathBuf)), WebError> {
     let archive = archive::current_archive().ok_or(WebError::Unsupported(
         "CEF is not supported on this platform",
     ))?;
@@ -72,8 +72,8 @@ fn prepare_helpers() -> Result<(Layout, std::path::PathBuf), WebError> {
     }
     let current_exe = std::env::current_exe()?;
     let bundle_id = bundle_identifier().unwrap_or_else(|| "dev.conn.gpui".to_owned());
-    let helper_exe = archive::make_helpers(&layout, &current_exe, &bundle_id)?;
-    Ok((layout, helper_exe))
+    let helpers = archive::make_helpers(&layout, &current_exe, &bundle_id)?;
+    Ok((layout, helpers))
 }
 
 /// Maps the CEF framework into the process (`dlopen`). Idempotent and thread-safe, so it can run
@@ -169,7 +169,7 @@ pub(crate) fn start(options: StartOptions) -> Result<(), WebError> {
     }
 
     let began = std::time::Instant::now();
-    let (layout, helper_exe) = timed("start: helpers current?", prepare_helpers)?;
+    let (layout, (runtime_bundle, helper_exe)) = timed("start: helpers current?", prepare_helpers)?;
 
     if let Err(err) = timed("start: framework mapped?", || load_framework(&layout)) {
         set_state(WebRuntimeState::Failed(err.to_string()));
@@ -205,7 +205,7 @@ pub(crate) fn start(options: StartOptions) -> Result<(), WebError> {
         // Unsandboxed because CEF is installed on-demand in Application Support
         // rather than bundled inside the signed .app container.
         no_sandbox: 1,
-        main_bundle_path: path_to_cef_string(&layout.runtime_bundle()),
+        main_bundle_path: path_to_cef_string(&runtime_bundle),
         browser_subprocess_path: path_to_cef_string(&helper_exe),
         framework_dir_path: path_to_cef_string(&layout.framework()),
         external_message_pump: 0,
