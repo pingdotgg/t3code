@@ -15,7 +15,6 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ProviderInteractionMode,
-  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -27,15 +26,18 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat, UnifiedSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import { getAppModelOptionsForInstance } from "../../modelSelection";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { isRuntimeModelDefaultAlias } from "../../providerModels";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
@@ -457,37 +459,47 @@ export function scheduledTaskDestinationThreads(
 }
 
 export function scheduledTaskDefaultModel(
-  settings: ServerSettings,
+  settings: UnifiedSettings,
   project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
   entries: readonly ProviderInstanceEntry[],
 ): ModelSelection | null {
-  const available = entries.filter(
+  const enabled = entries.filter((entry) => entry.enabled);
+  const runnable = enabled.filter(
     (entry) =>
-      entry.enabled &&
-      entry.installed &&
-      entry.isAvailable &&
-      entry.snapshot.auth.status !== "unauthenticated",
+      entry.installed && entry.isAvailable && entry.snapshot.auth.status !== "unauthenticated",
   );
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
-  for (const selection of [configured, settings.defaultModelSelection]) {
-    if (
-      selection &&
-      available.some(
-        (entry) =>
-          entry.instanceId === selection.instanceId &&
-          entry.models.find((model) => model.slug === selection.model)?.isLegacy !== true,
-      )
-    )
-      return selection;
+  // Saving a profile or task does not require the provider to be ready to run.
+  for (const candidates of [runnable, enabled]) {
+    for (const selection of [configured, settings.defaultModelSelection]) {
+      if (!selection) continue;
+      const entry = candidates.find((candidate) => candidate.instanceId === selection.instanceId);
+      if (!entry) continue;
+      if (isRuntimeModelDefaultAlias(entry.driverKind, selection.model)) {
+        if (
+          !settings.providerModelPreferences[entry.instanceId]?.hiddenModels.includes(
+            selection.model,
+          )
+        )
+          return selection;
+        continue;
+      }
+      const models = getAppModelOptionsForInstance(settings, entry, selection.model);
+      const model = resolveSelectableModel(entry.driverKind, selection.model, models);
+      if (model !== null && !models.find((option) => option.slug === model)?.isLegacy) {
+        return model === selection.model ? selection : { ...selection, model };
+      }
+    }
+    const models = candidates.flatMap((entry) =>
+      getAppModelOptionsForInstance(settings, entry)
+        .filter((model) => !model.isLegacy)
+        .map((model) => ({ instanceId: entry.instanceId, model })),
+    );
+    const fallback = models.find(({ model }) => model.isDefault) ?? models[0];
+    if (fallback) return { instanceId: fallback.instanceId, model: fallback.model.slug };
   }
-  const models = available.flatMap((entry) =>
-    entry.models
-      .filter((model) => !model.isLegacy)
-      .map((model) => ({ instanceId: entry.instanceId, model })),
-  );
-  const fallback = models.find(({ model }) => model.isDefault) ?? models[0];
-  return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
+  return null;
 }
 
 /**

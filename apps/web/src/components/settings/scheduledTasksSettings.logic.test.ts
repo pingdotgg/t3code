@@ -3,12 +3,14 @@ import {
   BotId,
   EnvironmentId,
   ProjectId,
-  DEFAULT_SERVER_SETTINGS,
-  type ServerConfig,
+  DEFAULT_UNIFIED_SETTINGS,
+  type ServerProvider,
+  ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTask,
   ThreadId,
+  type UnifiedSettings,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -368,17 +370,20 @@ describe("scheduled task model defaults", () => {
     options: [{ id: "reasoning", value: "high" }],
   };
   const projectSelection = { instanceId, model: "project-model" };
-  const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
+  type ModelConfig = { settings: UnifiedSettings; providers: readonly ServerProvider[] };
+  const config: ModelConfig = {
+    settings: { ...DEFAULT_UNIFIED_SETTINGS, defaultModelSelection: environmentSelection },
     providers: [
       {
         instanceId,
-        driver: "codex",
+        driver: ProviderDriverKind.make("codex"),
         displayName: "Codex",
         enabled: true,
         installed: true,
+        version: null,
         status: "ready",
         auth: { status: "authenticated" },
+        checkedAt: "2026-11-03T00:00:00.000Z",
         models: [
           { slug: "first-model", name: "First", isCustom: false, capabilities: null },
           {
@@ -389,13 +394,21 @@ describe("scheduled task model defaults", () => {
             capabilities: null,
           },
           { slug: "environment-model", name: "Environment", isCustom: false, capabilities: null },
-          { slug: "project-model", name: "Project", isCustom: false, capabilities: null },
+          {
+            slug: "project-model",
+            name: "Project",
+            aliases: ["project-alias"],
+            isCustom: false,
+            capabilities: null,
+          },
         ],
+        skills: [],
+        slashCommands: [],
       },
     ],
-  } as unknown as ServerConfig;
+  };
   const resolve = (
-    value: ServerConfig,
+    value: ModelConfig,
     project: { id: typeof projectId; defaultModelSelection?: typeof projectSelection } | null,
   ) =>
     scheduledTaskDefaultModel(
@@ -418,6 +431,85 @@ describe("scheduled task model defaults", () => {
         },
       }),
     ).toEqual(environmentSelection);
+  });
+
+  it("uses an enabled provider's catalog default before sign-in when none can run", () => {
+    const providers = config.providers.map((provider) => ({
+      ...provider,
+      installed: false,
+      availability: "unavailable" as const,
+      status: "warning" as const,
+      auth: { status: "unauthenticated" as const },
+    }));
+    const offlineConfig = {
+      ...config,
+      settings: { ...config.settings, defaultModelSelection: null },
+      providers,
+    };
+    expect(resolve(offlineConfig, null)).toEqual({ instanceId, model: "catalog-default" });
+    expect(
+      resolve(
+        {
+          ...offlineConfig,
+          providers: providers.map((provider) => ({ ...provider, enabled: false })),
+        },
+        null,
+      ),
+    ).toBeNull();
+    expect(
+      resolve(
+        { ...offlineConfig, providers: providers.map((provider) => ({ ...provider, models: [] })) },
+        null,
+      ),
+    ).toBeNull();
+  });
+
+  it("prefers a runnable model over a configured provider that needs sign-in", () => {
+    const readyProvider = config.providers[0]!;
+    const offlineInstanceId = ProviderInstanceId.make("offline");
+    const offlineSelection = { instanceId: offlineInstanceId, model: "project-model" };
+    expect(
+      resolve(
+        {
+          ...config,
+          providers: [
+            {
+              ...readyProvider,
+              instanceId: offlineInstanceId,
+              auth: { status: "unauthenticated" },
+            },
+            readyProvider,
+          ],
+        },
+        { id: projectId, defaultModelSelection: offlineSelection },
+      ),
+    ).toEqual(environmentSelection);
+  });
+
+  it("skips hidden configured and catalog defaults before provider sign-in", () => {
+    const hiddenDefaults = {
+      ...config,
+      settings: {
+        ...config.settings,
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: ["environment-model", "catalog-default"], modelOrder: [] },
+        },
+      },
+      providers: config.providers.map((provider) => ({
+        ...provider,
+        auth: { status: "unauthenticated" as const },
+      })),
+    };
+    expect(resolve(hiddenDefaults, null)).toEqual({ instanceId, model: "first-model" });
+  });
+
+  it("uses the visible model behind a configured project alias", () => {
+    expect(
+      resolve(config, {
+        id: projectId,
+        defaultModelSelection: { instanceId, model: "project-alias" },
+      }),
+    ).toEqual(projectSelection);
   });
 });
 

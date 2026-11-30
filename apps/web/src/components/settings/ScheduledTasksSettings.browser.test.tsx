@@ -325,6 +325,58 @@ describe("ScheduledTasksSettings", () => {
       }),
     );
   });
+  it("saves a disabled task with its displayed default model before provider sign-in", async () => {
+    setup();
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    state.settings = {
+      ...state.settings,
+      providerModelPreferences: {
+        [modelSelection.instanceId]: { hiddenModels: ["hidden-default"], modelOrder: [] },
+      },
+    };
+    state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
+      {
+        instanceId: modelSelection.instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "warning",
+        auth: { status: "unauthenticated" },
+        checkedAt: "2026-11-03T00:00:00.000Z",
+        models: [
+          {
+            slug: "hidden-default",
+            name: "Hidden default",
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+          { slug: modelSelection.model, name: "GPT-5.4", isCustom: false, capabilities: null },
+        ],
+        skills: [],
+        slashCommands: [],
+      },
+    ]);
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("combobox", { name: "Workspace" }).click();
+    await page.getByRole("option", { name: "Use the project checkout" }).click();
+    await fillTitleAndPrompt();
+    const enabled = page.getByRole("switch", { name: "Enabled" });
+    await expect.element(enabled).toBeChecked();
+    await enabled.click();
+    await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create task" }).click();
+
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ enabled: false, modelSelection }),
+      }),
+    );
+  });
+
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;

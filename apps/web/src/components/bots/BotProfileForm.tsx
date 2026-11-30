@@ -147,7 +147,6 @@ export function BotProfileForm(props: {
     settings,
     selectedProject?.id ?? null,
   );
-  const firstInstance = instanceEntries[0];
   const activeSelection =
     draft.modelSelection !== null &&
     instanceEntries.some(
@@ -155,8 +154,7 @@ export function BotProfileForm(props: {
     )
       ? draft.modelSelection
       : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
-  const activeInstanceId =
-    activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
+  const activeInstanceId = activeSelection?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
   const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);
   const modelOptionsByInstance = getCustomModelOptionsByInstance(

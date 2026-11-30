@@ -1615,15 +1615,13 @@ function ScheduledTaskEditorForm({
     selectedProject?.id ?? null,
   );
 
-  const firstInstance = instanceEntries[0];
   const draftSelection = draft.modelSelection;
   const activeSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
       : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
-  const activeInstanceId =
-    activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
+  const activeInstanceId = activeSelection?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
   const boundThread = useScheduledTaskThread(
     environmentId,
