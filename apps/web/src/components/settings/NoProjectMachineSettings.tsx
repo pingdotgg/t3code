@@ -7,7 +7,7 @@ import {
   useClientSettingsHydrated,
   updateClientSettings,
 } from "~/hooks/useSettings";
-import type { EnvironmentPresentation } from "~/state/environments";
+import { useEnvironments } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -15,11 +15,8 @@ import { useSearchableSetting } from "./settingsSearch";
 const AUTOMATIC = "automatic";
 type Choice = EnvironmentId | typeof AUTOMATIC;
 
-export function NoProjectMachineSettings({
-  environments,
-}: {
-  readonly environments: ReadonlyArray<EnvironmentPresentation>;
-}) {
+export function NoProjectMachineSettings() {
+  const { environments } = useEnvironments();
   const searchableSetting = useSearchableSetting();
   const preferred = useClientSettings((settings) => settings.noProjectEnvironmentId);
   const settingsHydrated = useClientSettingsHydrated();

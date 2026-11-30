@@ -496,6 +496,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
+    id: "no-project-machine",
+    title: msg("Machine for chats without a project"),
+    to: "/settings/threads",
+    searchTerms: [msg("no project scratch chat default machine environment remote linked host")],
+  },
+  {
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "/settings/threads",
@@ -1521,12 +1527,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Environments"),
     to: "/settings/connections",
     searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
-  },
-  {
-    id: "no-project-machine",
-    title: msg("Machine for chats without a project"),
-    to: "/settings/connections",
-    searchTerms: [msg("no project scratch chat default machine environment remote linked host")],
   },
   {
     id: "load-balancing",
