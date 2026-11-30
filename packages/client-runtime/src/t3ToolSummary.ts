@@ -1648,6 +1648,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "search-repo-prs": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "create-pr": {
       // An open PR for the branch is returned rather than duplicated.
       const existing = selected.filter((call) => call.output?.created === false).length;
