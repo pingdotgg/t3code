@@ -416,6 +416,7 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -895,8 +896,15 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event) => {
+      // Persist before minimizing, since a minimized window reports stale bounds.
       runFork(flushBoundsPersist);
+      // On Linux the titlebar X hides the window into the dock/taskbar while the backend keeps
+      // working. An explicit Quit sets `quitting` first and still closes the window for real.
+      if (environment.platform === "linux" && !runSync(Ref.get(desktopState.quitting))) {
+        event.preventDefault();
+        window.minimize();
+      }
     });
 
     if (environment.platform === "darwin") {
