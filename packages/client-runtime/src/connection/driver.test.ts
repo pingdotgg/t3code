@@ -120,48 +120,80 @@ describe("ConnectionDriver", () => {
       serverUpdateRequired: true,
     });
 
+    const pendingTunnel = new ConnectionTransientError({
+      reason: "endpoint-unavailable",
+      failureCause: "tunnel_pending",
+      detail: "The tunnel is starting.",
+    });
+    const refused = new ConnectionBlockedError({
+      reason: "authentication",
+      hop: "server",
+      detail: "Session token revoked.",
+    });
+    const timeout = new ConnectionTransientError({
+      reason: "transport",
+      detail: "The saved address timed out.",
+    });
+
     it.effect.each([
       {
         name: "returns a pending tunnel so the supervisor can retry",
-        fallbackError: new ConnectionTransientError({
-          reason: "endpoint-unavailable",
-          failureCause: "tunnel_pending",
-          detail: "The tunnel is starting.",
-        }),
-        expectedRoutes: [preferred, relay],
+        relayFailure: pendingTunnel,
+        silentConnects: false,
+        expected: pendingTunnel,
       },
       {
         name: "reports a credential refusal from the relay's host",
-        fallbackError: new ConnectionBlockedError({
-          reason: "authentication",
-          hop: "server",
-          detail: "Session token revoked.",
-        }),
-        expectedRoutes: [preferred, relay, silent],
+        relayFailure: refused,
+        silentConnects: false,
+        expected: refused,
       },
-    ])("$name", ({ fallbackError, expectedRoutes }) =>
+      {
+        name: "keeps a version mismatch when the only fallback times out",
+        relayFailure: undefined,
+        silentConnects: false,
+        expected: unsupported,
+      },
+      {
+        name: "connects over a silent route when the relay is still starting",
+        relayFailure: pendingTunnel,
+        silentConnects: true,
+        expected: silent,
+      },
+    ])("$name", ({ relayFailure, silentConnects, expected }) =>
       Effect.gen(function* () {
-        const attempted: Array<ConnectionCatalogEntry["target"]> = [];
-        const error = yield* ConnectionDriver.connectOverRoutes(
+        const result = yield* ConnectionDriver.connectOverRoutes(
           {
             target: preferred,
             profile: Option.none(),
             enabled: true,
             alternateRoutes: [
-              { target: relay, profile: Option.none() },
+              ...(relayFailure === undefined ? [] : [{ target: relay, profile: Option.none() }]),
               { target: silent, profile: Option.none() },
             ],
           },
           ({ target }) =>
-            Effect.succeed<ConnectionDriver.RouteCheck>(target === silent ? "silent" : "answered"),
+            Effect.succeed<ConnectionDriver.RouteCheck>(
+              target === silent ? "silent" : target === relay ? "unchecked" : "answered",
+            ),
           ({ target }) => {
-            attempted.push(target);
-            return Effect.fail(target === preferred ? unsupported : fallbackError);
+            if (target === preferred) return Effect.fail(unsupported);
+            if (target === relay && relayFailure !== undefined) return Effect.fail(relayFailure);
+            if (!silentConnects) return Effect.fail(timeout);
+            return Effect.succeed({
+              prepared: { target } as PreparedConnection,
+              session: {} as RpcSession.RpcSession,
+            });
           },
-        ).pipe(Effect.scoped, Effect.flip);
+        ).pipe(
+          Effect.match({
+            onFailure: (error) => error,
+            onSuccess: ({ prepared }) => prepared.target,
+          }),
+          Effect.scoped,
+        );
 
-        expect(error).toBe(fallbackError);
-        expect(attempted).toEqual(expectedRoutes);
+        expect(result).toBe(expected);
       }),
     );
   });

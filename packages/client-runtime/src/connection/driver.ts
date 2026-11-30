@@ -149,19 +149,22 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   for (const { route } of [...answeredLate, ...stillSilent]) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
-    // retries, the retry reaches it sooner than waiting here would.
+    // retries, leave silent routes for the retry unless a version mismatch
+    // makes it worth trying every remaining route now.
     const neverAnswered = stillSilent.some((entry) => entry.route === route);
-    if (transient !== undefined && neverAnswered) break;
+    const previousTransient = transient;
+    if (previousTransient !== undefined && unsupported === undefined && neverAnswered) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     // A route that never answered cannot explain why a host that answered refused.
-    if (neverAnswered && (blocked ?? relayRefused) !== undefined) transient = undefined;
+    if (neverAnswered && (blocked ?? relayRefused ?? unsupported) !== undefined)
+      transient = previousTransient;
   }
   return yield* (
     transient ??
     blocked ??
-    firstTransient ??
     unsupported ??
+    firstTransient ??
     relayRefused ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
