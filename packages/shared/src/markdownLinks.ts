@@ -850,6 +850,24 @@ function hasTrailingUnescapedBackslash(value: string): boolean {
   return count % 2 !== 0;
 }
 
+function quotedTitleCloseParen(markdown: string, quoteIndex: number): number | null {
+  const quote = markdown[quoteIndex];
+  for (let index = quoteIndex + 1; index < markdown.length; index += 1) {
+    const char = markdown[index]!;
+    if (char === "\r" || char === "\n") return null;
+    if (char === "]" && markdown[index + 1] === "(") return null;
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (char !== quote) continue;
+    let close = index + 1;
+    while (markdown[close] === " " || markdown[close] === "\t") close += 1;
+    return markdown[close] === ")" ? close : null;
+  }
+  return null;
+}
+
 /**
  * Scans a bare Markdown link destination starting at `start` (after `(` and optional horizontal
  * whitespace) for a local file path containing spaces (absolute, home, or relative).
@@ -863,18 +881,27 @@ export function spacedFilePathDestinationEnd(
   const isWindows = prefix !== undefined && prefix.length === 3 && prefix[1] === ":";
   let parenDepth = 0;
   let closeParen = -1;
+  let pathEnd = -1;
   for (let index = start; index < markdown.length; index += 1) {
     const char = markdown[index]!;
+    const previous = markdown[index - 1];
     if (
-      char === "\r" ||
-      char === "\n" ||
-      char === "<" ||
-      char === ">" ||
-      char === "`" ||
-      char === '"'
+      (char === '"' || char === "'") &&
+      parenDepth === 0 &&
+      index > start &&
+      (previous === " " || previous === "\t")
     ) {
+      const titleClose = quotedTitleCloseParen(markdown, index);
+      if (titleClose !== null) {
+        pathEnd = index;
+        closeParen = titleClose;
+        break;
+      }
+    }
+    if (char === "\r" || char === "\n" || char === "<" || char === ">" || char === "`") {
       return null;
     }
+    if (char === '"') return null;
     // A later `](` is scanned as its own candidate, so giving up here keeps scans linear.
     if (char === "]" && markdown[index + 1] === "(") return null;
     if (char === "\\" && !isWindows) {
@@ -895,7 +922,7 @@ export function spacedFilePathDestinationEnd(
     }
   }
   if (closeParen < 0) return null;
-  let hrefEnd = closeParen;
+  let hrefEnd = pathEnd < 0 ? closeParen : pathEnd;
   while (hrefEnd > start && (markdown[hrefEnd - 1] === " " || markdown[hrefEnd - 1] === "\t")) {
     hrefEnd -= 1;
   }

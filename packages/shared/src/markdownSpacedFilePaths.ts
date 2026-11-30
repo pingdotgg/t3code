@@ -18,6 +18,8 @@ function hasSpacedDestinationAfterBracket(source: string): boolean {
         if (ch === "]" && source[index + 1] === "(") break;
         if (ch === " " || ch === "\t") {
           sawSpace = true;
+        } else if (sawSpace && (ch === '"' || ch === "'")) {
+          return true;
         } else if (ch === "(") {
           parenDepth += 1;
         } else if (ch === ")") {

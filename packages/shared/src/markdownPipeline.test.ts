@@ -1183,6 +1183,14 @@ it("repairs bare local media embeds and file links with spaces across Windows, P
   ]) {
     expect(linkUrlsOf(codeLabelLink)).toEqual(["/tmp/My Project/README.md"]);
   }
+
+  // A quoted title after a spaced path stays the link's title, even when it contains `)`.
+  const titled = `[Report](/tmp/My Project/report.pdf "Revision )") ![Shot](C:/My Shots/a.png 'Shot')`;
+  expect(linkUrlsOf(titled)).toEqual(["/tmp/My Project/report.pdf"]);
+  expect(chatMarkdownImageSources(titled).map(decodeURI)).toEqual(["C:/My Shots/a.png"]);
+  expect(markdownWithSpacedFilePaths(titled, () => unified().use(remarkParse).parse(titled))).toBe(
+    `[Report](</tmp/My Project/report.pdf> "Revision )") ![Shot](<C:/My Shots/a.png> 'Shot')`,
+  );
 });
 
 it("keeps authored offsets after repairing multiple spaced file paths", () => {
