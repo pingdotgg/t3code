@@ -25,7 +25,7 @@ describe("cliTestFiles", () => {
     expect(files("run", "scripts/lib/cli-test-files.ts")).toBeUndefined();
     expect(files("run", "scripts/lib/missing.test.ts")).toBeUndefined();
     // An unknown flag may take the next token as its value.
-    expect(files("run", "--unknownFlag", "cli-test-files", thisFile)).toBeUndefined();
+    expect(files("run", "--unknownFlag", thisFile)).toBeUndefined();
     expect(files("run", "--root", "apps/web", thisFile)).toBeUndefined();
     expect(files(thisFile)).toBeUndefined();
     expect(cliTestFiles(["/bin/node", "/x/vite.mjs", "run", thisFile], root)).toBeUndefined();

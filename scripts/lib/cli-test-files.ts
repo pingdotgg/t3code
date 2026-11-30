@@ -25,6 +25,15 @@ const VALUE_FLAGS = new Set([
   "--config",
   "--mode",
 ]);
+// Flags that take no value. Any other flag may take the next token, so it keeps every project.
+const BOOLEAN_FLAGS = new Set([
+  "--passWithNoTests",
+  "--coverage",
+  "--silent",
+  "--allowOnly",
+  "-u",
+  "--update",
+]);
 
 /**
  * Repo-relative paths of the test files a `vitest run` command line names, or undefined
@@ -41,6 +50,7 @@ export function cliTestFiles(argv = process.argv, cwd = process.cwd()) {
     if (arg === "--root" || arg === "-r" || arg.startsWith("--root=")) return undefined;
     if (arg.startsWith("-")) {
       if (VALUE_FLAGS.has(arg)) index++;
+      else if (!arg.includes("=") && !BOOLEAN_FLAGS.has(arg)) return undefined;
       continue;
     }
     const file = NodePath.resolve(cwd, arg.replace(/:\d+$/, ""));
