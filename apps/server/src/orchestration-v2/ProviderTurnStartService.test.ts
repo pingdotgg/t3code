@@ -2503,6 +2503,24 @@ effectIt.effect(
     }),
 );
 
+effectIt.effect(
+  "a usage-limit continuation sends its prompt when native resume is unavailable",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue where you left off.",
+        usageLimitContinuation: true,
+        nativeResumeUnsupported: true,
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* harness.start;
+      expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
+      expect(harness.startTurn.mock.calls.map(([turn]) => turn.message.text)).toEqual([
+        "Continue where you left off.",
+      ]);
+    }),
+);
+
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
