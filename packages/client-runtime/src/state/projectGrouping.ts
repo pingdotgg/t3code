@@ -271,12 +271,16 @@ export function resolveScratchProjectScopeKey(
  */
 export function checkoutLinkTargetKey(
   groupKey: string,
-  members: ReadonlyArray<
+  projects: ReadonlyArray<
     Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "repositoryIdentity" | "isScratch">
   >,
 ): string | null {
-  const anchor = members.find((member) => derivePhysicalProjectKey(member) === groupKey);
-  return anchor !== undefined && !anchor.isScratch && !anchor.repositoryIdentity ? groupKey : null;
+  // Every registration at that path counts: grouping can borrow an older one's repository.
+  const anchors = projects.filter((project) => derivePhysicalProjectKey(project) === groupKey);
+  return anchors.length > 0 &&
+    anchors.every((anchor) => !anchor.isScratch && !anchor.repositoryIdentity)
+    ? groupKey
+    : null;
 }
 
 // Only the folder's own name: a synced drive's root differs by machine ("My Drive", "Google Drive").

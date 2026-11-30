@@ -122,7 +122,7 @@ export function ProjectCheckoutLinks({
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const selectedMachine = machines.find((environment) => environment.environmentId === machine);
 
-  const targetKey = checkoutLinkTargetKey(group.projectKey, allMembers);
+  const targetKey = checkoutLinkTargetKey(group.projectKey, projects);
   if (targetKey === null) return null;
 
   const link = (project: EnvironmentProject) =>

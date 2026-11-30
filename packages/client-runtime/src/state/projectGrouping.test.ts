@@ -834,4 +834,10 @@ describe("checkoutLinkTargetKey", () => {
     // Kept separate, its key would change once grouping is turned back on.
     expect(checkoutLinkTargetKey(derivePhysicalProjectKey(repo), [repo])).toBeNull();
   });
+
+  it("offers no link when an older registration of the folder has a repository", () => {
+    const older = makeProject("older", "/work/folder", { updatedAt: "2026-06-01T00:00:00.000Z" });
+    const key = deriveLogicalProjectKeyFromSettings(folder, settings("separate"));
+    expect(checkoutLinkTargetKey(key, [older, folder])).toBeNull();
+  });
 });

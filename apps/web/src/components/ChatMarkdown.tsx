@@ -1084,12 +1084,6 @@ function useChatMarkdownState(
         onOpenInPanel={() => undefined}
         resolveDragPath={async () => path}
         resolveCopyPaths={async () => ({ fullPath: targetPath, relativePath: targetPath })}
-        // Downloads read through the thread's machine, so only a copy on that machine offers one.
-        onDownload={
-          downloadFile && cwd && viewingId === environmentId
-            ? () => downloadFile(cwd, path)
-            : undefined
-        }
         openInEditorMenuLabel={openInEditorMenuLabel(viewingPreferredEditor, messages)}
         directoryOpenLabel={
           canUseFileManager
@@ -1110,26 +1104,27 @@ function useChatMarkdownState(
     );
   };
   const fileLinkChip = (
-    fileLinkMeta: MarkdownFileLinkMeta,
+    sourceMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
   ) => {
-    const ownership = pathOwnership.resolve?.(fileLinkMeta.filePath) ?? null;
+    const ownership = pathOwnership.resolve?.(sourceMeta.filePath) ?? null;
     if (ownership?.kind === "foreign") {
       return (
-        <ForeignMachinePath
-          path={fileLinkMeta.targetPath}
-          environmentId={ownership.environmentId}
-        />
+        <ForeignMachinePath path={sourceMeta.targetPath} environmentId={ownership.environmentId} />
       );
     }
-    // A mapped path always targets the viewing machine, which can also be the thread's.
-    if (
-      ownership !== null &&
-      (ownership.environmentId !== environmentId || ownership.path !== fileLinkMeta.filePath)
-    ) {
-      return viewingMachineFileLinkChip(fileLinkMeta, copyMarkdown, ownership.path);
+    if (ownership !== null && ownership.environmentId !== environmentId) {
+      return viewingMachineFileLinkChip(sourceMeta, copyMarkdown, ownership.path);
     }
+    // A copy mapped onto the thread's own machine keeps every thread-machine action.
+    const fileLinkMeta =
+      (ownership !== null && ownership.path !== sourceMeta.filePath
+        ? resolveMarkdownFileLinkMeta(
+            formatFilePathPosition({ ...sourceMeta, path: ownership.path }),
+            cwd,
+          )
+        : null) ?? sourceMeta;
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
