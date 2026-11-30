@@ -330,6 +330,17 @@ export function derivePendingBackgroundWork(input: {
   });
 }
 
+/** Only a visible, awaited watch owns the thread's next action. */
+export function pullRequestWatchHoldsCompletion(link: PendingBackgroundWorkPullRequest): boolean {
+  return (
+    link.watch !== undefined &&
+    link.source !== "stack-dismissed" &&
+    (link.watch.checksPending !== false ||
+      link.watch.until === "merged" ||
+      link.snapshot?.state === "merged")
+  );
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -346,11 +357,7 @@ function pullRequestWatchTasks(
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
             // until its read wakes the agent, so settling on merge waits.
-            ...(link.watch.checksPending === false &&
-            link.watch.until !== "merged" &&
-            link.snapshot?.state !== "merged"
-              ? {}
-              : { awaited: true as const }),
+            ...(pullRequestWatchHoldsCompletion(link) ? { awaited: true as const } : {}),
           },
         ],
   );

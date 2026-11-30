@@ -6464,10 +6464,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const completedTextsBefore =
               (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
               new Set<string>();
+            const blankGoalFinal =
+              finalAnswer &&
+              payload.item.text.length === 0 &&
+              !imageTurns.has(payload.turnId) &&
+              context.subagent === null &&
+              goalsByNativeThread.get(payload.threadId)?.status === "active";
+            const pendingWake = blankGoalFinal
+              ? (yield* mcpSessions.read(context.input.threadId))?.hasPendingWake
+              : undefined;
+            const suppressEmpty = pendingWake !== undefined && (yield* pendingWake);
             const text = yield* agentMessageDeltas.complete({
               turnId: payload.turnId,
               itemId: payload.item.id,
-              finalText: payload.item.text,
+              // Keep any text already streamed if the final frame itself is empty.
+              ...(suppressEmpty ? { emitEmpty: false } : { finalText: payload.item.text }),
             });
             yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
               const itemIds = current.get(payload.turnId);
@@ -7256,7 +7267,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 completedTurn: input.goalHoldTurn,
                 next: yield* Deferred.make<ActiveCodexTurnContext | undefined>(),
               });
-              // A continuation turn would only report that the delegated task is still running.
+              // The watch or delegated task will wake the thread when there is work to do.
               const claimed = waitsForWake ? claimGoalHold(nativeThreadId, event) : undefined;
               if (claimed !== undefined) {
                 yield* pauseClaimedGoal(nativeThreadId, claimed, true).pipe(Effect.forkIn(scope));

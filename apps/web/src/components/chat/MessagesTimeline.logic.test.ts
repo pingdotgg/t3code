@@ -292,6 +292,59 @@ describe("deriveMessagesTimelineRows", () => {
     expect(first.kind === "work" && first.entry.toolLifecycleStatus).toBe("inProgress");
   });
 
+  it.each([true, false])(
+    "preserves transcript work and hides only an empty PR wait (watching=%s)",
+    (watching) => {
+      const fixture = makeStreamingTimelineFixture();
+      const tool = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
+      const reply = fixture.visibleTurnItems.find(
+        (row) => row.item.type === "assistant_message" && row.item.runId === tool.item.runId,
+      )!;
+      if (tool.item.type !== "dynamic_tool" || reply.item.type !== "assistant_message")
+        throw new Error("Missing tool or message fixture");
+      const visibleTurnItems = [
+        {
+          ...tool,
+          position: 0,
+          item: {
+            ...tool.item,
+            status: "completed" as const,
+            toolName: "t3-code.watch_pull_request",
+            output: { watching },
+          },
+        },
+        {
+          ...reply,
+          position: 1,
+          item: {
+            ...reply.item,
+            status: "completed" as const,
+            ordinal: tool.item.ordinal + 1,
+            phase: "final_answer" as const,
+            text: "",
+            streaming: false,
+          },
+        },
+      ];
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      });
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: null,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        expandedRunIds: new Set([fixture.runId]),
+      });
+      expect(rows.some((row) => row.kind === "work")).toBe(true);
+      expect(rows.some((row) => row.kind === "message" && row.message.role === "assistant")).toBe(
+        !watching,
+      );
+    },
+  );
+
   it("recovers the failed Sky call stored as a generic js integration", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;

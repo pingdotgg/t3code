@@ -2822,6 +2822,95 @@ it.effect(
 
         assert.isFalse(yield* captured!.hasPendingWake!);
 
+        // A PR watch can be the only remaining wake after delivery work returns.
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const link = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          source: "agent" as const,
+          linkedAt: DateTime.formatIso(now),
+          stack: null,
+          snapshot: null,
+        };
+        const watch = {
+          startedAt: link.linkedAt,
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: link.linkedAt,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+          checksPending: true,
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId: idAllocator.derive.providerThread({
+                  driver: CODEX_DRIVER,
+                  nativeThreadId: "native-thread",
+                }),
+                userMessageId: MessageId.make("watch-request"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "running",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.pull-request-synced",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...(yield* makeThreadCreatedEvent({ idAllocator, threadId, now })).payload,
+                pullRequests: [{ ...link, watch }],
+              },
+            },
+          ],
+        });
+        const updateWatch = (next: typeof watch | undefined) =>
+          Effect.gen(function* () {
+            yield* eventSink.write({
+              events: [
+                {
+                  id: yield* idAllocator.allocate.event({ threadId }),
+                  type: "thread.pull-request-link-updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...link, ...(next ? { watch: next } : { endedWatch: watch }) },
+                },
+              ],
+            });
+          });
+        assert.isTrue(yield* captured!.hasPendingWake!);
+        // Checks-only watches remain linked after CI settles. Such a link cannot hold the goal.
+        yield* updateWatch({ ...watch, checksPending: false });
+        assert.isFalse(yield* captured!.hasPendingWake!);
+        // A watch belonging to a previous run cannot stall a new, unrelated task.
+        yield* updateWatch({ ...watch, startedAt: "1969-12-31T23:59:59Z" });
+        assert.isFalse(yield* captured!.hasPendingWake!);
+        yield* updateWatch(undefined);
+        assert.isFalse(yield* captured!.hasPendingWake!);
+
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));

@@ -1,3 +1,5 @@
+import { pullRequestWatchHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -771,7 +773,34 @@ export const layerWithOptions = (
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
-                      Effect.map(delegatedTaskWillWake),
+                      Effect.flatMap(
+                        Effect.fnUntraced(function* (records) {
+                          if (delegatedTaskWillWake(records)) return true;
+                          const { thread } = records;
+                          if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+                          const awaited = thread.pullRequests?.filter(
+                            pullRequestWatchHoldsCompletion,
+                          );
+                          if (!awaited?.length) return false;
+                          const run = latestStartedRun(records.runs, thread.activeProviderThreadId);
+                          if (!run?.startedAt) return false;
+                          // Older watches continue observing but must not stop unrelated new goals.
+                          const start = DateTime.toEpochMillis(run.startedAt);
+                          if (awaited.some((link) => Date.parse(link.watch!.startedAt) >= start))
+                            return true;
+                          const message = yield* projectionStore.getRunMessage(threadId, run.id);
+                          const source = message?.notification?.source;
+                          if (source?.kind !== "monitor" || !source.pullRequest) return false;
+                          return [source.pullRequest, ...(source.otherPullRequests ?? [])].some(
+                            (stamp) =>
+                              awaited.some(
+                                (link) =>
+                                  threadPullRequestKeysEqual(link, stamp) &&
+                                  link.watch!.startedAt === stamp.watchStartedAt,
+                              ),
+                          );
+                        }),
+                      ),
                       Effect.orElseSucceed(() => false),
                     ),
                 });

@@ -1526,6 +1526,49 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return running;
 }
 
+// Older providers persisted an empty final when yielding to a PR watch. Only
+// discard a successful textless reply when the preceding tool confirms that wait.
+function withoutEmptyWatchReplies(entries: ReadonlyArray<TimelineEntry>) {
+  let awaitingRun: RunId | null = null;
+  let kept: TimelineEntry[] | undefined;
+  for (const [index, entry] of entries.entries()) {
+    if (entry.kind === "work") {
+      const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+      if (
+        item?.type === "dynamic_tool" &&
+        item.status === "completed" &&
+        resolveT3McpToolDefinition(item.toolName)?.summaryAction === "watch-pr"
+      ) {
+        const output = compactDynamicToolOutput(item.output);
+        awaitingRun = output?.watching === true && !output.isError ? item.runId : null;
+      } else if (item?.type !== "reasoning") {
+        awaitingRun = null;
+      }
+    } else if (entry.kind === "message") {
+      const item = entry.projectedItem?.item;
+      if (
+        awaitingRun !== null &&
+        entry.message.runId === awaitingRun &&
+        entry.message.role === "assistant" &&
+        !entry.message.streaming &&
+        !entry.message.text.trim() &&
+        !entry.message.attachments?.length &&
+        item?.type === "assistant_message" &&
+        item.status === "completed" &&
+        item.phase === "final_answer"
+      ) {
+        kept ??= entries.slice(0, index);
+        continue;
+      }
+      awaitingRun = null;
+    } else {
+      awaitingRun = null;
+    }
+    kept?.push(entry);
+  }
+  return kept ?? entries;
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1539,7 +1582,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = input.timelineEntries;
+  const entries = withoutEmptyWatchReplies(input.timelineEntries);
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;

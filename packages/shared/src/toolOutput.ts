@@ -58,6 +58,7 @@ interface CompactToolOutput {
   linkedCount?: number;
   unlinkedCount?: number;
   created?: boolean;
+  watching?: boolean;
   state?: "open" | "closed" | "merged";
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
@@ -171,6 +172,7 @@ export function compactDynamicToolOutput(
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
+    if (typeof data.watching === "boolean") output.watching = data.watching;
     if (typeof data.created === "boolean") output.created = data.created;
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
