@@ -228,7 +228,7 @@ describe("changing a task from its sheet", () => {
     await expect.element(box).toHaveValue("Book the Ambermill van and driver");
   });
 
-  it("ticks a step by its box without a revision, and marks the task urgent from Details", async () => {
+  it("ticks a step by its box without a revision, and marks the task urgent from More", async () => {
     await page.viewport(1440, 900);
     const can = {
       states: ["done"],
@@ -261,6 +261,7 @@ describe("changing a task from its sheet", () => {
       .element(page.getByText("Every step is ticked. Mark the task done when it's finished."))
       .toBeVisible();
 
+    await userEvent.click(page.getByRole("button", { name: /^More/ }));
     await userEvent.click(page.getByRole("switch", { name: "Urgent" }));
     await expect.element(page.getByRole("switch", { name: "Urgent" })).toBeChecked();
     expect(host.updates).toEqual([{ orgId, key: "T-43", rev: 5, urgent: true }]);
@@ -295,6 +296,7 @@ describe("changing a task from its sheet", () => {
     await using _screen = await screen("T-44", opened);
 
     // The holder isn't offered, nor whoever is already on it.
+    await userEvent.click(page.getByRole("button", { name: /^More/ }));
     await userEvent.click(page.getByRole("button", { name: "Put someone on it" }));
     await expect
       .element(page.getByRole("menuitem", { name: "Dev Malhotra" }))

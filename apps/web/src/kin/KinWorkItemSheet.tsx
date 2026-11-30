@@ -1,6 +1,5 @@
 import { useKinOpensClients, useKinOwnerLevel } from "./useKinOwnerLevel";
 import { KIN_DOCS } from "@t3tools/client-runtime/kin/kinDocs";
-import { KIN_RETIRED_LABEL } from "@t3tools/client-runtime/kin/kinAgentRetire";
 import { useAtomValue } from "@effect/atom-react";
 import { kinAccessMeAtom } from "@t3tools/client-runtime/kin/kinAccess";
 import { kinTaskProjectsAllowed } from "@t3tools/client-runtime/kin/kinWorkClients";
@@ -41,18 +40,21 @@ import {
 import type { KinNotificationDestination } from "@t3tools/client-runtime/kin/kinNotificationDestination";
 import {
   KIN_TASK_RECORD,
+  KIN_TASK_STEPS_SHOWN,
   kinBriefBy,
   kinNextStep,
   kinRecordChip,
   kinRecordHeld,
+  kinTaskDue,
   kinTaskOrigin,
   kinTaskBrief,
   kinTaskControls,
+  kinTaskSetLine,
+  kinTaskStepsFold,
   kinTaskWith,
   kinTaskWithChoices,
   kinTaskWithout,
   type KinNextStepAct,
-  type KinRecordWho,
 } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import { kinNotesVersions } from "@t3tools/client-runtime/kin/kinTemplates";
 import {
@@ -73,7 +75,11 @@ import {
 } from "@t3tools/contracts";
 import { KIN_PINS_COPY } from "@t3tools/client-runtime/kin/kinPins";
 import { kinTaskProjectMenu } from "@t3tools/client-runtime/kin/kinWorkForms";
-import { KIN_PICKER_COPY, kinPickerSearchView } from "@t3tools/client-runtime/kin/kinWorkList";
+import {
+  KIN_PEOPLE_PICKER,
+  KIN_PICKER_COPY,
+  kinPickerSearchView,
+} from "@t3tools/client-runtime/kin/kinWorkList";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -89,6 +95,9 @@ import {
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
+  CircleCheckIcon,
+  ClockIcon,
   EllipsisIcon,
   Undo2Icon,
   ExternalLinkIcon,
@@ -149,6 +158,7 @@ import { KinAvatar } from "./KinAvatar";
 import { KinNotesVersions } from "./KinConfirm";
 import {
   KinNextStepCard,
+  KinNextStepWho,
   KinRecordChip,
   KinTaskActivity,
   KinTaskLinkAdd,
@@ -157,6 +167,7 @@ import {
   KinTaskWithLine,
 } from "./KinTaskRecord";
 import { KinListEntry } from "./KinWorkEntry";
+import { KinPeoplePickerMenu } from "./KinPeoplePicker";
 import { KinWorkAudienceRow } from "./KinWorkShareRow";
 import { KinWorkRow } from "./KinWorkTasks";
 import { KinWorkSection as Section } from "./KinWorkParts";
@@ -324,13 +335,15 @@ export function KinWorkItemSheet(
                 <ChevronDownIcon />
               </MenuTrigger>
               <MenuPopup align="start">
-                <GiveItems
-                  assignees={kinWorkAssignees({
+                <KinPeoplePickerMenu
+                  choices={kinWorkAssignees({
                     ...props.directory,
                     orgId,
                     current: entryView.owner.principal,
                   })}
-                  onGive={(to) =>
+                  me={names.me}
+                  agentLine={KIN_PEOPLE_PICKER.agentStarts}
+                  onPick={(to) =>
                     void changes.run(state.item, { type: "give", to: to.principal }, names)
                   }
                 />
@@ -563,8 +576,9 @@ function KinWorkNoticeLine(props: {
 }
 
 /**
- * A task's checklist: a box ticks a step, the field at the foot adds one (Enter), the cross takes
- * one off. Ticking every step leaves the task open: done is still the top card's to say.
+ * A task's checklist: a box ticks a step, the field under the open steps adds one (Enter), the
+ * cross takes one off. A long one shows its open steps first and folds the done ones into one row
+ * (`kinTaskStepsFold`). Ticking every step leaves the task open: done is still the top card's.
  */
 function KinTaskSteps(props: {
   readonly steps: KinWorkStepsView;
@@ -573,61 +587,71 @@ function KinTaskSteps(props: {
 }) {
   const { steps, onAct } = props;
   const [draft, setDraft] = useState("");
+  const [allOpen, setAllOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false);
   const fieldId = useId();
   const held = steps.items.map((item) => ({ title: item.title, done: item.done }));
   const problem = draft.trim() === "" ? null : kinWorkStepProblem(draft, held.length);
+  const fold = kinTaskStepsFold(steps.items, { cap: KIN_TASK_STEPS_SHOWN.web, allOpen, doneOpen });
   const add = () => {
     const title = draft.trim();
     if (onAct === null || title === "" || problem !== null) return;
     onAct({ type: "steps", steps: [...held, { title, done: false }], said: "added" });
     setDraft("");
   };
-  return (
-    <Section
-      title={
-        steps.count === null ? KIN_WORK_STEPS.title : `${KIN_WORK_STEPS.title} · ${steps.count}`
-      }
-    >
-      <ul className="flex flex-col">
-        {steps.items.map((item) => (
-          <li key={`${item.index}:${item.title}`} className="group flex min-h-8 items-center gap-2">
-            <Checkbox
-              checked={item.done}
-              disabled={onAct === null || props.saving}
-              aria-label={onAct === null ? item.title : item.label}
-              onCheckedChange={(checked) =>
-                onAct?.({ type: "tick", index: item.index, title: item.title, done: checked })
-              }
-            />
-            <span
-              className={cn(
-                "min-w-0 flex-1 text-sm wrap-break-word",
-                item.done ? "text-muted-foreground line-through" : "text-foreground",
-              )}
-            >
-              {item.title}
-            </span>
-            {onAct === null ? null : (
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                disabled={props.saving}
-                aria-label={`${KIN_WORK_STEPS.remove}: ${item.title}`}
-                title={KIN_WORK_STEPS.remove}
-                onClick={() =>
-                  onAct({
-                    type: "steps",
-                    steps: held.filter((_, index) => index !== item.index),
-                    said: "removed",
-                  })
-                }
-              >
-                <XIcon />
-              </Button>
+  const rows = (items: KinWorkStepsView["items"]) => (
+    <ul className="flex flex-col">
+      {items.map((item) => (
+        <li key={`${item.index}:${item.title}`} className="group flex min-h-8 items-center gap-2">
+          <Checkbox
+            checked={item.done}
+            disabled={onAct === null || props.saving}
+            aria-label={onAct === null ? item.title : item.label}
+            onCheckedChange={(checked) =>
+              onAct?.({ type: "tick", index: item.index, title: item.title, done: checked })
+            }
+          />
+          <span
+            className={cn(
+              "min-w-0 flex-1 text-sm wrap-break-word",
+              item.done ? "text-muted-foreground line-through" : "text-foreground",
             )}
-          </li>
-        ))}
-      </ul>
+          >
+            {item.title}
+          </span>
+          {onAct === null ? null : (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              disabled={props.saving}
+              aria-label={`${KIN_WORK_STEPS.remove}: ${item.title}`}
+              title={KIN_WORK_STEPS.remove}
+              onClick={() =>
+                onAct({
+                  type: "steps",
+                  steps: held.filter((_, index) => index !== item.index),
+                  said: "removed",
+                })
+              }
+            >
+              <XIcon />
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  const body = (
+    <>
+      {rows(fold.open)}
+      {fold.more === null ? null : (
+        <div>
+          <Button size="xs" variant="ghost" onClick={() => setAllOpen(true)}>
+            <ChevronDownIcon />
+            {fold.more}
+          </Button>
+        </div>
+      )}
       {onAct === null ? null : (
         <div className="flex flex-col gap-1">
           <Input
@@ -652,31 +676,33 @@ function KinTaskSteps(props: {
           )}
         </div>
       )}
+      {fold.done === null ? null : (
+        <div className="flex flex-col">
+          <button
+            type="button"
+            aria-expanded={fold.done.open}
+            onClick={() => setDoneOpen(!doneOpen)}
+            className="flex min-h-8 items-center gap-2 rounded-md px-1 py-1.5 text-start text-sm text-muted-foreground outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+          >
+            <CircleCheckIcon aria-hidden className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">{fold.done.label}</span>
+            {fold.done.open ? (
+              <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
+            ) : (
+              <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+            )}
+          </button>
+          {fold.done.open ? rows(fold.done.items) : null}
+        </div>
+      )}
       {steps.allDone === null ? null : (
         <p className="text-xs text-muted-foreground">{steps.allDone}</p>
       )}
-    </Section>
-  );
-}
-
-/** A person or agent in Details, with their picture so an agent reads as one at a glance. */
-function DetailPerson(props: {
-  readonly label: string;
-  readonly who: KinRecordWho;
-  readonly extra?: string | null;
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{props.label}</dt>
-      <dd className="flex min-w-0 items-center gap-2">
-        <KinAvatar avatar={props.who.avatar} size="sm" />
-        <span className="truncate text-foreground">{props.who.name}</span>
-        {props.extra == null ? null : (
-          <span className="shrink-0 text-xs text-muted-foreground">{props.extra}</span>
-        )}
-      </dd>
     </>
   );
+  // No steps yet: "Add a step" is enough, without a heading over nothing.
+  if (steps.count === null) return <div className="flex flex-col gap-2">{body}</div>;
+  return <Section title={`${KIN_WORK_STEPS.title} · ${steps.count}`}>{body}</Section>;
 }
 
 /**
@@ -809,23 +835,73 @@ function KinWorkItem(
     step: step.acts,
   });
   const status = change === null ? null : controls.page.status;
-  const more = Object.values(controls.menu).some(Boolean) || pinActions.canPin;
-  const hasOtherMenu = Object.values(controls.menu).some(Boolean);
+  const held = kinRecordHeld({ item: shown, view, names, give: give !== null });
+  // Who has it sits on the card as one tap wherever the card names its holder.
+  const holderOnCard =
+    step.kind === "yours" || step.kind === "held" || step.kind === "late" || step.kind === "agent";
+  const giveMenu = controls.menu.give && !holderOnCard;
+  const menu = { ...controls.menu, give: giveMenu };
+  const more = Object.values(menu).some(Boolean) || pinActions.canPin;
+  const hasOtherMenu = Object.values(menu).some(Boolean);
+  const due = kinTaskDue({ view, edit: reword !== null });
+  const setLine = kinTaskSetLine({ view, with: withView.people });
+  const givePicker =
+    give === null ? null : (
+      <KinPeoplePickerMenu
+        choices={assignees}
+        me={names.me}
+        agentLine={KIN_PEOPLE_PICKER.agentStarts}
+        onPick={(to) => give({ type: "give", to: to.principal })}
+      />
+    );
   return (
     <>
       <Frame.Header>
         <div className="flex flex-col gap-2 pe-8 wrap-break-word">
           <div className="flex flex-wrap items-center gap-2">
-            <KinRecordChip tone={chip.tone} label={chip.label} />
+            {status === null || change === null ? (
+              <KinRecordChip tone={chip.tone} label={chip.label} />
+            ) : (
+              <Menu>
+                <MenuTrigger
+                  disabled={saving}
+                  aria-label={`${KIN_WORK_COPY.status}: ${view.status}. Change`}
+                  render={
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-0.5 rounded-full text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    />
+                  }
+                >
+                  <KinRecordChip tone={chip.tone} label={chip.label} />
+                  <ChevronDownIcon aria-hidden className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  {status.done ? (
+                    <MenuItem onClick={() => change({ type: "state", state: "done" })}>
+                      <CheckIcon />
+                      {KIN_WORK_COPY.done}
+                    </MenuItem>
+                  ) : null}
+                  {status.reopen ? (
+                    <MenuItem onClick={() => change({ type: "state", state: "open" })}>
+                      <RotateCcwIcon />
+                      {KIN_WORK_COPY.reopen}
+                    </MenuItem>
+                  ) : null}
+                  {status.states || status.waiting ? (
+                    <StatusItems view={view} offer={offer} waitingOn={waitingOn} onAct={change} />
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+            )}
             {view.urgent && !view.closed ? (
               <span className="flex items-center gap-1 text-xs font-medium text-warning-foreground">
                 <FlagIcon aria-hidden className="size-3 fill-current" />
                 {KIN_WORK_URGENT.label}
               </span>
             ) : null}
-            <Frame.Description>
-              {view.heading === "Task" ? view.key : `${view.key} · ${view.heading}`}
-            </Frame.Description>
+            {view.heading === "Task" ? null : <Frame.Description>{view.heading}</Frame.Description>}
             {saving ? (
               <span role="status" className="text-xs text-muted-foreground">
                 {KIN_WORK_COPY.saving}
@@ -862,18 +938,11 @@ function KinWorkItem(
                         {hasOtherMenu ? <MenuSeparator /> : null}
                       </>
                     )}
-                    {!controls.menu.give || give === null || view.assignLabel === null ? null : (
-                      <>
-                        <MenuSub>
-                          <MenuSubTrigger>{view.assignLabel}</MenuSubTrigger>
-                          <MenuSubPopup>
-                            <GiveItems
-                              assignees={assignees}
-                              onGive={(to) => give({ type: "give", to: to.principal })}
-                            />
-                          </MenuSubPopup>
-                        </MenuSub>
-                      </>
+                    {!menu.give || givePicker === null || view.assignLabel === null ? null : (
+                      <MenuSub>
+                        <MenuSubTrigger>{view.assignLabel}</MenuSubTrigger>
+                        <MenuSubPopup>{givePicker}</MenuSubPopup>
+                      </MenuSub>
                     )}
                     {!controls.menu.takeBack || give === null ? null : (
                       <MenuItem onClick={() => give({ type: "takeBack" })}>
@@ -888,15 +957,18 @@ function KinWorkItem(
                     )}
                     {!controls.menu.drop || change === null ? null : (
                       <>
-                        {controls.menu.give || controls.menu.takeBack || controls.menu.handBack ? (
-                          <MenuSeparator />
-                        ) : null}
+                        {menu.give || menu.takeBack || menu.handBack ? <MenuSeparator /> : null}
                         <MenuItem
                           variant="destructive"
                           onClick={() => change({ type: "state", state: "dropped" })}
                         >
                           <KinWorkStateIcon state="dropped" />
-                          {KIN_WORK_COPY.drop}
+                          <span className="flex flex-col">
+                            {KIN_TASK_RECORD.drop}
+                            <span className="text-xs text-muted-foreground">
+                              {KIN_TASK_RECORD.dropNote}
+                            </span>
+                          </span>
                         </MenuItem>
                       </>
                     )}
@@ -906,6 +978,9 @@ function KinWorkItem(
             </div>
           </div>
           {edit !== null ? null : <Frame.Title>{view.title}</Frame.Title>}
+          {edit !== null || setLine === null ? null : (
+            <p className="text-sm text-muted-foreground">{setLine}</p>
+          )}
           {view.remarks.map((remark) => (
             <p key={remark} className="text-xs text-muted-foreground">
               {remark}
@@ -993,6 +1068,61 @@ function KinWorkItem(
         <div className="flex flex-col gap-3">
           <KinNextStepCard
             step={step}
+            head={
+              <div className="-ms-2 flex flex-wrap items-center gap-1">
+                {holderOnCard && held.opens && givePicker !== null ? (
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={saving}
+                          aria-label={`${held.name}. ${view.assignLabel ?? KIN_TASK_RECORD.heldBy}`}
+                        />
+                      }
+                    >
+                      <KinNextStepWho step={step} />
+                      <ChevronDownIcon />
+                    </MenuTrigger>
+                    <MenuPopup align="start">{givePicker}</MenuPopup>
+                  </Menu>
+                ) : (
+                  <span className="px-2">
+                    <KinNextStepWho step={step} />
+                  </span>
+                )}
+                {due === null ? null : due.opens && reword !== null ? (
+                  <DueMenu
+                    view={view}
+                    label={due.label}
+                    late={due.late}
+                    now={props.now}
+                    zone={names.zone}
+                    saving={saving}
+                    onAct={reword}
+                  />
+                ) : (
+                  <span
+                    className={cn(
+                      "flex items-center gap-1.5 px-2 text-sm",
+                      due.late ? "text-destructive-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    <ClockIcon aria-hidden className="size-4" />
+                    {due.label}
+                  </span>
+                )}
+                {view.owner.principal._tag === "agent" ? (
+                  <KinWorkLeadChat
+                    environmentId={environmentId}
+                    orgId={orgId}
+                    agentId={view.owner.principal.agentId}
+                    name={view.owner.name}
+                  />
+                ) : null}
+              </div>
+            }
             footnote={
               step.acts.some((act) => act.id === "done" || act.id === "reopen")
                 ? view.leadNote
@@ -1022,7 +1152,7 @@ function KinWorkItem(
                       </Button>
                     );
                   if (act.id === "give")
-                    return give === null ? null : (
+                    return givePicker === null ? null : (
                       <Menu key={act.id}>
                         <MenuTrigger
                           render={<Button size="sm" variant={variant} disabled={saving} />}
@@ -1030,12 +1160,7 @@ function KinWorkItem(
                           {act.label}
                           <ChevronDownIcon />
                         </MenuTrigger>
-                        <MenuPopup align="start">
-                          <GiveItems
-                            assignees={assignees}
-                            onGive={(to) => give({ type: "give", to: to.principal })}
-                          />
-                        </MenuPopup>
+                        <MenuPopup align="start">{givePicker}</MenuPopup>
                       </Menu>
                     );
                   if (act.id === "handBack")
@@ -1074,33 +1199,6 @@ function KinWorkItem(
               </div>
             )}
           </KinNextStepCard>
-          {status === null || change === null ? null : (
-            <div className="flex flex-wrap items-center gap-2">
-              <Menu>
-                <MenuTrigger render={<Button size="sm" variant="outline" disabled={saving} />}>
-                  {KIN_WORK_COPY.status}
-                  <ChevronDownIcon />
-                </MenuTrigger>
-                <MenuPopup align="start">
-                  {status.done ? (
-                    <MenuItem onClick={() => change({ type: "state", state: "done" })}>
-                      <CheckIcon />
-                      {KIN_WORK_COPY.done}
-                    </MenuItem>
-                  ) : null}
-                  {status.reopen ? (
-                    <MenuItem onClick={() => change({ type: "state", state: "open" })}>
-                      <RotateCcwIcon />
-                      {KIN_WORK_COPY.reopen}
-                    </MenuItem>
-                  ) : null}
-                  {status.states || status.waiting ? (
-                    <StatusItems view={view} offer={offer} waitingOn={waitingOn} onAct={change} />
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-            </div>
-          )}
           {props.notice === null || edit !== null ? null : (
             <KinWorkNoticeLine notice={props.notice} saving={saving} onUndo={props.onUndo} />
           )}
@@ -1112,32 +1210,18 @@ function KinWorkItem(
             onAct={change !== null && view.steps.editable ? change : null}
           />
         )}
-        <Section title={KIN_TASK_RECORD.details}>
+        <Section title={KIN_TASK_RECORD.more} fold={{ summary: KIN_TASK_RECORD.moreHint }}>
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
-            <DetailPerson
-              label={KIN_TASK_RECORD.heldBy}
-              who={{ name: view.owner.name, avatar: view.owner.avatar }}
-              extra={view.owner.retired ? KIN_RETIRED_LABEL : null}
-            />
-            {view.owner.principal._tag === "agent" ? (
-              <dd className="col-start-2 -mt-1">
-                <KinWorkLeadChat
-                  environmentId={environmentId}
-                  orgId={orgId}
-                  agentId={view.owner.principal.agentId}
-                  name={view.owner.name}
-                />
-              </dd>
-            ) : null}
             {withView.people.length === 0 && !withView.add ? null : (
               <KinTaskWithLine
                 with={withView}
                 saving={saving}
                 picker={
-                  <GiveItems
-                    assignees={withChoices}
-                    leadsHint={null}
-                    onGive={(to) => setWith("added", to.principal)}
+                  <KinPeoplePickerMenu
+                    choices={withChoices}
+                    me={names.me}
+                    agentLine={null}
+                    onPick={(to) => setWith("added", to.principal)}
                   />
                 }
                 onRemove={(key) => {
@@ -1150,28 +1234,6 @@ function KinWorkItem(
                 }}
               />
             )}
-            <dt className="text-muted-foreground">{KIN_TASK_RECORD.due}</dt>
-            <dd className="flex min-w-0 items-center gap-2 text-foreground">
-              {reword === null || view.closed ? (
-                <span
-                  className={
-                    view.late
-                      ? "text-destructive-foreground first-letter:uppercase"
-                      : "first-letter:uppercase"
-                  }
-                >
-                  {view.due ?? KIN_WORK_COPY.noDate}
-                </span>
-              ) : (
-                <DueMenu
-                  view={view}
-                  now={props.now}
-                  zone={names.zone}
-                  saving={saving}
-                  onAct={reword}
-                />
-              )}
-            </dd>
             {choices === null || (!view.can.project && view.project === null) ? null : (
               <>
                 <dt className="text-muted-foreground">{KIN_WORK_NEW_COPY.projectLabel}</dt>
@@ -1822,9 +1884,12 @@ function RepeatMenu(props: {
   );
 }
 
-/** The due date as its own control: the days people pick, any other day, or none. */
+/** The card's due button: the days people pick, any other day, or none. */
 function DueMenu(props: {
   readonly view: KinWorkItemView;
+  /** "Due today, 5:00 PM" (`kinTaskDue`), red when late. */
+  readonly label: string;
+  readonly late: boolean;
   readonly now: Date;
   readonly zone: string | null;
   readonly saving: boolean;
@@ -1839,14 +1904,17 @@ function DueMenu(props: {
       <MenuTrigger
         render={
           <Button
-            size="xs"
-            variant="outline"
+            size="sm"
+            variant="ghost"
             disabled={props.saving}
-            aria-label={`Due: ${view.due ?? KIN_WORK_COPY.noDate}. Change`}
+            aria-label={`${props.label}. Change`}
           />
         }
       >
-        <span className="first-letter:uppercase">{view.due ?? KIN_WORK_COPY.noDate}</span>
+        <ClockIcon aria-hidden />
+        <span className={props.late ? "text-destructive-foreground" : undefined}>
+          {props.label}
+        </span>
         <ChevronDownIcon />
       </MenuTrigger>
       <MenuPopup align="start">

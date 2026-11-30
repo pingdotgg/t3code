@@ -28,7 +28,6 @@ import {
   kinWorkChangeText,
   kinWorkDueDayText,
   kinWorkDueDays,
-  kinWorkDueText,
   kinWorkGiven,
   kinWorkName,
   kinWorkPrincipalKey,
@@ -37,7 +36,7 @@ import {
   type KinWorkItemView,
   type KinWorkNames,
 } from "./kinWork.ts";
-import { kinWorkStatusOffer } from "./kinWorkChanges.ts";
+import { KIN_WORK_COPY, kinWorkStatusOffer } from "./kinWorkChanges.ts";
 
 export const KIN_TASK_RECORD = {
   editBrief: "Edit the brief",
@@ -51,7 +50,6 @@ export const KIN_TASK_RECORD = {
   linked: "Linked",
   edit: "Edit",
   more: "More",
-  nothingNeeded: "Nothing needed from you yet.",
   noActivity: "Nothing has happened here yet.",
   addNote: "Add a note…",
   removed: "removed this note",
@@ -66,7 +64,149 @@ export const KIN_TASK_RECORD = {
   fromProject: "From the project",
   toldWhenBack: (name: string, day: string) =>
     `${name} is away until ${day}, so they'll be told when they're back.`,
+  /** The one row the less-used settings fold behind, and what it holds. */
+  moreHint: "With, project, client and more",
+  drop: "Drop this task",
+  dropNote: "Takes it off every list. You can reopen it.",
+  earlierNotes: (count: number) => `Earlier notes · ${count.toLocaleString()}`,
+  hideEarlier: "Hide earlier notes",
+  moreSteps: (count: number) => `Show ${count} more ${count === 1 ? "step" : "steps"}`,
+  stepsDone: (count: number) => `${count} done`,
+  dueOn: (due: string) => `Due ${due}`,
 } as const;
+
+/** Open steps shown before "Show N more steps": the phone fits fewer above the fold. */
+export const KIN_TASK_STEPS_SHOWN = { phone: 5, web: 8 } as const;
+
+/**
+ * Which of a task's steps its page draws. A short checklist reads whole, in order; a longer one
+ * shows its open steps first, `cap` of them until "Show N more", and folds the done ones into one
+ * row that opens in place.
+ */
+export function kinTaskStepsFold<S extends { readonly done: boolean }>(
+  items: ReadonlyArray<S>,
+  input: { readonly cap: number; readonly allOpen: boolean; readonly doneOpen: boolean },
+): {
+  readonly open: ReadonlyArray<S>;
+  /** "Show 4 more steps", or null with none hidden. */
+  readonly more: string | null;
+  /** The finished steps' row ("28 done"), whether it is open, and what it shows; null unfolded. */
+  readonly done: {
+    readonly label: string;
+    readonly open: boolean;
+    readonly items: ReadonlyArray<S>;
+  } | null;
+} {
+  if (items.length <= input.cap) return { open: items, more: null, done: null };
+  const open = items.filter((step) => !step.done);
+  const done = items.filter((step) => step.done);
+  const shown = input.allOpen ? open : open.slice(0, input.cap);
+  const hidden = open.length - shown.length;
+  return {
+    open: shown,
+    more: hidden === 0 ? null : KIN_TASK_RECORD.moreSteps(hidden),
+    done:
+      done.length === 0
+        ? null
+        : {
+            label: KIN_TASK_RECORD.stepsDone(done.length),
+            open: input.doneOpen,
+            items: input.doneOpen ? done : [],
+          },
+  };
+}
+
+/** Activity lines shown before "Earlier notes". */
+const KIN_TASK_NOTES_SHOWN = 3;
+
+/**
+ * A task's Activity as its page draws it: the newest three lines, then all it holds once opened.
+ * `older` is what the host holds beyond them (`olderCommentCount` + `olderChanges`), so the count
+ * never leaves anything out; `loads` says the control must read a page before it shows more.
+ */
+export function kinTaskActivityFold<L>(
+  lines: ReadonlyArray<L>,
+  input: {
+    readonly open: boolean;
+    /** What the host holds beyond these; null where an older host says only that there are more. */
+    readonly older: number | null;
+  },
+): {
+  readonly lines: ReadonlyArray<L>;
+  readonly earlier: { readonly label: string; readonly loads: boolean } | null;
+  readonly hide: string | null;
+} {
+  const folded = !input.open && lines.length > KIN_TASK_NOTES_SHOWN;
+  const hidden = folded ? lines.length - KIN_TASK_NOTES_SHOWN : 0;
+  const older = input.older;
+  const count = older === null ? null : hidden + older;
+  return {
+    lines: folded ? lines.slice(-KIN_TASK_NOTES_SHOWN) : lines,
+    earlier:
+      count === 0
+        ? null
+        : {
+            label: count === null ? KIN_TASK_RECORD.older : KIN_TASK_RECORD.earlierNotes(count),
+            // Opening shows what is held; only with nothing held unseen does it read a page.
+            loads: hidden === 0,
+          },
+    hide: input.open && lines.length > KIN_TASK_NOTES_SHOWN ? KIN_TASK_RECORD.hideEarlier : null,
+  };
+}
+
+/**
+ * How many changes and notes the host holds beyond what this page has read: the sheet's counts
+ * until an Earlier page answers with its own. Null where an older host sends only a flag.
+ */
+export function kinTaskOlder(
+  item: Pick<KinRecordDetail, "olderChanges" | "olderCommentCount" | "olderComments">,
+  earlier: { readonly changes: number; readonly comments: number } | null,
+): number | null {
+  if (earlier !== null) return earlier.changes + earlier.comments;
+  if (item.olderComments === true && item.olderCommentCount === undefined) return null;
+  return (item.olderChanges ?? 0) + (item.olderCommentCount ?? 0);
+}
+
+/**
+ * The quiet line under a task's title: its project, its client and who else is on it, each only
+ * when set. Null with none of them.
+ */
+export function kinTaskSetLine(input: {
+  readonly view: Pick<KinWorkItemView, "project" | "party">;
+  readonly with: ReadonlyArray<Pick<KinTaskWithPerson, "name">>;
+}): string | null {
+  const { view } = input;
+  const people = input.with.map((one) => one.name);
+  const withLine =
+    people.length === 0
+      ? null
+      : people.length <= 2
+        ? `with ${people.join(" and ")}`
+        : `with ${people[0]} and ${people.length - 1} more`;
+  const parts = [view.project?.title ?? null, view.party?.title ?? null, withLine].filter(
+    (part) => part !== null,
+  );
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+/**
+ * The card's due button: "Due today, 5:00 PM", red when late. Null where there is no date and
+ * nobody here may set one.
+ */
+export function kinTaskDue(input: {
+  readonly view: Pick<KinWorkItemView, "due" | "late" | "closed">;
+  /** This viewer may change the date here. */
+  readonly edit: boolean;
+}): { readonly label: string; readonly late: boolean; readonly opens: boolean } | null {
+  const { view } = input;
+  const opens = input.edit && !view.closed;
+  if (view.due === null && !opens) return null;
+  return {
+    label: view.due === null ? KIN_WORK_COPY.noDate : KIN_TASK_RECORD.dueOn(view.due),
+    late: view.late && !view.closed,
+    opens,
+  };
+}
 
 /** A task's note box and its notes, on web and phone. */
 export const KIN_TASK_NOTE_COPY = {
@@ -391,7 +531,6 @@ function stepFor(input: NextStepInput): Omit<KinNextStepView, "waiting"> {
   const giveAct =
     input.give && view.can.give ? [{ id: "give" as const, label: view.assignLabel ?? "" }] : [];
   const holder = kinRecordWho(item.owner, names);
-  const due = kinWorkDueText(item, names, now);
   const toldLater =
     item.toldWhenBack === undefined
       ? null
@@ -399,7 +538,8 @@ function stepFor(input: NextStepInput): Omit<KinNextStepView, "waiting"> {
   // A task waiting on this viewer never tells them nothing is needed: it says what it waits on.
   const waitsOnMe =
     item.state === "waiting" && item.waitingOn !== null && isMe(item.waitingOn, names);
-  const nothingNeeded = waitsOnMe ? `${view.status}.` : KIN_TASK_RECORD.nothingNeeded;
+  // Nothing asked of this viewer goes unsaid: who has it already says whose move it is.
+  const nothingNeeded = waitsOnMe ? `${view.status}.` : null;
   // Theirs to do, with why it is when the record says and the card doesn't quote it already.
   const yoursToDo = (quoted: string | null) =>
     view.reason === null || quoted === view.reason
@@ -462,7 +602,8 @@ function stepFor(input: NextStepInput): Omit<KinNextStepView, "waiting"> {
       kind: "yours",
       who: { name: "You", avatar: holder.avatar },
       line: "have this",
-      when: due === null ? null : `due ${due}`,
+      // The card's own due control says when (`kinTaskDue`).
+      when: null,
       // What to do: the brief, and why it came only while there is none.
       words: view.notes ?? view.reason,
       note: waitsOnMe ? yoursToDo(view.notes ?? view.reason) : null,
@@ -473,7 +614,7 @@ function stepFor(input: NextStepInput): Omit<KinNextStepView, "waiting"> {
     return {
       kind: "late",
       who: holder,
-      line: due === null ? "has this." : `has this. It was due ${due}.`,
+      line: "has this",
       when: null,
       words: null,
       note: toldLater ?? (giveAct.length === 0 || waitsOnMe ? nothingNeeded : null),
@@ -513,9 +654,9 @@ function stepFor(input: NextStepInput): Omit<KinNextStepView, "waiting"> {
     kind: "held",
     who: holder,
     line: waiting ? view.status.replace(/^Waiting/, "is waiting") : "has this",
-    when: due === null ? null : `due ${due}`,
+    when: null,
     words: null,
-    note: toldLater ?? (waitsOnMe ? yoursToDo(null) : KIN_TASK_RECORD.nothingNeeded),
+    note: toldLater ?? (waitsOnMe ? yoursToDo(null) : null),
     acts: [],
   };
 }

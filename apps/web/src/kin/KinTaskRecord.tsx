@@ -12,7 +12,9 @@ import {
   type kinTaskWith,
   kinProjectNoteLine,
   kinTaskActivity,
+  kinTaskActivityFold,
   kinTaskLinkProblem,
+  kinTaskOlder,
 } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import {
   kinWorkActorName,
@@ -23,6 +25,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   KIN_RECORD_COMMENT_FILES_MAX,
   KIN_RECORD_COMMENT_MAX,
+  type KinRecordChange,
   type KinRecordComment,
   type KinRecordDetail,
   type KinRecordKey,
@@ -31,6 +34,8 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import {
   ArrowUpIcon,
   CalendarIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDotIcon,
@@ -180,6 +185,8 @@ export function KinRecordChip(props: { readonly tone: KinRecordChipTone; readonl
 export function KinNextStepCard(props: {
   readonly step: KinNextStepView;
   readonly footnote: string | null;
+  /** The card's first line in place of who and what: a task's holder and due buttons. */
+  readonly head?: React.ReactNode;
   readonly children: React.ReactNode;
 }) {
   const { step } = props;
@@ -188,16 +195,7 @@ export function KinNextStepCard(props: {
       aria-label="Next step"
       className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
     >
-      <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-        {step.who === null ? null : <KinAvatar avatar={step.who.avatar} size="xs" />}
-        <span className="min-w-0">
-          {step.who === null ? null : (
-            <span className="font-medium text-foreground">{step.who.name} </span>
-          )}
-          {step.line}
-          {step.when === null ? null : ` · ${step.when}`}
-        </span>
-      </p>
+      {props.head ?? <KinNextStepWho step={step} />}
       {step.words === null ? null : (
         <p className="whitespace-pre-wrap text-sm text-foreground">“{step.words}”</p>
       )}
@@ -228,6 +226,23 @@ export function KinNextStepCard(props: {
   );
 }
 
+/** Who has the move and what they did, as the card's first line says it. */
+export function KinNextStepWho(props: { readonly step: KinNextStepView }) {
+  const { step } = props;
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+      {step.who === null ? null : <KinAvatar avatar={step.who.avatar} size="xs" />}
+      <span className="min-w-0 text-start">
+        {step.who === null ? null : (
+          <span className="font-medium text-foreground">{step.who.name} </span>
+        )}
+        {step.line}
+        {step.when === null ? null : ` · ${step.when}`}
+      </span>
+    </span>
+  );
+}
+
 const ACTIVITY_ICON: Record<KinActivityIcon, typeof ClockIcon> = {
   made: PlusIcon,
   gave: UserIcon,
@@ -254,7 +269,15 @@ const activityTail = (line: KinActivityLine) => {
  */
 export function KinTaskActivity(
   props: TaskTarget & {
-    readonly item: Pick<KinRecordDetail, "changes" | "comments" | "olderComments" | "projectNote">;
+    readonly item: Pick<
+      KinRecordDetail,
+      | "changes"
+      | "comments"
+      | "olderComments"
+      | "olderCommentCount"
+      | "olderChanges"
+      | "projectNote"
+    >;
     readonly names: KinWorkNames;
     readonly now: Date;
     readonly note: string | null;
@@ -268,7 +291,12 @@ export function KinTaskActivity(
   const [earlier, setEarlier] = useState<{
     readonly comments: ReadonlyArray<KinRecordComment>;
     readonly more: boolean;
+    /** Changes before the sheet's, newest first, and how many the host still holds of each. */
+    readonly changes: ReadonlyArray<KinRecordChange>;
+    readonly olderChanges: number;
+    readonly olderComments: number | null;
   } | null>(null);
+  const [open, setOpen] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -285,33 +313,59 @@ export function KinTaskActivity(
     answers: local.answers,
   });
   const authors = new Map(thread.comments.map((one) => [one.commentId, one.by]));
+  const changes = [...props.item.changes, ...(earlier?.changes ?? [])];
   const lines = kinTaskActivity(
-    { changes: props.item.changes, comments: thread.comments },
+    { changes, comments: thread.comments },
     names,
     props.now,
     props.reason ?? null,
   );
+  const older =
+    earlier === null
+      ? kinTaskOlder(props.item, null)
+      : earlier.olderComments === null && earlier.more
+        ? null
+        : kinTaskOlder(props.item, {
+            changes: earlier.olderChanges,
+            comments: earlier.olderComments ?? 0,
+          });
+  const fold = kinTaskActivityFold(lines, { open, older });
   const previewKey = `kin-task:${environmentId}:${itemKey}`;
   const me = names.me === null ? null : ({ _tag: "person", personId: names.me } as const);
 
+  // One page back of both its notes and its changes, so neither is left out of the thread.
   const loadOlder = async () => {
-    const before = thread.comments[0]?.seq;
-    if (before === undefined) return;
+    const before = thread.comments[0]?.seq ?? 0;
+    const changesBefore = changes.at(-1)?.seq;
+    const notesLeft = earlier === null ? thread.more : earlier.more;
     setLoadingOlder(true);
     setProblem(null);
     const outcome = await readOlder({
       environmentId,
-      input: { orgId, key: itemKey, beforeSeq: before },
+      input: {
+        orgId,
+        key: itemKey,
+        beforeSeq: notesLeft ? before : 0,
+        ...(changesBefore === undefined ? {} : { changesBeforeSeq: changesBefore }),
+      },
     });
     setLoadingOlder(false);
     if (AsyncResult.isFailure(outcome))
       return setProblem(
         kinFailureText(squashAtomCommandFailure(outcome), KIN_TASK_NOTE_COPY.olderFailed),
       );
+    const page = outcome.value;
     setEarlier({
-      comments: [...outcome.value.comments, ...thread.comments.filter((one) => one.seq > before)],
-      more: outcome.value.older,
+      comments: [...page.comments, ...thread.comments.filter((one) => one.seq >= before)],
+      more: notesLeft && page.older,
+      changes: [...(earlier?.changes ?? []), ...(page.changes ?? [])],
+      olderChanges: page.olderChanges ?? 0,
+      olderComments: notesLeft ? (page.olderCount ?? null) : 0,
     });
+  };
+  const showEarlier = () => {
+    if (fold.earlier?.loads === true) void loadOlder();
+    setOpen(true);
   };
 
   const confirmRemove = async (commentId: string) => {
@@ -339,17 +393,27 @@ export function KinTaskActivity(
           onOpenProject={props.onOpenProject}
         />
       )}
-      {!thread.more ? null : (
-        <div>
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={loadingOlder || !connected}
-            aria-busy={loadingOlder}
-            onClick={() => void loadOlder()}
-          >
-            {KIN_TASK_RECORD.older}
-          </Button>
+      {fold.earlier === null && fold.hide === null ? null : (
+        <div className="flex flex-wrap items-center gap-1">
+          {fold.hide === null ? null : (
+            <Button size="xs" variant="ghost" onClick={() => setOpen(false)}>
+              <ChevronUpIcon />
+              {fold.hide}
+            </Button>
+          )}
+          {fold.earlier === null ? null : (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={loadingOlder || (fold.earlier.loads && !connected)}
+              aria-busy={loadingOlder}
+              aria-expanded={open}
+              onClick={showEarlier}
+            >
+              <ChevronDownIcon />
+              {fold.earlier.label}
+            </Button>
+          )}
         </div>
       )}
       {problem === null ? null : (
@@ -357,11 +421,11 @@ export function KinTaskActivity(
           {problem}
         </p>
       )}
-      {lines.length === 0 && local.sending.length === 0 ? (
+      {fold.lines.length === 0 && local.sending.length === 0 ? (
         <p className="text-sm text-muted-foreground">{KIN_TASK_RECORD.noActivity}</p>
       ) : (
         <ol className="flex flex-col gap-3">
-          {lines.map((line) => {
+          {fold.lines.map((line) => {
             const author = line.comment === null ? undefined : authors.get(line.comment.commentId);
             const Icon = line.icon === "comment" ? null : ACTIVITY_ICON[line.icon];
             const { comment } = line;
