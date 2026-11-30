@@ -574,6 +574,8 @@ describe("scopeAzureCliArgs", () => {
     ["git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo", "https://dev.azure.com/acme"],
     ["ssh://git@ssh.dev.azure.com:22/v3/acme/My%20Project/My%20Repo", "https://dev.azure.com/acme"],
     ["git@vs-ssh.visualstudio.com:v3/acme/My%20Project/My%20Repo", "https://acme.visualstudio.com"],
+    ["https://dev.azure.com/acme/My%20Project/_git/My%20Repo/", "https://dev.azure.com/acme"],
+    ["git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo/", "https://dev.azure.com/acme"],
   ])("reads the organization of %s", (url, organization) => {
     expect(scopeAzureCliArgs(show, url)).toEqual([
       "repos",
