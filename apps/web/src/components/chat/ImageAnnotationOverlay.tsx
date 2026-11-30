@@ -34,7 +34,7 @@ export interface ImageAnnotationTarget {
 }
 
 export interface ImageAnnotationStatus {
-  readonly blocksNavigation: boolean;
+  readonly dirty: boolean;
   readonly saving: boolean;
 }
 
@@ -146,7 +146,7 @@ export function ImageAnnotationOverlay({
   const showStrokes = (next: ReadonlyArray<DrawnStroke>) => {
     setStrokes(next);
     onStatusChange({
-      blocksNavigation: next.length > 0 || activeStrokeRef.current !== null,
+      dirty: next.length > 0 || activeStrokeRef.current !== null,
       saving,
     });
   };
@@ -171,7 +171,7 @@ export function ImageAnnotationOverlay({
     }
     setSaving(true);
     setFailed(false);
-    onStatusChange({ blocksNavigation: true, saving: true });
+    onStatusChange({ dirty: true, saving: true });
     const file = await flattenAnnotatedImage(target, strokes, naturalSize).catch(() => null);
     const edited = file ? await target.save(file).catch(() => null) : null;
     if (edited) {
@@ -180,7 +180,7 @@ export function ImageAnnotationOverlay({
     }
     setSaving(false);
     setFailed(true);
-    onStatusChange({ blocksNavigation: true, saving: false });
+    onStatusChange({ dirty: true, saving: false });
   };
 
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -254,7 +254,7 @@ export function ImageAnnotationOverlay({
       group,
       path,
     };
-    onStatusChange({ blocksNavigation: true, saving });
+    onStatusChange({ dirty: true, saving });
   };
 
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
@@ -277,7 +277,7 @@ export function ImageAnnotationOverlay({
     activeStrokeRef.current = null;
     active.group.remove();
     if (active.geometry.points.length < 2) {
-      onStatusChange({ blocksNavigation: strokes.length > 0, saving });
+      onStatusChange({ dirty: strokes.length > 0, saving });
       return;
     }
     nextStrokeIdRef.current += 1;
