@@ -16,9 +16,13 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  MessageId,
+  NodeId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
   UsageDay,
   type UsageSource,
@@ -3375,7 +3379,10 @@ describe("UsageService", () => {
           ? Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }))
           : Effect.succeed({
               thread: { createdAt: DateTime.makeUnsafe(thread.createdAt) },
+              runs: [],
               providerThreads: thread.providerThreads,
+              subagents: [],
+              contextTransfers: [],
             });
       }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
       const outputTokens = (summary: UsageSummary) =>
@@ -3399,6 +3406,7 @@ describe("UsageService", () => {
         );
 
         assert.strictEqual(outputTokens(all), 15);
+        assert.isUndefined(all.threadScope);
         assert.strictEqual(outputTokens(source), 3);
         assert.strictEqual(outputTokens(fork), 7);
         assert.strictEqual(fork.sources[0]?.distinctSessions, 1);
@@ -3420,7 +3428,136 @@ describe("UsageService", () => {
             prefix: "usage-service-thread-filter-test",
             home,
             settings,
-            projectionStore: { getThreadRecords },
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("includes delegated usage only during the delegated run's window", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const rootThreadId = ThreadId.make("usage-root");
+      const childThreadId = ThreadId.make("usage-child");
+      const delegatedTaskId = NodeId.make("usage-task");
+      const rootProviderThreadId = ProviderThreadId.make("usage-root-provider");
+      const childProviderThreadId = ProviderThreadId.make("usage-child-provider");
+      const rootRunId = RunId.make("usage-root-run");
+      const delegatedRunId = RunId.make("usage-delegated-run");
+      const manualRunId = RunId.make("usage-manual-run");
+      const time = (value: string) => DateTime.makeUnsafe(value);
+      const providerThread = (id: ProviderThreadId, nativeId: string) => ({
+        id,
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId,
+          strength: "strong" as const,
+        },
+      });
+      const run = (
+        id: RunId,
+        threadId: ThreadId,
+        providerThreadId: ProviderThreadId,
+        startedAt: string,
+        userMessageId: string,
+        delegatedTaskId?: NodeId,
+      ) => ({
+        id,
+        threadId,
+        providerThreadId,
+        userMessageId: MessageId.make(userMessageId),
+        requestedAt: time(startedAt),
+        startedAt: time(startedAt),
+        completedAt: null,
+        ...(delegatedTaskId === undefined ? {} : { delegatedTaskId }),
+      });
+      const rootRun = run(
+        rootRunId,
+        rootThreadId,
+        rootProviderThreadId,
+        "2026-08-01T10:00:00Z",
+        "usage-root-message",
+      );
+      const delegatedRun = run(
+        delegatedRunId,
+        childThreadId,
+        childProviderThreadId,
+        "2026-08-01T10:01:00Z",
+        "usage-delegated-message",
+        delegatedTaskId,
+      );
+      const manualRun = run(
+        manualRunId,
+        childThreadId,
+        childProviderThreadId,
+        "2026-08-01T10:02:00Z",
+        "usage-manual-message",
+      );
+      const records = new Map<ThreadId, unknown>([
+        [
+          rootThreadId,
+          {
+            thread: { createdAt: time("2026-08-01T09:00:00Z") },
+            runs: [rootRun],
+            providerThreads: [providerThread(rootProviderThreadId, "root-session")],
+            subagents: [
+              {
+                id: delegatedTaskId,
+                runId: rootRunId,
+                origin: "app_owned",
+                childThreadId,
+                remoteChild: undefined,
+              },
+            ],
+            contextTransfers: [],
+          },
+        ],
+        [
+          childThreadId,
+          {
+            thread: { createdAt: time("2026-08-01T09:00:00Z") },
+            runs: [delegatedRun, manualRun],
+            providerThreads: [providerThread(childProviderThreadId, "child-session")],
+            subagents: [],
+            contextTransfers: [],
+          },
+        ],
+      ]);
+      const getThreadRecords = ((threadId: ThreadId) => {
+        const threadRecords = records.get(threadId);
+        return threadRecords === undefined
+          ? Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }))
+          : Effect.succeed(threadRecords as never);
+      }) as ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"];
+      const atTime = (line: string, timestamp: string) =>
+        line.replace("2026-08-01T10:00:00Z", timestamp);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          transcript,
+          atTime(claudeLine(1, 3, "claude-fable-5", "root-session"), "2026-08-01T10:00:30Z") +
+            atTime(claudeLine(2, 5, "claude-fable-5", "child-session"), "2026-08-01T10:01:30Z") +
+            atTime(claudeLine(3, 7, "claude-fable-5", "child-session"), "2026-08-01T10:02:00Z"),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary({ ...WINDOW, threadId: rootThreadId });
+        const outputTokens = summary.buckets.reduce(
+          (total, bucket) => total + bucket.totals.outputTokens,
+          0,
+        );
+        assert.strictEqual(outputTokens, 8);
+        assert.strictEqual(summary.threadScope?.threads, 2);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-delegated-scope-test",
+            home,
+            settings,
+            projectionStore: { getThreadRecords, listMessagesSentBy: () => Effect.succeed([]) },
           }),
         ),
       );

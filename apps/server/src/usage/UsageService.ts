@@ -1,7 +1,5 @@
 import {
   defaultInstanceIdForDriver,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -49,8 +47,8 @@ import {
   resolveModelAliases,
   usageTimestampFilter,
   UsageAggregator,
-  type UsageSessions,
 } from "./usageAggregation.ts";
+import { resolveThreadUsageScope, type UsageSessions } from "./threadUsageScope.ts";
 import {
   createOverrideRateTable,
   isUnlistedModel,
@@ -169,19 +167,6 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 
 /** A summary request once its thread, if any, is resolved to sessions. */
 type UsageScanInput = Omit<UsageSummaryInput, "threadId">;
-
-/** Where a thread's usage is recorded: the native conversations of its provider threads. */
-function threadUsageSessions(records: {
-  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "createdAt">;
-  readonly providerThreads: ReadonlyArray<Pick<OrchestrationV2ProviderThread, "nativeThreadRef">>;
-}): UsageSessions {
-  return {
-    ids: new Set(
-      records.providerThreads.flatMap((thread) => thread.nativeThreadRef?.nativeId ?? []),
-    ),
-    sinceTimeMs: DateTime.toEpochMillis(records.thread.createdAt),
-  };
-}
 
 export class UsageService extends Context.Service<
   UsageService,
@@ -1298,27 +1283,40 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
-      sessions === undefined ? null : [[...sessions.ids].sort(), sessions.sinceTimeMs],
+      sessions === undefined
+        ? null
+        : [...sessions.entries()]
+            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+            .map(([sessionId, windows]) => [
+              sessionId,
+              [...windows]
+                .sort(
+                  (left, right) =>
+                    left.startMs - right.startMs ||
+                    (left.endMs ?? Infinity) - (right.endMs ?? Infinity),
+                )
+                .map(({ startMs, endMs }) => [startMs, endMs]),
+            ]),
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
   ) {
     const { modelFilter: requestedFilter, threadId, ...unfiltered } = requested;
-    const sessions =
+    const threadScope =
       threadId === undefined
         ? undefined
-        : yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]).pipe(
-            Effect.map(threadUsageSessions),
+        : yield* resolveThreadUsageScope(projectionStore, threadId).pipe(
             Effect.mapError(
               (cause) =>
                 new UsageReadError({
                   reason: "scanFailed",
-                  detail: "Could not read the thread's provider sessions",
+                  detail: "Could not read the thread's usage scope",
                   cause,
                 }),
             ),
           );
+    const sessions = threadScope?.sessions;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
@@ -1346,7 +1344,17 @@ export const make = Effect.gen(function* () {
         return created;
       }),
     );
-    return yield* Deferred.await(deferred);
+    const summary = yield* Deferred.await(deferred);
+    return threadScope === undefined
+      ? summary
+      : {
+          ...summary,
+          threadScope: {
+            threads: threadScope.threads,
+            remoteTasks: threadScope.remoteTasks,
+            inferredTasks: threadScope.inferredTasks,
+          },
+        };
   });
 
   return { readSummary, refreshRates, awaitPersisted } as const;

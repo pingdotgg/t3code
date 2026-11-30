@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import type { UsageSessions } from "./threadUsageScope.ts";
 import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
@@ -61,13 +62,6 @@ interface MutableBucket {
   unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
-}
-
-/** Keeps only these sessions' records at or after `sinceTimeMs`. */
-export interface UsageSessions {
-  readonly ids: ReadonlySet<string>;
-  /** A forked session repeats its source's earlier records; this instant leaves them out. */
-  readonly sinceTimeMs: number;
 }
 
 export interface AggregateOptions {
@@ -283,11 +277,15 @@ export class UsageAggregator {
   add(input: UsageRecord, sourcePath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const sessions = this.#options.sessions;
-    if (
-      sessions !== undefined &&
-      (!sessions.ids.has(input.sessionId) || input.timestampMs < sessions.sinceTimeMs)
-    ) {
-      return false;
+    if (sessions !== undefined) {
+      const inWindow = sessions
+        .get(input.sessionId)
+        ?.some(
+          (window) =>
+            window.startMs <= input.timestampMs &&
+            (window.endMs === null || input.timestampMs < window.endMs),
+        );
+      if (inWindow !== true) return false;
     }
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
