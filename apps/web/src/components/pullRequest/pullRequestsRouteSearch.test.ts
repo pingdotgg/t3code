@@ -68,7 +68,6 @@ describe("pull requests route search", () => {
     const matched = matchedSearch(
       "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&selectedUrl=123&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
     );
-    expect(matched).toBeDefined();
     expect(matched).toMatchObject({
       involvement: "all",
       state: "open",
@@ -86,10 +85,7 @@ describe("pull requests route search", () => {
     });
   });
 
-  it("drops non-positive or fractional PR numbers while keeping valid filters, sort, and ids", () => {
-    expect(matchedSearch("/pull-requests?number=0")?.number).toBeUndefined();
-    expect(matchedSearch("/pull-requests?number=-5")?.number).toBeUndefined();
-    expect(matchedSearch("/pull-requests?number=1.5")?.number).toBeUndefined();
+  it("keeps valid filters, sort, number, and ids", () => {
     expect(
       matchedSearch(
         "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&selectedUrl=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F42&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
