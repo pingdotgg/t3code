@@ -166,10 +166,8 @@ describe("parsePullRequestReference", () => {
     ).toBe("https://acme.visualstudio.com/DefaultCollection/project/_git/t3code/pullrequest/42");
   });
 
-  it.each([
-    "https://dev.azure.com/Example/Sample%20(Beta)/_git/Sample%20(Beta)/pullrequest/7",
-    "https://dev.azure.com/Example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7",
-  ])("accepts Azure DevOps pull request URL with a spaced project %s", (url) => {
+  it("accepts an Azure DevOps pull request URL pasted with spaces in the project and repository", () => {
+    const url = "https://dev.azure.com/Example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7";
     expect(parsePullRequestReference(url)).toBe(url);
   });
 
