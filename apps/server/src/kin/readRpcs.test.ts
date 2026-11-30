@@ -27,9 +27,6 @@ import * as Stream from "effect/Stream";
 import type * as Tracer from "effect/Tracer";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as Audit from "./approvals/Audit.ts";
-import * as KeySeal from "./approvals/KeySeal.ts";
-import * as PendingActions from "./approvals/PendingActions.ts";
 import * as Chat from "./chat/layer.ts";
 import { KinChatService } from "./chat/KinChatService.ts";
 import { KinIdentity } from "./chat/KinIdentity.ts";
@@ -48,15 +45,10 @@ const database = Layer.unwrap(
     return Sqlite.layerFromPath(path.join(directory, "state.sqlite"));
   }),
 ).pipe(Layer.provide(NodeServices.layer));
-const root = Kin.layerWithSeal(KeySeal.layerTest()).pipe(
+const root = Kin.layer.pipe(
   Layer.provideMerge(kinHostDependencies),
   Layer.provideMerge(Chat.layer),
   Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
-  Layer.provideMerge(
-    Layer.merge(PendingActions.layer, PendingActions.ledgerLayer).pipe(
-      Layer.provideMerge(Audit.layer),
-    ),
-  ),
   Layer.provideMerge(database),
 );
 

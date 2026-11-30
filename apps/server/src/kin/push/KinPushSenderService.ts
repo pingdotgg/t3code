@@ -28,8 +28,6 @@ export class KinPushSender extends Context.Service<
     readonly notify: (
       notification: KinPushNotification,
     ) => Effect.Effect<Fiber.Fiber<KinPushOutcome>>;
-    /** Sends every push an approver key change still owes, then settles it. Returns how many. */
-    readonly flushKeyPushes: Effect.Effect<number>;
     /**
      * Call after a commit that may have settled what pushes told people of: each one that no longer
      * needs its person is withdrawn from their phones, batched per person. Never fails.

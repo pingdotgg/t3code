@@ -27,7 +27,6 @@ import * as NodePath from "node:path";
 import { pairSession } from "../auth/ProofKeySessions.testkit.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import * as RetiredActions from "../approvals/retiredActions.ts";
 import { KinConnections } from "../connections/ConnectionsService.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as Provision from "../lead/KinLeadProvision.ts";
@@ -42,7 +41,7 @@ import { KinIdentity } from "./KinIdentity.ts";
 import * as RefreshHub from "./KinRefreshHub.ts";
 import { announceRefreshes, subscribeRefreshes } from "./refreshes.ts";
 
-const layer = Layer.mergeAll(Provision.layer, RetiredActions.hostLayer).pipe(
+const layer = Provision.layer.pipe(
   Layer.provideMerge(RefreshHub.layer),
   Layer.provideMerge(Sqlite.layerMemory),
   Layer.provideMerge(ServerSettings.layerTest({})),

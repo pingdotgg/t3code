@@ -1,7 +1,5 @@
 import {
-  KinActionTarget,
   KinLevel,
-  type KinActionId,
   type KinAgentId,
   KinChatId,
   type KinOrgId,
@@ -18,29 +16,19 @@ import { ownerLevel, ownerLevelSql } from "../people/KinAccess.ts";
 import { CHAT_ANSWER_TAGS } from "./Audience.ts";
 import { restrictedSql } from "./Reach.ts";
 
-// Approvals import this module, so it must not reach the chat service.
-
 const ORDER: ReadonlyArray<KinLevel> = ["L0", "L1", "L2", "L3"];
 export const atLeast = (level: KinLevel, required: KinLevel) =>
   ORDER.indexOf(level) >= ORDER.indexOf(required);
 
 export class KinLevelRefused extends Schema.TaggedError<KinLevelRefused>()("KinLevelRefused", {
-  reason: Schema.Literals([
-    "not_a_lead",
-    "conflict",
-    "not_found",
-    // Lowering must go down, raising must go up (a chat at most to its base).
-    "invalid_level",
-    // No claimed, owner-granted `set_level` action backs the raise.
-    "not_granted",
-  ]),
+  reason: Schema.Literals(["not_a_lead", "conflict", "not_found", "invalid_level"]),
 }) {}
 
 const decodeLevel = Schema.decodeUnknownEffect(KinLevel);
 
 /**
  * What a lead may do in a chat its owner placed it in: post, ping and start work. Merges and other
- * privileged actions still need the owner's signed approval.
+ * privileged actions are not granted by this level.
  */
 const OWNER_PLACED_LEVEL: KinLevel = "L2";
 
@@ -352,8 +340,7 @@ const activeLead = Effect.fn("KinLevels.activeLead")(function* (input: {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* query("KinLevels.activeLead")(sql<{
     level: string;
-    owner: string;
-  }>`SELECT l.level, a.owner_person_id AS owner FROM kin_leads l
+  }>`SELECT l.level FROM kin_leads l
     JOIN kin_agents a ON a.org_id = l.org_id AND a.agent_id = l.agent_id
     WHERE l.org_id = ${input.orgId} AND l.agent_id = ${input.agentId}
       AND a.role = 'lead' AND a.retired_at IS NULL
@@ -361,7 +348,6 @@ const activeLead = Effect.fn("KinLevels.activeLead")(function* (input: {
   if (row === undefined) return yield* new KinLevelRefused({ reason: "not_a_lead" });
   return {
     level: yield* decode("KinLevels.activeLead")(row.level),
-    owner: row.owner,
   };
 });
 
@@ -438,98 +424,6 @@ export const lower = Effect.fn("KinLevels.lower")(function* (input: {
         if (updated.length === 0) return yield* new KinLevelRefused({ reason: "conflict" });
       }
       return { from: current, to: input.level };
-    }),
-  );
-});
-
-/**
- * Whether the owner may ask to raise: the lead to any higher level, or a chat's cap back up to at
- * most its base (the lead's level, or L2 where its owner placed it). Raising always needs the
- * owner's signed grant on top.
- */
-export const checkRaise = Effect.fn("KinLevels.checkRaise")(function* (input: {
-  readonly orgId: KinOrgId;
-  readonly agentId: KinAgentId;
-  readonly chatId?: KinChatId | undefined;
-  readonly level: KinLevel;
-}) {
-  const lead = yield* activeLead(input);
-  if (input.chatId === undefined) {
-    if (atLeast(lead.level, input.level))
-      return yield* new KinLevelRefused({ reason: "invalid_level" });
-    return { from: lead.level };
-  }
-  const { cap, ownerPlaced } = yield* chatCap({ ...input, chatId: input.chatId });
-  const base = chatBase(lead.level, ownerPlaced);
-  const current = cap === undefined || atLeast(cap, base) ? base : cap;
-  if (atLeast(current, input.level) || !atLeast(base, input.level))
-    return yield* new KinLevelRefused({ reason: "invalid_level" });
-  return { from: current, base };
-});
-
-const decodeTarget = Schema.decodeUnknownEffect(Schema.fromJsonString(KinActionTarget));
-
-/**
- * Applies an owner-granted `set_level` raise. Only the executor's handler calls it, for an action
- * it claimed: every write below also requires that claim, so no other path can raise a level.
- */
-export const raiseByGrant = Effect.fn("KinLevels.raiseByGrant")(function* (input: {
-  readonly orgId: KinOrgId;
-  readonly actionId: KinActionId;
-}) {
-  const sql = yield* SqlClient.SqlClient;
-  const run = query("KinLevels.raiseByGrant");
-  return yield* inTransaction("KinLevels.raiseByGrant")(
-    Effect.gen(function* () {
-      // Only what was requested; whether it may apply is decided by the guarded write below.
-      const [action] = yield* run(sql<{ targetJson: string }>`
-        SELECT target_json AS "targetJson" FROM kin_pending_actions
-        WHERE org_id = ${input.orgId} AND action_id = ${input.actionId} AND kind = 'set_level'
-        ORDER BY action_id`);
-      if (action === undefined) return yield* new KinLevelRefused({ reason: "not_granted" });
-      const target = yield* decodeTarget(action.targetJson).pipe(
-        Effect.mapError(toPersistenceDecodeError("KinLevels.raiseByGrant")),
-      );
-      if (target._tag !== "level") return yield* new KinLevelRefused({ reason: "not_granted" });
-      const ref = { orgId: input.orgId, agentId: target.agentId };
-      const lead = yield* activeLead(ref);
-      // This target, claimed (executing, one open execution) under a consumed grant that the
-      // lead's own owner signed; another person's grant never applies.
-      const claimed = sql`EXISTS (
-        SELECT 1 FROM kin_pending_actions p
-        JOIN kin_executions x ON x.org_id = p.org_id AND x.action_id = p.action_id
-          AND x.finished_at IS NULL
-        JOIN kin_grants g ON g.org_id = x.org_id AND g.grant_id = x.grant_id
-          AND g.action_id = p.action_id AND g.revision = p.revision AND g.consumed_at IS NOT NULL
-        WHERE p.org_id = ${input.orgId} AND p.action_id = ${input.actionId}
-          AND p.kind = 'set_level' AND p.state = 'executing'
-          AND p.target_json = ${action.targetJson} AND g.approver_human_id = ${lead.owner})`;
-      const now = yield* Clock.currentTimeMillis;
-      const raise = yield* checkRaise({ ...ref, chatId: target.chatId, level: target.level });
-      const { from } = raise;
-      if (target.chatId === undefined) {
-        const updated = yield* run(sql`UPDATE kin_leads SET level = ${target.level},
-            level_since = ${now}
-          WHERE org_id = ${input.orgId} AND agent_id = ${target.agentId}
-            AND level = ${from} AND ${claimed}
-          RETURNING agent_id`);
-        if (updated.length === 0) return yield* new KinLevelRefused({ reason: "not_granted" });
-        return { agentId: target.agentId, from, to: target.level };
-      }
-      // Back at its base, the chat follows the lead again.
-      const written =
-        target.level === ("base" in raise ? raise.base : lead.level)
-          ? yield* run(sql`DELETE FROM kin_chat_levels
-              WHERE org_id = ${input.orgId} AND agent_id = ${target.agentId}
-                AND chat_id = ${target.chatId} AND ${claimed}
-              RETURNING chat_id`)
-          : yield* run(sql`UPDATE kin_chat_levels SET level = ${target.level},
-                level_since = ${now}
-              WHERE org_id = ${input.orgId} AND agent_id = ${target.agentId}
-                AND chat_id = ${target.chatId} AND level = ${from} AND ${claimed}
-              RETURNING chat_id`);
-      if (written.length === 0) return yield* new KinLevelRefused({ reason: "not_granted" });
-      return { agentId: target.agentId, from, to: target.level };
     }),
   );
 });

@@ -3,11 +3,10 @@ import { KIN_RULES_COPY } from "@t3tools/client-runtime/kin/kinRules";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
 
 import { pageRoute, sheetRoute } from "../layout/route-options";
-import { KinApprovalsScreen } from "./approvals/KinApprovalsScreen";
 import { KinAgentsScreen } from "./KinAgentsScreen";
 import { KinAppearanceScreen } from "./KinAppearanceScreen";
 import { KinChatScreen } from "./KinChatScreen";
-import { KinChatsScreen } from "./KinChatsScreen";
+import { KinChatsScreen, KinCompanyChatsScreen } from "./KinChatsScreen";
 import { KinClientScreen } from "./KinClientScreen";
 import { KinBankSenderAddScreen } from "./KinBankSenders";
 import { KinBillSenderAddScreen } from "./KinBillSenders";
@@ -466,9 +465,9 @@ export const KIN_SCREENS = {
     screen: KinGroupFormScreen,
     options: sheetRoute({ detent: "full", android: "fullScreen" }),
   }),
-  KinApprovals: createNativeStackScreen({
-    screen: KinApprovalsScreen,
-    linking: "kin/:environmentId/:orgId/approvals",
-    options: pageRoute({ title: "Approvals" }),
+  KinCompanyChats: createNativeStackScreen({
+    screen: KinCompanyChatsScreen,
+    linking: "kin/:environmentId/:orgId/chats",
+    options: pageRoute({ title: "Chats" }),
   }),
 };

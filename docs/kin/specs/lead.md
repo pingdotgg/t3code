@@ -1,6 +1,6 @@
 # Lead spec
 
-Status: draft, 7 Nov 2026. Covers DESIGN.md sections 3, 4 (the `Memory` interface and how the lead reads and writes kin-memory), 10, and section 12 gaps 1, 2, 3 and 6. Dreaming, routine scheduling, GitHub events and the memory secret scanner belong to the triggers spec. Pending actions and grants belong to the approvals spec. Chat records and RPC belong to the chat spec.
+Status: draft, 7 Nov 2026. Covers DESIGN.md sections 3, 4 (the `Memory` interface and how the lead reads and writes kin-memory), 10, and section 12 gaps 1, 2, 3 and 6. Dreaming, routine scheduling, GitHub events and the memory secret scanner belong to the triggers spec. Phone signatures are retired; see [compatibility](./approvals.md). Chat records and RPC belong to the chat spec.
 
 ## Goal
 
@@ -199,18 +199,17 @@ export const KinEvent = Schema.Union([
 
 Events carry references, not bodies. The lead reads the message or payload through its tools, so the queue never holds large or secret text. A `github` event's `deliveryId` is the watch's trigger key (`poll:<key>`) and its `dedupeKey`; `scheduledTaskId` and `webhookDeliveryId` appear only on events the retired App webhook queued. Other kinds use `KinTriggerFired.fireId`. The `deferral.due.subject` union directly mirrors the triggers spec’s deferral (including `phase`), reminder and followup subjects, plus `scheduled_task` (`itemId`, `runId`) for a scheduled run; `lateByMs` is a non-negative integer.
 
-| Source                                                                         | Event             | Producer                                                  |
-| ------------------------------------------------------------------------------ | ----------------- | --------------------------------------------------------- |
-| A person posts in a chat the lead is in                                        | `chat.message`    | this spec (`ChatWake`), for the lead the floor would pick |
-| A tap on a widget                                                              | `widget.action`   | this spec (`ChatWake`)                                    |
-| The owner's GitHub watch                                                       | `github`          | triggers spec                                             |
-| `once` trigger on a deferral                                                   | `deferral.due`    | triggers spec                                             |
-| `fixed_time` routine                                                           | `routine`         | triggers spec (content below)                             |
-| `interval` watchdog                                                            | `watchdog`        | triggers spec                                             |
-| Tasks a lead delegated end                                                     | `task.finished`   | this spec (`TaskWake`)                                    |
-| The owner gives a lead a Work entry, or closes or takes back one it holds open | `record.changed`  | this spec (`KinRecords`)                                  |
-| Executor finishes or a grant expires                                           | `action.resolved` | approvals spec                                            |
-| Stop switch turned off                                                         | `resume`          | this spec                                                 |
+| Source                                                                         | Event            | Producer                                                  |
+| ------------------------------------------------------------------------------ | ---------------- | --------------------------------------------------------- |
+| A person posts in a chat the lead is in                                        | `chat.message`   | this spec (`ChatWake`), for the lead the floor would pick |
+| A tap on a widget                                                              | `widget.action`  | this spec (`ChatWake`)                                    |
+| The owner's GitHub watch                                                       | `github`         | triggers spec                                             |
+| `once` trigger on a deferral                                                   | `deferral.due`   | triggers spec                                             |
+| `fixed_time` routine                                                           | `routine`        | triggers spec (content below)                             |
+| `interval` watchdog                                                            | `watchdog`       | triggers spec                                             |
+| Tasks a lead delegated end                                                     | `task.finished`  | this spec (`TaskWake`)                                    |
+| The owner gives a lead a Work entry, or closes or takes back one it holds open | `record.changed` | this spec (`KinRecords`)                                  |
+| Stop switch turned off                                                         | `resume`         | this spec                                                 |
 
 `ChatWake` subscribes to every organization on `KinChatHub` and wakes mentioned leads, else the chat's first lead, as the floor manager does. It covers direct chats only, since a lead can't reply in a group until CHAT-11. Agent and system posts never wake a lead. Event ids derive from the message and lead, so a replay collapses. Posts made while the server was down never reach the hub, so on startup it re-enqueues, per organization, human posts from the last 24 hours that came after the lead's last post in that chat. `subscribeAll` is server-only: a source guard in `ChatWake.test.ts` keeps it out of tools and transports.
 
@@ -328,7 +327,7 @@ Agent bearer tokens are endpoint-bound: they authenticate only on `/kin/mcp` and
 
 The `/kin/mcp` endpoint serves Kin's tools and some of T3's. An owner-only thread also lists the T3 tools in `LEAD_T3_TOOLS` (`t3Tools.ts`: `delegate_task`, projects, worktrees, PR links, browser and devices); a shared thread lists none. Scheduling, new top-level threads, secret requests and environment links are never listed, so a lead can't start work outside Kin's chats.
 
-**New** `apps/server/src/kin/lead/mcp/tools.ts` and `handlers.ts`, served on Kin's own `/kin/mcp` endpoint (set up in CHAT-7 and shared with the approvals spec), not in upstream's `layerTools`. Registered Kin agent threads are given that endpoint, but only registered lead threads see the lead toolkit; each call is checked with `KinIdentity.resolveAgent`, binding the server-resolved `McpInvocationContext.thread.threadId` to the persisted running wake-up's current non-terminal run, rejecting subagents. Other threads never see these tools, so `AgentContextBudget.test.ts` stays unchanged. Each handler derives `{ orgId, agentId }` from that identity and `wakeupId` from its matching running database row, never from tool input, so a lead can't act for another organization.
+**New** `apps/server/src/kin/lead/mcp/tools.ts` and `handlers.ts`, served on Kin's own `/kin/mcp` endpoint (set up in CHAT-7), not in upstream's `layerTools`. Registered Kin agent threads are given that endpoint, but only registered lead threads see the lead toolkit; each call is checked with `KinIdentity.resolveAgent`, binding the server-resolved `McpInvocationContext.thread.threadId` to the persisted running wake-up's current non-terminal run, rejecting subagents. Other threads never see these tools, so `AgentContextBudget.test.ts` stays unchanged. Each handler derives `{ orgId, agentId }` from that identity and `wakeupId` from its matching running database row, never from tool input, so a lead can't act for another organization.
 
 | Tool                | Input (sketch)                                                                                             | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -520,13 +519,13 @@ Events: owner message (#direct), 20 × github push GLDRoger/t3code
 
 ### Permissions (DESIGN 10)
 
-The owner never sees levels. A lead works where its owner put it: in its direct chat with its owner (`kin_leads.owner_chat_id`, a `direct` chat whose `direct_key` is `<lead owner's person id>:<agentId>`) and in any group whose active `owner` member is the lead's owner while the lead is an active member, it posts, pings, reacts, starts workers and asks for draft-PR work. Merges and every other privileged action still need the owner's signed grant (section 9); asking for a merge isn't open to a lead at all, so it says the PR is ready and the owner merges.
+The owner never sees levels. A lead works where its owner put it: in its direct chat with its owner (`kin_leads.owner_chat_id`, a `direct` chat whose `direct_key` is `<lead owner's person id>:<agentId>`) and in any group whose active `owner` member is the lead's owner while the lead is an active member, it posts, pings, reacts, starts workers and asks for draft-PR work. A lead cannot request or carry out a code merge. It can say the PR is ready; the owner merges on GitHub.
 
-Inside, the server keeps the levels as the gate (`KinLevels.ts`, `LevelGate.ts`). Leads are stored at L0. For a call that targets a chat the effective level is `min(base, cap)`: `base` is the lead's level, raised to L2 in a chat its owner placed it in (`OWNER_PLACED_LEVEL`, computed from stored membership on every call, never from tool input), and `cap` is that chat's `kin_chat_levels` row if there is one. Calls without a chat use the lead's own level. A wake-up works at no more than where it came from (`KinLevels.wakeupLevel`): its lane's level, capped for due work (deferrals, reminders and scheduled runs) by the chat it was asked from, and for a request another lead passed on by the chat the owner wrote it in. The server derives that `origin` when the work comes due from the item's `source_event`, the event its `kin_defer` or `kin_schedule` call was made from (that event's chat, or the origin of the due wake-up it came from), never from tool input, and carries it on the `deferral.due` event; it is left off when it is the running lead's owner chat, so owner-asked deferrals run as before. An item whose source event isn't stored falls back to its own `chat`. Posts, cards, questions and reactions use the lower of the wake-up's level and the target chat's. Below L1 a post, card, question or reaction is refused with `not_allowed`, except in the owner's direct chat; below L2 `kin_delegate` and Work requests are refused; below L3 merge requests are refused before GitHub is read. A refusal is plain words and acts on nothing, so chats someone else owns, and every member context in wave 5, stay closed until the owner signs a raise. L3 is never a default.
+Inside, the server keeps the levels as the gate (`KinLevels.ts`, `LevelGate.ts`). Leads are stored at L0. For a call that targets a chat the effective level is `min(base, cap)`: `base` is the lead's level, raised to L2 in a chat its owner placed it in (`OWNER_PLACED_LEVEL`, computed from stored membership on every call, never from tool input), and `cap` is that chat's `kin_chat_levels` row if there is one. Calls without a chat use the lead's own level. A wake-up works at no more than where it came from (`KinLevels.wakeupLevel`): its lane's level, capped for due work (deferrals, reminders and scheduled runs) by the chat it was asked from, and for a request another lead passed on by the chat the owner wrote it in. The server derives that `origin` when the work comes due from the item's `source_event`, the event its `kin_defer` or `kin_schedule` call was made from (that event's chat, or the origin of the due wake-up it came from), never from tool input, and carries it on the `deferral.due` event; it is left off when it is the running lead's owner chat, so owner-asked deferrals run as before. An item whose source event isn't stored falls back to its own `chat`. Posts, cards, questions and reactions use the lower of the wake-up's level and the target chat's. Below L1 a post, card, question or reaction is refused with `not_allowed`, except in the owner's direct chat; below L2 `kin_delegate` and Work requests are refused. A refusal acts on nothing. The chat's effective level does not authorize a code merge.
 
 Memory follows the running wake-up's level (`KinLevels.wakeupLevel`). A wake-up at L2 writes to the default branch through the writer's PR. A wake-up at L0, one a chat the owner didn't place it in woke, writes and reads `kin/shadow/<agentId>`, so text from a chat the owner didn't vouch for never reaches the default branch. `Memory` resolves the view from the running wake-up's level, or the lead's own level when nothing runs, never from tool input.
 
-`set_level` is the only way a level changes. `kin.levels.raise` (owner only, `settings:write`) creates a `KinPendingAction { kind: "set_level" }` with the reserved requester `kin-promotion`; `KinPendingActions.create` refuses `set_level` from any other requester, and no agent tool creates a pending action, so nothing a lead writes changes its own permission. It applies only when the executor claims it under the owner's signed grant (`approvals/handlers/setLevel.ts`, `KinLevels.raiseByGrant`). `kin.levels.lower` applies at once and withdraws the raises it overtook; `kin.levels.get` (`orchestration:read`) reads the lead's level, caps and open raises. No client screen calls these. This replaces the earlier promotion ladder and the owner's "shadow week in groups only" (owner, 10 Nov 2026).
+`kin.levels.get` reads the stored agent level and chat caps; `kin.levels.lower` lowers them immediately. Both keep their existing owner-level gate. `kin.levels.raise` refuses as retired, and the old `pendingRaises` response field is always empty. No client screen calls these methods.
 
 ### Budget (gap 2)
 
@@ -554,7 +553,7 @@ Budget RPC payloads (wiring in LEAD-10 through `kinRpcs.ts`): `kin.budget.get` u
 
 1. Sets `paused` first, so nothing new starts: the runner claims nothing and dreams wait.
 2. Interrupts the active run on every lead thread and on the current thread of every running dream, plus `stopDelegatedTasks` on each. Routines (step 3) and lead runs stop side by side. Each thread is stopped independently; one failure does not skip the others, and the fan-out fails once all have run. A wake-up whose run ends this way returns its events with `release({ countAttempt: false, notBefore: now + pause poll interval })`, so no attempt is spent. A pause that lands while the runner is launching is caught by a recheck right after the launch or send. A dream that sees the pause after any turn or after its push fails and deletes its branch, so nothing it wrote is merged.
-3. Tells the triggers spec (`KinRoutines.pauseAll(orgId)`) and the approvals spec (the executor checks `KinStop.isPaused` before every run and refuses).
+3. Tells the triggers spec (`KinRoutines.pauseAll(orgId)`).
 4. Posts "Kin is paused. Nothing runs until you resume." to the owner's direct chat.
 
 Pause with steps 2 and 3, and resume with `resumeAll`, hold a per-org lock, so a resume during a slow fan-out runs after it and routines end unpaused.
@@ -627,20 +626,19 @@ Upstream files touched, one line each:
 
 ## Interfaces to other specs
 
-| This spec provides                                                            | Used by                                                            |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `KinEventQueue.enqueue(event)`                                                | chat, triggers, approvals                                          |
-| `KinStop.isPaused(orgId)`, `kin.org.get` / `kin.org.pause` / `kin.org.resume` | approvals (executor), triggers (routines, dreams), mobile (switch) |
-| `KinBudget.admit(orgId, priority)`                                            | triggers (dreaming at P4)                                          |
-| `Memory.query`, cache change stream, per-org write semaphore                  | triggers (watchdogs, deferral scheduling, dreaming, secret scan)   |
-| `KinLevels.effectiveLevel(orgId, agentId, chatId?)`                           | approvals and tools (refuse what the chat doesn't allow)           |
+| This spec provides                                                            | Used by                                                          |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `KinEventQueue.enqueue(event)`                                                | chat and triggers                                                |
+| `KinStop.isPaused(orgId)`, `kin.org.get` / `kin.org.pause` / `kin.org.resume` | triggers (routines, dreams), mobile (switch)                     |
+| `KinBudget.admit(orgId, priority)`                                            | triggers (dreaming at P4)                                        |
+| `Memory.query`, cache change stream, per-org write semaphore                  | triggers (watchdogs, deferral scheduling, dreaming, secret scan) |
+| `KinLevels.effectiveLevel(orgId, agentId, chatId?)`                           | tools (refuse what the chat doesn't allow)                       |
 
-| This spec needs                                                                                         | From      |
-| ------------------------------------------------------------------------------------------------------- | --------- |
-| `KinChatService.postAgentMessage`, owner direct chat id, widget update in place, `widget.action` events | chat      |
-| `KinPendingAction`, `set_level` grant                                                                   | approvals |
-| `MemorySecretScan.check`, `KinRoutines.pauseAll`, routine and deferral fires routed into `enqueue`      | triggers  |
-| Pause switch UI and lock screen action                                                                  | mobile    |
+| This spec needs                                                                                         | From     |
+| ------------------------------------------------------------------------------------------------------- | -------- |
+| `KinChatService.postAgentMessage`, owner direct chat id, widget update in place, `widget.action` events | chat     |
+| `MemorySecretScan.check`, `KinRoutines.pauseAll`, routine and deferral fires routed into `enqueue`      | triggers |
+| Pause switch UI and lock screen action                                                                  | mobile   |
 
 ## Security notes
 
@@ -649,7 +647,7 @@ Upstream files touched, one line each:
 - `rules.md` cannot be written by any lead or dream.
 - Only an owner-only turn that has read no outside text gets a shell, and with it the owner's `gh` login; so do the tasks it delegates, for as long as it would. A shared turn or one that read outside text has Kin tools only. The Kin server on the Kin host runs as a dedicated `kin` user, never the owner's account, so the shell reaches only what `kin` holds: the owner's GitHub login connected from the phone and the memory repo deploy key (triggers spec, "Running on the Kin host"). Branch protection on the memory repo's `main` (pull request and `memory-check`, no deploy-key bypass) stays as a second wall around that key (`ops/kin/host/README.md`).
 - Events carry references, so GitHub text and message text don't sit in the queue.
-- Stopping is open to the owner at any time without a signature. Widening what a lead may do needs a signed grant.
+- Stopping is available to the owner. No agent can change its own permission level.
 
 ## Tests and acceptance criteria
 
@@ -664,7 +662,7 @@ Upstream files touched, one line each:
 - `rules.md`: any write to it is rejected.
 - Failed wake-up: staged items are discarded; the journal records the failure.
 - Permissions: a new lead (stored at L0) posts in its owner's direct chat and in a group its owner owns; in a group someone else owns `kin_chat_post` is refused in plain words and nothing is posted. No refusal names a level.
-- Raising: `kin.levels.raise` leaves the level unchanged until the executor claims the owner-granted `set_level` action; `raiseByGrant` without that claim is refused. A member or a read-only session gets a permission error from every level method that changes something, and no Kin MCP tool reaches the level writers.
+- Level controls: reads and lowering retain their existing authority; raising refuses without writing. No Kin MCP tool reaches the level writers.
 - Stop: `kin.org.pause` interrupts a running lead and its delegated tasks within 5 s; new events stay queued; `resume` produces one `resume` wake-up; a member calling `kin.org.pause` gets a permission error.
 - Budget: with 15% left, a P3 event is deferred and a P0 event runs.
 - Restart: killing the server mid wake-up and restarting finishes the wake-up once, with no duplicate commit.
@@ -695,7 +693,7 @@ LEAD-10. **Budget.** Units from turn usage, daily reset in the owner's timezone,
 
 LEAD-11. **Stop switch.** `KinStop`, RPC methods with owner-only authorization, interrupt fan-out, resume event, expiry of old events. Depends on: LEAD-5, LEAD-9, CHAT-6. Done when: the stop tests pass. Owner: backend.
 
-LEAD-12. **Permission changes.** The owner-only `kin.levels` get, lower and raise methods, the signed `set_level` pending action and its handler. Depends on: LEAD-8, APPR-4. Done when: the level-control tests pass. Owner: backend.
+LEAD-12. **Permission changes.** Gated level reads and lowering remain. Signed raises are retired. The level-control tests cover the owner gate and the refused raise.
 
 LEAD-13. **Routine content.** Morning and evening templates, data gathering (cache, open PRs, CI state, tasks, budget), and an end-to-end test that a `routine` event yields one message of at most 12 lines with its widgets. Depends on: LEAD-6, LEAD-8, LEAD-10. Done when: that test passes against fixture memory. Owner: backend.
 
@@ -715,14 +713,14 @@ LEAD-14. Withdrawn (owner, 10 Nov 2026): there is no shadow week to rehearse.
 - Should the lead instructions be written as `AGENTS.md` and `CLAUDE.md` into the read checkout (excluded through `.git/info/exclude`) so the CLIs load it into their system context, which caches better than the first message? It works for Claude Code and Codex but not every provider.
 - The unit weights (0.1 cached, 4 output) and the default limits are guesses. Set them after one pilot week.
 - Which privileged kinds besides merge should a lead ever be able to ask for (deploy, release)? Today a lead can't ask for a merge; it tells the owner the PR is ready.
-- Task ids for dependencies in the chat, approvals and triggers specs are named by subject here. Swap in the real ids once those specs are written.
+- Task ids for dependencies in the chat and triggers specs are named by subject here. Swap in the real ids once those specs are written.
 - The lead's thread shows in T3's thread list under its "Kin · <org> · <lead>" project. Hide it, or leave it as the lead's readable log?
 
 ### LEAD-3 integration boundaries
 
 `MemoryWriterAuthority.resolve` is runner-only: resolve organization, wake-up, active lead, level, timestamps, timezone and event provenance from same-organization rows inside the runner's transaction. Never expose this context as tool input. Owner-confirmed sources must be verified there; absent a source, provenance is the lead's agent id. `MemoryWriterHooks.notify` consumes checkout, conflict and secret-block notices without chat transport coupling.
 
-`KinSecretScan` is deliberately supplied separately. `secretScan.layer` supplies the TRIG-16 scanner and reads the owner-signed allowlist; there is no no-findings production stub. Any finding or scanner failure blocks the whole commit. TRIG-16 must preserve this fail-closed interface: `scan({ orgId, files: ReadonlyArray<{ path: string; content: Uint8Array }> })` returns `{ path, ruleId, line }[]`, with typed `KinSecretScanError`.
+`KinSecretScan` is deliberately supplied separately. `secretScan.layer` supplies the TRIG-16 scanner and reads the stored allowlist; there is no no-findings production stub. Any finding or scanner failure blocks the whole commit. TRIG-16 must preserve this fail-closed interface: `scan({ orgId, files: ReadonlyArray<{ path: string; content: Uint8Array }> })` returns `{ path, ruleId, line }[]`, with typed `KinSecretScanError`.
 
 `commitWakeup` builds TRIG-12's sectioned `INDEX.md` from the hash-verified recorded tree plus staged files, read history, the server clock and the owner's time zone, in the same wake-up commit. The read-side rebuild is display-only; no read-checkout text is trusted. K011 adds the SQLite branch anchors required by the writer. Prepare, stage and commit hold the per-organization writer lock one call at a time, so leads' wake-ups interleave between calls. A staged change keeps the branch head it was validated at; when another commit landed since, `commitWakeup` validates every change again at the new head, supersession and duplicate ids included, and refuses with `MemorySyncConflict` rather than overwrite. Retries and recovery find the wake-up's existing commit by its subject (`kin(<agentId>): wake-up <wakeupId>`) in history since the wake-up started, not at the branch head, which another lead may have moved; failed pushes retain local commits, and failures discard uncommitted files. Journal additions use `appendJournal`, never replacement through `stage`.
 

@@ -365,50 +365,6 @@ export const KIN_PLACES = [
     "form": false
   },
   {
-    "id": "approvals",
-    "name": "Approve what an agent wants to do",
-    "web": [
-      "home",
-      "section:Waiting on you",
-      "chat",
-      "card:Approval"
-    ],
-    "phone": [
-      "tab:chats",
-      "KinWaiting",
-      "card:Approval"
-    ],
-    "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "none",
-      "member": "none"
-    },
-    "note": "Waiting on you lists each approval on both; the phone shows the card right there, the web opens the chat it is in.",
-    "form": false
-  },
-  {
-    "id": "approval-phones",
-    "name": "The phones that approve with Face ID",
-    "web": [
-      "settings",
-      "section:Approvals"
-    ],
-    "phone": [
-      "SettingsKin",
-      "KinThisPhone",
-      "KinApprovals"
-    ],
-    "roles": {
-      "owner": "both",
-      "co_owner": "both",
-      "lead": "none",
-      "member": "none"
-    },
-    "note": "",
-    "form": false
-  },
-  {
     "id": "send-mail",
     "name": "Send or reply to mail, confirmed on a card",
     "web": [

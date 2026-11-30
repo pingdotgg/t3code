@@ -40,7 +40,7 @@ import * as NodeOS from "node:os";
 import packageJson from "../../../package.json" with { type: "json" };
 import { ServerConfig } from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
-import { ownerPrivateChat } from "../chat/executionNotices.ts";
+import { ownerPrivateChat } from "../chat/ownerPrivateChat.ts";
 import { KinChatHub } from "../chat/KinChatHub.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import { KinChatService } from "../chat/KinChatService.ts";

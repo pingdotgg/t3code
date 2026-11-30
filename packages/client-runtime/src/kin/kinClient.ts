@@ -1,10 +1,8 @@
 import {
   KIN_PULSE_LATER_SENSES,
-  KIN_APPROVAL_WS_METHODS,
   KIN_CHAT_WS_METHODS,
   KIN_PEOPLE_WS_METHODS,
   type EnvironmentId,
-  type KinApprovalsOrgInput,
   type KinBillsListInput,
   type KinChatHistoryInput,
   type KinChatId,
@@ -186,12 +184,6 @@ export function makeKinClient<R, ER>(
     label: "kin:history:read",
     tag: KIN_CHAT_WS_METHODS.chatHistory,
   });
-
-  const approverKeysRead = createKinRpcCommand(runtime, {
-    label: "kin:approver-keys:read",
-    tag: KIN_APPROVAL_WS_METHODS.listKeys,
-  });
-  const readApproverKeys = kinGuardedRead(approverKeysRead);
 
   const leadsRead = createKinRpcCommand(runtime, {
     label: "kin:leads:read",
@@ -676,21 +668,6 @@ export function makeKinClient<R, ER>(
       refreshTrigger: createKinDirectoryTrigger(runtime),
     }),
     leads,
-    /** The org's keys that can approve, and recent changes; a phone finds its own by thumbprint. */
-    approverKeys: createEnvironmentQueryAtomFamily(runtime, {
-      label: "kin:approver-keys",
-      execute: Effect.fn("KinClient.approverKeys")(function* (input: KinApprovalsOrgInput) {
-        return yield* readApproverKeys(input);
-      }),
-      staleTimeMs: 10_000,
-      // Not kept across sessions: a reconnect reads it again once, by itself.
-    }),
-    approverKeysRead,
-    approverKeyRevoke: createKinRpcCommand(runtime, {
-      label: "kin:approver-key:revoke",
-      tag: KIN_APPROVAL_WS_METHODS.revokeKey,
-      concurrency: { mode: "singleFlight", key: ({ input }) => input.thumbprint },
-    }),
     leadCreate: createKinRpcCommand(runtime, {
       label: "kin:lead:create",
       tag: "kin.lead.create",

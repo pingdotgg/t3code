@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   KIN_PUSH_KEPT_MS,
-  KinActionId,
   KinChatId,
   type KinMemberId,
   type KinMessageId,
@@ -20,8 +19,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ApproverKeys } from "../approvals/ApproverKeys.ts";
-import { KinPendingActions } from "../approvals/PendingActions.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { withLinks } from "../chat/messageLinks.ts";
 import { memberReads } from "../chat/sharing.ts";
@@ -32,7 +29,6 @@ import { canHearRecord } from "../work/recordComments.ts";
 export const chatTopic = (chatId: KinChatId) => `c:${chatId}` as KinPushTopic;
 export const cardTopic = (widgetId: KinWidgetId) => `w:${widgetId}` as KinPushTopic;
 export const questionTopic = (questionId: string) => `q:${questionId}` as KinPushTopic;
-export const approvalTopic = (actionId: KinActionId) => `a:${actionId}` as KinPushTopic;
 export const taskTopic = (key: KinRecordKey | string) => `r:${key}` as KinPushTopic;
 export const noticeTopic = (messageId: KinMessageId) => `f:${messageId}` as KinPushTopic;
 export const troubleTopic = (cause: string) => `t:${cause}` as KinPushTopic;
@@ -91,8 +87,6 @@ const PRUNE_BATCHES = 20;
 export const makeKinPushTopics = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const chats = yield* KinChatRepository;
-  const actions = yield* KinPendingActions;
-  const keys = yield* ApproverKeys;
   const provide = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     Effect.provideService(effect, SqlClient.SqlClient, sql);
 
@@ -223,7 +217,7 @@ export const makeKinPushTopics = Effect.gen(function* () {
 
   /**
    * Whether the topic of `row` still needs its person, from the rows as they are now. A notice
-   * (`r:` `f:` `t:`) from a chat message is settled once read; a card, question or approval once
+   * (`r:` `f:` `t:`) from a chat message is settled once read; a card or question once
    * decided, read or not.
    */
   const stands = Effect.fn("KinPushTopics.stands")(function* (
@@ -281,11 +275,8 @@ export const makeKinPushTopics = Effect.gen(function* () {
             return true;
         return false;
       }
-      case "a": {
-        const action = yield* actions.get({ orgId, actionId: KinActionId.make(id) });
-        if (Option.isNone(action) || action.value.state !== "awaiting_approval") return false;
-        return (yield* keys.activeApprovers(orgId)).includes(personId);
-      }
+      case "a":
+        return false;
       case "t": {
         const [open] = yield* sql`SELECT 1 FROM kin_troubles
           WHERE org_id = ${orgId} AND cause = ${id} AND closed_at IS NULL`;

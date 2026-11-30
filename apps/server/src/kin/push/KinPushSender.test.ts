@@ -37,13 +37,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SessionStore from "../../auth/SessionStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
-import * as ApproverKeys from "../approvals/ApproverKeys.ts";
-import * as KeySeal from "../approvals/KeySeal.ts";
-import * as Audit from "../approvals/Audit.ts";
-import { KinAttestationTrust } from "../approvals/attestation/AttestationTrust.ts";
-import { KinKeyNotices } from "../approvals/ExecutionNotices.ts";
-import * as GrantPorts from "../approvals/GrantPorts.ts";
-import * as PendingActions from "../approvals/PendingActions.ts";
 import { layerKinAuthTest, repairProofKey } from "../auth/ProofKeySessions.testkit.ts";
 import * as Repository from "../chat/KinChatRepository.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
@@ -132,19 +125,8 @@ const buildOn = <A, E, R>(
     Layer.provideMerge(
       Layer.mergeAll(Devices.layer, layerTrusting, apns.layer, fcm.layer, DesktopNotices.layer),
     ),
-    Layer.provideMerge(ApproverKeys.layer),
     Layer.provide(MemoryCache.layer),
     Layer.provideMerge(Repository.layer),
-    Layer.provideMerge(PendingActions.layer),
-    Layer.provideMerge(Audit.layer),
-    Layer.provide(Layer.succeed(KinAttestationTrust, { load: () => Effect.die("unused") })),
-    Layer.provide(KeySeal.layerTest()),
-    Layer.provide(
-      Layer.mergeAll(
-        GrantPorts.orgRolesLayer,
-        Layer.succeed(KinKeyNotices, { changed: () => Effect.void }),
-      ),
-    ),
     Layer.provide(
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("env_kin")),
@@ -330,89 +312,6 @@ const categories = (sent: ReadonlyArray<KinApnsPush>) =>
   sent.map((push) => (push.payload as { aps: { category: string } }).aps.category);
 
 describe("KinPushSender", () => {
-  it.effect("sends approval pushes only to approvers' devices, with ids and fixed text", () => {
-    const apns = makeApns();
-    return Effect.gen(function* () {
-      const { sender, notify, sql } = yield* seed;
-      const actions = yield* PendingActions.KinPendingActions;
-      const { action } = yield* actions.create({
-        orgId,
-        kind: "merge_pull_request",
-        target: {
-          _tag: "pull_request",
-          host: "github.com",
-          repo: "GLDRoger/t3code",
-          number: 212,
-          mergeMethod: "squash",
-          deleteBranchAfter: false,
-        },
-        resolved: {
-          _tag: "pull_request",
-          headSha: "a".repeat(40),
-          base: "main",
-          head: "kin/fix-212",
-          title: "Fix the flaky payments test",
-          additions: 3,
-          deletions: 1,
-          files: 1,
-          checks: [],
-        },
-        targetDigest: "1".repeat(64),
-        reason: "Approve now, the token is ghp_secret",
-        requestedBy: { agentId: "lead", threadId: "thread-lead" },
-        provenance: {
-          startedBy: { humanId: member },
-          startedByRole: "member",
-          chain: [],
-          ceilingBelowOwner: true,
-        },
-        source: KinEventId.make("evt-212"),
-      } as unknown as PendingActions.KinPendingActionCreateInput);
-
-      // The send outlives the request that asked for it.
-      const handed = yield* Deferred.make<Fiber.Fiber<Sender.KinPushOutcome>>();
-      const request = yield* sender.notify({ _tag: "approval", orgId, actionId: action.id }).pipe(
-        Effect.flatMap((delivery) => Deferred.succeed(handed, delivery)),
-        Effect.andThen(Effect.never),
-        Effect.forkChild,
-      );
-      const delivery = yield* Deferred.await(handed);
-      yield* Fiber.interrupt(request);
-      const outcome = yield* Fiber.join(delivery);
-      assert.deepStrictEqual(outcome, { status: "ready", sent: 2, suppressed: 0, failed: 0 });
-      assert.deepStrictEqual(
-        apns.sent.map((push) => [push.token, push.environment]),
-        [
-          [ownerPhone, "development"],
-          [ownerTablet, "production"],
-        ],
-      );
-      assert.deepStrictEqual(apns.sent[0]?.payload, {
-        aps: {
-          alert: { title: "Approval needed", body: "Merge #212 is waiting on you" },
-          badge: 0,
-          category: "kin.approval",
-          sound: "default",
-        },
-        body: {
-          kin: 1,
-          orgId,
-          pendingActionId: action.id,
-          deepLink: `/kin/env_kin/org_01/actions/${encodeURIComponent(action.id)}`,
-        },
-      });
-      const wire = JSON.stringify(apns.sent.map((push) => push.payload));
-      for (const leaked of ["ghp_secret", "flaky payments", "a".repeat(40)])
-        assert.notInclude(wire, leaked);
-
-      // Once the approver's key session is revoked, nobody is an approver and nothing is sent.
-      yield* sql`UPDATE auth_sessions SET revoked_at = ${T} WHERE session_id = 'sess-key'`;
-      const after = yield* notify({ _tag: "approval", orgId, actionId: action.id });
-      assert.strictEqual(after.sent, 0);
-      assert.strictEqual(apns.sent.length, 2);
-    }).pipe(Effect.provide(build(apns)));
-  });
-
   it.effect("picks the category from the widget and routes only to who it awaits", () => {
     const apns = makeApns();
     return Effect.gen(function* () {
@@ -2066,43 +1965,6 @@ describe("KinPushSender", () => {
       }).pipe(Effect.provide(build(apns)));
     },
   );
-
-  it.effect("sends what a key change owes from its stored row to the owner, loud, and once", () => {
-    const apns = makeApns();
-    return Effect.gen(function* () {
-      const { sender, notify, sql } = yield* seed;
-      const notice = yield* postMessage(sql, "system", "posted", { chatId: "chat_dm" });
-      const body = `"Phone" (iOS) can now approve for Kin. It was set up on Sun 8 Nov, 00:00 UTC. ${"x".repeat(120)} If that wasn't you, remove it in Settings, then Approvals.`;
-      // As a key change's transaction leaves them: one with its chat notice, one with none.
-      yield* sql`INSERT INTO kin_key_pushes (org_id, thumbprint, change, body, message_id, owed_at)
-        VALUES ('org_01', ${"k".repeat(43)}, 'added', ${body}, ${notice}, ${NOW}),
-          ('org_01', ${"k".repeat(43)}, 'removed', 'Removed.', NULL, ${NOW + 1})`;
-      // The notice doesn't ring for itself: its key push says the same.
-      assert.strictEqual((yield* notify({ _tag: "message", orgId, messageId: notice })).sent, 0);
-
-      // 22:00 in New York: quiet hours, which a key change rings through.
-      yield* TestClock.setTime(NOW + 3 * 60 * 60 * 1000);
-      assert.strictEqual(yield* sender.flushKeyPushes, 2);
-      assert.deepStrictEqual(
-        apns.sent.map((push) => push.token),
-        [ownerPhone, ownerTablet, ownerPhone, ownerTablet],
-      );
-      assert.deepStrictEqual(alerts(apns.sent), [
-        { title: "Kin approvals", body },
-        { title: "Kin approvals", body },
-        { title: "Kin approvals", body: "Removed." },
-        { title: "Kin approvals", body: "Removed." },
-      ]);
-      assert.deepStrictEqual((apns.sent[0]!.payload as { body: unknown }).body, {
-        kin: 1,
-        orgId,
-        deepLink: "/kin/env_kin/org_01/approvals",
-      });
-      // Settled once sent, so the next start's pass sends nothing again.
-      assert.strictEqual(yield* sender.flushKeyPushes, 0);
-      assert.strictEqual(apns.sent.length, 4);
-    }).pipe(Effect.provide(build(apns)));
-  });
 
   it.effect("tells a person's taps on someone's tasks in one banner per mover, in no chat", () => {
     const apns = makeApns();
@@ -4004,6 +3866,13 @@ describe("KinPushSender withdrawals", () => {
       yield* notify({ _tag: "message", orgId, messageId: said });
       const card = yield* postWidget(sql, "deferral", { phase: "confirmed" }, [owner]);
       yield* notify({ _tag: "widget", orgId, widgetId: card });
+      const retired = "a:retired-approval" as KinPushTopic;
+      yield* sql`INSERT INTO kin_push_sent (org_id, person_id, topic, version, sent_at)
+        VALUES (${orgId}, ${owner}, ${retired}, 1, ${NOW})`;
+      yield* sql`ALTER TABLE kin_pending_actions RENAME TO legacy_pending_actions`;
+      assert.deepStrictEqual((yield* sender.reconcile(orgId, owner, [retired])).remove, [
+        { topic: retired, version: 1 },
+      ]);
       const shown = ["c:chat_pair", `w:${card}`, "c:chat_dm", "u:device-1"] as Array<KinPushTopic>;
       // Topics it never sent her it doesn't know: the phone decides on those by their age.
       assert.deepStrictEqual(yield* sender.reconcile(orgId, owner, shown), {

@@ -18,7 +18,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleUserIcon,
-  FingerprintIcon,
   HardDriveIcon,
   LayoutListIcon,
   SlidersHorizontalIcon,
@@ -35,7 +34,6 @@ import {
 import { useState } from "react";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
-import { ApprovalsSettings } from "../components/settings/ApprovalsSettings";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -98,7 +96,6 @@ const PAGE_ICON: Record<KinSettingsPage, LucideIcon> = {
   memory: BrainIcon,
   rules: ScrollTextIcon,
   company: Building2Icon,
-  approvals: FingerprintIcon,
   host: HardDriveIcon,
   recommendations: SlidersHorizontalIcon,
 };
@@ -160,7 +157,7 @@ export function KinSettingsButton() {
 
 /**
  * An old address of a page that moved into Kin's Settings (the app's Company details, Check-ins,
- * Connections and Approvals): opens Settings on it once Kin's host is known.
+ * and Connections): opens Settings on it once Kin's host is known.
  */
 export function KinSettingsMoved(props: {
   readonly page: KinSettingsPage;
@@ -384,8 +381,6 @@ function KinSettingsPageBody(props: {
       return <KinRulesPage key={target.orgId} {...target} />;
     case "company":
       return <KinCompanyPage />;
-    case "approvals":
-      return <ApprovalsSettings />;
     case "host":
       return <KinHostPage {...target} />;
     case "recommendations":

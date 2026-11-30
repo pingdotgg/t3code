@@ -54,6 +54,8 @@ describe("approval names", () => {
     });
     const decode = Schema.decodeUnknownExit(KinApprovalsRegisterKeyInput);
     expect(decode(input("A".repeat(8192)))._tag).toBe("Success");
+    expect(decode({ ...input("YWJj"), enrolmentVersion: 2 })._tag).toBe("Success");
+    expect(decode({ ...input("YWJj"), enrolmentVersion: 1 })._tag).toBe("Failure");
     expect(decode(input("A".repeat(8193)))._tag).toBe("Failure");
   });
 });

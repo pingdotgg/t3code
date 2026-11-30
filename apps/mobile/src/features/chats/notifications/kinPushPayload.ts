@@ -124,7 +124,9 @@ function landing(
  * `/kin/<environmentId>/<orgId>/(approvals|work)` or
  * `/kin/<environmentId>/<orgId>/people/<personId>/devices`; anything else is dropped.
  */
-function linkTarget(data: KinPushData): { environmentId: string; path: string } | null {
+function linkTarget(
+  data: KinPushData,
+): { environmentId: string; path: string; retiredApproval?: true } | null {
   const parts = data.deepLink.split("/");
   if (parts[0] !== "" || parts[1] !== "kin") return null;
   if (parts.length === 5 && parts[4] === "work") {
@@ -135,10 +137,7 @@ function linkTarget(data: KinPushData): { environmentId: string; path: string } 
   if (parts.length === 5 && parts[4] === "approvals") {
     const [environmentId, orgId] = parts.slice(2, 4).map(decodeSegment);
     if (!environmentId || orgId !== data.orgId) return null;
-    return {
-      environmentId,
-      path: `/kin/${encodeURIComponent(environmentId)}/${encodeURIComponent(orgId)}/approvals`,
-    };
+    return { environmentId, path: kinPath(environmentId, orgId, "chats"), retiredApproval: true };
   }
   if (parts.length === 7 && parts[4] === "people" && parts[6] === "devices") {
     const [environmentId, orgId, , personId] = parts.slice(2).map(decodeSegment);
@@ -160,13 +159,7 @@ function linkTarget(data: KinPushData): { environmentId: string; path: string } 
     return { environmentId, path: kinPath(environmentId, orgId, kind, id) };
   if (kind === "actions") {
     if (data.pendingActionId !== undefined && data.pendingActionId !== id) return null;
-    // MOB-8: open the `KinApproval` route (this link, re-encoded) once it exists. Until then
-    // Review opens the chat holding the card, or Waiting on you for an approval with no chat.
-    return {
-      environmentId,
-      path:
-        data.chatId === undefined ? "/kin/waiting" : kinChatPath(environmentId, orgId, data.chatId),
-    };
+    return { environmentId, path: kinPath(environmentId, orgId, "chats"), retiredApproval: true };
   }
   return null;
 }
@@ -232,7 +225,10 @@ export function kinNotificationRoute(response: unknown): KinNotificationRoute | 
     responseKey: `${delivery}\u0000${pressed}`,
     environmentId: EnvironmentId.make(target.environmentId),
     paths: landing(data, read.subject, target),
-    act: action === undefined ? null : buttonAct(data, action, delivery),
+    act:
+      target.retiredApproval === true || action === undefined
+        ? null
+        : buttonAct(data, action, delivery),
   };
 }
 

@@ -34,13 +34,16 @@ export function useKinWorkingAgents(
  * The Kin host's inbox as one screen state, a retry for whichever read failed, and a re-read for
  * a row the host says has moved on.
  */
-export function useKinInbox(): {
+export function useKinInbox() {
+  return useKinInboxAt(useKinHost());
+}
+
+export function useKinInboxAt(host: KinHost): {
   readonly host: KinHost;
   readonly state: KinInboxScreenState;
   readonly retry: () => void;
   readonly reread: () => void;
 } {
-  const host = useKinHost();
   const environmentId = host._tag === "host" ? host.environmentId : null;
   const inboxAtom: Atom.Atom<InboxResult> =
     environmentId === null ? noInboxAtom : kinClient.inbox({ environmentId, input: {} });

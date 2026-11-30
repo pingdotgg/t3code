@@ -20,13 +20,6 @@ const shipsCodingExtensions = !isIosPersonalTeamBuild && !isKinOnly;
 // One camera permission on iOS serves both the QR scanner and Kin's photos of bills.
 const CAMERA_PURPOSE =
   "Allow T3 Code to access your camera so you can scan pairing QR codes and take photos of bills.";
-const kinApprovalKeyOptions = {
-  appAttestEnvironment: isIosPersonalTeamBuild
-    ? null
-    : APP_VARIANT === "development"
-      ? "development"
-      : "production",
-};
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
@@ -487,7 +480,6 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
-    ["./plugins/withKinApprovalKey.cjs", kinApprovalKeyOptions],
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],
   extra: {

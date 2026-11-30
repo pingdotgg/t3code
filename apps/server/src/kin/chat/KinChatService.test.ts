@@ -32,8 +32,6 @@ import {
   EnvironmentId,
   KinAgentId,
   KinChatId,
-  KinPendingAction,
-  KinKeyThumbprint,
   KinMemberId,
   type KinChatListEvent,
   type KinChatStreamEvent,
@@ -75,13 +73,7 @@ import * as Tracer from "effect/Tracer";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
-import { KinKeyNotices } from "../approvals/ExecutionNotices.ts";
-import {
-  keyNoticeBody,
-  keyNoticesLayer,
-  layer as executionNoticesLayer,
-} from "./executionNotices.ts";
-import { KinExecutionNotices } from "../approvals/ExecutionNotices.ts";
+import { ownerPrivateChat } from "./ownerPrivateChat.ts";
 import * as Hub from "./KinChatHub.ts";
 import * as RefreshHub from "./KinRefreshHub.ts";
 import * as Repository from "./KinChatRepository.ts";
@@ -93,12 +85,7 @@ import * as ChatWake from "../lead/ChatWake.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as LevelGate from "../lead/LevelGate.ts";
 import * as Reach from "../lead/Reach.ts";
-import {
-  attachChangeCard,
-  proposeChange,
-  readProfile,
-  textLocale,
-} from "../work/companyProfile.ts";
+import { attachChangeCard, proposeChange, readProfile } from "../work/companyProfile.ts";
 
 const decodeKinOrgId = Schema.decodeSync(KinOrgId);
 const decodeKinPersonId = Schema.decodeSync(KinPersonId);
@@ -108,7 +95,6 @@ const decodeKinMemberId = Schema.decodeSync(KinMemberId);
 const decodeThreadId = Schema.decodeSync(ThreadId);
 const decodeTask = Schema.decodeUnknownEffect(KinTaskCardState);
 const decodeSend = Schema.decodeUnknownEffect(KinMessagesSendInput);
-const decodePendingAction = Schema.decodeSync(KinPendingAction);
 const database = authorityLayer;
 const repositories = Layer.provideMerge(Repository.layer, database);
 const dependencies = Layer.provideMerge(Layer.merge(Hub.layer, RefreshHub.layer), repositories);
@@ -327,100 +313,6 @@ const seed = Effect.fn("test.seed")(function* (
   const agent = yield* identity.resolveAgent(caller);
   return { repo, service, identity, person, agent, chat };
 });
-
-it.effect(
-  "execution notices keep the owner's result direct and copy only a co-owner chat's own result",
-  () =>
-    Effect.gen(function* () {
-      const { repo, service, identity, person, chat } = yield* seed();
-      const sql = yield* SqlClient.SqlClient;
-      const notices = yield* KinExecutionNotices;
-      const { orgId } = person;
-      const meera = KinPersonId.make("meera");
-      yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, created_at, access)
-      VALUES (${orgId}, ${meera}, 'meera', 'Meera', ${timestamp}, 'co_owner')`;
-      const other = yield* service.createDirect({ ...person, personId: meera }, { orgId, agentId });
-      const group = yield* repo.createChat({
-        orgId,
-        chatId: KinChatId.make("dispatch"),
-        kind: "team_group",
-        title: "Dispatch",
-        teamId: null,
-        directKey: null,
-        lastMessageAt: null,
-        createdAt: timestamp,
-        archivedAt: null,
-      });
-      yield* repo.addMember({
-        orgId,
-        chatId: group.chatId,
-        memberId: KinMemberId.make("dispatch-rhea"),
-        principal: { _tag: "person", personId: person.personId },
-        role: "owner",
-        joinedAt: timestamp,
-        leftAt: null,
-        mutedUntil: null,
-      });
-      for (const [name, source, to, expected] of [
-        ["legacy", threadId, undefined, [chat.chatId]],
-        ["owner", ThreadId.make("kin:owner-chat:dispatch"), group.chatId, [chat.chatId]],
-        ["mixed", ThreadId.make("kin:mixed-wake:dispatch"), group.chatId, [chat.chatId]],
-        ["co-owner", ThreadId.make("kin:meera"), other.chatId, [chat.chatId, other.chatId]],
-      ] as const) {
-        if (to !== undefined)
-          yield* identity.registerAgentThread({ orgId, agentId, threadId: source, chatId: to });
-        const action = decodePendingAction({
-          id: `delete-${name}`,
-          orgId,
-          idempotencyKey: "a".repeat(64),
-          kind: "delete_branch",
-          target: {
-            _tag: "branch",
-            host: "github.com",
-            repo: "invented/dispatch",
-            ref: "finished",
-          },
-          resolved: { _tag: "branch", headSha: "a".repeat(40) },
-          targetDigest: "b".repeat(64),
-          nonce: "invented",
-          revision: 1,
-          reason: "Merged",
-          requestedBy: { agentId, threadId: source },
-          provenance: {
-            startedBy: { humanId: name === "co-owner" ? meera : person.personId },
-            startedByRole: "owner",
-            chain: [],
-            ceilingBelowOwner: false,
-          },
-          requiredApprovers: [{ role: "owner" }],
-          state: "succeeded",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          expiresAt: timestamp,
-        });
-        yield* sql`INSERT INTO kin_pending_actions (action_id, org_id, idempotency_key,
-        kind, target_json, resolved_json, target_digest, nonce, revision, reason,
-        requested_by_agent_id, requested_by_thread_id, provenance_json, required_approvers_json,
-        state, created_at, updated_at, expires_at)
-        VALUES (${action.id}, ${orgId}, ${name}, ${action.kind}, '{}', '{}', 'fixture', 'nonce', 1,
-          'Merged', ${agentId}, ${source}, '{}', '[]', 'succeeded', 0, 0, 0)`;
-        yield* sql`INSERT INTO kin_grants (grant_id, org_id, action_id, revision, jti,
-        approver_human_id, key_thumbprint, compact, iat_s, exp_s, accepted_at)
-        VALUES (${name}, ${orgId}, ${action.id}, 1, ${name}, ${meera}, 'key', 'fixture', 0, 1, 0)`;
-        const finished = notices.finished({ action, outcome: "succeeded" });
-        yield* finished;
-        yield* finished;
-        const destinations = yield* sql<{ chat_id: KinChatId }>`SELECT chat_id FROM kin_messages
-        WHERE org_id = ${orgId} AND message_id IN (${`kin-exec:${action.id}`}, ${`kin-exec-asked:${action.id}`})
-        ORDER BY message_id DESC`;
-        assert.sameMembers(
-          destinations.map(({ chat_id }) => chat_id),
-          [...expected],
-          name,
-        );
-      }
-    }).pipe(Effect.provide(Layer.provideMerge(executionNoticesLayer, layer))),
-);
 
 it.effect("reopening a former reader's direct chat ends its old thread", () =>
   Effect.gen(function* () {
@@ -4053,76 +3945,21 @@ describe("KinChatService", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect(
-    "every key change owes the owner a push, and only a chat the owner alone reads gets the notice",
-    () =>
-      Effect.gen(function* () {
-        const { person } = yield* seed(true);
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO kin_trigger_settings (org_id, time_zone, morning_brief,
-            evening_summary, dream, full_rebuild_weekday, owner_check_weekday, owner_check,
-            quiet_hours_json)
-          VALUES (${person.orgId}, 'UTC', '09:00', '18:00', '02:00', 0, 1, '09:00', '{}')`;
-        const notices = yield* KinKeyNotices;
-        const first = KinKeyThumbprint.make("NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
-        const second = KinKeyThumbprint.make("aZ3kLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9X");
-        const change = (thumbprint: KinKeyThumbprint, kind: "added" | "removed", at: number) => ({
-          orgId: person.orgId,
-          ownerPersonId: person.personId,
-          thumbprint,
-          deviceLabel: "Owner's phone",
-          platform: "ios",
-          change: kind,
-          at,
-          lastKey: kind === "removed",
-        });
-        const owed = sql<{ thumbprint: string; change: string; body: string; messageId: unknown }>`
-          SELECT thumbprint, change, body, message_id AS "messageId" FROM kin_key_pushes
-          WHERE org_id = ${person.orgId} AND sent_at IS NULL ORDER BY owed_at, change`;
-        const notified = sql<{ chatId: string; body: string }>`SELECT chat_id AS "chatId", body
-          FROM kin_messages WHERE message_id LIKE 'kin-key-%' ORDER BY seq`;
-
-        // The push is owed in the change's transaction, so a rolled back change owes nothing.
-        yield* sql
-          .withTransaction(
-            notices.changed(change(first, "added", 1)).pipe(Effect.andThen(Effect.fail("undo"))),
-          )
-          .pipe(Effect.ignore);
-        assert.deepStrictEqual(yield* owed, []);
-        yield* sql.withTransaction(notices.changed(change(first, "added", 1)));
-        // With every chat shared, nobody else may read it: the change commits, owing its push.
-        yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
-          VALUES ('teammate', ${person.orgId}, 'teammate', 'Teammate', '2026-01-01T00:00:00.000Z', 'member')`;
-        yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
-            person_id, role, joined_at, left_at)
-          SELECT 'left-' || chat_id, org_id, chat_id, 'person', 'teammate', 'member',
-            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
-          FROM kin_chats WHERE org_id = ${person.orgId}`;
-        yield* sql`UPDATE kin_chats SET shared_at = 1 WHERE org_id = ${person.orgId}`;
-        yield* sql.withTransaction(notices.changed(change(second, "removed", 2)));
-        // An identical retry owes nothing more.
-        yield* sql.withTransaction(notices.changed(change(first, "added", 1)));
-        // The org never set a home currency, so it writes India's clock.
-        const clock = { zone: "UTC", locale: yield* textLocale(person.orgId) };
-        assert.deepStrictEqual(yield* owed, [
-          {
-            thumbprint: first,
-            change: "added",
-            body: keyNoticeBody(change(first, "added", 1), clock),
-            messageId: `kin-key-added:${first}`,
-          },
-          {
-            thumbprint: second,
-            change: "removed",
-            body: keyNoticeBody(change(second, "removed", 2), clock),
-            messageId: null,
-          },
-        ]);
-        assert.deepStrictEqual(
-          (yield* notified).map((message) => message.body),
-          [keyNoticeBody(change(first, "added", 1), clock)],
-        );
-      }).pipe(Effect.provide(Layer.provideMerge(keyNoticesLayer, layer))),
+  it.effect("chooses only an owner-private chat for host notices", () =>
+    Effect.gen(function* () {
+      const { person, chat } = yield* seed(true);
+      const sql = yield* SqlClient.SqlClient;
+      assert.strictEqual(yield* ownerPrivateChat(sql, person.orgId, person.personId), chat.chatId);
+      yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+        VALUES ('zoya', ${person.orgId}, 'zoya', 'Zoya', '2026-01-01T00:00:00.000Z', 'member')`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at, left_at)
+        SELECT 'former-' || chat_id, org_id, chat_id, 'person', 'zoya', 'member',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        FROM kin_chats WHERE org_id = ${person.orgId}`;
+      yield* sql`UPDATE kin_chats SET shared_at = 1 WHERE org_id = ${person.orgId}`;
+      assert.isUndefined(yield* ownerPrivateChat(sql, person.orgId, person.personId));
+    }).pipe(Effect.provide(layer)),
   );
   it.effect(
     "shows a doc labelled sensitive since as private to teammates and to shared turns",

@@ -1360,9 +1360,7 @@ export const layer = Layer.mergeAll(
 /** Settings name each provider instance's driver; the CLI reads this host's file. */
 export const settingsLayer = serverSettingsLayer;
 
-/** The CLI adds `KinRetiredActions` from the approvals module, as the server's layer does. */
 export type Requirements =
   | Layer.Success<typeof layer>
-  | Retirement.KinRetiredActions
   | SqlClient.SqlClient
   | ServerSettingsService;
