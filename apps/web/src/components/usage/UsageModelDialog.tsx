@@ -147,7 +147,7 @@ export function UsageModelDialog({
             <span className="text-xs text-muted-foreground sm:flex-1">
               {gt(
                 "{n, plural, one {{tokens} token has no known price} other {{tokens} tokens have no known price}}",
-                { n: model.unpricedTokens, tokens: formatTokens(model.unpricedTokens) },
+                { n: Math.round(model.unpricedTokens), tokens: formatTokens(model.unpricedTokens) },
               )}
             </span>
             <Button onClick={onSetPrice}>
