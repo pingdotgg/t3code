@@ -53,7 +53,7 @@ function isLocalRemoteUrl(url: string): boolean {
 }
 
 // `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
-// A configured URL that names a forge wins; a shorthand like `gh:` is known only once rewritten.
+// A recognized configured URL wins unless a dotless shorthand like `github:` rewrites to a forge.
 function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
@@ -78,7 +78,9 @@ function parseRemoteFetchUrls(
     const configuredUrl = configuredUrls.get(remoteName);
     const remoteUrl =
       configuredUrl !== undefined &&
-      (sourceControlDefinitions.recognizeRemote(configuredUrl)?.kind ?? "unknown") !== "unknown"
+      (sourceControlDefinitions.recognizeRemote(configuredUrl)?.kind ?? "unknown") !== "unknown" &&
+      (parseGitRemoteHost(configuredUrl)?.hostname.includes(".") ||
+        (sourceControlDefinitions.recognizeRemote(fetchUrl)?.kind ?? "unknown") === "unknown")
         ? configuredUrl
         : fetchUrl;
     if (
