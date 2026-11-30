@@ -3295,10 +3295,13 @@ export const make = Effect.gen(function* () {
         .execute({
           operation: "GitManager.worktreeOfBranch.commonDir",
           cwd: checkout,
-          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          args: ["rev-parse", "--git-common-dir"],
         })
         .pipe(
-          Effect.flatMap((result) => fileSystem.realPath(result.stdout.replace(/\n$/, ""))),
+          // Without --path-format, which Git before 2.31 lacks: absolute or from `checkout`.
+          Effect.flatMap((result) =>
+            fileSystem.realPath(path.resolve(checkout, result.stdout.replace(/\n$/, ""))),
+          ),
           Effect.orElseSucceed(() => null),
         );
     const own = yield* commonDir(cwd);
