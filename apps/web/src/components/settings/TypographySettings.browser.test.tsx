@@ -56,6 +56,25 @@ function setup(searchTargetId: string | null) {
   };
 }
 
+async function dispatchEscape(input: HTMLElement) {
+  const event = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  let propagated = false;
+  const onDocumentKeyDown = (received: KeyboardEvent) => {
+    if (received === event) propagated = true;
+  };
+  document.addEventListener("keydown", onDocumentKeyDown);
+  try {
+    await act(() => input.dispatchEvent(event));
+  } finally {
+    document.removeEventListener("keydown", onDocumentKeyDown);
+  }
+  return { defaultPrevented: event.defaultPrevented, propagated };
+}
+
 describe("TypographySection", () => {
   it("persists the advanced flag the terminal reads when a deep link targets an advanced row", async () => {
     using _storage = setup("terminal-font");
@@ -93,34 +112,25 @@ describe("TypographySection", () => {
     await using screen = await render(<TypographySection />);
     using _timers = fakeTimers();
     const input = screen.getByRole("textbox", { name: "Interface font family" });
-    const dispatchEscape = async () => {
-      const event = new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-      });
-      let propagated = false;
-      const onDocumentKeyDown = (received: KeyboardEvent) => {
-        if (received === event) propagated = true;
-      };
-      document.addEventListener("keydown", onDocumentKeyDown);
-      try {
-        await act(() => input.element().dispatchEvent(event));
-      } finally {
-        document.removeEventListener("keydown", onDocumentKeyDown);
-      }
-      return { defaultPrevented: event.defaultPrevented, propagated };
-    };
 
     await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
-    expect(await dispatchEscape()).toEqual({ defaultPrevented: false, propagated: true });
+    expect(await dispatchEscape(input.element())).toEqual({
+      defaultPrevented: false,
+      propagated: true,
+    });
 
     for (const draft of ["Noto Sans", "  "]) {
       await input.fill(draft);
-      expect(await dispatchEscape()).toEqual({ defaultPrevented: true, propagated: false });
+      expect(await dispatchEscape(input.element())).toEqual({
+        defaultPrevented: true,
+        propagated: false,
+      });
       await expect.element(input).toHaveValue(DEFAULT_UNIFIED_SETTINGS.fontFamilySans);
 
-      expect(await dispatchEscape()).toEqual({ defaultPrevented: false, propagated: true });
+      expect(await dispatchEscape(input.element())).toEqual({
+        defaultPrevented: false,
+        propagated: true,
+      });
     }
   });
 
@@ -149,6 +159,10 @@ describe("TypographySection", () => {
     await act(() => vi.advanceTimersByTime(400));
     expect(state.settings).toBe(savedSettings);
     await expect.element(input).toHaveValue("monospace ");
+    expect(await dispatchEscape(input.element())).toEqual({
+      defaultPrevented: false,
+      propagated: true,
+    });
     await userEvent.tab();
     await expect.element(input).toHaveValue("monospace");
 
