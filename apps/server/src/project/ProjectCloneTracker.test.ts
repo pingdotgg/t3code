@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   OrchestrationDispatchCommandError,
   ProjectId,
+  projectCloneDisplayName,
   projectCloneProgressSummary,
   type SourceControlCloneProtocol,
   SourceControlRepositoryError,
@@ -416,6 +417,18 @@ describe("ProjectCloneTracker", () => {
       expect(harness.created).toEqual([]);
       expect(yield* tracker.get(projectId)).toBeNull();
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("projectCloneDisplayName", () => {
+  it("keeps literal backslashes in POSIX clone names", () => {
+    const name = (destinationPath: string) =>
+      projectCloneDisplayName({ repository: null, destinationPath });
+    expect(name("/tmp/t3-clone/team\\repo")).toBe("team\\repo");
+    expect(name("/tmp/t3-clone/repo/")).toBe("repo");
+    expect(name("C:\\Users\\dev\\repo")).toBe("repo");
+    expect(name("C:/Users/dev/repo")).toBe("repo");
+    expect(name("\\\\server\\share\\repo\\")).toBe("repo");
   });
 });
 
