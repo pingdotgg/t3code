@@ -1,86 +1,94 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 1d257228877aeab6a04ee143c0aad5a209d3e6a5..e3bfa217cdbdddb24b186a787ab0b7163407a955 100644
+index 1d257228877aeab6a04ee143c0aad5a209d3e6a5..7e68214329cb18e59fab0580df35d04da0522b7d 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -837,6 +837,16 @@ function applyScale(value, scale) {
- 	}
- 	return Number(value) * scale;
- }
-+// T3 patch: plural rules and the resolved locale are kept per locale list. They were rebuilt for
-+// every formatted message, and on Hermes a polyfilled PluralRules or a supportedLocalesOf call
-+// costs more than the rest of the format.
+@@ -750,11 +750,40 @@ const TIME_STYLES = {
+ 	long: LONG_TIME_STYLE,
+ 	full: LONG_TIME_STYLE
+ };
++// T3 patch: GT formats every translated string on every render. Parsing the message, resolving
++// its locale (Intl.supportedLocalesOf crosses JNI on Android) and building Intl formatters were
++// redone per call; they depend only on the locale and message, so keep them per locale.
++const MAX_CACHED_MESSAGES = 2e3;
 +const localeCaches = /* @__PURE__ */ new Map();
-+function getLocaleCache(locales) {
-+	const key = String(locales);
++function localeCacheFor(locales) {
++	const key = typeof locales === "string" ? locales : locales.join("\0");
 +	let cache = localeCaches.get(key);
-+	if (!cache) localeCaches.set(key, cache = {});
++	if (!cache) localeCaches.set(key, cache = {
++		locale: resolveLocale(locales),
++		messages: /* @__PURE__ */ new Map(),
++		numberFormats: /* @__PURE__ */ new Map(),
++		dateTimeFormats: /* @__PURE__ */ new Map(),
++		pluralRules: /* @__PURE__ */ new Map()
++	});
 +	return cache;
 +}
- function getNumberFormat(context, options = {}) {
- 	return getCachedFormatter(context.numberFormats ??= /* @__PURE__ */ new Map(), JSON.stringify(options), () => {
- 		return new Intl.NumberFormat(context.locales, options);
-@@ -854,7 +864,7 @@ function getPluralRules(context, type) {
- 		error.originalMessage = context.message;
- 		throw error;
- 	}
--	return getCachedFormatter(context.pluralRules ??= /* @__PURE__ */ new Map(), type, () => {
-+	return getCachedFormatter(getLocaleCache(context.locales).pluralRules ??= /* @__PURE__ */ new Map(), type, () => {
- 		return new Intl.PluralRules(context.locales, { type });
++function parseCached(cache, message) {
++	let elements = cache.messages.get(message);
++	if (elements) return elements;
++	elements = parse(message, { locale: cache.locale });
++	if (cache.messages.size >= MAX_CACHED_MESSAGES) cache.messages.clear();
++	cache.messages.set(message, elements);
++	return elements;
++}
+ function formatMessage(message, locales = "en", variables = {}) {
+-	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	const cache = localeCacheFor(locales);
++	const parts = formatElements(parseCached(cache, message), {
+ 		message,
+ 		locales,
+-		variables
++		variables,
++		numberFormats: cache.numberFormats,
++		dateTimeFormats: cache.dateTimeFormats,
++		pluralRules: cache.pluralRules
  	});
- }
-@@ -881,9 +891,11 @@ function invalidSelection(name, value, options) {
- }
- function resolveLocale(locales) {
- 	if (typeof Intl.Locale === "undefined") return void 0;
-+	const cache = getLocaleCache(locales);
-+	if (cache.locale) return cache.locale;
- 	const supported = Intl.NumberFormat.supportedLocalesOf(locales)[0];
- 	const requested = typeof locales === "string" ? locales : locales[0];
--	return new Intl.Locale(supported ?? requested);
-+	return cache.locale = new Intl.Locale(supported ?? requested);
- }
- //#endregion
- //#region src/printer.ts
+ 	if (parts.length === 1) return parts[0];
+ 	return parts.length ? parts : "";
 diff --git a/dist/index.mjs b/dist/index.mjs
-index a54f2235227290efe761215b30da542562b2e77f..3322b81b8ddadef4e55fdd15f641aea3e5ae30e9 100644
+index a54f2235227290efe761215b30da542562b2e77f..db5bcf2592340e7e9e96d26f89e3437018cfcd0f 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -836,6 +836,16 @@ function applyScale(value, scale) {
- 	}
- 	return Number(value) * scale;
- }
-+// T3 patch: plural rules and the resolved locale are kept per locale list. They were rebuilt for
-+// every formatted message, and on Hermes a polyfilled PluralRules or a supportedLocalesOf call
-+// costs more than the rest of the format.
+@@ -749,11 +749,40 @@ const TIME_STYLES = {
+ 	long: LONG_TIME_STYLE,
+ 	full: LONG_TIME_STYLE
+ };
++// T3 patch: GT formats every translated string on every render. Parsing the message, resolving
++// its locale (Intl.supportedLocalesOf crosses JNI on Android) and building Intl formatters were
++// redone per call; they depend only on the locale and message, so keep them per locale.
++const MAX_CACHED_MESSAGES = 2e3;
 +const localeCaches = /* @__PURE__ */ new Map();
-+function getLocaleCache(locales) {
-+	const key = String(locales);
++function localeCacheFor(locales) {
++	const key = typeof locales === "string" ? locales : locales.join("\0");
 +	let cache = localeCaches.get(key);
-+	if (!cache) localeCaches.set(key, cache = {});
++	if (!cache) localeCaches.set(key, cache = {
++		locale: resolveLocale(locales),
++		messages: /* @__PURE__ */ new Map(),
++		numberFormats: /* @__PURE__ */ new Map(),
++		dateTimeFormats: /* @__PURE__ */ new Map(),
++		pluralRules: /* @__PURE__ */ new Map()
++	});
 +	return cache;
 +}
- function getNumberFormat(context, options = {}) {
- 	return getCachedFormatter(context.numberFormats ??= /* @__PURE__ */ new Map(), JSON.stringify(options), () => {
- 		return new Intl.NumberFormat(context.locales, options);
-@@ -853,7 +863,7 @@ function getPluralRules(context, type) {
- 		error.originalMessage = context.message;
- 		throw error;
- 	}
--	return getCachedFormatter(context.pluralRules ??= /* @__PURE__ */ new Map(), type, () => {
-+	return getCachedFormatter(getLocaleCache(context.locales).pluralRules ??= /* @__PURE__ */ new Map(), type, () => {
- 		return new Intl.PluralRules(context.locales, { type });
++function parseCached(cache, message) {
++	let elements = cache.messages.get(message);
++	if (elements) return elements;
++	elements = parse(message, { locale: cache.locale });
++	if (cache.messages.size >= MAX_CACHED_MESSAGES) cache.messages.clear();
++	cache.messages.set(message, elements);
++	return elements;
++}
+ function formatMessage(message, locales = "en", variables = {}) {
+-	const parts = formatElements(parse(message, { locale: resolveLocale(locales) }), {
++	const cache = localeCacheFor(locales);
++	const parts = formatElements(parseCached(cache, message), {
+ 		message,
+ 		locales,
+-		variables
++		variables,
++		numberFormats: cache.numberFormats,
++		dateTimeFormats: cache.dateTimeFormats,
++		pluralRules: cache.pluralRules
  	});
- }
-@@ -880,9 +890,11 @@ function invalidSelection(name, value, options) {
- }
- function resolveLocale(locales) {
- 	if (typeof Intl.Locale === "undefined") return void 0;
-+	const cache = getLocaleCache(locales);
-+	if (cache.locale) return cache.locale;
- 	const supported = Intl.NumberFormat.supportedLocalesOf(locales)[0];
- 	const requested = typeof locales === "string" ? locales : locales[0];
--	return new Intl.Locale(supported ?? requested);
-+	return cache.locale = new Intl.Locale(supported ?? requested);
- }
- //#endregion
- //#region src/printer.ts
+ 	if (parts.length === 1) return parts[0];
+ 	return parts.length ? parts : "";
