@@ -64,6 +64,7 @@ import {
   useToggleEnvironmentModelFavorite,
 } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
@@ -310,6 +311,22 @@ function ModelPickerList({
     setShowTopScrollFade(scrollTop > 1);
     setShowBottomScrollFade(scrollHeight - clientHeight - scrollTop > 1);
   };
+  const syncPlainScrollFades = useEffectEvent((keys: ReadonlyArray<string>) => {
+    if (keys.length === 0) {
+      setShowTopScrollFade(false);
+      setShowBottomScrollFade(false);
+      return;
+    }
+    updatePlainScrollFades();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures plain-list overflow after paint on mount, item changes, and resizes
+  useEffect(() => {
+    if (virtualized) return;
+    const container = plainListRef.current;
+    if (!container) return;
+    syncPlainScrollFades(itemKeys);
+    return observeResize(container, () => syncPlainScrollFades(itemKeys));
+  }, [virtualized, itemKeys]);
   const scrollRef = useLegendListRef(legendListRef, updateVirtualizedScrollFades);
 
   useImperativeHandle(listRef, () => ({
