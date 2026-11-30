@@ -33,6 +33,7 @@ export function BranchPicker({
   isFetchingNextPage,
   onLoadNext,
   statusText,
+  isLoadingRefs = false,
   notice,
   originControl,
   popupProps,
@@ -52,6 +53,7 @@ export function BranchPicker({
   isFetchingNextPage: boolean;
   onLoadNext: () => void;
   statusText: string | null;
+  isLoadingRefs?: boolean;
   notice?: string | null | undefined;
   originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
@@ -128,9 +130,11 @@ export function BranchPicker({
           }}
         />
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ComboboxEmpty>
-            <T>No refs found.</T>
-          </ComboboxEmpty>
+          {!isLoadingRefs ? (
+            <ComboboxEmpty>
+              <T>No refs found.</T>
+            </ComboboxEmpty>
+          ) : null}
           <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
             <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
               <LegendList<string>

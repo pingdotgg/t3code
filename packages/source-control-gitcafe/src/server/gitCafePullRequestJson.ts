@@ -222,7 +222,7 @@ export type GitCafeStack = typeof GitCafeStack.Type;
 export const GitCafeStackEnvelope = Schema.Struct({ stack: Schema.NullOr(GitCafeStack) });
 
 const GitCafeDiffFile = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   oldPath: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(
     Schema.Literals([
@@ -579,13 +579,19 @@ function isEOFMarker(origin: string | undefined) {
   return origin === "=" || origin === ">" || origin === "<";
 }
 
+// Diff parsers trim header lines, so a name ending in whitespace is only kept when quoted.
+const quotePatchPath = (path: string) => {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') || !/\s$/u.test(path) ? quoted : `"${quoted}"`;
+};
+
 export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
   const chunks: Array<string> = [];
   const omittedFileStats: Array<{ path: string; additions: number; deletions: number }> = [];
   for (const file of diff.items) {
     const oldPath = file.oldPath ?? file.path;
-    const a = quoteGitPatchPath(`a/${oldPath}`);
-    const b = quoteGitPatchPath(`b/${file.path}`);
+    const a = quotePatchPath(`a/${oldPath}`);
+    const b = quotePatchPath(`b/${file.path}`);
     const before = file.status === "added" ? "/dev/null" : a;
     const after = file.status === "deleted" ? "/dev/null" : b;
     const mode = file.isSubmodule ? "160000" : "100644";
@@ -604,8 +610,8 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
       // GitCafe has no similarity score; Pierre needs this header to retain rename metadata.
       lines.push(
         `similarity index ${hasChanges ? 0 : 100}%`,
-        `${action} from ${quoteGitPatchPath(oldPath)}`,
-        `${action} to ${quoteGitPatchPath(file.path)}`,
+        `${action} from ${quotePatchPath(oldPath)}`,
+        `${action} to ${quotePatchPath(file.path)}`,
       );
     }
     if (file.binary) {
