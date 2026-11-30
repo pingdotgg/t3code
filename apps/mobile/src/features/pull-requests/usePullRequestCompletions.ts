@@ -23,6 +23,8 @@ export function usePullRequestCompletions(input: {
   readonly projectId: string;
   readonly value: string;
   readonly onChangeValue: (value: string) => void;
+  /** The field's own limit, which native inputs do not apply to text set from code. */
+  readonly maxLength: number;
   /** What the pull request's host completes (its `capabilities`); null where the field takes none. */
   readonly support: PullRequestCompletionSupport | null;
 }) {
@@ -74,6 +76,7 @@ export function usePullRequestCompletions(input: {
     select: (completion: PullRequestCompletion) => {
       if (trigger === null) return;
       const next = insertPullRequestCompletion(input.value, trigger, completion.token);
+      if (next.text.length > input.maxLength) return;
       input.onChangeValue(next.text);
       setSelection({ start: next.cursor, end: next.cursor });
       setPlaced({ start: next.cursor, end: next.cursor });

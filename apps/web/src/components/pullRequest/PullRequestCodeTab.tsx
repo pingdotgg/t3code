@@ -1408,6 +1408,7 @@ function PullRequestCodeTab({
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
           submitLabel={canCommentOnLines ? gt("Add to review") : gt("Add to agent")}
+          commentMaxLength={canCommentOnLines ? 65_536 : undefined}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
                 secondaryAction: {

@@ -98,6 +98,7 @@ export function PullRequestReviewSheet({
     }));
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
+    maxLength: 65536,
     projectId: params.projectId,
     value: body,
     onChangeValue: setBody,
