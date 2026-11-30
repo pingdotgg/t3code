@@ -5880,5 +5880,15 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "33591d9596fb7cb7": "Dodaj komentarz",
+  "0611cd78088f956b": "Obraz niedostępny",
+  "f5ee86444d3e6bac": "Formatowanie",
+  "e17bae3a53e3c4b3": "Pogrubienie",
+  "87c4a6e8013172f4": "Kursywa",
+  "109351f62a9135ff": "Przekreślenie",
+  "b370ba1ec6be6df9": "Lista punktowana",
+  "1f5ee607795f69d4": "Lista numerowana",
+  "3c81db63513b8f5f": "Wstaw tabelę",
+  "cd98f9268eebd233": "Wstaw rozwijany blok"
 }

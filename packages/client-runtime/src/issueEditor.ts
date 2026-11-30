@@ -1,0 +1,74 @@
+import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
+
+const allowedTags = new Set([
+  "a",
+  "b",
+  "blockquote",
+  "br",
+  "code",
+  "details",
+  "div",
+  "em",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "s",
+  "strong",
+  "summary",
+  "table",
+  "tbody",
+  "td",
+  "th",
+  "tr",
+  "u",
+  "ul",
+]);
+
+function allowedAttribute(tag: string, name: string, value: string): boolean {
+  if (tag === "a" && name === "href") {
+    const url = URL.parse(value);
+    return url !== null && ["https:", "http:", "mailto:"].includes(url.protocol);
+  }
+  if (name === "data-jira-attrs") return /^[\da-f]{64}$/u.test(value);
+  if (tag === "div" && name === "data-jira-node") return /^[\da-f]{64}$/u.test(value);
+  if (tag === "div" && name === "contenteditable") return value === "false";
+  if (tag === "details" && name === "open") return true;
+  if (tag === "pre" && name === "data-language") return true;
+  return (
+    ((tag === "ol" && name === "start") ||
+      ((tag === "td" || tag === "th") && (name === "colspan" || name === "rowspan"))) &&
+    /^\d{1,6}$/u.test(value)
+  );
+}
+
+export function sanitizeIssueEditorHtml(html: string): string {
+  const document = parseFragment(html);
+  function sanitize(parent: DefaultTreeAdapterTypes.ParentNode): void {
+    parent.childNodes = parent.childNodes.filter((node) => {
+      if ("value" in node) return true;
+      if (!("tagName" in node) || !allowedTags.has(node.tagName)) return false;
+      node.attrs = node.attrs.filter(({ name, value }) =>
+        allowedAttribute(node.tagName, name, value),
+      );
+      sanitize(node);
+      return true;
+    });
+  }
+  sanitize(document);
+  return serialize(document);
+}
+
+export const ISSUE_EDITOR_TABLE =
+  "<table><tbody><tr><th><br></th><th><br></th></tr><tr><td><br></td><td><br></td></tr></tbody></table><p><br></p>";
+
+export const issueEditorExpand = (title: string) =>
+  `<details open><summary>${title.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</summary><p><br></p></details><p><br></p>`;

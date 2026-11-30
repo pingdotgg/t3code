@@ -1615,6 +1615,9 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       three:
         specifier: 0.180.0
         version: 0.180.0
@@ -1703,6 +1706,9 @@ importers:
 
   packages/issue-tracker-jira:
     dependencies:
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 1.8.0
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1712,6 +1718,9 @@ importers:
       effect:
         specifier: 4.1.6
         version: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       remark-gfm:
         specifier: 'catalog:'
         version: 4.0.1(supports-color@8.1.1)

@@ -10,6 +10,7 @@ import { cn } from "~/lib/utils";
 import { issueEnvironment } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { IssueRichTextEditor, type IssueRichTextEditorHandle } from "./IssueRichTextEditor";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { Button } from "../ui/button";
@@ -23,6 +24,7 @@ export function IssueCommentComposer({
   reference,
   blocked,
   audiences,
+  richText,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
@@ -30,6 +32,7 @@ export function IssueCommentComposer({
   blocked: string | null;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
+  richText: boolean;
 }) {
   const gt = useGT();
   // Internal by default: a customer reply is always an explicit choice.
@@ -41,17 +44,21 @@ export function IssueCommentComposer({
     setAudience(value);
   };
   const [body, setBody] = useState("");
+  const [richEmpty, setRichEmpty] = useState(true);
+  const richEditor = useRef<IssueRichTextEditorHandle>(null);
   const [submitting, setSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
     ownerKey: JSON.stringify(["issue-comment", environmentId, reference]),
-    text: body,
+    text: richText ? "" : body,
     textareaRef,
-    onTextChange: setBody,
+    focusTargetRef: richText ? formRef : undefined,
+    onTextChange: richText ? (text) => richEditor.current?.insert(text) : setBody,
     disabled: locked,
   });
 
@@ -63,6 +70,7 @@ export function IssueCommentComposer({
       input: {
         ...reference,
         body: text,
+        ...(richText ? { bodyFormat: "html" as const } : {}),
         ...(audiences ? { audience: latestAudience.current } : {}),
       },
     });
@@ -79,11 +87,15 @@ export function IssueCommentComposer({
       return;
     }
     setBody("");
+    richEditor.current?.clear();
     changeAudience("internal");
   };
-  const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
-  const submitDisabled =
-    speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
+  const submitAfterDictation = () =>
+    speech.submitAfterDictation(
+      (text) => void submit(richText ? (richEditor.current?.read() ?? "") : text),
+    );
+  const empty = richText ? richEmpty : body.trim().length === 0;
+  const submitDisabled = speech.preparing || (empty && !speech.blocksSubmission) || locked;
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3">
@@ -92,35 +104,55 @@ export function IssueCommentComposer({
           className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
         >
           <form
+            ref={formRef}
             className="relative z-10 flex flex-col"
             onSubmit={(event) => {
               event.preventDefault();
               submitAfterDictation();
             }}
           >
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              className={cn(
-                "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
-                // Two full lines above the audience row; the padding counts against min-height.
-                audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
-              )}
-              aria-label={gt("Add a comment")}
-              placeholder={blocked ?? gt("Leave a comment")}
-              value={body}
-              // Lock while posting because success clears the draft.
-              disabled={locked}
-              readOnly={speech.freezesEditor}
-              onChange={(event) => setBody(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
-                  event.preventDefault();
-                  if (!event.repeat) submitAfterDictation();
-                }
-              }}
-            />
+            {richText ? (
+              <IssueRichTextEditor
+                initialHtml=""
+                label={gt("Add a comment")}
+                placeholder={blocked ?? gt("Leave a comment")}
+                disabled={locked}
+                compact
+                editorRef={richEditor}
+                onChange={(_html, empty) => setRichEmpty(empty)}
+                onSubmit={() => {
+                  if (!submitDisabled) submitAfterDictation();
+                }}
+              />
+            ) : (
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                className={cn(
+                  "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
+                  // Two full lines above the audience row; the padding counts against min-height.
+                  audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
+                )}
+                aria-label={gt("Add a comment")}
+                placeholder={blocked ?? gt("Leave a comment")}
+                value={body}
+                // Lock while posting because success clears the draft.
+                disabled={locked}
+                readOnly={speech.freezesEditor}
+                onChange={(event) => setBody(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (
+                    event.key === "Enter" &&
+                    (event.metaKey || event.ctrlKey) &&
+                    !event.shiftKey
+                  ) {
+                    event.preventDefault();
+                    if (!event.repeat) submitAfterDictation();
+                  }
+                }}
+              />
+            )}
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
               {audiences ? (
                 <Menu>

@@ -5878,5 +5878,15 @@
   "f8cfb0a4af931a49": "Favoriten",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "33591d9596fb7cb7": "Kommentar hinzufügen",
+  "0611cd78088f956b": "Bild nicht verfügbar",
+  "f5ee86444d3e6bac": "Formatierung",
+  "e17bae3a53e3c4b3": "Fett",
+  "87c4a6e8013172f4": "Kursiv",
+  "109351f62a9135ff": "Durchgestrichen",
+  "b370ba1ec6be6df9": "Aufzählung",
+  "1f5ee607795f69d4": "Nummerierte Liste",
+  "3c81db63513b8f5f": "Tabelle einfügen",
+  "cd98f9268eebd233": "Aufklappbaren Abschnitt einfügen"
 }

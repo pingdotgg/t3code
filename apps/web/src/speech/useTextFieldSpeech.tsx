@@ -18,6 +18,7 @@ export function useTextFieldSpeech(input: {
   readonly ownerKey: string;
   readonly text: string;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly focusTargetRef?: RefObject<HTMLElement | null> | undefined;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
 }) {
@@ -57,7 +58,7 @@ export function useTextFieldSpeech(input: {
     disabled: input.disabled ?? false,
     terminalOpen: false,
     modelPickerOpen: false,
-    targetRef: input.textareaRef,
+    targetRef: input.focusTargetRef ?? input.textareaRef,
   });
   return { ...speech, shortcutLabel };
 }

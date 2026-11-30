@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./issue-editor": "./src/issueEditor.ts",
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
@@ -709,6 +710,7 @@
     "effect": "catalog:",
     "gt-i18n": "1.0.40",
     "jszip": "3.10.1",
+    "parse5": "8.0.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },

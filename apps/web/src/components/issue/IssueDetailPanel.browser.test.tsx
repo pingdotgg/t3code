@@ -86,6 +86,14 @@ vi.mock(import("~/state/issues"), async (original) => {
       capabilities: { ...detail.capabilities, comment: true },
       viewerPermissions: { ...detail.viewerPermissions, comment: true },
       commentAudiences: true,
+      bodyEditorHtml: "<p>Sample description</p>",
+      richBody: [
+        {
+          kind: "expand",
+          title: "Runbook notes",
+          blocks: [{ kind: "markdown", text: "Internal troubleshooting steps." }],
+        },
+      ],
     }),
   );
   const candidatesAtom = Atom.make(
@@ -226,7 +234,7 @@ describe("IssueDetailPanel", () => {
     await expect.element(page.getByRole("option", { name: "bob" })).not.toBeInTheDocument();
   });
 
-  it("goes back to an internal note after a reply to the customer is posted", async () => {
+  it("expands a Jira block and saves formatted replies with their selected audience", async () => {
     state.comment.mockClear();
     await using _screen = await render(
       <IssueDetailPanel
@@ -237,19 +245,38 @@ describe("IssueDetailPanel", () => {
     const field = page.getByRole("textbox", { name: "Add a comment" });
     const send = page.getByRole("button", { name: "Comment", exact: true });
 
+    const notes = page.getByText("Runbook notes", { exact: true });
+    const content = page.getByText("Internal troubleshooting steps.", { exact: true });
+    await expect.element(content).not.toBeInTheDocument();
+    await notes.click();
+    await expect.element(content).toBeVisible();
+    await notes.click();
+    await expect.element(content).not.toBeInTheDocument();
+
     await page.getByRole("button", { name: "Internal note" }).click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
-    await userEvent.fill(field, "We have shipped a fix.");
+    await field.click();
+    await page.getByRole("button", { name: "Bold" }).click();
+    await userEvent.keyboard("We have shipped a fix.");
     await send.click();
     await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
     await userEvent.fill(field, "Customer confirmed on a call.");
     await send.click();
     await vi.waitFor(() =>
       expect(
-        state.comment.mock.calls.map(
-          ([value]) => (value as { input: { audience?: string } }).input.audience,
-        ),
+        state.comment.mock.calls
+          .map(
+            ([value]) =>
+              (value as { input: { audience?: string; body?: string; bodyFormat?: string } }).input,
+          )
+          .map(({ audience }) => audience),
       ).toEqual(["public", "internal"]),
     );
+    expect(state.comment.mock.calls[0]?.[0]).toMatchObject({
+      input: {
+        bodyFormat: "html",
+        body: expect.stringMatching(/<(b|strong)>We have shipped a fix\.<\/(b|strong)>/),
+      },
+    });
   });
 });
