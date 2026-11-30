@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "candidates": [
+    {
+      "id": "p-reviewer",
+      "handle": "reviewer",
+      "name": "Code Reviewer",
+      "previousHandles": ["rev-old"],
+      "recentRank": 2
+    },
+    {
+      "id": "p-reviewer-sec",
+      "handle": "reviewer-sec",
+      "name": "Security Auditor",
+      "recentRank": 1
+    },
+    {
+      "id": "p-explorer",
+      "handle": "explorer",
+      "name": "Exploração Rápida",
+      "recentRank": 3
+    },
+    {
+      "id": "p-ops",
+      "handle": "ops",
+      "name": "Deploy Ops",
+      "recentRank": 4
+    }
+  ],
+  "matchCases": [
+    {
+      "label": "exact handle beats prefix match despite recency",
+      "query": "reviewer",
+      "expectedIds": ["p-reviewer", "p-reviewer-sec"]
+    },
+    {
+      "label": "NFKD accent stripping matches Portuguese display name",
+      "query": "exploracao",
+      "expectedIds": ["p-explorer"]
+    },
+    {
+      "label": "previousHandles alias resolves after rename",
+      "query": "rev-old",
+      "expectedIds": ["p-reviewer"]
+    },
+    {
+      "label": "infix substring never matches",
+      "query": "view",
+      "expectedIds": []
+    },
+    {
+      "label": "word-prefix matches second word in display name",
+      "query": "aud",
+      "expectedIds": ["p-reviewer-sec"]
+    }
+  ],
+  "autoSelectCases": [
+    {
+      "label": "exact match blocked when longer prefix handle exists",
+      "query": "reviewer",
+      "expectedId": null
+    },
+    {
+      "label": "unique exact handle with no longer prefix auto-selects",
+      "query": "explorer",
+      "expectedId": "p-explorer"
+    },
+    {
+      "label": "unique exact previousHandle auto-selects",
+      "query": "rev-old",
+      "expectedId": "p-reviewer"
+    }
+  ]
+}

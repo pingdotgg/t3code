@@ -104,17 +104,17 @@ function categoryLabel(
     case "terminal-root":
       return resolve(msg("Terminal"));
     case "electron-main":
-      return resolve(msg("Electron main"));
+      return resolve(msg("mncode desktop main"));
     case "electron-renderer":
       return resolve(msg("Renderer"));
     case "electron-gpu":
       return "GPU";
     case "electron-utility":
-      return resolve(msg("Electron utility"));
+      return resolve(msg("mncode desktop utility"));
     case "resource-monitor":
       return resolve(msg("Monitor"));
     case "unknown-t3":
-      return resolve(msg("T3 process"));
+      return resolve(msg("mncode process"));
   }
 }
 
@@ -1332,7 +1332,7 @@ function ResourceTelemetryDiagnosticsBody({
                   health={snapshot.health.native}
                 />
                 <HealthSource
-                  label={gt("Electron main process")}
+                  label={gt("mncode desktop main process")}
                   health={snapshot.health.desktop}
                 />
                 <DetailRow

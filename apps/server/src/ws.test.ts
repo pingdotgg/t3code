@@ -171,6 +171,7 @@ import * as BotMemoryService from "./bots/BotMemoryService.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as TrainingService from "./training/TrainingService.ts";
+import * as ControlPlaneLayer from "./controlPlane/ControlPlaneLayer.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
@@ -938,6 +939,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(InferenceImageChecks.InferenceImageChecks)({}),
   Layer.mock(InferenceRequests.InferenceRequestLog)({}),
   Layer.mock(TrainingService.TrainingService)({}),
+  ControlPlaneLayer.layerMock,
   Layer.mock(BotService.BotService)({}),
   Layer.mock(BotStore.BotStore)({}),
   Layer.mock(BotMemoryService.BotMemoryService)({}),

@@ -1,4 +1,6 @@
 import { pipe } from "effect/Function";
+import { buildCodexGovernanceAdditions } from "./AdapterGovernance.ts";
+import type { AgentSafetyConfig, AgentSandboxProfile } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
@@ -63,6 +65,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
+  AgentProfileId,
   ChatAttachment,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -115,6 +118,8 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import * as AgentProfileService from "../../agentProfiles/AgentProfileService.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -933,16 +938,39 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    readonly sandboxProfile?: AgentSandboxProfile;
   }) {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
+    const governanceSandbox = buildCodexGovernanceAdditions(
+      input.sandboxProfile === undefined ? {} : { sandboxProfile: input.sandboxProfile },
+    ).sandboxPolicy;
     const approvalPolicy =
       input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
+    const policySandbox =
+      input.runtimePolicy.sandboxPolicy !== undefined
+        ? yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy)
+        : runtimeModeDefaults.sandboxPolicy;
+    // Most restrictive sandbox wins: never widen readOnly or relax workspace-isolated networkAccess: false.
     const baseSandboxPolicy =
-      input.runtimePolicy.sandboxPolicy === undefined
-        ? runtimeModeDefaults.sandboxPolicy
-        : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
+      governanceSandbox === undefined
+        ? policySandbox
+        : policySandbox?.type === "readOnly"
+          ? policySandbox
+          : governanceSandbox.type === "workspaceWrite"
+            ? {
+                ...governanceSandbox,
+                ...(policySandbox?.type === "workspaceWrite" &&
+                policySandbox.networkAccess === false
+                  ? { networkAccess: false }
+                  : {}),
+                ...(policySandbox?.type === "workspaceWrite" &&
+                policySandbox.writableRoots !== undefined
+                  ? { writableRoots: policySandbox.writableRoots }
+                  : {}),
+              }
+            : policySandbox;
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
     const sandboxPolicy =
       baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
@@ -1737,12 +1765,16 @@ function codexThreadRuntimeParams(input: {
   readonly stdioMcpServers?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly agentSafety?: Pick<AgentSafetyConfig, "maxLiveDelegatesPerStretch">;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const governanceConfig = buildCodexGovernanceAdditions(
+    input.agentSafety === undefined ? {} : { safety: input.agentSafety },
+  ).config;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1756,6 +1788,7 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...governanceConfig,
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}
@@ -2183,6 +2216,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const agentProfiles = yield* Effect.serviceOption(AgentProfileService.AgentProfileService);
+  const readLiveAgentSafety = Option.isSome(serverSettings)
+    ? serverSettings.value.getSettings.pipe(
+        Effect.map((settings) => settings.agentSafety),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : Effect.undefined;
+  const resolveLiveSandboxProfile = (agentProfileId: AgentProfileId | undefined) =>
+    agentProfileId === undefined || Option.isNone(agentProfiles)
+      ? Effect.undefined
+      : agentProfiles.value.resolveProfile(agentProfileId).pipe(
+          Effect.map((profile) => profile?.sandboxProfile ?? ("workspace-isolated" as const)),
+          Effect.orElseSucceed(() => "workspace-isolated" as const),
+        );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -8172,6 +8220,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
+            const liveSandboxProfile = yield* resolveLiveSandboxProfile(mcpSession?.agentProfileId);
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               nativeThreadId: threadId,
@@ -8185,6 +8234,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
+              ...(liveSandboxProfile === undefined ? {} : { sandboxProfile: liveSandboxProfile }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0 };
             yield* Ref.update(pendingRootTurns, (current) => {
@@ -8402,14 +8452,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.all([
                 readMcpSession(providerThread.appThreadId),
                 readStdioMcpServers(undefined),
+                readLiveAgentSafety,
               ]).pipe(
-                Effect.flatMap(([mcpSession, stdioMcpServers]) =>
+                Effect.flatMap(([mcpSession, stdioMcpServers, agentSafety]) =>
                   resumeNativeThread(threadId, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       stdioMcpServers,
+                      ...(agentSafety === undefined ? {} : { agentSafety }),
                     }),
                   }),
                 ),
@@ -8583,9 +8635,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
+                  readLiveAgentSafety,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers]) =>
+              Effect.flatMap(([mcpSession, stdioMcpServers, agentSafety]) =>
                 client.request("thread/start", {
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.threadId,
@@ -8593,6 +8646,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     stdioMcpServers,
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
+                    ...(agentSafety === undefined ? {} : { agentSafety }),
                   }),
                   // Codex tags the child's MCP calls with thread_source "subagent".
                   ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
@@ -8630,6 +8684,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
+              const liveAgentSafety = yield* readLiveAgentSafety;
               const resume = resumeNativeThread(nativeThreadId, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
@@ -8642,6 +8697,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...(threadInput.runtimePolicy === undefined
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
+                  ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
                 }),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
@@ -9642,12 +9698,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
+                const liveAgentSafety = yield* readLiveAgentSafety;
                 yield* resumeNativeThread(threadId, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers: yield* readStdioMcpServers(undefined),
+                    ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
                   }),
                 });
               }
@@ -9688,6 +9746,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
+              const liveAgentSafety = yield* readLiveAgentSafety;
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
@@ -9702,6 +9761,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...(threadInput.runtimePolicy === undefined
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
+                  ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
                 }),
               });
               const response = yield* ensureInitialized.pipe(

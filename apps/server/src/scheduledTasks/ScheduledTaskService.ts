@@ -58,10 +58,12 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { evaluateRoutineFailureFatigue, validateRoutineCreationGuard } from "./RoutineGuards.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -520,6 +522,12 @@ export const layer = Layer.effect(
     const taskLifecycleLocks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
+    // Always acquired outside taskLifecycleLock to serialize global enabled-task capacity checks without deadlock.
+    const enabledCapacityLock = yield* Semaphore.make(1);
+    const withEnabledCapacityLock = <A, E, R>(
+      enabled: boolean,
+      effect: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E, R> => (enabled ? enabledCapacityLock.withPermits(1)(effect) : effect);
     let nextTaskGeneration = 0;
     const liveTaskGenerations = new Map<ScheduledTaskId, number>();
     const ensureTaskGeneration = (id: ScheduledTaskId): number => {
@@ -559,6 +567,58 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    const consecutiveFailures = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
+    const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const readAgentSafety = Option.match(serverSettingsOption, {
+      onNone: () => Effect.undefined,
+      onSome: (settings) =>
+        settings.getSettings.pipe(
+          Effect.map((current) => current.agentSafety),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
+    const countEnabledTasksExcluding = (excludeId?: ScheduledTaskId) =>
+      sql<{ readonly cnt: number }>`
+        SELECT COUNT(*) AS cnt
+        FROM scheduled_tasks
+        WHERE enabled = 1
+          AND (${excludeId ?? null} IS NULL OR task_id != ${excludeId ?? null})
+      `.pipe(
+        Effect.map((rows) => Number(rows[0]?.cnt ?? 0)),
+        Effect.mapError((cause) => taskError("Could not count enabled schedule tasks.", { cause })),
+      );
+    const applyFailureFatigue = Effect.fn("ScheduledTaskService.applyFailureFatigue")(function* (
+      taskId: ScheduledTaskId,
+      status: "succeeded" | "failed",
+      updatedAtIso: string,
+    ) {
+      const safety = yield* readAgentSafety;
+      const prior = (yield* Ref.get(consecutiveFailures)).get(taskId) ?? 0;
+      const decision = evaluateRoutineFailureFatigue({
+        priorConsecutiveFailures: prior,
+        status,
+        ...(safety === undefined ? {} : { failureLimit: safety.scheduledTaskFailureLimit }),
+      });
+      yield* Ref.update(consecutiveFailures, (current) => {
+        const next = new Map(current);
+        if (decision.nextConsecutiveFailures === 0) {
+          next.delete(taskId);
+        } else {
+          next.set(taskId, decision.nextConsecutiveFailures);
+        }
+        return next;
+      });
+      if (decision.shouldAutoDisable && decision.disabledReason !== null) {
+        yield* sql`
+          UPDATE scheduled_tasks
+          SET enabled = 0,
+              next_run_at = NULL,
+              last_run_error = ${decision.disabledReason},
+              updated_at = ${updatedAtIso}
+          WHERE task_id = ${taskId}
+        `.pipe(Effect.ignore);
+      }
+    });
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -892,7 +952,7 @@ export const layer = Layer.effect(
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
         const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
-        yield* sql`
+        const released = yield* sql<{ readonly task_id: string }>`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
@@ -903,8 +963,12 @@ export const layer = Layer.effect(
                 WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
               ) THEN 0 ELSE 1 END
           WHERE task_id = ${task.id} AND last_run_status = 'running'
+          RETURNING task_id
         `;
-        yield* notifyChanged;
+        if (released.length > 0) {
+          yield* applyFailureFatigue(task.id, "failed", iso(now));
+          yield* notifyChanged;
+        }
       },
       (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
         effect.pipe(
@@ -985,6 +1049,7 @@ export const layer = Layer.effect(
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
       if (run.status === "completed") {
+        yield* applyFailureFatigue(taskId, "succeeded", iso(yield* localNow));
         const removed = yield* withTaskLifecycleLock(
           taskId,
           sql`
@@ -1035,7 +1100,10 @@ export const layer = Layer.effect(
             OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
         RETURNING task_id
       `;
-      if (updated.length > 0) yield* notifyChanged;
+      if (updated.length > 0) {
+        yield* applyFailureFatigue(taskId, "failed", iso(yield* localNow));
+        yield* notifyChanged;
+      }
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
@@ -1364,7 +1432,12 @@ export const layer = Layer.effect(
                   ),
             ),
           );
-        if (written) yield* notifyChanged;
+        if (written) {
+          if (lastRunStatus === "failed") {
+            yield* applyFailureFatigue(task.id, "failed", recorded.updatedAt);
+          }
+          yield* notifyChanged;
+        }
         if (written && threadId !== null) {
           yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
@@ -1645,190 +1718,251 @@ export const layer = Layer.effect(
         (input.commandId
           ? scheduledTaskIdForCommand(input.commandId)
           : ScheduledTaskId.make(`scheduled-task:${uuid}`));
-      // Look up by the *resolved* id so idempotent creates (commandId replays)
-      // keep their run history, and so real load failures propagate instead
-      // of silently resetting an existing row.
-      const [existingTask, existingGeneration] = yield* withTaskLifecycleLock(
-        id,
+      const savedTask = yield* withEnabledCapacityLock(
+        input.enabled,
         Effect.gen(function* () {
-          const found = yield* findTask(id);
-          return [found, found === null ? null : ensureTaskGeneration(id)] as const;
+          // Look up by the *resolved* id so idempotent creates (commandId replays)
+          // keep their run history, and so real load failures propagate instead
+          // of silently resetting an existing row.
+          const [existingTask, existingGeneration] = yield* withTaskLifecycleLock(
+            id,
+            Effect.gen(function* () {
+              const found = yield* findTask(id);
+              return [found, found === null ? null : ensureTaskGeneration(id)] as const;
+            }),
+          );
+          const threadMode = resolveThreadMode(input, existingTask);
+          const keptThreadId =
+            input.threadId ??
+            (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
+          // A bound thread belongs to its project, so moving the task leaves it for a new one.
+          const movedOffThread =
+            existingTask !== null &&
+            existingTask.projectId !== input.projectId &&
+            keptThreadId === existingTask.threadId;
+          const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
+          // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
+          if (threadId !== null && threadId !== existingTask?.threadId) {
+            yield* requireDestinationThread(threadId, input.projectId, id);
+          }
+          // Refused on save rather than at run time; a disabled task can still be saved, so one
+          // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
+          // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
+          // the save consumes a webhook secret.
+          const modeDenial =
+            input.enabled && threadId === null
+              ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
+              : undefined;
+          if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
+          const guardActor = existingTask?.createdBy ?? input.createdBy ?? "user";
+          const safety = yield* readAgentSafety;
+          const enabledCount = yield* countEnabledTasksExcluding(id);
+          const guardViolation = validateRoutineCreationGuard({
+            createdBy: guardActor,
+            schedule: input.schedule,
+            enabled: input.enabled,
+            currentEnabledCount: enabledCount,
+            isEnablingExisting: existingTask === null || !existingTask.enabled,
+            ...(safety === undefined ? {} : { safety }),
+          });
+          if (guardViolation !== null) {
+            const message =
+              guardViolation.code === "agent_interval_below_floor"
+                ? `Agent-created routines require an interval of at least ${Math.round(guardViolation.minIntervalMs / 60_000)} minutes.`
+                : `Cannot enable more than ${guardViolation.maxEnabled} scheduled routines at once.`;
+            return yield* taskError(message, { taskId: id });
+          }
+          if (input.enabled && (existingTask === null || !existingTask.enabled)) {
+            yield* Ref.update(consecutiveFailures, (current) => {
+              const next = new Map(current);
+              next.delete(id);
+              return next;
+            });
+          }
+          // Keep the existing next_run_at when the schedule itself is untouched:
+          // editing a title or prompt must not postpone (or resurrect) a due
+          // run — only schedule/enabled changes restart the clock.
+          const schedule: ScheduledTask["schedule"] =
+            input.schedule.type === "webhook"
+              ? {
+                  type: "webhook",
+                  signature:
+                    input.schedule.signature == null
+                      ? null
+                      : {
+                          header: input.schedule.signature.header.toLowerCase(),
+                          encoding: input.schedule.signature.encoding,
+                          prefix: input.schedule.signature.prefix,
+                        },
+                  maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
+                  ...(input.schedule.dedupe === undefined
+                    ? existingTask?.schedule.type === "webhook" &&
+                      existingTask.schedule.dedupe !== undefined
+                      ? { dedupe: existingTask.schedule.dedupe }
+                      : {}
+                    : { dedupe: input.schedule.dedupe }),
+                  ...webhookFilters(
+                    // Omitted keeps the stored filters, so a client that predates
+                    // them can re-save a task without clearing them.
+                    input.schedule.filters ??
+                      (existingTask?.schedule.type === "webhook"
+                        ? existingTask.schedule.filters
+                        : undefined),
+                  ),
+                }
+              : input.schedule.type === "once"
+                ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
+                : input.schedule;
+          const webhook =
+            input.schedule.type === "webhook"
+              ? yield* Effect.gen(function* () {
+                  const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
+                  const token = existing?.token ?? (yield* newWebhookToken);
+                  const signature =
+                    input.schedule.type === "webhook" ? input.schedule.signature : null;
+                  // A secretRef is a value the user entered for an agent; this
+                  // save consumes it, so it cannot be used again. A replay of a
+                  // save that already used it keeps the secret that save stored.
+                  const replay = input.commandId !== undefined && existing?.secret != null;
+                  const fromRef =
+                    signature?.secretRef === undefined
+                      ? undefined
+                      : yield* secretRequests
+                          .consume({ ref: signature.secretRef, projectId: input.projectId })
+                          .pipe(
+                            Effect.catch((error) =>
+                              replay
+                                ? Effect.void
+                                : Effect.fail(taskError(error.message, { taskId: id })),
+                            ),
+                          );
+                  // A ref, when given, is the only source: a plain secret sent
+                  // alongside it must not replace what a replayed save stored.
+                  const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
+                  const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
+                  const secretChanged =
+                    signature == null || provided !== undefined || existing === null;
+                  if (signature != null && secret === null) {
+                    return yield* taskError("A webhook signature check needs a signing secret.", {
+                      taskId: id,
+                    });
+                  }
+                  return { token, secret, secretChanged };
+                })
+              : { token: null, secret: null, secretChanged: true };
+          // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+          const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
+            input.workspaceStrategy.type === "worktree" &&
+            ((yield* managedFolders.isScratchProject(input.projectId)) ||
+              (yield* threadLaunch.isNonGitProject(input.projectId)))
+              ? { type: "root" }
+              : input.workspaceStrategy;
+          const scheduleUnchanged =
+            existingTask !== null &&
+            existingTask.enabled === input.enabled &&
+            isSameSchedule(existingTask.schedule, schedule);
+          if (!scheduleUnchanged)
+            yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+          const task: ScheduledTask = {
+            id,
+            title: input.title,
+            prompt: input.prompt,
+            enabled: input.enabled,
+            schedule,
+            projectId: input.projectId,
+            threadId,
+            threadMode,
+            workspaceStrategy,
+            modelSelection: input.modelSelection,
+            runtimeMode: input.runtimeMode,
+            interactionMode: input.interactionMode,
+            createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
+            creationSource: input.creationSource ?? "web",
+            createdAt: existingTask?.createdAt ?? iso(now),
+            updatedAt: iso(now),
+            nextRunAt: scheduleUnchanged
+              ? existingTask.nextRunAt
+              : nextRunAt({ enabled: input.enabled, schedule }, now),
+            lastRunAt: existingTask?.lastRunAt ?? null,
+            lastRunStatus: existingTask?.lastRunStatus ?? "never",
+            lastRunError: existingTask?.lastRunError ?? null,
+            runCount: existingTask?.runCount ?? 0,
+          };
+          yield* saveTask(
+            task,
+            input.requireExisting === true || existingTask !== null,
+            existingGeneration,
+            scheduleUnchanged ? existingTask.schedule : null,
+            threadId === null && input.unbindThread === true
+              ? (existingTask?.threadId ?? null)
+              : null,
+            webhook,
+          );
+          return task;
         }),
       );
-      const threadMode = resolveThreadMode(input, existingTask);
-      const keptThreadId =
-        input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
-      // A bound thread belongs to its project, so moving the task leaves it for a new one.
-      const movedOffThread =
-        existingTask !== null &&
-        existingTask.projectId !== input.projectId &&
-        keptThreadId === existingTask.threadId;
-      const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
-      // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
-      if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
-      }
-      // Refused on save rather than at run time; a disabled task can still be saved, so one
-      // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
-      // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
-      // the save consumes a webhook secret.
-      const modeDenial =
-        input.enabled && threadId === null
-          ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
-          : undefined;
-      if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
-      // Keep the existing next_run_at when the schedule itself is untouched:
-      // editing a title or prompt must not postpone (or resurrect) a due
-      // run — only schedule/enabled changes restart the clock.
-      const schedule: ScheduledTask["schedule"] =
-        input.schedule.type === "webhook"
-          ? {
-              type: "webhook",
-              signature:
-                input.schedule.signature == null
-                  ? null
-                  : {
-                      header: input.schedule.signature.header.toLowerCase(),
-                      encoding: input.schedule.signature.encoding,
-                      prefix: input.schedule.signature.prefix,
-                    },
-              maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
-              ...(input.schedule.dedupe === undefined
-                ? existingTask?.schedule.type === "webhook" &&
-                  existingTask.schedule.dedupe !== undefined
-                  ? { dedupe: existingTask.schedule.dedupe }
-                  : {}
-                : { dedupe: input.schedule.dedupe }),
-              ...webhookFilters(
-                // Omitted keeps the stored filters, so a client that predates
-                // them can re-save a task without clearing them.
-                input.schedule.filters ??
-                  (existingTask?.schedule.type === "webhook"
-                    ? existingTask.schedule.filters
-                    : undefined),
-              ),
-            }
-          : input.schedule.type === "once"
-            ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
-            : input.schedule;
-      const webhook =
-        input.schedule.type === "webhook"
-          ? yield* Effect.gen(function* () {
-              const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
-              const token = existing?.token ?? (yield* newWebhookToken);
-              const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
-              // A secretRef is a value the user entered for an agent; this
-              // save consumes it, so it cannot be used again. A replay of a
-              // save that already used it keeps the secret that save stored.
-              const replay = input.commandId !== undefined && existing?.secret != null;
-              const fromRef =
-                signature?.secretRef === undefined
-                  ? undefined
-                  : yield* secretRequests
-                      .consume({ ref: signature.secretRef, projectId: input.projectId })
-                      .pipe(
-                        Effect.catch((error) =>
-                          replay
-                            ? Effect.void
-                            : Effect.fail(taskError(error.message, { taskId: id })),
-                        ),
-                      );
-              // A ref, when given, is the only source: a plain secret sent
-              // alongside it must not replace what a replayed save stored.
-              const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-              const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
-              const secretChanged =
-                signature == null || provided !== undefined || existing === null;
-              if (signature != null && secret === null) {
-                return yield* taskError("A webhook signature check needs a signing secret.", {
-                  taskId: id,
-                });
-              }
-              return { token, secret, secretChanged };
-            })
-          : { token: null, secret: null, secretChanged: true };
-      // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
-      const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
-        input.workspaceStrategy.type === "worktree" &&
-        ((yield* managedFolders.isScratchProject(input.projectId)) ||
-          (yield* threadLaunch.isNonGitProject(input.projectId)))
-          ? { type: "root" }
-          : input.workspaceStrategy;
-      const scheduleUnchanged =
-        existingTask !== null &&
-        existingTask.enabled === input.enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
-      if (!scheduleUnchanged)
-        yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
-      const task: ScheduledTask = {
-        id,
-        title: input.title,
-        prompt: input.prompt,
-        enabled: input.enabled,
-        schedule,
-        projectId: input.projectId,
-        threadId,
-        threadMode,
-        workspaceStrategy,
-        modelSelection: input.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
-        creationSource: input.creationSource ?? "web",
-        createdAt: existingTask?.createdAt ?? iso(now),
-        updatedAt: iso(now),
-        nextRunAt: scheduleUnchanged
-          ? existingTask.nextRunAt
-          : nextRunAt({ enabled: input.enabled, schedule }, now),
-        lastRunAt: existingTask?.lastRunAt ?? null,
-        lastRunStatus: existingTask?.lastRunStatus ?? "never",
-        lastRunError: existingTask?.lastRunError ?? null,
-        runCount: existingTask?.runCount ?? 0,
-      };
-      yield* saveTask(
-        task,
-        input.requireExisting === true || existingTask !== null,
-        existingGeneration,
-        scheduleUnchanged ? existingTask.schedule : null,
-        threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
-        webhook,
-      );
       yield* notifyChanged;
-      return { task: (yield* findTask(id)) ?? task };
+      return { task: (yield* findTask(id)) ?? savedTask };
     });
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
     )(function* (input) {
-      const result = yield* withTaskLifecycleLock(
-        input.id,
-        Effect.gen(function* () {
-          const existing = yield* loadTask(input.id);
-          if (existing.enabled === input.enabled) return { task: existing, changed: false };
-          if (
-            input.enabled &&
-            existing.schedule.type === "webhook" &&
-            webhookPolicyBlock !== undefined
-          ) {
-            return yield* taskError(webhookPolicyBlock, { taskId: input.id });
-          }
-          const modeDenial =
-            input.enabled && existing.threadId === null
-              ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
-              : undefined;
-          if (modeDenial !== undefined) {
-            return yield* taskError(modeDenial, { taskId: input.id });
-          }
-          const now = yield* localNow;
-          yield* requireFutureOnce(
-            { enabled: input.enabled, schedule: existing.schedule },
-            now,
-            input.id,
-          );
-          const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
-          // Match created_at + hold per-task lifecycle lock so a concurrent delete/recreate
-          // cannot be clobbered with stale enabled/next_run_at values.
-          const updated = yield* sql<{ task_id: string }>`
+      const result = yield* withEnabledCapacityLock(
+        input.enabled,
+        withTaskLifecycleLock(
+          input.id,
+          Effect.gen(function* () {
+            const existing = yield* loadTask(input.id);
+            if (existing.enabled === input.enabled) return { task: existing, changed: false };
+            if (
+              input.enabled &&
+              existing.schedule.type === "webhook" &&
+              webhookPolicyBlock !== undefined
+            ) {
+              return yield* taskError(webhookPolicyBlock, { taskId: input.id });
+            }
+            const modeDenial =
+              input.enabled && existing.threadId === null
+                ? managedRuntimeModeDenial(managedPolicy.summary, existing.runtimeMode)
+                : undefined;
+            if (modeDenial !== undefined) {
+              return yield* taskError(modeDenial, { taskId: input.id });
+            }
+            if (input.enabled) {
+              const safety = yield* readAgentSafety;
+              const enabledCount = yield* countEnabledTasksExcluding(input.id);
+              const guardViolation = validateRoutineCreationGuard({
+                createdBy: existing.createdBy,
+                schedule: existing.schedule,
+                enabled: true,
+                currentEnabledCount: enabledCount,
+                isEnablingExisting: true,
+                ...(safety === undefined ? {} : { safety }),
+              });
+              if (guardViolation !== null) {
+                const message =
+                  guardViolation.code === "agent_interval_below_floor"
+                    ? `Agent-created routines require an interval of at least ${Math.round(guardViolation.minIntervalMs / 60_000)} minutes.`
+                    : `Cannot enable more than ${guardViolation.maxEnabled} scheduled routines at once.`;
+                return yield* taskError(message, { taskId: input.id });
+              }
+              yield* Ref.update(consecutiveFailures, (current) => {
+                const next = new Map(current);
+                next.delete(input.id);
+                return next;
+              });
+            }
+            const now = yield* localNow;
+            yield* requireFutureOnce(
+              { enabled: input.enabled, schedule: existing.schedule },
+              now,
+              input.id,
+            );
+            const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
+            // Match created_at + hold per-task lifecycle lock so a concurrent delete/recreate
+            // cannot be clobbered with stale enabled/next_run_at values.
+            const updated = yield* sql<{ task_id: string }>`
               UPDATE scheduled_tasks
               SET enabled = ${input.enabled ? 1 : 0},
                   next_run_at = ${next},
@@ -1837,18 +1971,19 @@ export const layer = Layer.effect(
                 AND created_at = ${existing.createdAt}
               RETURNING task_id
             `.pipe(
-            Effect.mapError((cause) =>
-              taskError("Could not update schedule task.", { taskId: input.id, cause }),
-            ),
-          );
-          if (updated.length === 0) {
-            return yield* taskError("Schedule task not found.", { taskId: input.id });
-          }
-          return {
-            task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
-            changed: true,
-          };
-        }),
+              Effect.mapError((cause) =>
+                taskError("Could not update schedule task.", { taskId: input.id, cause }),
+              ),
+            );
+            if (updated.length === 0) {
+              return yield* taskError("Schedule task not found.", { taskId: input.id });
+            }
+            return {
+              task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
+              changed: true,
+            };
+          }),
+        ),
       );
       if (result.changed) {
         yield* notifyChanged;
@@ -1895,7 +2030,15 @@ export const layer = Layer.effect(
           Effect.tap(() =>
             Effect.sync(() => {
               liveTaskGenerations.delete(input.id);
-            }),
+            }).pipe(
+              Effect.andThen(
+                Ref.update(consecutiveFailures, (current) => {
+                  const next = new Map(current);
+                  next.delete(input.id);
+                  return next;
+                }),
+              ),
+            ),
           ),
         ),
       ).pipe(

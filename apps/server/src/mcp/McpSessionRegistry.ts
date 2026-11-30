@@ -1,7 +1,9 @@
 import {
+  type AgentProfileId,
   type InferenceServerConfig,
   type InferenceServerId,
   ProviderInstanceId,
+  type StretchInitiator,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -27,6 +29,8 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly initiator?: StretchInitiator;
+  readonly agentProfileId?: AgentProfileId;
   /** Also mint a gateway credential bound to this server, revoked with the MCP one. */
   readonly inferenceServer?: PinnedInferenceServer;
 }
@@ -210,6 +214,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
+          ...(request.initiator === undefined ? {} : { initiator: request.initiator }),
+          ...(request.agentProfileId === undefined
+            ? {}
+            : { agentProfileId: request.agentProfileId }),
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -253,6 +261,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
+          ...(request.initiator === undefined ? {} : { initiator: request.initiator }),
+          ...(request.agentProfileId === undefined
+            ? {}
+            : { agentProfileId: request.agentProfileId }),
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
           ...(inferenceGateway === undefined ? {} : { inferenceGateway }),

@@ -214,6 +214,7 @@ import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
+import * as ControlPlaneLayer from "./controlPlane/ControlPlaneLayer.ts";
 import {
   MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
   makeManagedTunnelRecovery,
@@ -849,6 +850,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
     ),
     Layer.provideMerge(layerInferenceBase),
+    // Below hydration so Claude/Codex adapters see AgentProfileService & ControlPlane services.
+    Layer.provideMerge(
+      ControlPlaneLayer.layer.pipe(
+        Layer.provide(layerServerSettings),
+        Layer.provide(layerPersistence),
+      ),
+    ),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     Layer.provideMerge(ProviderInstallationGate.layer),

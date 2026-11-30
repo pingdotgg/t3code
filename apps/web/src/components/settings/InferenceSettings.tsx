@@ -112,7 +112,7 @@ export function InferenceSettingsPanel({
       {environment?.connection.phase === "connected" && lacksInference ? (
         <SettingsSection {...searchableSetting("inference-servers")}>
           <SettingsRow
-            title={gt("{label} runs a T3 Code server without inference servers.", {
+            title={gt("{label} runs a mncode server without inference servers.", {
               label: environment.label,
             })}
             description={

@@ -80,6 +80,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -1450,7 +1451,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt("Triage an issue"),
-      description: gt("An agent investigates a T3 Code problem and helps file an issue"),
+      description: gt("An agent investigates a mncode problem and helps file an issue"),
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1805,7 +1806,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt("Use T3 Code in another app (MCP)"),
+    title: gt("Use mncode in another app (MCP)"),
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(
@@ -1970,6 +1971,28 @@ function OpenCommandPaletteDialog(props: {
     icon: <SlidersHorizontalIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/training" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:open-control-plane",
+    searchTerms: [
+      "control plane",
+      "attention",
+      "mcp",
+      "approvals",
+      "audit",
+      "profiles",
+      "observatory",
+      "memory",
+      "sandbox",
+      "stretch",
+    ],
+    title: gt("Open Agent Control Plane"),
+    icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/control-plane" });
     },
   });
 

@@ -6,7 +6,13 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
+import {
+  type CliShimTarget,
+  isManagedCliShim,
+  LEGACY_MARKERS,
+  MARKER,
+  renderCliShim,
+} from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -218,5 +224,13 @@ describe("renderCliShim", () => {
     );
     expect(bare).toEqual([]);
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
+  });
+
+  it("recognizes both current mncode and legacy T3 Code launcher markers", () => {
+    expect(isManagedCliShim(`#!/bin/sh\n# ${MARKER}\n`)).toBe(true);
+    for (const legacy of LEGACY_MARKERS) {
+      expect(isManagedCliShim(`#!/bin/sh\n# ${legacy}\n`)).toBe(true);
+    }
+    expect(isManagedCliShim("#!/bin/sh\n# custom user launcher\n")).toBe(false);
   });
 });

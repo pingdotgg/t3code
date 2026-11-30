@@ -21,6 +21,7 @@ import {
   PreviewAutomationTimeoutDetail,
   PreviewAutomationUnsupportedClientError,
   PreviewTabId,
+  type PreviewControlState,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationHost,
@@ -31,6 +32,7 @@ import {
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,6 +75,20 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly invoke: <A = unknown>(
       request: PreviewAutomationInvokeInput,
     ) => Effect.Effect<A, PreviewAutomationError>;
+    /** Human "Take the Wheel" control: refuses agent preview calls (never queues) while human drives. */
+    readonly takeControl: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    }) => Effect.Effect<PreviewControlState>;
+    readonly releaseControl: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+      readonly humanNote?: string;
+    }) => Effect.Effect<PreviewControlState>;
+    readonly getControlState: (input: {
+      readonly environmentId: PreviewAutomationHost["environmentId"];
+      readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    }) => Effect.Effect<PreviewControlState>;
   }
 >()("t3/mcp/PreviewAutomationBroker") {}
 
@@ -118,13 +134,80 @@ interface PreviewAutomationRequestErrorContext {
   readonly selectorLength?: number;
 }
 
+interface HumanControlEntry {
+  readonly state: PreviewControlState;
+  readonly releaseGeneration: number;
+}
+
 interface BrokerState {
   readonly clients: ReadonlyMap<string, ClientConnection>;
   readonly assignments: ReadonlyMap<string, HostAssignment>;
   readonly pending: ReadonlyMap<string, PendingRequest>;
+  readonly humanControls: ReadonlyMap<string, HumanControlEntry>;
   readonly requestSequence: number;
   readonly focusSequence: number;
 }
+
+const isBlockedByHumanControl = (
+  entry: HumanControlEntry | undefined,
+  operation: PreviewAutomationOperation,
+): boolean => {
+  if (entry === undefined) return false;
+  if (entry.state.holder === "human") return true;
+  return entry.state.requiresFreshSnapshot && !SNAPSHOT_REFRESH_OPERATIONS.has(operation);
+};
+
+const MAX_HUMAN_NOTE_CHARS = 1000;
+const MAX_HUMAN_CONTROL_ENTRIES = 500;
+
+function sanitizeHumanNote(note: string | undefined): string | null {
+  if (note === undefined) return null;
+  const trimmed = note.trim();
+  if (trimmed.length === 0) return null;
+  return trimmed.length <= MAX_HUMAN_NOTE_CHARS ? trimmed : trimmed.slice(0, MAX_HUMAN_NOTE_CHARS);
+}
+
+function setBoundedHumanControl(
+  current: ReadonlyMap<string, HumanControlEntry>,
+  key: string,
+  entry: HumanControlEntry,
+): Map<string, HumanControlEntry> {
+  const next = new Map(current);
+  next.delete(key);
+  next.set(key, entry);
+  while (next.size > MAX_HUMAN_CONTROL_ENTRIES) {
+    let evictedKey: string | undefined;
+    for (const [candidateKey, candidate] of next) {
+      if (candidate.state.holder === "agent" && !candidate.state.requiresFreshSnapshot) {
+        evictedKey = candidateKey;
+        break;
+      }
+    }
+    // Never evict an active human hold or a released entry still awaiting a fresh snapshot.
+    if (evictedKey === undefined) break;
+    next.delete(evictedKey);
+  }
+  return next;
+}
+
+const DEFAULT_AGENT_CONTROL_STATE: PreviewControlState = {
+  holder: "agent",
+  takenAt: null,
+  releasedAt: null,
+  humanNote: null,
+  requiresFreshSnapshot: false,
+};
+
+const humanControlKey = (
+  environmentId: PreviewAutomationHost["environmentId"],
+  threadId: McpInvocationContext.McpThreadCaller["threadId"],
+): string => `${environmentId}\u0000${threadId}`;
+
+const SNAPSHOT_REFRESH_OPERATIONS: ReadonlySet<string> = new Set([
+  "snapshot",
+  "screenshot",
+  "state",
+]);
 
 const removeConnectionFromState = (
   current: BrokerState,
@@ -368,6 +451,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     clients: new Map(),
     assignments: new Map(),
     pending: new Map(),
+    humanControls: new Map(),
     requestSequence: 0,
     focusSequence: 0,
   });
@@ -517,9 +601,119 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
   });
 
+  const takeControl = Effect.fn("PreviewAutomationBroker.takeControl")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  }) {
+    const takenAt = DateTime.formatIso(yield* DateTime.now);
+    const next: PreviewControlState = {
+      holder: "human",
+      takenAt,
+      releasedAt: null,
+      humanNote: null,
+      requiresFreshSnapshot: false,
+    };
+    const key = humanControlKey(input.environmentId, input.threadId);
+    const interrupted = yield* SynchronizedRef.modify(state, (current) => {
+      const prev = current.humanControls.get(key);
+      const humanControls = setBoundedHumanControl(current.humanControls, key, {
+        state: next,
+        releaseGeneration: (prev?.releaseGeneration ?? 0) + 1,
+      });
+      const pending = new Map(current.pending);
+      const matching: PendingRequest[] = [];
+      for (const [requestId, req] of pending) {
+        if (
+          req.context.environmentId === input.environmentId &&
+          req.context.threadId === input.threadId
+        ) {
+          pending.delete(requestId);
+          matching.push(req);
+        }
+      }
+      return [matching, { ...current, humanControls, pending }] as const;
+    });
+    yield* Effect.forEach(
+      interrupted,
+      ({ deferred, context }) =>
+        Deferred.fail(
+          deferred,
+          new PreviewAutomationControlInterruptedError({
+            ...context,
+            remoteTag: "PreviewAutomationControlInterruptedError",
+            remoteMessageLength: 0,
+            cause: new Error("Human took browser control"),
+            reason: "humanControl",
+          }),
+        ),
+      { discard: true },
+    );
+    return next;
+  });
+
+  const releaseControl = Effect.fn("PreviewAutomationBroker.releaseControl")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+    readonly humanNote?: string;
+  }) {
+    const releasedAt = DateTime.formatIso(yield* DateTime.now);
+    return yield* SynchronizedRef.modify(state, (current) => {
+      const key = humanControlKey(input.environmentId, input.threadId);
+      const prev = current.humanControls.get(key);
+      const next: PreviewControlState = {
+        holder: "agent",
+        takenAt: prev?.state.takenAt ?? null,
+        releasedAt,
+        humanNote: sanitizeHumanNote(input.humanNote),
+        requiresFreshSnapshot: true,
+      };
+      const humanControls = setBoundedHumanControl(current.humanControls, key, {
+        state: next,
+        releaseGeneration: (prev?.releaseGeneration ?? 0) + 1,
+      });
+      return [next, { ...current, humanControls }] as const;
+    });
+  });
+
+  const getControlState = Effect.fn("PreviewAutomationBroker.getControlState")(function* (input: {
+    readonly environmentId: PreviewAutomationHost["environmentId"];
+    readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  }) {
+    const current = yield* SynchronizedRef.get(state);
+    return (
+      current.humanControls.get(humanControlKey(input.environmentId, input.threadId))?.state ??
+      DEFAULT_AGENT_CONTROL_STATE
+    );
+  });
+
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
+    const controlKey = humanControlKey(input.scope.environmentId, input.scope.thread.threadId);
+    const makeControlInterruptedError = () =>
+      new PreviewAutomationControlInterruptedError({
+        operation: input.operation,
+        environmentId: input.scope.environmentId,
+        threadId: input.scope.thread.threadId,
+        providerSessionId: input.scope.thread.providerSessionId,
+        providerInstanceId: input.scope.thread.providerInstanceId,
+        clientId: "human-control",
+        connectionId: "human-control",
+        requestId: "human-control-refused",
+        ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+        timeoutMs: input.timeoutMs ?? 15_000,
+        remoteTag: "PreviewAutomationControlInterruptedError",
+        remoteMessageLength: 0,
+        cause: new Error("Human holds browser control"),
+        reason: "humanControl",
+      });
+    const initialControl = yield* SynchronizedRef.get(state).pipe(
+      Effect.map((current) => current.humanControls.get(controlKey)),
+    );
+    if (isBlockedByHumanControl(initialControl, input.operation)) {
+      return yield* makeControlInterruptedError();
+    }
+    const invokeReleaseGeneration = initialControl?.releaseGeneration ?? 0;
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
     const route = yield* SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
@@ -629,12 +823,17 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     });
     const awaitResponse = Effect.fn("PreviewAutomationBroker.awaitResponse")(function* () {
       const offered = yield* SynchronizedRef.modifyEffect(state, (current) => {
-        // Serialize generation checks and offers with queue closure; routes can outlive eviction.
+        // Serialize generation checks, human-control checks, and offers with queue closure.
+        if (isBlockedByHumanControl(current.humanControls.get(controlKey), input.operation)) {
+          const pending = new Map(current.pending);
+          pending.delete(requestId);
+          return Effect.succeed(["human_blocked" as const, { ...current, pending }] as const);
+        }
         if (
           current.clients.get(connection.clientId)?.queue !== connection.queue ||
           !current.pending.has(requestId)
         ) {
-          return Effect.succeed([false, current] as const);
+          return Effect.succeed(["closed" as const, current] as const);
         }
         return Queue.offer(connection.queue, {
           type: "request",
@@ -649,9 +848,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             input: input.input,
             timeoutMs,
           },
-        }).pipe(Effect.map((offered) => [offered, current] as const));
+        }).pipe(
+          Effect.map((ok) => [ok ? ("offered" as const) : ("closed" as const), current] as const),
+        );
       });
-      if (!offered) {
+      if (offered === "human_blocked") {
+        return yield* makeControlInterruptedError();
+      }
+      if (offered === "closed") {
         const completion = yield* Deferred.poll(deferred);
         if (Option.isSome(completion)) {
           return (yield* completion.value) as A;
@@ -719,6 +923,26 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         },
       }),
     );
+    if (SNAPSHOT_REFRESH_OPERATIONS.has(input.operation)) {
+      // Clear fresh-snapshot gate only after a real snapshot/screenshot started under this release generation succeeded.
+      yield* SynchronizedRef.update(state, (current) => {
+        const entry = current.humanControls.get(controlKey);
+        if (
+          entry === undefined ||
+          entry.state.holder !== "agent" ||
+          !entry.state.requiresFreshSnapshot ||
+          entry.releaseGeneration !== invokeReleaseGeneration
+        ) {
+          return current;
+        }
+        const humanControls = new Map(current.humanControls);
+        humanControls.set(controlKey, {
+          ...entry,
+          state: { ...entry.state, requiresFreshSnapshot: false },
+        });
+        return { ...current, humanControls };
+      });
+    }
     if (input.updateCurrentTab === false) return result;
     if (input.operation === "close") {
       // A closed tab never becomes current; closing the current one leaves none.
@@ -731,7 +955,15 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  return PreviewAutomationBroker.of({
+    connect,
+    focusHost,
+    respond,
+    invoke,
+    takeControl,
+    releaseControl,
+    getControlState,
+  });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

@@ -61,6 +61,7 @@ import { BotService } from "../bots/BotService.ts";
 import { BotStore } from "../bots/BotStore.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { TrainingService } from "../training/TrainingService.ts";
+import * as ControlPlaneLayer from "../controlPlane/ControlPlaneLayer.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
@@ -108,6 +109,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(TrainingService)({}),
+  ControlPlaneLayer.layerMock,
   Layer.mock(BotService)({}),
   Layer.mock(BotStore)({}),
   Layer.mock(BotMemoryService)({}),

@@ -526,6 +526,9 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    providerQuotaPools: providerQuotaPoolsPatch,
+    agentProfiles: agentProfilesPatch,
+    mcpPolicy: mcpPolicyPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -765,6 +768,27 @@ export function applyServerSettingsPatch(
             current.usageModelAliases,
             usageModelAliasesPatch,
           ),
+        }
+      : {}),
+    ...(providerQuotaPoolsPatch !== undefined
+      ? {
+          providerQuotaPools: mergeSettingsEntries(
+            current.providerQuotaPools,
+            providerQuotaPoolsPatch,
+          ),
+        }
+      : {}),
+    ...(agentProfilesPatch !== undefined
+      ? {
+          agentProfiles: mergeSettingsEntries(current.agentProfiles, agentProfilesPatch),
+        }
+      : {}),
+    ...(mcpPolicyPatch !== undefined
+      ? {
+          mcpPolicy: {
+            ...current.mcpPolicy,
+            ...mcpPolicyPatch,
+          },
         }
       : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined

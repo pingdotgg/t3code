@@ -1,6 +1,6 @@
 {
   "fill": {
-    "automatic-gradient": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "automatic-gradient": "display-p3:0.03000,0.05500,0.16500,1.00000"
   },
   "groups": [
     {
@@ -8,12 +8,47 @@
         {
           "glass": true,
           "image-name": "text.svg",
-          "name": "Text",
+          "name": "Monogram",
           "position": {
-            "scale": 8.5,
+            "scale": 8.0,
             "translation-in-points": [0, 0]
           }
-        },
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.55
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.22
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "beacon.svg",
+          "name": "Control Beacon",
+          "position": {
+            "scale": 8.0,
+            "translation-in-points": [0, 0]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.65
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
+      }
+    },
+    {
+      "layers": [
         {
           "glass": false,
           "image-name": "cloud-upper-right.svg",
@@ -46,44 +81,12 @@
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.6
+        "opacity": 0.55
       },
+      "specular": true,
       "translucency": {
         "enabled": true,
-        "value": 0.2
-      }
-    },
-    {
-      "layers": [],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.6
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.2
-      }
-    },
-    {
-      "layers": [],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.6
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.2
-      }
-    },
-    {
-      "layers": [],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.6
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.2
+        "value": 0.22
       }
     }
   ],

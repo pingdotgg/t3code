@@ -2,13 +2,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import Mncode001AgentControlPlane from "./Migrations/Mncode001_AgentControlPlane.ts";
 import Mncode002Bots from "./Migrations/Mncode002_Bots.ts";
 import Mncode003PerfIndexes from "./Migrations/Mncode003_PerfIndexes.ts";
 import Mncode004BotPerfIndexes from "./Migrations/Mncode004_BotPerfIndexes.ts";
 
-// One id sequence and one table schema for every fork branch: id 1 is AgentControlPlane
-// (feat/agent-control-plane), which already wrote this ledger into live databases.
+// One id sequence and one table schema for every fork branch.
 const mncodeMigrationEntries = [
+  [1, "AgentControlPlane", Mncode001AgentControlPlane],
   [2, "Bots", Mncode002Bots],
   [3, "PerfIndexes", Mncode003PerfIndexes],
   [4, "BotPerfIndexes", Mncode004BotPerfIndexes],

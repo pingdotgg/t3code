@@ -115,21 +115,48 @@ const make = Effect.gen(function* () {
   const processedTerminalRuns = new Set<string>();
   const processedMentionMessageIds = new Set<string>();
   let cachedCursor: number | null = null;
+  let persistedCursor: number | null = null;
   let pendingSkippedCursorWrites = 0;
+  // Once a live stream event fails, never persist a cursor at or past that sequence so restart retries it.
+  let blockedFailedSequence: number | null = null;
 
   const flushPendingCursor = () => {
-    if (cachedCursor === null || pendingSkippedCursorWrites === 0) return Effect.void;
-    const seq = cachedCursor;
-    pendingSkippedCursorWrites = 0;
-    return store.setRouterCursor(BOT_ROUTER_CURSOR_KEY, seq).pipe(Effect.ignore);
+    if (cachedCursor === null) {
+      return Effect.void;
+    }
+    const maxSafeSeq =
+      blockedFailedSequence === null
+        ? cachedCursor
+        : Math.min(cachedCursor, blockedFailedSequence - 1);
+    if (
+      maxSafeSeq < 0 ||
+      (pendingSkippedCursorWrites === 0 &&
+        persistedCursor !== null &&
+        persistedCursor >= maxSafeSeq)
+    ) {
+      return Effect.void;
+    }
+    const seq = maxSafeSeq;
+    return store.setRouterCursor(BOT_ROUTER_CURSOR_KEY, seq).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          persistedCursor = persistedCursor === null ? seq : Math.max(persistedCursor, seq);
+          if (cachedCursor !== null && persistedCursor >= maxSafeSeq) {
+            pendingSkippedCursorWrites = 0;
+          }
+        }),
+      ),
+      Effect.ignore,
+    );
   };
 
   const markRunSilent: BotEventRouter["Service"]["markRunSilent"] = Effect.fn(
     "BotEventRouter.markRunSilent",
   )((input) =>
     Effect.sync(() => {
-      boundedSetAdd(silentThreadMarkers, input.runId ?? input.threadId, MAX_SILENT_MARKERS);
-      boundedSetAdd(silentThreadMarkers, input.threadId, MAX_SILENT_MARKERS);
+      const marker =
+        input.runId === undefined ? input.threadId : `${input.threadId}\u0000${input.runId}`;
+      boundedSetAdd(silentThreadMarkers, marker, MAX_SILENT_MARKERS);
     }),
   );
 
@@ -228,26 +255,40 @@ const make = Effect.gen(function* () {
   )(function* (event, sequence) {
     if (sequence !== undefined) {
       if (cachedCursor === null) {
-        cachedCursor = yield* store
+        const stored = yield* store
           .getRouterCursor(BOT_ROUTER_CURSOR_KEY)
           .pipe(Effect.mapError(mapStoreError));
+        cachedCursor = stored;
+        persistedCursor = stored;
       }
       if (sequence <= cachedCursor) {
         return { handled: false, suppressedSilent: false };
       }
     }
 
-    const advanceCursor = (flushNow: boolean) => {
+    const advanceCursor = (flushNow: boolean): Effect.Effect<void, BotOperationError> => {
       if (sequence === undefined) return Effect.void;
-      cachedCursor = cachedCursor === null ? sequence : Math.max(cachedCursor, sequence);
-      if (flushNow || pendingSkippedCursorWrites + 1 >= SKIPPED_CURSOR_FLUSH_INTERVAL) {
-        pendingSkippedCursorWrites = 0;
-        return store
-          .setRouterCursor(BOT_ROUTER_CURSOR_KEY, cachedCursor)
-          .pipe(Effect.mapError(mapStoreError));
+      if (blockedFailedSequence !== null && sequence >= blockedFailedSequence) {
+        return Effect.void;
       }
-      pendingSkippedCursorWrites += 1;
-      return Effect.void;
+      const nextCursor = cachedCursor === null ? sequence : Math.max(cachedCursor, sequence);
+      if (flushNow || pendingSkippedCursorWrites + 1 >= SKIPPED_CURSOR_FLUSH_INTERVAL) {
+        return store.setRouterCursor(BOT_ROUTER_CURSOR_KEY, nextCursor).pipe(
+          Effect.mapError(mapStoreError),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              cachedCursor = nextCursor;
+              persistedCursor =
+                persistedCursor === null ? nextCursor : Math.max(persistedCursor, nextCursor);
+              pendingSkippedCursorWrites = 0;
+            }),
+          ),
+        );
+      }
+      return Effect.sync(() => {
+        cachedCursor = nextCursor;
+        pendingSkippedCursorWrites += 1;
+      });
     };
 
     if (
@@ -295,10 +336,11 @@ const make = Effect.gen(function* () {
         return { handled: true, suppressedSilent: false };
       }
       if (event.payload.role === "user") {
-        const routedMentions = event.payload.text.includes("@")
+        const hasMentionToken = event.payload.text.includes("@");
+        const routedMentions = hasMentionToken
           ? yield* routeUserMessageMentions(event, link)
           : false;
-        yield* advanceCursor(routedMentions);
+        yield* advanceCursor(routedMentions || hasMentionToken);
         return { handled: link !== null || routedMentions, suppressedSilent: false };
       }
       yield* advanceCursor(false);
@@ -387,8 +429,9 @@ const make = Effect.gen(function* () {
       const latestReply = latestAssistantTextByThread.get(event.threadId) ?? "";
       latestAssistantTextByThread.delete(event.threadId);
       const settings = yield* store.getGlobalSettings().pipe(Effect.mapError(mapStoreError));
-      const explicitSilent =
-        silentThreadMarkers.delete(run.id) || silentThreadMarkers.delete(event.threadId);
+      const explicitSilentRun = silentThreadMarkers.delete(`${event.threadId}\u0000${run.id}`);
+      const explicitSilentThread = silentThreadMarkers.delete(event.threadId);
+      const explicitSilent = explicitSilentRun || explicitSilentThread;
       const isRoutineOrHealthcheck = link.kind === "routine";
       const suppressedSilent =
         run.status === "completed" &&
@@ -558,9 +601,14 @@ const make = Effect.gen(function* () {
   const start: BotEventRouter["Service"]["start"] = Effect.fn("BotEventRouter.start")(function* () {
     if (Option.isNone(orchestratorOpt)) return;
     const orchestrator = orchestratorOpt.value;
-    const existingCursor = yield* store
-      .findRouterCursor(BOT_ROUTER_CURSOR_KEY)
-      .pipe(Effect.orElseSucceed(() => null));
+    const cursorResult = yield* store.findRouterCursor(BOT_ROUTER_CURSOR_KEY).pipe(Effect.result);
+    if (cursorResult._tag === "Failure") {
+      yield* Effect.logWarning("BotEventRouter failed to read durable cursor; deferring startup.", {
+        cause: cursorResult.failure,
+      });
+      return;
+    }
+    const existingCursor = cursorResult.success;
     let afterSequence: number;
     if (existingCursor !== null) {
       afterSequence = existingCursor;
@@ -575,7 +623,15 @@ const make = Effect.gen(function* () {
     cachedCursor = afterSequence;
     const fiber = yield* orchestrator.streamStoredEventsFrom({ afterSequence }).pipe(
       Stream.runForEach((stored: OrchestrationV2StoredEvent) =>
-        handleEvent(stored.event, stored.sequence).pipe(Effect.ignore),
+        handleEvent(stored.event, stored.sequence).pipe(
+          Effect.catch(() =>
+            Effect.sync(() => {
+              if (blockedFailedSequence === null || stored.sequence < blockedFailedSequence) {
+                blockedFailedSequence = stored.sequence;
+              }
+            }),
+          ),
+        ),
       ),
       Effect.ignore,
       Effect.forkScoped,

@@ -1,4 +1,6 @@
 import * as DocumentText from "../../provider/DocumentText.ts";
+import { buildClaudeGovernanceAdditions } from "./AdapterGovernance.ts";
+import type { AgentSafetyConfig, AgentSandboxProfile } from "@t3tools/contracts";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
@@ -95,6 +97,7 @@ import {
 } from "@t3tools/shared/claudeCompaction";
 import {
   type AgentFeedbackMode,
+  type AgentProfileId,
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ClaudeSettings,
@@ -197,6 +200,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import * as AgentProfileService from "../../agentProfiles/AgentProfileService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -2610,9 +2614,20 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  readonly agentSafety?: Pick<AgentSafetyConfig, "maxDepth" | "maxLiveDelegatesPerStretch">;
+  readonly sandboxProfile?: AgentSandboxProfile;
   /** Read the project's settings, hooks, .mcp.json and .claude trees from here instead of cwd. */
   readonly projectConfigRoot?: string;
 }): ClaudeAgentSdkQueryOptions {
+  const governance = buildClaudeGovernanceAdditions({
+    ...(input.agentSafety === undefined ? {} : { safety: input.agentSafety }),
+    ...(input.sandboxProfile === undefined ? {} : { sandboxProfile: input.sandboxProfile }),
+    allowAutoBash: input.permissionMode === "bypassPermissions",
+    ...(input.environment === undefined ? {} : { existingEnv: input.environment }),
+    ...(input.disallowedTools === undefined
+      ? {}
+      : { existingDisallowedTools: input.disallowedTools }),
+  });
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
     // claudeLaunchArgDirectories reads every --add-dir into additionalDirectories.
@@ -2680,11 +2695,21 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
+  const governanceSettingsEnv =
+    input.agentSafety === undefined
+      ? undefined
+      : {
+          CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(input.agentSafety.maxDepth),
+          CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: String(
+            input.agentSafety.maxLiveDelegatesPerStretch,
+          ),
+        };
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
       aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined) ||
+      autoCompactWindow === undefined &&
+      governanceSettingsEnv === undefined) ||
     typeof compactQuerySettings === "string"
       ? compactQuerySettings
       : ({
@@ -2692,6 +2717,7 @@ export function makeClaudeQueryOptions(input: {
           env: {
             ...compactQuerySettings?.env,
             ...aliasOverrideEnv,
+            ...governanceSettingsEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined
               ? {}
@@ -2750,7 +2776,14 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(input.environment === undefined && Object.keys(governance.env).length === 0
+      ? {}
+      : { env: governance.env }),
+    // Fail closed: always forward required sandbox even if --settings is a path so the SDK rejects rather than running unsandboxed.
+    ...(governance.sandbox === undefined ? {} : { sandbox: governance.sandbox }),
+    ...(governance.disallowedTools === undefined
+      ? {}
+      : { disallowedTools: [...governance.disallowedTools] }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
     ...(input.projectConfigRoot === undefined
       ? {}
@@ -4130,7 +4163,7 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
   });
 }
 
-// Live-query reuse must include MCP pre-approvals, which can differ for the same policy key.
+// Live-query reuse must include MCP pre-approvals and effective governance, which can differ for the same policy key.
 export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
   mcpOverrides: {
@@ -4139,9 +4172,14 @@ export function claudeEffectiveQueryPolicyKey(
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  governance?: {
+    readonly agentSafety?: Pick<AgentSafetyConfig, "maxDepth" | "maxLiveDelegatesPerStretch">;
+    readonly sandboxProfile?: AgentSandboxProfile;
+  },
 ): string {
   return JSON.stringify({
     workspace,
+    governance,
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -6231,6 +6269,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const agentProfiles = yield* Effect.serviceOption(AgentProfileService.AgentProfileService);
+  const readLiveAgentSafety = Option.isSome(serverSettings)
+    ? serverSettings.value.getSettings.pipe(
+        Effect.map((settings) => settings.agentSafety),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : Effect.undefined;
+  const resolveLiveSandboxProfile = (agentProfileId: AgentProfileId | undefined) =>
+    agentProfileId === undefined || Option.isNone(agentProfiles)
+      ? Effect.undefined
+      : agentProfiles.value.resolveProfile(agentProfileId).pipe(
+          Effect.map((profile) => profile?.sandboxProfile ?? ("workspace-isolated" as const)),
+          Effect.orElseSucceed(() => "workspace-isolated" as const),
+        );
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -14072,10 +14124,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          const [liveAgentSafety, liveSandboxProfile] = yield* Effect.all(
+            [readLiveAgentSafety, resolveLiveSandboxProfile(mcpSession?.agentProfileId)],
+            { concurrency: "unbounded" },
+          );
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            {
+              ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
+              ...(liveSandboxProfile === undefined ? {} : { sandboxProfile: liveSandboxProfile }),
+            },
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -14303,6 +14363,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(liveAgentSafety === undefined ? {} : { agentSafety: liveAgentSafety }),
+            ...(liveSandboxProfile === undefined ? {} : { sandboxProfile: liveSandboxProfile }),
             ...(projectConfigRoot === undefined ? {} : { projectConfigRoot }),
           });
           const resolvedTurnCwd = yield* fileSystem

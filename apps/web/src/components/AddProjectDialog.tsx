@@ -238,8 +238,8 @@ function MachineStep({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The first time, this installs T3 Code on <Var>{connectingHost.alias}</Var>. It can
-              take a minute.
+              The first time, this installs mncode on <Var>{connectingHost.alias}</Var>. It can take
+              a minute.
             </T>
           </DialogDescription>
         </DialogHeader>

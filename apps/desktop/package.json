@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/desktop",
-  "version": "0.1.13-pr.16076.37",
+  "version": "0.1.13-pr.16076.38",
   "private": true,
   "type": "module",
   "main": "dist-electron/boot.cjs",
@@ -41,5 +41,5 @@
     "tailwindcss": "^4.0.0",
     "vite-plus": "catalog:"
   },
-  "productName": "T3 Code (Beta)"
+  "productName": "mncode"
 }

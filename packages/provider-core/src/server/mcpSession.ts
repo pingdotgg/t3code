@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  AgentProfileId,
+  EnvironmentId,
+  ProviderInstanceId,
+  StretchInitiator,
+  ThreadId,
+} from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 
 /**
@@ -17,6 +23,8 @@ export interface McpProviderSessionConfig {
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
+  readonly initiator?: StretchInitiator;
+  readonly agentProfileId?: AgentProfileId;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** Present when the instance is linked to an enabled inference server: T3's gateway for it. */
   readonly inferenceGateway?: InferenceGatewayCredential;

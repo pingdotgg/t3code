@@ -124,6 +124,7 @@ export class BotStore extends Context.Service<
     }) => Effect.Effect<BotInboxItem | null, BotStoreError>;
 
     readonly upsertHandoff: (handoff: BotHandoff) => Effect.Effect<void, BotStoreError>;
+    readonly updateHandoff: (handoff: BotHandoff) => Effect.Effect<void, BotStoreError>;
     readonly getHandoff: (
       handoffId: BotHandoffId,
     ) => Effect.Effect<BotHandoff | null, BotStoreError>;
@@ -656,6 +657,28 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Plain UPDATE avoids re-inserting (and failing FK checks) when a concurrent bot delete cascaded the row.
+  const updateHandoff: BotStore["Service"]["updateHandoff"] = Effect.fn("BotStore.updateHandoff")(
+    function* (handoff) {
+      const payloadJson = yield* encodeBotHandoff(handoff).pipe(
+        Effect.mapError(storeError("updateHandoff.encode")),
+      );
+      const updated = yield* sql<{ readonly id: string }>`
+        UPDATE bot_handoffs
+        SET target_thread_id = ${handoff.targetThreadId},
+            status = ${handoff.status},
+            payload_json = ${payloadJson},
+            updated_at = ${handoff.updatedAt},
+            completed_at = ${handoff.completedAt}
+        WHERE id = ${handoff.id}
+        RETURNING id
+      `.pipe(Effect.mapError(storeError("updateHandoff")));
+      if (updated.length > 0) {
+        yield* notifyChanged();
+      }
+    },
+  );
+
   const getHandoff: BotStore["Service"]["getHandoff"] = Effect.fn("BotStore.getHandoff")(
     function* (handoffId) {
       const rows = yield* sql<{ readonly payload_json: string }>`
@@ -878,6 +901,7 @@ const make = Effect.gen(function* () {
     listInboxItems,
     findInboxByRuntimeRequest,
     upsertHandoff,
+    updateHandoff,
     getHandoff,
     listHandoffs,
     listAllActiveHandoffs,

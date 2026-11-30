@@ -114,7 +114,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## Where code lives
 
-- `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing, and mncode Bots (`apps/server/src/bots/` + `apps/server/src/mcp/toolkits/bots/`). Fork-only SQLite migrations MUST live in `mncode_migrations` (`apps/server/src/persistence/MncodeMigrations.ts`), never in `effect_sql_migrations` (keeps upstream IDs `122+` collision-free). Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
+- `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing, mncode Agent Control Plane (`apps/server/src/controlPlane/`, `mcpGovernance/`, `memory/`, `stretchBudgets/`, `attention/`, `agentProfiles/`, `mcp/toolkits/controlPlane/`), and mncode Bots (`apps/server/src/bots/` + `apps/server/src/mcp/toolkits/bots/`). Fork-only SQLite migrations MUST live in `mncode_migrations` (`apps/server/src/persistence/MncodeMigrations.ts`, currently IDs `1..4`), never in `effect_sql_migrations` (keeps upstream IDs `122+` collision-free). Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
 - `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/marketing` is the site.
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.

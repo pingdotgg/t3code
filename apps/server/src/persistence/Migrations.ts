@@ -1,4 +1,5 @@
 import * as Migrator from "effect/sql/Migrator";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
@@ -132,6 +133,7 @@ import Migration0118 from "./Migrations/118_WorkflowPools.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
 import Migration0120 from "./Migrations/120_InferenceRequests.ts";
 import Migration0121 from "./Migrations/121_Training.ts";
+import ForkMigration0001 from "./Migrations/Mncode001_AgentControlPlane.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -258,6 +260,11 @@ const migrationEntries = [
   [121, "Training", Migration0121],
 ] as const;
 
+// Reconciles pre-ledger feat/agent-control-plane databases that recorded id 122 in upstream's table.
+const legacyForkMigrationEntries = [
+  [122, "AgentControlPlane", 1, "AgentControlPlane", ForkMigration0001],
+] as const;
+
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 const makeMigrationLoader = (throughId?: number) =>
@@ -316,6 +323,70 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
 
+const readAppliedForkMigrationIds = Effect.fn("readAppliedForkMigrationIds")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mncode_migrations'
+  `;
+  if (tables.length === 0) return new Set<number>();
+  const rows = yield* sql<{ readonly migration_id: number }>`
+    SELECT migration_id FROM mncode_migrations
+  `;
+  return new Set(rows.map((row) => row.migration_id));
+});
+
+const reconcileLegacyForkMigrations = Effect.fn("reconcileLegacyForkMigrations")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
+  const legacyRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM effect_sql_migrations
+    WHERE migration_id = 122 AND name = 'AgentControlPlane'
+  `;
+  if (legacyRows.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
+
+  const applied = yield* readAppliedForkMigrationIds();
+  const reconciled: Array<readonly [id: number, name: string]> = [];
+  const nowIso = DateTime.formatIso(yield* DateTime.now);
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS mncode_migrations (
+          migration_id INTEGER PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        )
+      `;
+      for (const [
+        legacyId,
+        legacyName,
+        forkId,
+        forkName,
+        migration,
+      ] of legacyForkMigrationEntries) {
+        if (!legacyRows.some((row) => row.migration_id === legacyId && row.name === legacyName)) {
+          continue;
+        }
+        if (!applied.has(forkId)) {
+          yield* migration;
+          yield* sql`
+            INSERT OR IGNORE INTO mncode_migrations (migration_id, name, applied_at)
+            VALUES (${forkId}, ${forkName}, ${nowIso})
+          `;
+        }
+        yield* sql`
+          DELETE FROM effect_sql_migrations
+          WHERE migration_id = ${legacyId} AND name = ${legacyName}
+        `;
+        reconciled.push([forkId, forkName]);
+      }
+    }),
+  );
+  return reconciled;
+});
+
 // Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -323,14 +394,23 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly latestId: number | null; readonly previewRows: number }>`
+  const rows = yield* sql<{
+    readonly latestId: number | null;
+    readonly previewRows: number;
+    readonly legacyForkRows: number;
+  }>`
     SELECT
       MAX(migration_id) AS latestId,
-      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows
+      SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
+      SUM(migration_id = 122 AND name = 'AgentControlPlane') AS legacyForkRows
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  return (
+    (row?.latestId ?? 0) < latestMigrationId ||
+    (row?.previewRows ?? 0) > 0 ||
+    (row?.legacyForkRows ?? 0) > 0
+  );
 });
 
 const run = Migrator.make({});
@@ -350,6 +430,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
+  const legacyForkExecuted =
+    toMigrationInclusive === undefined && hasPending ? yield* reconcileLegacyForkMigrations() : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
@@ -391,7 +473,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  const migrations = [
+    ...executedMigrations.map(([id, name]) => `${id}_${name}`),
+    ...legacyForkExecuted.map(([id, name]) => `mncode_${id}_${name}`),
+  ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
