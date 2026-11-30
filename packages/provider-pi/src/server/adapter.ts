@@ -87,6 +87,12 @@ import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtension
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { PI_FAMILY, type PiFamily } from "./family.ts";
 import { runPiVersionCommand } from "./status.ts";
+import {
+  CODEY_QUESTION_PREFIX,
+  CODEY_SHORT_ANSWER_LIMIT,
+  codeyQuestion,
+  codeyQuestionAnswer,
+} from "./codeyQuestion.ts";
 import { CODEY_TASK_LIST_TOOL, parseCodeyTaskList } from "./codeyTaskList.ts";
 
 export const PI_PROVIDER = PI_FAMILY.pi.driver;
@@ -446,6 +452,8 @@ interface ActivePiTurn {
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  codeyPlanning: boolean;
+  readonly codeyQuestionIds: Set<string>;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -485,6 +493,7 @@ interface PendingPiPrompt {
   readonly node: OrchestrationV2ExecutionNode;
   readonly turnItem: OrchestrationV2TurnItem;
   readonly customAnswerRoute: PiCustomAnswerRoute | undefined;
+  readonly codeyQuestion?: OrchestrationV2UserInputQuestion;
 }
 
 /**
@@ -576,6 +585,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const auto = family === "codey" && input.runtimePolicy.runtimeMode === "auto";
+      const nativeQuestions = family === "codey" && !auto;
       const mcpSession = auto ? undefined : yield* mcpSessions.read(input.threadId);
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs, family);
       if (!resolvedLaunchArgs.ok) return yield* protocolError(resolvedLaunchArgs.message);
@@ -773,6 +783,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             family,
+            nativeQuestions,
             runtimeMode:
               lane === "fallback" ? "approval-required" : input.runtimePolicy.runtimeMode,
           });
@@ -2292,7 +2303,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestId,
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
-        const title = recordString(event, "title") ?? method;
+        const rawTitle = recordString(event, "title") ?? method;
+        const nativeQuestion =
+          nativeQuestions && method === "select" && rawTitle.startsWith(CODEY_QUESTION_PREFIX);
+        const question =
+          nativeQuestion && turn !== null && !turn.interrupted
+            ? codeyQuestion(nativeRequestId, rawTitle, event["options"])
+            : undefined;
+        if (nativeQuestion && turn?.codeyQuestionIds.has(nativeRequestId)) return;
+        if (
+          nativeQuestion &&
+          (question === undefined || (turn?.codeyQuestionIds.size ?? 0) >= 128)
+        ) {
+          yield* connection.send({
+            type: "extension_ui_response",
+            id: nativeRequestId,
+            cancelled: true,
+          });
+          return;
+        }
+        if (question !== undefined) turn?.codeyQuestionIds.add(nativeRequestId);
+        const title = question?.header ?? rawTitle;
         const threadId =
           turn?.turnInput.threadId ?? state?.providerThread.appThreadId ?? input.threadId;
         const providerThreadId = state?.providerThread.id ?? null;
@@ -2308,6 +2339,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             type: "live",
             providerSessionId: input.providerSessionId,
             ...(worktreeTrustRunId === undefined ? {} : { worktreeTrustRunId }),
+            ...(question === undefined
+              ? {}
+              : { shortAnswer: { maxLength: CODEY_SHORT_ANSWER_LIMIT } }),
           },
           createdAt,
           resolvedAt: null,
@@ -2346,7 +2380,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           updatedAt: createdAt,
         };
         const askUser =
-          method === "select" && turn !== null
+          question === undefined && method === "select" && turn !== null
             ? piAskUserSingleSelectQuestion(nativeRequestId, title, event, turn.toolArgs)
             : undefined;
         const turnItem: OrchestrationV2TurnItem =
@@ -2377,7 +2411,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ...itemBase,
                 type: "user_input_request",
                 requestId,
-                questions: [askUser?.question ?? piQuestion(nativeRequestId, method, title, event)],
+                questions: [
+                  question ??
+                    askUser?.question ??
+                    piQuestion(nativeRequestId, method, title, event),
+                ],
               };
         const pending: PendingPiPrompt = {
           nativeRequestId,
@@ -2391,6 +2429,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           node,
           turnItem,
           customAnswerRoute: askUser?.customAnswerRoute,
+          ...(question !== undefined ? { codeyQuestion: question } : {}),
         };
         pendingPrompts.set(String(requestId), pending);
         yield* emit({
@@ -3089,6 +3128,46 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             turn.activeProviderRetry = providerRetry;
             turn.failure = failure;
             yield* emitProviderRetry(turn, providerRetry, "failed", emittedAt);
+            return;
+          }
+          case "entry_appended": {
+            const entry = event["entry"];
+            if (
+              !nativeQuestions ||
+              turn == null ||
+              turn.interrupted ||
+              recordString(entry, "type") !== "custom" ||
+              recordString(entry, "customType") !== "codey-plan-dialogue"
+            )
+              return;
+            const data = (entry as PiRpcRecord)["data"];
+            const role = recordString(data, "role");
+            const text = recordString(data, "text");
+            if (text === undefined || text.length === 0 || text.length > 16_384) return;
+            if (role === "user") {
+              turn.codeyPlanning = true;
+              return;
+            }
+            const entryId = recordString(entry, "id");
+            if (entryId === undefined) return;
+            const nativeItemId = `codey-plan:${turn.providerTurn.id}:${entryId}`;
+            if (role === "assistant") {
+              yield* emitStreamItem(
+                turn,
+                {
+                  nativeItemId,
+                  kind: "assistant_message",
+                  text,
+                  completed: true,
+                  flushScheduled: false,
+                  published: false,
+                  startedAt: yield* DateTime.now,
+                },
+                false,
+              );
+            } else if (role === "notice") {
+              yield* emitSystemNotice(turn, nativeItemId, text, "info");
+            }
             return;
           }
           case "extension_ui_request":
@@ -4166,6 +4245,8 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               nativeAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
+              codeyPlanning: false,
+              codeyQuestionIds: new Set(),
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,
@@ -4358,11 +4439,12 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
+              turn.codeyPlanning ||
               turn.activeCompaction !== null ||
               turn.manualCompactInFlight ||
               nativeCompacting
             ) {
-              // Generic abort misses manual compaction; terminate so Stop covers /compact and recovery.
+              // Plan and manual compaction can run outside the Pi agent that RPC abort controls.
               stopRequested = true;
               if (interruptInput.requestRuntimeRestart === true && !turn.settleWhenIdle) {
                 yield* clearNativeQueue(turn);
@@ -4438,7 +4520,36 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 `Pi extension request ${requestInput.requestId} has expired`,
               );
             }
-            let response = piUiResponse(pending, requestInput.decision, requestInput.answers);
+            let response: PiRpcRecord;
+            if (pending.codeyQuestion !== undefined) {
+              const turn = threadState?.activeTurn;
+              if (
+                turn == null ||
+                turn.interrupted ||
+                turn.providerTurn.id !== pending.runtimeRequest.providerTurnId
+              ) {
+                pendingPrompts.delete(String(requestInput.requestId));
+                yield* cancelPrompt(pending, answeredAt);
+                return yield* protocolError("The Codey question is no longer active.");
+              }
+              const value =
+                requestInput.decision === undefined
+                  ? codeyQuestionAnswer(
+                      pending.codeyQuestion,
+                      requestInput.answers?.[pending.questionId],
+                    )
+                  : undefined;
+              if (requestInput.decision === undefined && value === undefined) {
+                return yield* protocolError("Enter a short answer or choose an offered option.");
+              }
+              if (value === undefined) {
+                pendingPrompts.delete(String(requestInput.requestId));
+                return yield* cancelPrompt(pending, answeredAt);
+              }
+              response = { value };
+            } else {
+              response = piUiResponse(pending, requestInput.decision, requestInput.answers);
+            }
             const route = pending.customAnswerRoute;
             if (
               route !== undefined &&
