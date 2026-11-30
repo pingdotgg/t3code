@@ -1057,10 +1057,10 @@ export function workflowOneLine(text: string): string {
     .replace(/(`+)(.+?)\1(?!`)/g, (_, _ticks, inner: string) => `\0${code.push(inner) - 1}\0`);
   const plain = stripMarkdownLinks(stripped)
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
-    // Emphasis opens only after a space, bracket or quote and does not close where a glob continues,
-    // so `src/*/a*.ts` and `*.ts,*.tsx` stay literal.
+    // Emphasis opens only after a space, bracket or quote and does not close before an extension or
+    // path segment, so `src/*/a*.ts` and `*.ts,*.tsx` stay literal.
     .replace(
-      /(?<=^|[\s([{"'])(\*{1,3})(?!\*)(\S(?:.*?\S)?)\1(?!\*|[./,;:][\p{L}\p{M}\p{N}_*])/gu,
+      /(?<=^|[\s([{"'])(\*{1,3})(?!\*)(\S(?:.*?\S)?)\1(?!\*|[./][\p{L}\p{M}\p{N}_*])/gu,
       "$2",
     )
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
