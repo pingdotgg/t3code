@@ -19,8 +19,9 @@ separate from product events. Depending on the client version, traces can includ
 timings, environment identifiers and the connected machine's name. Failed spans can include error
 messages and stack traces; error text can quote a value the app was handling.
 
-To disable product events and relay tracing from the server, set
-`T3CODE_TELEMETRY_ENABLED=false` in its environment before starting it. Relay tracing also stops
+This build (the `DanielGGordon/t3code` fork) sends neither product events nor relay tracing unless
+you opt in: set `T3CODE_TELEMETRY_ENABLED=true` in the server's environment before starting it.
+Upstream T3 Code sends them by default; there, set `T3CODE_TELEMETRY_ENABLED=false` to disable them. Relay tracing also stops
 when `T3CODE_OTEL_SDK_DISABLED` or `OTEL_SDK_DISABLED` turns OpenTelemetry export off.
 
 An administrator can turn product events and relay tracing off in the server and desktop app with
