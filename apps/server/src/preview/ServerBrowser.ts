@@ -3112,9 +3112,7 @@ const make = Effect.gen(function* () {
         const changes = tab.desktopViewportChanges;
         const measured = await within(measureDesktopViewport(tab), remainingMs());
         // A window that is not painting, such as a minimized one, draws the new size late or
-        // never. The setting is saved either way, so this is no failure: one sent the agent
-        // back to repeat a resize that had worked. Fill asks for no size, so only a fixed one
-        // can be missed.
+        // never; the setting is saved either way. Fill asks for no size, so only a fixed one can be missed.
         tab.desktopResizeUndrawn =
           undrawn &&
           to !== null &&
