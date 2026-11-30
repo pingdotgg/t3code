@@ -11,23 +11,30 @@ import {
 
 // Native drag, so it stays clear of the dnd-kit pointer drags thread rows use.
 const FOLDER_DRAG_TYPE = "application/x-t3code-project-folder";
+const COLLECTION_DRAG_TYPE = "application/x-t3code-project-collection";
 
 export type ProjectFolderDropEdge = "before" | "after";
 
 /**
  * Boring-sidebar folder order, and dragging a folder header to change it. Dropping
  * next to a folder also files the dragged one in that folder's collection, and
- * dropping on a collection header files it there.
+ * dropping on a collection header files it there. Collection headers drag among
+ * themselves to reorder the collections.
  */
 export function useProjectFolderOrder(groups: readonly SidebarProjectSnapshot[]) {
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const projectCollections = useUiStateStore((store) => store.projectCollections);
   const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const moveProjectsToCollection = useUiStateStore((store) => store.moveProjectsToCollection);
+  const reorderProjectCollections = useUiStateStore((store) => store.reorderProjectCollections);
   const [drag, setDrag] = useState<{
     key: string;
     overKey: string | null;
     overCollectionId: string | null;
+  } | null>(null);
+  const [collectionDrag, setCollectionDrag] = useState<{
+    id: string;
+    overId: string | null;
   } | null>(null);
   const orderedGroups = orderSidebarProjectFolders(groups, projectOrder);
   const indexOf = (key: string) => orderedGroups.findIndex((group) => group.projectKey === key);
@@ -42,6 +49,17 @@ export function useProjectFolderOrder(groups: readonly SidebarProjectSnapshot[])
     dragged.pinned === target.pinned;
   const canDropOnCollection = (collectionId: string) =>
     dragged !== undefined && collectionIdOf(dragged) !== collectionId;
+
+  const collectionIndexOf = (id: string) =>
+    projectCollections.findIndex((collection) => collection.id === id);
+  const canReorderOnto = (collectionId: string) =>
+    collectionDrag !== null && collectionDrag.id !== collectionId;
+  const collectionDropEdge = (collectionId: string): ProjectFolderDropEdge | null => {
+    if (collectionDrag?.overId !== collectionId || !canReorderOnto(collectionId)) return null;
+    return collectionIndexOf(collectionDrag.id) < collectionIndexOf(collectionId)
+      ? "after"
+      : "before";
+  };
 
   const dropEdge = (target: SidebarProjectSnapshot): ProjectFolderDropEdge | null => {
     if (drag === null || drag.overKey !== target.projectKey || !canDrop(target)) return null;
@@ -84,7 +102,23 @@ export function useProjectFolderOrder(groups: readonly SidebarProjectSnapshot[])
       moveProjectsToCollection(projectCollectionMemberKeys(dragged), targetCollectionId);
     }
   });
+  const onCollectionDragStart = useStableCallback((collectionId: string, event: DragEvent) => {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(COLLECTION_DRAG_TYPE, collectionId);
+    setCollectionDrag({ id: collectionId, overId: null });
+  });
   const onCollectionDragOver = useStableCallback((collectionId: string, event: DragEvent) => {
+    if (event.dataTransfer.types.includes(COLLECTION_DRAG_TYPE)) {
+      if (!canReorderOnto(collectionId)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      if (collectionDrag?.overId !== collectionId) {
+        setCollectionDrag((current) =>
+          current === null ? null : { ...current, overId: collectionId },
+        );
+      }
+      return;
+    }
     if (!event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) return;
     if (!canDropOnCollection(collectionId)) return;
     event.preventDefault();
@@ -101,14 +135,25 @@ export function useProjectFolderOrder(groups: readonly SidebarProjectSnapshot[])
     setDrag((current) =>
       current?.overCollectionId === collectionId ? { ...current, overCollectionId: null } : current,
     );
+    setCollectionDrag((current) =>
+      current?.overId === collectionId ? { ...current, overId: null } : current,
+    );
   });
   const onCollectionDrop = useStableCallback((collectionId: string, event: DragEvent) => {
+    if (collectionDrag !== null) {
+      if (!canReorderOnto(collectionId)) return;
+      event.preventDefault();
+      setCollectionDrag(null);
+      reorderProjectCollections(collectionDrag.id, collectionId);
+      return;
+    }
     if (dragged === undefined || !canDropOnCollection(collectionId)) return;
     event.preventDefault();
     setDrag(null);
     moveProjectsToCollection(projectCollectionMemberKeys(dragged), collectionId);
   });
   const onDragEnd = useStableCallback(() => setDrag(null));
+  const onCollectionDragEnd = useStableCallback(() => setCollectionDrag(null));
 
   return {
     orderedGroups,
@@ -122,9 +167,13 @@ export function useProjectFolderOrder(groups: readonly SidebarProjectSnapshot[])
     onDragOver,
     onDragLeave,
     onDrop,
+    draggedCollectionId: collectionDrag?.id ?? null,
+    collectionDropEdge,
+    onCollectionDragStart,
     onCollectionDragOver,
     onCollectionDragLeave,
     onCollectionDrop,
     onDragEnd,
+    onCollectionDragEnd,
   };
 }

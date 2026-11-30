@@ -254,6 +254,77 @@ describe("sidebar project collections", () => {
   });
 });
 
+describe("sidebar closed folders", () => {
+  it("drags a folder header onto another to reorder the folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const initialUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(initialUiState, true));
+    const store = useUiStateStore.getState();
+    store.createProjectCollection({ id: "work", name: "Work" });
+    store.createProjectCollection({ id: "side", name: "Side" });
+    vi.mocked(useProjects).mockReturnValue([project("alpha")]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const collections = screen.getByTestId("sidebar-project-collection");
+    const names = () => collections.elements().map((header) => header.textContent);
+    await vi.waitFor(() => expect(names()).toEqual(["Work0", "Side0"]));
+
+    await collections.last().dropTo(collections.first());
+
+    await vi.waitFor(() => expect(names()).toEqual(["Side0", "Work0"]));
+  });
+
+  it("hides the open thread while its project folder is closed", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const initialUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(initialUiState, true));
+    const alpha = project("alpha");
+    vi.mocked(useProjects).mockReturnValue([alpha]);
+    const thread = threadShell(alpha.id, 0);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: thread,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 0")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("alpha"));
+
+    await expect.element(screen.getByText("Thread 0")).not.toBeInTheDocument();
+  });
+});
+
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {

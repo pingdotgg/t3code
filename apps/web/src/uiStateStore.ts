@@ -423,6 +423,22 @@ export function removeProjectCollection(state: UiState, id: string): UiState {
     : { ...state, projectCollections };
 }
 
+/** Moves the dragged collection into the target's place, shifting the ones between. */
+export function reorderProjectCollections(
+  state: UiState,
+  draggedId: string,
+  targetId: string,
+): UiState {
+  const from = state.projectCollections.findIndex(({ id }) => id === draggedId);
+  const to = state.projectCollections.findIndex(({ id }) => id === targetId);
+  if (from < 0 || to < 0 || from === to) {
+    return state;
+  }
+  const projectCollections = [...state.projectCollections];
+  projectCollections.splice(to, 0, ...projectCollections.splice(from, 1));
+  return { ...state, projectCollections };
+}
+
 /** Takes the projects out of every collection, then adds them to `targetId` unless it is null. */
 export function moveProjectsToCollection(
   state: UiState,
@@ -460,6 +476,7 @@ interface UiStateStore extends UiState {
   createProjectCollection: (collection: Pick<ProjectCollection, "id" | "name">) => void;
   renameProjectCollection: (id: string, name: string) => void;
   removeProjectCollection: (id: string) => void;
+  reorderProjectCollections: (draggedId: string, targetId: string) => void;
   moveProjectsToCollection: (projectKeys: readonly string[], targetId: string | null) => void;
 }
 
@@ -484,6 +501,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => createProjectCollection(state, collection)),
   renameProjectCollection: (id, name) => set((state) => renameProjectCollection(state, id, name)),
   removeProjectCollection: (id) => set((state) => removeProjectCollection(state, id)),
+  reorderProjectCollections: (draggedId, targetId) =>
+    set((state) => reorderProjectCollections(state, draggedId, targetId)),
   moveProjectsToCollection: (projectKeys, targetId) =>
     set((state) => moveProjectsToCollection(state, projectKeys, targetId)),
 }));

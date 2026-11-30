@@ -10,6 +10,7 @@ import { type ProjectCollection, useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderStatus, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Spinner } from "../ui/spinner";
+import type { ProjectFolderDropEdge } from "./useProjectFolderOrder";
 
 const DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -31,6 +32,7 @@ export function sidebarProjectCollectionRowId(collectionId: string) {
 /**
  * Heads a boring-sidebar folder of projects. It reads like a shelf header with its
  * project count; a closed one also shows the most urgent status of the threads it hides.
+ * Dragging the header reorders the collections.
  */
 export const SidebarProjectCollectionHeader = memo(function SidebarProjectCollectionHeader(props: {
   collection: ProjectCollection;
@@ -38,15 +40,19 @@ export const SidebarProjectCollectionHeader = memo(function SidebarProjectCollec
   projectCount: number;
   hiddenThreads: readonly EnvironmentThreadShell[];
   isDropTarget: boolean;
+  dragging: boolean;
+  dropEdge: ProjectFolderDropEdge | null;
   onToggle: (collectionId: string) => void;
   onContextMenu: (
     collection: ProjectCollection,
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onDragStart: (collectionId: string, event: DragEvent) => void;
   onDragOver: (collectionId: string, event: DragEvent) => void;
   onDragLeave: (collectionId: string, event: DragEvent) => void;
   onDrop: (collectionId: string, event: DragEvent) => void;
+  onDragEnd: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -69,11 +75,26 @@ export const SidebarProjectCollectionHeader = memo(function SidebarProjectCollec
     <li
       data-thread-selection-safe
       data-testid="sidebar-project-collection"
+      draggable
+      onDragStart={(event) => props.onDragStart(collection.id, event)}
       onDragOver={(event) => props.onDragOver(collection.id, event)}
       onDragLeave={(event) => props.onDragLeave(collection.id, event)}
       onDrop={(event) => props.onDrop(collection.id, event)}
-      className="relative mx-0.5 mt-2 h-8 list-none first:mt-0"
+      onDragEnd={props.onDragEnd}
+      className={cn(
+        "relative mx-0.5 mt-2 h-8 list-none first:mt-0",
+        props.dragging && "opacity-50",
+      )}
     >
+      {props.dropEdge ? (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-primary",
+            props.dropEdge === "before" ? "-top-1.25" : "-bottom-0.5",
+          )}
+        />
+      ) : null}
       <CollapsibleSectionHeader
         data-sidebar-row={sidebarProjectCollectionRowId(collection.id)}
         onClick={() => props.onToggle(collection.id)}

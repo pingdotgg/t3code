@@ -659,18 +659,16 @@ function useSidebarThreads(input: {
       {
         shelf,
         threads: shelfThreads,
-        visibleThreads: expanded ? shelfThreads : routeThreadOnly(shelfThreads, routeRowThreadKey),
+        visibleThreads: expanded ? shelfThreads : EMPTY_THREADS,
         expanded,
       },
     ];
   });
   // Pinned threads lead their own project's folder instead of a list-wide Pinned section.
-  // A closed folder still shows the open thread, and hints at the rest.
+  // A closed folder lists nothing, not even the open thread, and hints at what it holds.
   const foldThreads = (threads: readonly EnvironmentThreadShell[], collapsed: boolean) => ({
-    threads: collapsed ? routeThreadOnly(threads, routeRowThreadKey) : threads,
-    hiddenThreads: collapsed
-      ? threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-      : EMPTY_THREADS,
+    threads: collapsed ? EMPTY_THREADS : threads,
+    hiddenThreads: collapsed ? threads : EMPTY_THREADS,
   });
   // Empty thread folders keep their project folder, so threads can still be moved in.
   const keepEmpty = (group: SidebarProjectSnapshot) =>
@@ -712,15 +710,20 @@ function useSidebarThreads(input: {
                   ...foldThreads(subfolder.threads, subfolderCollapsed),
                 };
               });
-          // A closed folder previews nothing; either way the open thread stays listed.
-          const listed = collapsed ? folderThreads : looseThreads;
-          const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
-          const tail = listed.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
-          const listsAll = showAll || hidden.length === 0;
-          const shownThreads = listsAll
-            ? listed
-            : [...listed.slice(0, previewCount), ...routeThreadOnly(tail, routeRowThreadKey)];
+          // An open folder previews a few threads and keeps the open one listed past them.
+          const tail = looseThreads.slice(FOLDER_PREVIEW_COUNT);
+          const hidden = collapsed
+            ? folderThreads
+            : tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+          const listsAll = !collapsed && (showAll || hidden.length === 0);
+          const shownThreads = collapsed
+            ? EMPTY_THREADS
+            : listsAll
+              ? looseThreads
+              : [
+                  ...looseThreads.slice(0, FOLDER_PREVIEW_COUNT),
+                  ...routeThreadOnly(tail, routeRowThreadKey),
+                ];
           return {
             group: folder.group,
             collapsed,
@@ -742,22 +745,21 @@ function useSidebarThreads(input: {
   const looseProjectFolders =
     arrangement?.looseGroups.flatMap((group) => folderByProjectKey.get(group.projectKey) ?? []) ??
     [];
-  // A closed collection lists only the open thread, like a closed project folder.
+  // A closed collection lists no threads, like a closed project folder.
   const projectCollectionSections = (arrangement?.collections ?? []).flatMap(
     ({ collection, groups }) => {
       const folders = groups.flatMap((group) => folderByProjectKey.get(group.projectKey) ?? []);
       if (folders.length === 0 && !showEmptyCollections) return [];
       const collapsed = projectExpandedById[projectCollectionExpansionKey(collection.id)] === false;
       const allThreads = folders.flatMap((folder) => folder.allThreads);
-      const { threads, hiddenThreads } = foldThreads(allThreads, collapsed);
       return [
         {
           collection,
           collapsed,
           folders,
           allThreads,
-          hiddenThreads,
-          rowThreads: collapsed ? threads : folders.flatMap((folder) => folder.rowThreads),
+          hiddenThreads: collapsed ? allThreads : EMPTY_THREADS,
+          rowThreads: collapsed ? EMPTY_THREADS : folders.flatMap((folder) => folder.rowThreads),
         },
       ];
     },
@@ -4341,26 +4343,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={
                                 projectFolderOrder.collectionDropTargetId === section.collection.id
                               }
+                              dragging={
+                                projectFolderOrder.draggedCollectionId === section.collection.id
+                              }
+                              dropEdge={projectFolderOrder.collectionDropEdge(
+                                section.collection.id,
+                              )}
                               onToggle={toggleProjectCollection}
                               onContextMenu={handleProjectCollectionContextMenu}
+                              onDragStart={projectFolderOrder.onCollectionDragStart}
                               onDragOver={projectFolderOrder.onCollectionDragOver}
                               onDragLeave={projectFolderOrder.onCollectionDragLeave}
                               onDrop={projectFolderOrder.onCollectionDrop}
+                              onDragEnd={projectFolderOrder.onCollectionDragEnd}
                             />,
                           );
-                          if (section.collapsed) {
-                            for (const thread of section.rowThreads) {
-                              items.push(
-                                renderThreadRow(
-                                  thread,
-                                  thread.pinnedAt != null ? "pinned" : "active",
-                                  undefined,
-                                  collectionRow,
-                                ),
-                              );
-                            }
-                            continue;
-                          }
+                          if (section.collapsed) continue;
                           for (const folder of section.folders) {
                             renderProjectFolder(folder, collectionRow);
                           }

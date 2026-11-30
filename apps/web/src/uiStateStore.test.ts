@@ -14,6 +14,7 @@ import {
   persistState,
   removeProjectCollection,
   renameProjectCollection,
+  reorderProjectCollections,
   reorderProjects,
   resolveProjectExpanded,
   setProjectExpanded,
@@ -115,6 +116,15 @@ describe("project collections", () => {
     state = removeProjectCollection(state, "side");
     expect(state.projectCollections).toEqual([{ id: "work", name: "Work", projectKeys: [] }]);
     expect(moveProjectsToCollection(state, ["a"], "missing")).toBe(state);
+  });
+
+  it("moves a dragged collection into the target's place", () => {
+    let state = makeUiState();
+    for (const id of ["a", "b", "c"]) state = createProjectCollection(state, { id, name: id });
+    const order = (next: UiState) => next.projectCollections.map(({ id }) => id);
+    expect(order(reorderProjectCollections(state, "a", "c"))).toEqual(["b", "c", "a"]);
+    expect(order(reorderProjectCollections(state, "c", "a"))).toEqual(["c", "a", "b"]);
+    expect(reorderProjectCollections(state, "a", "missing")).toBe(state);
   });
 
   it("drops malformed and duplicate collections when hydrating", () => {
