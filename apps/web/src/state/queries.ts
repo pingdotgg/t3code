@@ -20,7 +20,7 @@ import {
   THREAD_SEARCH_QUERY_MAX_LENGTH,
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
-import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
   OrchestrationV2GetTurnItemResult,
@@ -225,25 +225,32 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     const value = AsyncResult.getOrElse(result, () => null);
     return value === null ? [] : [value];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const value of values) {
-    for (const ref of value.refs) {
-      refs.set(ref.name, ref);
-    }
-  }
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
       : {
-          refs: [...refs.values()],
+          refs: mergeBranchRefPages(values),
           isRepo: first.isRepo,
           hasPrimaryRemote: first.hasPrimaryRemote,
           nextCursor: last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
   const failed = results.find((result) => result._tag === "Failure");
+  const isPending = results.some((result) => result.waiting);
+  const isLoadingFirstPage = data === null && isPending && failed === undefined;
+  // A new search keeps showing the last refs from the same checkout until its first page arrives.
+  const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly results: typeof results;
+    readonly data: VcsListRefsResult;
+  } | null>(null);
+  if (data !== null && sourceKey !== null && settled?.results !== results) {
+    setSettled({ sourceKey, results, data });
+  }
+  const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
   const error =
     failed?._tag === "Failure"
@@ -276,10 +283,11 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   };
 
   return {
-    data,
-    refs: data?.refs ?? EMPTY_REFS,
+    data: shownData,
+    refs: shownData?.refs ?? EMPTY_REFS,
     error,
-    isPending: results.some((result) => result.waiting),
+    isPending,
+    isLoadingFirstPage,
     isFetchingNextPage,
     refresh,
     loadNext,
