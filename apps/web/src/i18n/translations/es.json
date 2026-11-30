@@ -4266,6 +4266,7 @@
   ],
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comentario} other {{count} comentarios}}",
+  "ebbd5bb8cf5fcaf3": "Asignados: {names}",
   "42f634397f3960aa": "Mostrar en los detalles del hilo",
   "e3738ef0423ddfe7": "Restablecer al valor predeterminado",
   "ae10d34e11064fec": "Control de versiones",
@@ -11541,6 +11542,7 @@
   "d4d21ada26ceeb4e": "Usar el tema {label}, activo",
   "1ad8f0ea72e46432": "Usar el tema {label}",
   "8ef2b7c62fc504fa": "Duplicar {label}",
+  "e5096c7976a98844": "Copia de {label}",
   "885721ab59f2647b": "Exportar {label}",
   "161ae90f23219c76": "Quitar temas de {collectionLabel}",
   "0a539f726e6982d3": "Quitar {label}",
@@ -13270,5 +13272,8 @@
   "c9df28d0ed60a48e": "No se pudo convertir en un hilo normal",
   "028a5f6cf861a4da": "Convertir en hilo normal",
   "ebf7cdb4da8f6c59": "No hay ningún proyecto disponible en esta máquina.",
-  "38785e57e9d383b9": "Añadir proyecto y mover"
+  "38785e57e9d383b9": "Añadir proyecto y mover",
+  "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }
