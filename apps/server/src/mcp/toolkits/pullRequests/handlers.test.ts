@@ -19,7 +19,6 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -27,7 +26,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
@@ -218,7 +216,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       addressedProject: () => Effect.succeed(project ?? undefined),
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
+    Layer.mock(GitManager.GitManager)({
+      pullRequestDetail: ({ reference }) =>
+        options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
+        Effect.die("pullRequests.detail is not mocked"),
+      ...options.git,
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
@@ -956,59 +959,17 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("reads the host again when the checkout pushed past the cached head", () =>
+  it.effect("reads the detail through the thread's checkout", () =>
     Effect.gen(function* () {
-      // The service's cache: a read is held until the PR is invalidated.
-      let hostHead = "abc123";
-      let held: PullRequestDetail | undefined;
-      let hostReads = 0;
-      let left: ReadonlyArray<string> = [];
       const harness = yield* makeHarness({
         thread: branchThread,
-        pullRequests: {
-          detail: () =>
-            Effect.map(Clock.currentTimeMillis, (observedAt) => {
-              if (held === undefined) {
-                hostReads += 1;
-                held = { ...detail, headSha: hostHead, observedAt };
-              }
-              return held;
-            }),
-          activity: () => Effect.succeed(activity),
-          invalidate: () => Effect.sync(() => void (held = undefined)),
-        },
+        pullRequests: { activity: () => Effect.succeed(activity) },
         git: {
-          remoteBranchLeftCommit: ({ cwd, branch, commit }) =>
-            Effect.sync(() => {
-              expect({ cwd, branch }).toEqual({ cwd: "/workspace/worktree", branch: "tools" });
-              return left.includes(commit);
-            }),
+          pullRequestDetail: ({ cwd }) =>
+            Effect.succeed({ ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" }),
         },
       });
-      const readHead = TestClock.adjust("1 second").pipe(
-        Effect.andThen(harness.call("pull_request_read", {})),
-        Effect.map((result) => result.headSha),
-      );
-      expect(yield* readHead).toBe("abc123");
-      expect(yield* readHead).toBe("abc123");
-      expect(hostReads).toBe(1);
-
-      // The agent pushes: the host and the tracking ref move, the cache does not.
-      hostHead = "def456";
-      left = ["abc123"];
-      expect(yield* readHead).toBe("def456");
-      expect(yield* readHead).toBe("def456");
-      expect(hostReads).toBe(2);
-
-      // The host can lag a push, so a read that still differs is asked again next time,
-      // but a read that just came from the host is not repeated.
-      hostHead = "fed789";
-      left = ["abc123", "def456", "fed789"];
-      expect(yield* readHead).toBe("fed789");
-      expect(hostReads).toBe(3);
-      held = undefined;
-      expect(yield* readHead).toBe("fed789");
-      expect(hostReads).toBe(4);
+      expect((yield* harness.call("pull_request_read", {})).headSha).toBe("def456");
     }),
   );
 

@@ -17,7 +17,6 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -681,11 +680,13 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    const startedAt = yield* Clock.currentTimeMillis;
-    const read = Effect.all(
+    // Detail first: when the checkout's own push left its cached head behind, the read that
+    // refreshes it also clears the activity and diff read after it.
+    const detail = yield* git
+      .pullRequestDetail({ cwd, reference: ref })
+      .pipe(Effect.mapError(forgeFailure));
+    const [activity, diff] = yield* Effect.all(
       [
-        // Agents pin merges to this headSha, so it must not come from a stale snapshot.
-        pullRequests.detail({ ...ref, allowStale: false }),
         pullRequests.activity(ref),
         wants("diff")
           ? pullRequests
@@ -695,23 +696,6 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     ).pipe(Effect.mapError(forgeFailure));
-    let [detail, activity, diff] = yield* read;
-    // The agent's own `git push` clears no cache, but it moves the checkout's remote-tracking
-    // ref. A cached head that ref has left is from before the push, so the host is asked again.
-    if (
-      detail.state === "open" &&
-      detail.headSha !== undefined &&
-      detail.observedAt !== undefined &&
-      detail.observedAt < startedAt &&
-      (yield* git.remoteBranchLeftCommit({
-        cwd,
-        branch: detail.headBranch,
-        commit: detail.headSha,
-      }))
-    ) {
-      yield* pullRequests.invalidate({ reference: ref });
-      [detail, activity, diff] = yield* read;
-    }
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
