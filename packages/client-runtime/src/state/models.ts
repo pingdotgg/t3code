@@ -323,16 +323,15 @@ export function resolveRemoteSubagentLiveStatus(
   }
   const activity = resolveDelegatedChildActivity(child.source);
   const status = child.source.activityRunStatus ?? child.source.status;
-  if (child.hasPendingApprovals || child.pendingSubagentRequest === "approval") {
-    return "approval";
-  }
-  if (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input") {
-    return "input";
-  }
-  if (activity === "waiting") {
-    return "waiting";
-  }
+  // A request left on a finished run no longer holds the task.
   if (activity !== null) {
+    if (child.hasPendingApprovals || child.pendingSubagentRequest === "approval") {
+      return "approval";
+    }
+    if (child.hasPendingUserInput || child.pendingSubagentRequest === "user_input") {
+      return "input";
+    }
+    if (activity === "waiting") return "waiting";
     return status === "preparing" || status === "queued" || status === "starting"
       ? status
       : "running";

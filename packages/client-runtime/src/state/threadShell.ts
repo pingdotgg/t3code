@@ -370,8 +370,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     thread: OrchestrationV2ThreadShell,
     subagentRequests: ReadonlyMap<ThreadId, PendingSubagentRequest>,
     connectionPhase: EnvironmentConnectionPhase | undefined,
-    remoteActivity?: RemoteActivity,
+    liveRemoteActivity?: RemoteActivity,
   ) => {
+    // A failed parent keeps its failure, as it does over background work.
+    const remoteActivity = thread.status === "failed" ? undefined : liveRemoteActivity;
     let byEnvironment = scopedThreads.get(thread);
     if (byEnvironment === undefined) {
       byEnvironment = new Map();
