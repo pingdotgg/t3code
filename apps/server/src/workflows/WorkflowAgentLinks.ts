@@ -290,16 +290,20 @@ export const make = Effect.gen(function* () {
       if (waited.timedOut) continue;
       // The peer's wait follows restart continuations and returns the resolved run.
       const turnId = waited.runId ?? turn.turnId;
-      const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
-        threadId: turn.threadId,
-        limit: 1,
-        runLimit: 50,
-      });
-      const status = read.recentRuns.find((run) => run.runId === turnId)?.status;
-      if (status === undefined) {
-        return yield* new WorkflowAgentError({
-          reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
+      let status = waited.status;
+      if (waited.runId === null || !ended.has(status)) {
+        const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+          threadId: turn.threadId,
+          limit: 1,
+          runLimit: 50,
         });
+        const listed = read.recentRuns.find((run) => run.runId === turnId);
+        if (listed === undefined) {
+          return yield* new WorkflowAgentError({
+            reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
+          });
+        }
+        status = listed.status;
       }
       if (status === "completed") {
         const output =
