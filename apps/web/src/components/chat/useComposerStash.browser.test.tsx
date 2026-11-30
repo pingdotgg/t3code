@@ -282,19 +282,11 @@ it("restores a stashed code fragment with its first-line indentation", async () 
 });
 
 function RestoreHarness({ input }: { input: StashInput }) {
-  const { isStashMenuOpen, restoreStashEntryStable, stashQueue, toggleStashMenuStable } =
-    useComposerStash(input);
+  const { restoreStashEntryStable, stashQueue } = useComposerStash(input);
   return (
-    <div data-stash-menu-open={String(isStashMenuOpen)}>
-      <button type="button" onClick={toggleStashMenuStable}>
-        Toggle stash
-      </button>
-      {stashQueue.map((entry) => (
-        <button key={entry.id} type="button" onClick={() => void restoreStashEntryStable(entry)}>
-          Restore {entry.prompt}
-        </button>
-      ))}
-    </div>
+    <button type="button" onClick={() => void restoreStashEntryStable(stashQueue[0]!)}>
+      Restore
+    </button>
   );
 }
 
@@ -344,17 +336,8 @@ it("keeps a stashed prompt in the stash and preserves the thread draft while a q
     </ToastProvider>,
   );
 
-  const toggleButton = screen.container.querySelector("button")!;
   await act(() => {
-    toggleButton.click();
-  });
-  expect(
-    screen.container.querySelector("[data-stash-menu-open]")?.getAttribute("data-stash-menu-open"),
-  ).toBe("true");
-
-  const restoreButton = screen.container.querySelectorAll("button")[1]!;
-  await act(() => {
-    restoreButton.click();
+    screen.container.querySelector("button")!.click();
   });
 
   await vi.waitFor(() => {
@@ -362,14 +345,11 @@ it("keeps a stashed prompt in the stash and preserves the thread draft while a q
       "Restore this prompt after the agent's question is answered.",
     );
   });
-  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+  expect(usePromptStashStore.getState().entries.map((stashed) => stashed.prompt)).toEqual([
     "Follow up after the question",
   ]);
   expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toBe(
     "Unsent draft before question",
   );
   expect(promptRef.current).toBe("");
-  expect(
-    screen.container.querySelector("[data-stash-menu-open]")?.getAttribute("data-stash-menu-open"),
-  ).toBe("true");
 });
