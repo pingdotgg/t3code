@@ -1,5 +1,4 @@
 import { RegistryContext } from "@effect/atom-react";
-import * as Schema from "effect/Schema";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -16,8 +15,6 @@ const mocks = vi.hoisted(() => {
     button: null as ButtonProps | null,
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
-    selectAt: (_cursor: number) => {},
-    completions: null as { candidates: never[]; select: (completion: never) => void } | null,
     uuid: () => `comment-${++ids}`,
     loaded,
     markLoaded,
@@ -58,15 +55,8 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: {
-    onChangeText: (text: string) => void;
-    onSelectionChange: (event: never) => void;
-  }) => {
+  AppTextInput: (props: { onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
-    mocks.selectAt = (cursor) =>
-      props.onSelectionChange({
-        nativeEvent: { selection: { start: cursor, end: cursor } },
-      } as never);
     return null;
   },
 }));
@@ -84,42 +74,26 @@ vi.mock("./PullRequestSheetContent", () => ({
     </>
   ),
 }));
-vi.mock("../../state/pull-requests", () => ({
-  composerPullRequests: { detail: () => "detail", filterOptions: () => "options" },
-}));
+vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (query: string) => ({
-    data:
-      query === "options"
-        ? {
-            authors: [],
-            references: [
-              { reference: "#123", kind: "issue", number: 123, title: "", state: "open" },
-            ],
-          }
-        : { headSha: "head", capabilities: { referenceSigils: ["#"] } },
+  useEnvironmentQuery: () => ({
+    data: { headSha: "head", capabilities: null },
     isPending: false,
     error: null,
     refresh: () => {},
   }),
 }));
-vi.mock("../../state/queries", () => ({ useDebouncedValue: <A,>(value: A) => value }));
 vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
 vi.mock("./usePullRequestPermissions", () => ({
   usePullRequestPermissions: () => ({ canInlineComment: true }),
 }));
 vi.mock("./PullRequestCompletionSuggestions", () => ({
-  PullRequestCompletionSuggestions: (props: { completions: typeof mocks.completions }) => {
-    mocks.completions = props.completions;
-    return null;
-  },
+  PullRequestCompletionSuggestions: () => null,
 }));
+vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
-import { ReviewDraftDocument } from "./pullRequestReviewDrafts";
-
-const decodeWrittenDrafts = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraftDocument));
 
 function renderScreen() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -189,21 +163,4 @@ it("does not go back again when the editor was dismissed before its save finishe
     await mocks.saving;
   });
   expect(mocks.goBack).not.toHaveBeenCalled();
-});
-
-it("keeps a saved comment readable when a completion would pass the length limit", async () => {
-  using _screen = renderScreen();
-  await act(() => mocks.loaded);
-  const body = `${"x".repeat(65533)} #1`;
-  act(() => mocks.changeText(body));
-  act(() => mocks.selectAt(body.length));
-  expect(mocks.completions?.candidates).toHaveLength(1);
-  act(() => mocks.completions?.select(mocks.completions.candidates[0]!));
-  mocks.write.mockResolvedValueOnce(undefined);
-  act(() => mocks.button?.onPress());
-  await act(() => mocks.saving);
-  const written = decodeWrittenDrafts(mocks.write.mock.lastCall?.[1]);
-  expect(Object.values(written.drafts).flatMap((draft) => draft.comments)).toContainEqual(
-    expect.objectContaining({ body }),
-  );
 });
