@@ -244,7 +244,7 @@ describe("reference rates", () => {
         missing: [],
         basis: "mine",
       });
-      // A budget's or a goal's estimate takes a settled or a published rate, never a typed one.
+      // A budget's or a goal's estimate: a settled rate, else a typed one, else a published one.
       const totals = [
         { minor: 1_000_00, currency: "INR" },
         { minor: 100_00, currency: "GBP" },
@@ -256,9 +256,17 @@ describe("reference rates", () => {
         rateDays: [],
         referenceDays: [YESTERDAY],
       });
-      assert.isUndefined(
-        yield* aboutInHome(orgId, [...totals, { minor: 100_00, currency: "EUR" }], "INR", NOW),
-      );
+      // The typed €80 replaces the euro's reference rate; it never takes the estimate away.
+      const withEuros = [...totals, { minor: 100_00, currency: "EUR" }];
+      assert.deepStrictEqual(yield* aboutInHome(orgId, withEuros, "INR", NOW), {
+        total: { minor: 20_313_00, currency: "INR" },
+        rateDays: [],
+        typedDays: ["2026-11-20"],
+        referenceDays: [YESTERDAY],
+      });
+      // With reference rates off, only settled rates count, as before they existed.
+      yield* setProfile(orgId, byOwner, { autoRates: false }, undefined);
+      assert.isUndefined(yield* aboutInHome(orgId, withEuros, "INR", NOW));
     }).pipe(Effect.provide(layer)),
   );
 

@@ -1,10 +1,10 @@
-import type { KinMoney, KinOrgId } from "@t3tools/contracts";
+import type { KinCurrencyRate, KinMoney, KinOrgId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { aboutTotal, dayIn } from "./money.ts";
 import { countedPayment, keyWithheld, ownerZone } from "./recordRows.ts";
-import { effectiveRate } from "./referenceRates.ts";
+import { effectiveRates } from "./referenceRates.ts";
 
 export type RecordedRate = {
   readonly receivedCurrency: string;
@@ -50,10 +50,6 @@ export const recordedRate = Effect.fn("KinRecordedRate.read")(function* (
       } satisfies RecordedRate);
 });
 
-/**
- * Totals in `home` at the newest settled rate for each currency, else the day's reference rate. A
- * rate a person typed is no evidence here: it still wins over the reference, so neither is used.
- */
 const andList = new Intl.ListFormat("en");
 const plural = (days: ReadonlyArray<string>, one: string, many: string) =>
   `${days.length === 1 ? one : many} ${andList.format(days)}`;
@@ -76,6 +72,11 @@ export const ratesWords = (about: {
       : [plural(about.referenceDays, "a reference rate of", "reference rates of")]),
   ]);
 
+/**
+ * Totals in `home` at the newest settled rate for each currency. While the company has reference
+ * rates on and the host holds them, a currency with none settled takes a rate a person typed, else
+ * the day's reference rate; otherwise only settled rates count, as before reference rates.
+ */
 export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
   orgId: KinOrgId,
   totals: ReadonlyArray<KinMoney>,
@@ -85,34 +86,43 @@ export const aboutInHome = Effect.fn("KinRecordedRate.about")(function* (
 ) {
   const currencies = new Set(totals.map((money) => money.currency));
   if (currencies.size < 2) return undefined;
-  const rates = [];
+  const rates: Array<KinCurrencyRate> = [];
   const rateDays = new Set<string>();
-  const referenceDays = new Set<string>();
-  let day: string | undefined;
+  const unsettled: Array<string> = [];
   for (const currency of currencies) {
     if (currency === home) continue;
     const found = yield* read(orgId, currency, home, asOf);
     if (
-      found !== undefined &&
-      found.invoiceCurrency === currency &&
-      found.receivedCurrency === home
+      found === undefined ||
+      found.invoiceCurrency !== currency ||
+      found.receivedCurrency !== home
     ) {
-      rates.push({ currency, rate: found.rate, asOf: found.day });
-      rateDays.add(found.day);
+      unsettled.push(currency);
       continue;
     }
-    day ??= dayIn(asOf, yield* ownerZone(orgId));
-    const reference = yield* effectiveRate(orgId, currency, home, day);
-    if (reference?.basis !== "reference") return undefined;
-    rates.push({ currency, rate: reference.rate, asOf: reference.asOf });
-    referenceDays.add(reference.asOf);
+    rates.push({ currency, rate: found.rate, asOf: found.day });
+    rateDays.add(found.day);
+  }
+  const typedDays = new Set<string>();
+  const referenceDays = new Set<string>();
+  if (unsettled.length > 0) {
+    const day = dayIn(asOf, yield* ownerZone(orgId));
+    const effective = yield* effectiveRates(orgId, home, unsettled, day);
+    if (!effective.held) return undefined;
+    for (const currency of unsettled) {
+      const found = effective.rates.find((one) => one.currency === currency);
+      if (found === undefined) return undefined;
+      rates.push(found);
+      (found.basis === "mine" ? typedDays : referenceDays).add(found.asOf);
+    }
   }
   const estimate = aboutTotal(totals, home, rates);
   if (estimate === undefined || estimate.missing.length > 0) return undefined;
-  // `rateDays` are only days the company was paid at; a reference day is never one of them.
+  // `rateDays` are only days the company was paid at; a typed or reference day is never one.
   return {
     total: estimate.total,
     rateDays: [...rateDays].sort(),
+    ...(typedDays.size === 0 ? {} : { typedDays: [...typedDays].sort() }),
     ...(referenceDays.size === 0 ? {} : { referenceDays: [...referenceDays].sort() }),
   };
 });
