@@ -6,11 +6,13 @@ import {
   PreviewAutomationHost,
   PreviewAutomationInvalidSelectorError,
   PreviewAutomationStatus,
+  PreviewAutomationUploadInput,
 } from "./previewAutomation.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
 const decodeAutomationStatus = Schema.decodeUnknownSync(PreviewAutomationStatus);
+const decodeUploadInput = Schema.decodeUnknownSync(PreviewAutomationUploadInput);
 
 describe("PreviewAutomationHost", () => {
   it("accepts legacy hosts and current operation advertisements", () => {
@@ -46,6 +48,18 @@ describe("PreviewAutomationStatus", () => {
         viewport: { width: 412, height: 915 },
       }).viewport,
     ).toEqual({ width: 412, height: 915 });
+  });
+});
+
+describe("PreviewAutomationUploadInput", () => {
+  it("keeps upload paths byte-for-byte so edge spaces select the named file", () => {
+    expect(
+      decodeUploadInput({
+        paths: ["/tmp/t3-upload/report.txt ", " /tmp/lead.txt"],
+        selector: "input",
+      }).paths,
+    ).toEqual(["/tmp/t3-upload/report.txt ", " /tmp/lead.txt"]);
+    expect(() => decodeUploadInput({ paths: [""] })).toThrow();
   });
 });
 
