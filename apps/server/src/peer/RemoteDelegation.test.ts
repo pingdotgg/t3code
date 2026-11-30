@@ -89,7 +89,7 @@ const modelSelection = { instanceId, model: "gpt-5.4" };
 
 type LaunchedWith = Pick<
   ThreadLaunch.ThreadLaunchInput,
-  "modelSelection" | "runtimeMode" | "interactionMode"
+  "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
 >;
 
 /** The thread the box launches for the task, which the test finishes. */
@@ -598,6 +598,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    checkWorktreeBase: () => Effect.void,
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
@@ -610,6 +611,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 modelSelection: input.modelSelection,
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
+                workspaceStrategy: input.workspaceStrategy,
               }),
             ),
             Effect.andThen(Effect.flatten(Ref.get(thread.afterLaunch))),
@@ -1439,6 +1441,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
         modelSelection: parentModelSelection,
         runtimeMode: "auto-accept-edits",
         interactionMode: "default",
+        workspaceStrategy: { type: "root" },
       });
 
       // Asking for more than the link allows is still refused there.
@@ -1535,6 +1538,56 @@ it.effect("refuses worktree isolation for a task there before launching anything
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain("isolation");
       expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task placed here by T3 Code gets a worktree on the instance it was matched to", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const workspaceStrategy = {
+        type: "worktree",
+        baseRef: "abc123",
+        startFromOrigin: false,
+      } as const;
+      // The model this thread runs, from its own provider here, runs on the box's instance of that driver.
+      const here = {
+        instanceId: ProviderInstanceId.make("claude-here"),
+        model: "claude-sonnet-4-6",
+      };
+      yield* a.remote
+        .delegate(
+          { ...parentScope, thread: parentScope.thread! },
+          {
+            task: "Run the suite on the box.",
+            isolation: "worktree",
+            target: { environmentId: box.environmentId },
+          },
+          {
+            projectId: boxProject,
+            instanceId: boxClaude.instanceId,
+            modelSelection: here,
+            workspaceStrategy,
+          },
+        )
+        .pipe(Effect.orDie);
+      expect(yield* Ref.get(thread.launchedWith)).toEqual({
+        modelSelection: { instanceId: boxClaude.instanceId, model: here.model },
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        workspaceStrategy,
+      });
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

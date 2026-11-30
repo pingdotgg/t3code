@@ -56,6 +56,7 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as HostPlacement from "../peer/HostPlacement.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
@@ -349,7 +350,8 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerSecretRequestsProvided,
       ScheduledCloudFire.layer.pipe(Layer.provide(layerProjectService)),
       ScheduledTaskPlacement.layer.pipe(
-        Layer.provide(layerProjectService),
+        // Layers memoize by reference, so this is the placement delegated children use too.
+        Layer.provide(HostPlacement.layer.pipe(Layer.provide(layerProjectService))),
         // Layers memoize by reference, so these are the links Settings and agents use.
         Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
       ),

@@ -146,7 +146,13 @@ import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./t
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as HostPlacement from "../peer/HostPlacement.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+
+// delegate_task is hot: a linked machine that does not answer quickly is left out, and an answer
+// stays good for a burst of delegates while the load reading it came with is still fresh.
+const PLACEMENT_PROBE_TIMEOUT = Duration.seconds(3);
+const PLACEMENT_REUSE_PROBES_FOR = Duration.seconds(5);
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1550,6 +1556,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const hostPlacement = yield* HostPlacement.HostPlacement;
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3145,6 +3152,8 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      // The commit a git project's new worktree starts from, which a linked machine would need too.
+      let baseCommitSha: string | undefined;
       if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
@@ -3164,6 +3173,7 @@ const make = Effect.gen(function* () {
               failure("invalid_request", "Unable to resolve the parent checkout commit."),
             ),
           );
+        baseCommitSha = base.commitSha;
         // Launch preparation creates the worktree from the project root, so a
         // parent checkout in another repository (such as a Git folder inside
         // Scratch) would hand it a commit it cannot find.
@@ -3195,6 +3205,64 @@ const make = Effect.gen(function* () {
           baseRef: branchAtBase ? branch : base.commitSha,
           startFromOrigin: false,
         };
+      }
+      // A child in a new worktree has no files here to stay for, so it starts on the least
+      // loaded linked machine unless the agent named one. A retry with a request id could not
+      // tell whether the first call placed it elsewhere, so it keeps the machine it names.
+      if (
+        baseCommitSha !== undefined &&
+        input.target?.environmentId === undefined &&
+        input.clientRequestId === undefined
+      ) {
+        const chosen = yield* hostPlacement.choose({
+          projectId: parent.thread.projectId,
+          instanceId: target.modelSelection.instanceId,
+          runtimeMode,
+          interactionMode,
+          probeTimeout: PLACEMENT_PROBE_TIMEOUT,
+          reuseProbesFor: PLACEMENT_REUSE_PROBES_FOR,
+        });
+        if (Option.isSome(chosen)) {
+          const { link, projectId, instanceId } = chosen.value;
+          // The same path as a task the agent sent there itself.
+          const placed = yield* remoteDelegation
+            .delegate(
+              scope,
+              {
+                ...input,
+                ...(title === undefined ? {} : { title }),
+                target: { ...input.target, environmentId: link.environmentId },
+              },
+              {
+                projectId,
+                instanceId,
+                modelSelection: target.modelSelection,
+                workspaceStrategy: {
+                  type: "worktree",
+                  baseRef: baseCommitSha,
+                  startFromOrigin: false,
+                },
+              },
+            )
+            .pipe(
+              Effect.asSome,
+              // A refusal there started nothing, so the child starts here instead.
+              Effect.catchIf(
+                (error) => !HostPlacement.mayHaveStarted(error),
+                (error) =>
+                  Effect.logWarning("host-placement.refused", {
+                    environmentId: link.environmentId,
+                    failure: error,
+                  }).pipe(Effect.as(Option.none<{ readonly taskId: NodeId }>())),
+              ),
+            );
+          if (Option.isSome(placed)) {
+            const { taskId } = placed.value;
+            return yield* input.mode === "wait"
+              ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+              : readTask(scope, taskId, false, true);
+          }
+        }
       }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call

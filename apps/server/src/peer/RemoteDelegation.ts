@@ -5,6 +5,8 @@ import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
+  type ModelSelection,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -97,6 +99,20 @@ export class RemoteDelegation extends Context.Service<
         readonly target: NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
           readonly environmentId: EnvironmentId;
         };
+      },
+      /**
+       * Set when T3 Code chose the machine for a child that wanted a new worktree. Its model
+       * selection, from this thread's own provider, runs on the instance there, and the worktree
+       * is made from the commit this checkout based the child on.
+       */
+      placed?: {
+        readonly projectId: ProjectId;
+        readonly instanceId: ProviderInstanceId;
+        readonly modelSelection: ModelSelection;
+        readonly workspaceStrategy: Extract<
+          OrchestrationV2ThreadLaunchWorkspaceStrategy,
+          { readonly type: "worktree" }
+        >;
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
@@ -267,7 +283,7 @@ const make = Effect.gen(function* () {
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
-    function* (scope, input) {
+    function* (scope, input, placed) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
@@ -294,7 +310,7 @@ const make = Effect.gen(function* () {
       const { target } = input;
       // A worktree there would branch from a commit this checkout has and the
       // other may not, so a remote task runs in that project's checkout.
-      if (input.isolation === "worktree") {
+      if (input.isolation === "worktree" && placed === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
@@ -303,17 +319,20 @@ const make = Effect.gen(function* () {
       }
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
-      const inherited = parent.thread.modelSelection;
+      const inherited = placed?.modelSelection ?? parent.thread.modelSelection;
       const instanceId =
-        target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
-          : yield* resolveRemoteInstance(scope, target.environmentId, {
-              driverKind: target.driverKind,
-              providerInstanceId: target.providerInstanceId,
-              inheritedInstanceId: inherited.instanceId,
-            });
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
+        placed !== undefined
+          ? placed.instanceId
+          : target.driverKind === undefined
+            ? (target.providerInstanceId ?? inherited.instanceId)
+            : yield* resolveRemoteInstance(scope, target.environmentId, {
+                driverKind: target.driverKind,
+                providerInstanceId: target.providerInstanceId,
+                inheritedInstanceId: inherited.instanceId,
+              });
+      // A placed task runs the driver it inherits from, on whichever instance of it is there.
+      const inheritsModel = placed !== undefined || instanceId === inherited.instanceId;
+      const model = target.model ?? (inheritsModel ? inherited.model : undefined);
       if (model === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "target_required",
@@ -321,9 +340,7 @@ const make = Effect.gen(function* () {
         });
       }
       const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
-          : undefined;
+        inheritsModel && model === inherited.model ? inherited.options : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.
       const options =
@@ -339,7 +356,9 @@ const make = Effect.gen(function* () {
               inheritedOptions,
               providerOptionDescriptors(
                 (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === instanceId,
+                  (provider) =>
+                    provider.instanceId ===
+                    (placed === undefined ? instanceId : inherited.instanceId),
                 ),
               ),
             ));
@@ -354,12 +373,14 @@ const make = Effect.gen(function* () {
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
           : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      const projectId = yield* resolveRemoteProject(
-        scope,
-        target.environmentId,
-        parent.thread.projectId,
-        target.projectId,
-      );
+      const projectId =
+        placed?.projectId ??
+        (yield* resolveRemoteProject(
+          scope,
+          target.environmentId,
+          parent.thread.projectId,
+          target.projectId,
+        ));
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -376,6 +397,7 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
+          ...(placed === undefined ? {} : { workspaceStrategy: placed.workspaceStrategy }),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.

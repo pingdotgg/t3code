@@ -10,6 +10,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpListScheduledTasksInput,
   type Project,
@@ -28,6 +29,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type HostResourcesSnapshot,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -75,6 +77,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as HostPlacement from "../peer/HostPlacement.ts";
+import { hostMocks, load, type Peer } from "../peer/HostPlacement.testkit.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -84,6 +88,7 @@ import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -2940,6 +2945,294 @@ describe("OrchestratorMcpService provider resolution", () => {
         Effect.scoped,
       ),
   );
+
+  describe("a child in a new worktree", () => {
+    const remoteTask = {
+      id: taskId,
+      threadId: parentThreadId,
+      origin: "app_owned",
+      childThreadId: null,
+      providerInstanceId: "remote",
+      model: "gpt-5.4",
+      status: "running",
+      result: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("box-2"),
+        threadId: ThreadId.make("thread-on-box-2"),
+        label: "box-2",
+        title: "MCP parent",
+      },
+    };
+    const localTask = {
+      id: taskId,
+      threadId: parentThreadId,
+      origin: "app_owned",
+      childThreadId,
+      providerInstanceId: codexInstanceId,
+      model: "gpt-5.4",
+      status: "running",
+      result: null,
+    };
+
+    /** The service with a real placement over fake linked machines, and a recording delegation. */
+    const placed = (input: {
+      readonly here: HostResourcesSnapshot;
+      readonly peers: ReadonlyArray<Peer>;
+      /** How the machine there answers a task sent to it. */
+      readonly remote?: OrchestratorMcpFailure;
+    }) =>
+      Effect.gen(function* () {
+        const dispatched: Array<unknown> = [];
+        const sent: Array<{
+          readonly input: Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[1];
+          readonly placed: Parameters<RemoteDelegation.RemoteDelegation["Service"]["delegate"]>[2];
+        }> = [];
+        const probes = Ref.makeUnsafe<
+          ReadonlyArray<{ environmentId: string; tool: string; args: unknown }>
+        >([]);
+        const placement = yield* HostPlacement.HostPlacement.pipe(
+          Effect.provide(
+            HostPlacement.layer.pipe(
+              Layer.provide(
+                hostMocks({
+                  ...input,
+                  calls: probes,
+                  hereProvider: { instanceId: codexInstanceId, driver: "codex" },
+                }),
+              ),
+            ),
+          ),
+        );
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? (() => {
+                      const parent = parentProjection(
+                        sent.length > 0 && input.remote === undefined
+                          ? [remoteTask]
+                          : dispatched.length > 0
+                            ? [localTask]
+                            : [],
+                      );
+                      return {
+                        ...parent,
+                        thread: { ...parent.thread, worktreePath: null, branch: null },
+                      } as OrchestrationV2ThreadProjection;
+                    })()
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: localTask } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () =>
+              Effect.succeedSome({
+                id: projectId,
+                title: "parent",
+                workspaceRoot: "/work/app",
+              } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({
+            delegate: (_scope, delegated, where) =>
+              Effect.suspend(() => {
+                sent.push({ input: delegated, placed: where });
+                return input.remote === undefined
+                  ? Effect.succeed({ taskId })
+                  : Effect.fail(input.remote);
+              }),
+            runStatus: () => Effect.succeed("running"),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          Layer.succeed(HostPlacement.HostPlacement, placement),
+        );
+        const service = OrchestratorMcpService.layer.pipe(
+          Layer.provide(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(false),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(GitVcsDriver.GitVcsDriver)({
+              resolveCommit: () => Effect.succeed({ commitSha: "abc123" } as never),
+            }),
+          ),
+          Layer.provide(dependencies),
+        );
+        return { dispatched, sent, probes, service };
+      });
+
+    const delegate = (
+      input: Partial<
+        Parameters<OrchestratorMcpService.OrchestratorMcpService["Service"]["delegateTask"]>[1]
+      > = {},
+    ) =>
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.delegateTask(scope, {
+          task: "Change a and b together.",
+          isolation: "worktree",
+          mode: "async",
+          ...input,
+        });
+      });
+
+    it.effect("starts on a less loaded linked machine, as if the agent had named it", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+        });
+        const result = yield* delegate().pipe(Effect.provide(harness.service));
+        // Nothing started here; the box got the task with its own project and instance.
+        assert.deepEqual(harness.dispatched, []);
+        assert.equal(harness.sent.length, 1);
+        assert.equal(harness.sent[0]?.input.target.environmentId, "box-2");
+        assert.deepEqual(harness.sent[0]?.placed, {
+          projectId: ProjectId.make("project-box-2"),
+          instanceId: ProviderInstanceId.make("codex_box-2"),
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          // The commit this checkout would have based the child on, not a branch the box may not have.
+          workspaceStrategy: { type: "worktree", baseRef: "abc123", startFromOrigin: false },
+        });
+        // The result says where it went, as it does for a task the agent sent there itself.
+        assert.equal(result.remoteChild?.environmentId, "box-2");
+        assert.isDefined(result.link);
+      }),
+    );
+
+    it.effect("starts here when this machine is the least loaded", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.1, 110),
+          peers: [{ environmentId: "box-2", resources: load(0.7, 40) }],
+        });
+        yield* delegate().pipe(Effect.provide(harness.service));
+        assert.equal(harness.dispatched.length, 1);
+        assert.deepEqual(harness.sent, []);
+      }),
+    );
+
+    it.effect("keeps a child that shares the parent's checkout here without asking anyone", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+        });
+        yield* delegate({ isolation: "shared" }).pipe(Effect.provide(harness.service));
+        yield* delegate({ isolation: undefined }).pipe(Effect.provide(harness.service));
+        assert.equal(harness.dispatched.length, 2);
+        assert.deepEqual(harness.sent, []);
+        assert.deepEqual(yield* Ref.get(harness.probes), []);
+      }),
+    );
+
+    it.effect("keeps a child here when the agent passes this machine's own environment id", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+        });
+        yield* delegate({ target: { environmentId: scope.environmentId } }).pipe(
+          Effect.provide(harness.service),
+        );
+        // Started here, not sent through a link to itself, and nobody was asked where.
+        assert.equal(harness.dispatched.length, 1);
+        assert.deepEqual(harness.sent, []);
+        assert.deepEqual(yield* Ref.get(harness.probes), []);
+      }),
+    );
+
+    it.effect("keeps a call with a request id here, since a retry cannot know where it went", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+        });
+        yield* delegate({ clientRequestId: "retry-safe" }).pipe(Effect.provide(harness.service));
+        assert.equal(harness.dispatched.length, 1);
+        assert.deepEqual(harness.sent, []);
+      }),
+    );
+
+    it.effect("starts here when the linked machine does not answer", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100), reading: "fail" }],
+        });
+        yield* delegate().pipe(Effect.provide(harness.service));
+        assert.equal(harness.dispatched.length, 1);
+        assert.deepEqual(harness.sent, []);
+      }),
+    );
+
+    it.effect("spreads consecutive children over equal machines", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.1, 100),
+          peers: [{ environmentId: "box-2", resources: load(0.1, 100) }],
+        });
+        for (let child = 0; child < 4; child += 1) {
+          yield* delegate().pipe(Effect.provide(harness.service));
+        }
+        assert.equal(harness.dispatched.length, 2);
+        assert.equal(harness.sent.length, 2);
+      }),
+    );
+
+    it.effect("starts here when the machine refuses the task, which started nothing there", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+          remote: new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass a branch, tag, or commit that exists there",
+          }),
+        });
+        yield* delegate().pipe(Effect.provide(harness.service));
+        assert.equal(harness.sent.length, 1);
+        assert.equal(harness.dispatched.length, 1);
+      }),
+    );
+
+    it.effect("fails rather than start a second child when the first may have started there", () =>
+      Effect.gen(function* () {
+        const harness = yield* placed({
+          here: load(0.9, 10),
+          peers: [{ environmentId: "box-2", resources: load(0.2, 100) }],
+          remote: new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "The linked environment stopped answering.",
+          }),
+        });
+        const failure = yield* delegate().pipe(Effect.provide(harness.service), Effect.flip);
+        assert.isTrue(isOrchestratorMcpFailure(failure) && failure.code === "orchestration_error");
+        assert.deepEqual(harness.dispatched, []);
+      }),
+    );
+  });
 
   it.effect("rejects delegation to a provider without a registered adapter", () =>
     Effect.gen(function* () {
