@@ -399,4 +399,103 @@ describe("GuestPage", () => {
       await expect.element(screen.getByText("Logout reply")).toBeInTheDocument();
     }
   });
+
+  it("loads earlier guest turns on macOS Command+ArrowUp and returns to the bottom on Command+ArrowDown", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const earlierReply = reply(
+      "reply-earlier-0",
+      0,
+      `Earlier history turn\n\n${"Older context paragraph. ".repeat(18)}`,
+    );
+    const longItems = Array.from({ length: 12 }, (_, index) =>
+      reply(
+        `reply-${index + 1}`,
+        index + 1,
+        `Guest reply ${index + 1}\n\n${"A long paragraph about the change. ".repeat(20)}`,
+      ),
+    );
+    const initialEvents: ReadonlyArray<GuestStreamEvent> = [
+      { type: "view", view },
+      {
+        type: "thread",
+        item: {
+          kind: "snapshot",
+          snapshotSequence: 1,
+          projection: {
+            ...fixture,
+            runs: [run("run-1", 1, "running")],
+            turnItems: longItems,
+            visibleTurnItems: longItems.map((item, position) => ({
+              position,
+              visibility: "local",
+              sourceThreadId: threadId,
+              sourceItemId: item.id,
+              item,
+            })),
+          },
+          historyCursor: "cursor-page-1",
+          hasMoreHistory: true,
+        },
+      },
+    ];
+    using fetchSpy = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/guest/history")) {
+        return new Response(
+          JSON.stringify({
+            snapshotSequence: 1,
+            items: [
+              {
+                position: 0,
+                visibility: "local",
+                sourceThreadId: threadId,
+                sourceItemId: earlierReply.id,
+                item: earlierReply,
+              },
+            ],
+            nextCursor: null,
+            hasMoreHistory: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(initialEvents) as never);
+    const container = document.createElement("div");
+    container.style.cssText = "height: 480px; width: 900px; display: flex; flex-direction: column;";
+    await using screen = await render(<GuestPage />, { container });
+    await expect.element(screen.getByText("Guest reply 12")).toBeInTheDocument();
+    const scroller = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+      expect(
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+      ).toBeLessThanOrEqual(4);
+    });
+
+    scroller.focus();
+    await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+    await vi.waitFor(() => {
+      expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/guest/history"))).toBe(
+        true,
+      );
+      expect(scroller.scrollTop).toBeLessThanOrEqual(1);
+    });
+    await expect.element(screen.getByText("Earlier history turn")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /scroll to/i })).toBeVisible();
+
+    await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    await vi.waitFor(() =>
+      expect(
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+      ).toBeLessThanOrEqual(4),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: /scroll to/i }))
+      .not.toBeInTheDocument();
+  });
 });

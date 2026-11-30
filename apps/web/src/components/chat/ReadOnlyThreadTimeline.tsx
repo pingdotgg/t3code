@@ -128,6 +128,7 @@ export function ReadOnlyThreadTimeline(props: {
             liveFollowEnabled={follow.timelineLiveFollowEnabled}
             onIsAtEndChange={follow.onIsAtEndChangeStable}
             onViewportAttach={follow.attachTimelineViewport}
+            onScrollToEnd={() => follow.scrollToEnd(false)}
             onFooterGrow={follow.onTimelineFooterGrowStable}
             footer={props.renderFooter?.(items) ?? null}
           />

@@ -41,6 +41,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next", when: "!previewFocus && !previewOpen" },
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },
+    { key: "mod+arrowup", command: "thread.previous", when: "terminalOpen" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -150,4 +151,75 @@ it("waits on thread navigation shortcuts while a confirmation dialog is open", a
   await userEvent.keyboard("{Control>}1{/Control}");
   expect(router.history.location.pathname).toBe(secondPath);
   expect(events.at(-1)?.defaultPrevented).toBe(true);
+});
+
+it("yields macOS Command+ArrowUp to a custom sidebar thread shortcut when its when-clause matches", async () => {
+  const { useTerminalUiStateStore } = await import("~/terminalUiStateStore");
+  const [first, second] = [threadWithHistory("thread-a", 16), threadWithHistory("thread-b", 16)];
+  using _environment = installFakeEnvironment([first, second]);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 640);
+  const firstRef = scopeThreadRef(ENVIRONMENT_ID, first.id);
+  const secondRef = scopeThreadRef(ENVIRONMENT_ID, second.id);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${second.id}`] }),
+  );
+  await router.load();
+  const container = document.createElement("div");
+  container.style.cssText =
+    "height: 640px; width: 1400px; display: flex; flex-direction: column; overflow: hidden;";
+  await using _app = await render(<AppRoot router={router} />, {
+    container,
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Thread ${first.id}`).first()).toBeVisible();
+  await expect.element(page.getByText("Answer 15 for thread-b.")).toBeVisible();
+  const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  scroller.style.height = "360px";
+  scroller.style.overflowY = "auto";
+  await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight));
+  await act(async () => {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+  });
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(100));
+
+  await act(() => {
+    useTerminalUiStateStore.getState().setTerminalOpen(secondRef, true);
+    useTerminalUiStateStore.getState().setTerminalOpen(firstRef, true);
+  });
+  using _cleanupTerminal = {
+    [Symbol.dispose]: () => {
+      useTerminalUiStateStore.getState().setTerminalOpen(secondRef, false);
+      useTerminalUiStateStore.getState().setTerminalOpen(firstRef, false);
+    },
+  };
+
+  await act(async () => scroller.focus());
+  await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+  await vi.waitFor(() =>
+    expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`),
+  );
+
+  // On the first thread, Sidebar does not preventDefault, yet the timeline still yields.
+  await expect.element(page.getByText("Answer 15 for thread-a.")).toBeVisible();
+  const firstScroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  firstScroller.style.height = "360px";
+  firstScroller.style.overflowY = "auto";
+  await vi.waitFor(() =>
+    expect(firstScroller.scrollHeight).toBeGreaterThan(firstScroller.clientHeight),
+  );
+  await act(async () => {
+    firstScroller.scrollTop = firstScroller.scrollHeight - firstScroller.clientHeight;
+  });
+  await vi.waitFor(() => expect(firstScroller.scrollTop).toBeGreaterThan(100));
+  const scrollBeforeTopThreadCmdUp = firstScroller.scrollTop;
+  await act(async () => firstScroller.focus());
+  await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
+  expect(firstScroller.scrollTop).toBe(scrollBeforeTopThreadCmdUp);
 });

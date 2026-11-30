@@ -612,15 +612,14 @@ export default function ChatView(props: ChatViewProps) {
       hasMoreHistory: serverThreadHistory.hasMoreHistory,
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
-      onLoadEarlier: (throughEntryId) => {
-        void loadEarlierThreadHistory({
+      onLoadEarlier: (throughEntryId) =>
+        loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
           input: {
             threadId: routeThreadDetailRef.threadId,
             ...(throughEntryId === undefined ? {} : { throughEntryId }),
           },
-        });
-      },
+        }),
     };
   })() as MessagesTimelineHistoryControls | undefined;
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
@@ -3799,6 +3798,8 @@ export default function ChatView(props: ChatViewProps) {
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
+                  onScrollToEnd={() => scrollToEnd(false)}
+                  getShortcutContext={getShortcutContextStable}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}

@@ -1496,3 +1496,58 @@ it("picking /clear while editing a queued message does not arm a fresh session",
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();
 });
+
+it("jumps to top and bottom on macOS Command+Arrow in the timeline while leaving composer navigation untouched", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const thread = threadWithHistory("cmd-arrow-chat", 20);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1280, 640);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  const container = document.createElement("div");
+  container.style.cssText =
+    "height: 640px; width: 1280px; display: flex; flex-direction: column; overflow: hidden;";
+  await using _app = await render(<AppRoot router={router} />, {
+    container,
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 19 for cmd-arrow-chat.")).toBeVisible();
+
+  const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  scroller.style.height = "360px";
+  scroller.style.overflowY = "auto";
+  await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight));
+  await act(async () => {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+  });
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(100));
+
+  // Inside the composer, Command+ArrowUp stays in the text editor and does not scroll the timeline.
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("first{Shift>}{Enter}{/Shift}second");
+  const scrollBeforeComposerCmdUp = scroller.scrollTop;
+  await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+  expect(scroller.scrollTop).toBe(scrollBeforeComposerCmdUp);
+
+  // Inside the timeline, Command+ArrowUp jumps to offset 0 and Command+ArrowDown returns to the end.
+  await act(async () => scroller.focus());
+  await userEvent.keyboard("{Meta>}{ArrowUp}{/Meta}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThanOrEqual(1));
+  await expect.element(page.getByRole("button", { name: /scroll to/i })).toBeVisible();
+
+  await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+  await vi.waitFor(() =>
+    expect(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop).toBeLessThanOrEqual(
+      4,
+    ),
+  );
+  await expect.element(page.getByRole("button", { name: /scroll to/i })).not.toBeInTheDocument();
+});
