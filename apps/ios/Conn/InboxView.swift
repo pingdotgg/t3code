@@ -51,7 +51,10 @@ struct InboxView: View {
     private func inboxList() -> some View {
         let owners = Self.owners(store, environmentFilter: environmentFilter)
         let projectChoices = Self.projectChoices(owners)
-        let rows = Self.rows(owners: owners, projectFilter: selectedProjectFilter, query: searchQuery)
+        let rows = Self.rows(
+            owners: owners, projectFilter: selectedProjectFilter, query: searchQuery,
+            attention: store.rolledUpAttention
+        )
         let active = rows.filter { !$0.thread.settled }
         let settled = rows.filter { $0.thread.settled }
         let paged = owners.filter { ($0.shell?.olderSettledCount ?? 0) > 0 }
@@ -121,7 +124,8 @@ struct InboxView: View {
             ThreadListV2RowView(
                 thread: thread,
                 projectTitle: thread.orbitProjectSlug ?? project?.title,
-                settled: settled
+                settled: settled,
+                needsAttention: store.needsAttention(thread, owner: owner)
             )
         }
         .buttonStyle(.plain)
@@ -252,23 +256,38 @@ struct InboxView: View {
         }
     }
 
-    static func rows(owners: [CoreStore], projectFilter: String?, query searchQuery: String) -> [ScopedRow] {
+    static func rows(
+        owners: [CoreStore], projectFilter: String?, query searchQuery: String,
+        attention: Set<FfiThreadKey>
+    ) -> [ScopedRow] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var seen = Set<String>()
+        func flagged(_ row: ScopedRow) -> Bool {
+            attention.contains(FfiThreadKey(environmentId: row.owner.environmentId ?? "", threadId: row.thread.id))
+        }
+        // Machines that share a thread id list it once: the first shown copy, unless a later
+        // shown copy is the one a child's request flags.
+        var masked = Set<String>()
+        var listed: [String: Int] = [:]
         var rows: [ScopedRow] = []
         for owner in owners {
             guard let snapshot = owner.shell else { continue }
             let hidden = Set(snapshot.hiddenThreadIds)
             let projects = Dictionary(uniqueKeysWithValues: snapshot.projects.map { ($0.id, $0) })
-            for thread in snapshot.threads where seen.insert(thread.id).inserted {
+            for thread in snapshot.threads where !masked.contains(thread.id) {
                 if query.isEmpty && hidden.contains(thread.id) { continue }
                 guard projectFilter == nil || thread.sidebarProjectKey == projectFilter else { continue }
                 let project = projects[thread.projectId]
                 if !query.isEmpty && ![thread.title, thread.branch, thread.orbitProjectSlug ?? project?.title]
                     .compactMap({ $0 }).contains(where: { $0.lowercased().contains(query) }) { continue }
-                rows.append(ScopedRow(thread: thread, owner: owner, project: project))
+                let row = ScopedRow(thread: thread, owner: owner, project: project)
+                if let index = listed[thread.id] {
+                    if flagged(row) && !flagged(rows[index]) { rows[index] = row }
+                } else {
+                    listed[thread.id] = rows.count
+                    rows.append(row)
+                }
             }
-            seen.formUnion(hidden)
+            masked.formUnion(hidden)
         }
         return rows.sorted {
             let lhs = $0.thread, rhs = $1.thread
@@ -319,6 +338,8 @@ private struct ThreadListV2RowView: View {
     let thread: FfiThreadSummary
     let projectTitle: String?
     let settled: Bool
+    /// The thread or a child it rolls up, on any environment, waits on the user.
+    let needsAttention: Bool
 
     @Environment(\.connTheme) private var theme
 
@@ -331,6 +352,7 @@ private struct ThreadListV2RowView: View {
             HStack(alignment: .center, spacing: titleGap) {
                 ProjectFaviconView(title: projectTitle, size: iconSize)
                     .opacity(settled ? 0.6 : 1)
+                    // Settled rows draw no dot, pending attention included, as in GPUI and web.
                     .projectStatusDot(settled ? nil : statusTone)
 
                 Text(thread.title.isEmpty ? "Untitled thread" : thread.title)
@@ -364,10 +386,12 @@ private struct ThreadListV2RowView: View {
     }
 
     private var statusTone: StatusDotTone {
+        // An approval or question needs the user even while the thread's provider is limited.
+        if needsAttention { return .attention }
         if thread.usageLimited { return .limited }
         switch thread.activity {
         case .working: return .working
-        case .needsAttention: return .waiting
+        case .needsAttention: return .attention
         case .failed: return .failed
         case .idle: return .done
         }
@@ -489,13 +513,15 @@ func wholeMinuteRelativeTime(from date: Date) -> String {
 }
 
 /// Lab `StatusDot.css` states: blue working, grey waiting, green done, red failed, amber limited.
+/// `attention` is GPUI's yellow approval/question dot (`RowStatus::dot_color`, `--color-warning`).
 enum StatusDotTone {
-    case working, waiting, done, failed, limited, merged
+    case working, waiting, attention, done, failed, limited, merged
 
     func color(_ theme: ConnTheme, dark: Bool) -> Color {
         switch self {
         case .working: dark ? rgb(0x00BCFF) : rgb(0x0084D1) // sky-400 / sky-600
         case .waiting: theme.mutedForeground // --color-foreground-tertiary
+        case .attention: theme.warning // --color-warning
         case .done: dark ? rgb(0x00D492) : rgb(0x009966) // emerald-400 / emerald-600
         case .failed: dark ? rgb(0xFF6467) : rgb(0xC10007) // --color-danger-foreground
         case .limited: dark ? rgb(0xFFB900) : rgb(0xBB4D00) // --color-warning-foreground

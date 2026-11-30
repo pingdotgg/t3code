@@ -95,7 +95,10 @@ struct WorkspaceRootView: View {
         switch selectedTab {
         case .threads:
             let owners = InboxView.owners(store, environmentFilter: environmentFilter)
-            let count = InboxView.rows(owners: owners, projectFilter: selectedProjectFilter, query: listQuery).count
+            let count = InboxView.rows(
+                owners: owners, projectFilter: selectedProjectFilter, query: listQuery,
+                attention: store.rolledUpAttention
+            ).count
             return ("Threads", "\(count) \(count == 1 ? "thread" : "threads")", "inbox.threadCount")
         case .tasks:
             return ("Tasks", tasks.isLoaded ? tasks.view(query: listQuery).subtitle : nil, "tasks.subtitle")

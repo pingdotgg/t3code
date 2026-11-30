@@ -68,6 +68,7 @@
 		D669CE38457AD8AFBFBD9307 /* ComposerIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61AAE18F6C2B21A8330B1E7B /* ComposerIdentityTests.swift */; };
 		D9A7BD2903E78F547042E942 /* KeyboardResumeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F23CEF7C78F8B9CC7922007 /* KeyboardResumeUITests.swift */; };
 		DB52BBBEC3DDBFC4F8EA9CEC /* MarkdownCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE845009E1890B926778D3B0 /* MarkdownCacheTests.swift */; };
+		DE565678AE1F276F13E8C40D /* InboxAttentionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D90140530E4E3EB7543C65A4 /* InboxAttentionTests.swift */; };
 		E00624BFC10B35AF8A078566 /* ConnSymbolNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D3FE73635BB92AB18553D21 /* ConnSymbolNames.swift */; };
 		E35DDD6B7B13228C6407AF5D /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0372F9496D36F878DF86AD20 /* Security.framework */; };
 		EC602C005CDBAD412B78016A /* VoiceDictationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44243218813D735ECAC6D0A /* VoiceDictationTests.swift */; };
@@ -147,6 +148,7 @@
 		CE790160CB877B8F694F27DE /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
 		CE845009E1890B926778D3B0 /* MarkdownCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownCacheTests.swift; sourceTree = "<group>"; };
 		D20A6DB48E5FE229DD63A44B /* ThreadWorktreeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadWorktreeCard.swift; sourceTree = "<group>"; };
+		D90140530E4E3EB7543C65A4 /* InboxAttentionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxAttentionTests.swift; sourceTree = "<group>"; };
 		DDC6905040E6DA7BF655EC13 /* PairingURLParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingURLParser.swift; sourceTree = "<group>"; };
 		E08A1B9DE873B63FCAC345CB /* DesignKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = DesignKit; path = "../../../design-kit/DesignKit"; sourceTree = SOURCE_ROOT; };
 		E0F3FADEDA515DE053342539 /* TasksTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksTab.swift; sourceTree = "<group>"; };
@@ -231,6 +233,7 @@
 			children = (
 				61AAE18F6C2B21A8330B1E7B /* ComposerIdentityTests.swift */,
 				C7D72460260524F38C5ECA13 /* DictationStreamTests.swift */,
+				D90140530E4E3EB7543C65A4 /* InboxAttentionTests.swift */,
 				CE845009E1890B926778D3B0 /* MarkdownCacheTests.swift */,
 				27FB848CF1FE14FE7EEDC47A /* PrettyJSONTests.swift */,
 				F44243218813D735ECAC6D0A /* VoiceDictationTests.swift */,
@@ -450,6 +453,7 @@
 			files = (
 				D669CE38457AD8AFBFBD9307 /* ComposerIdentityTests.swift in Sources */,
 				B50687C226DB3E32F98DE264 /* DictationStreamTests.swift in Sources */,
+				DE565678AE1F276F13E8C40D /* InboxAttentionTests.swift in Sources */,
 				DB52BBBEC3DDBFC4F8EA9CEC /* MarkdownCacheTests.swift in Sources */,
 				C23BD6A458851AA1494AE9C5 /* PrettyJSONTests.swift in Sources */,
 				EC602C005CDBAD412B78016A /* VoiceDictationTests.swift in Sources */,

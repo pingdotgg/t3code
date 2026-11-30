@@ -1133,7 +1133,13 @@ pub async fn peek(path: &Path, env: &str, thread: Option<&str>) -> Peek {
 fn saved_shell(bytes: &[u8], env: &str) -> Option<ShellState> {
     let saved = conn_state::environments::LinkedShellSnapshot::from_json(bytes)
         .filter(|saved| saved.environment_id == env)?;
+    // Named as the server named it, so a task another machine delegated from a thread with the
+    // same id does not flag this machine's thread before the server's shell arrives.
+    let named = saved.configured_environment_id.clone();
     let mut shell = saved.into_shell();
+    if let Some(id) = named {
+        shell.name_environment(&id);
+    }
     shell.synchronized = false;
     Some(shell)
 }
@@ -1317,8 +1323,9 @@ async fn run(
         }
         read_turns = 0;
         if let Some(list) = shell.take() {
-            let saved =
+            let mut saved =
                 conn_state::environments::LinkedShellSnapshot::capture_inventory(&env, &list);
+            saved.configured_environment_id = list.server_environment_id().map(str::to_owned);
             drop(list);
             match saved.to_json() {
                 Ok(bytes) => {
@@ -1841,6 +1848,8 @@ mod tests {
         let path = dir.path().join("local.sqlite3");
         let mut shell = ShellState::default();
         shell.sequence = Some(42);
+        // A task another machine delegated must not flag a same-id thread of this one at launch.
+        shell.name_environment("server-env");
         let missing = peek(&path, "env", None).await;
         assert!(missing.shell.is_none() && missing.thread.is_none());
         assert!(!path.exists(), "a peek creates no file");
@@ -1853,11 +1862,16 @@ mod tests {
         settle(&first, "any").await;
         drop(first);
         let peeked = peek(&path, "env", None).await.shell;
+        assert_eq!(
+            peeked.as_ref().and_then(ShellState::server_environment_id),
+            Some("server-env")
+        );
         assert_eq!(peeked.map(|shell| shell.sequence), Some(Some(42)));
         assert!(peek(&path, "other", None).await.shell.is_none());
         let mut second = engine(&path, Settings::default()).await;
         let saved = second.take_saved_shell().unwrap_or_else(|| panic!("saved"));
         assert_eq!(saved.sequence, Some(42));
+        assert_eq!(saved.server_environment_id(), Some("server-env"));
         assert!(!saved.synchronized, "drawn, not current");
         assert!(second.take_saved_shell().is_none(), "taken once");
     }
