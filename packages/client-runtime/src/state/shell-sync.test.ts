@@ -77,6 +77,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
 
 const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(function* (
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
+  cachedShell?: Persistence.CachedShellSnapshot,
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
   const client = {
@@ -92,7 +93,7 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     retryNow: Effect.void,
   });
   const cache = Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeedNone,
+    loadShell: () => Effect.succeed(Option.fromUndefinedOr(cachedShell)),
     saveShell,
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
@@ -128,7 +129,12 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       Effect.map(Option.getOrThrow),
     );
   });
-  yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
+  yield* send(
+    cachedShell === undefined
+      ? { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }
+      : { kind: "synchronized" },
+    () => true,
+  );
   return { state, send };
 });
 
@@ -381,6 +387,26 @@ describe("environment shell synchronization", () => {
         [4, v2Project.title],
         [4, "Changed at same sequence"],
       ]);
+    }),
+  );
+
+  it.effect("skips rewriting cached shell rows after an unchanged resume", () =>
+    Effect.gen(function* () {
+      const saves = yield* Ref.make(0);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* makePersistenceHarness(
+            () => Ref.update(saves, (count) => count + 1),
+            LIVE_SHELL_SNAPSHOT,
+          );
+          yield* h.send(
+            { kind: "thread.updated", sequence: 2, location: "active", thread: v2ThreadShell },
+            (snapshot) => snapshot.snapshotSequence === 2,
+          );
+          yield* TestClock.adjust("500 millis");
+        }),
+      );
+      expect(yield* Ref.get(saves)).toBe(0);
     }),
   );
 
@@ -1187,6 +1213,7 @@ describe("environment shell cold start", () => {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
       readonly snapshotSequence?: number;
+      readonly emptyCache?: boolean;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -1238,11 +1265,13 @@ describe("environment shell cold start", () => {
     } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
     const cache = Persistence.EnvironmentCacheStore.of({
       loadShell: () =>
-        Effect.succeedSome({
-          ...v2ShellSnapshot,
-          snapshotSequence: CACHED_SEQUENCE,
-          ...(origin === undefined ? {} : { origin }),
-        }),
+        early?.emptyCache === true
+          ? Effect.succeedNone
+          : Effect.succeedSome({
+              ...v2ShellSnapshot,
+              snapshotSequence: CACHED_SEQUENCE,
+              ...(origin === undefined ? {} : { origin }),
+            }),
       saveShell: (_environmentId, snapshot, origin?: Persistence.ShellCacheOrigin) =>
         Queue.offer(saved, { snapshot, origin }).pipe(Effect.asVoid),
       loadThread: () => Effect.succeedNone,
@@ -1419,10 +1448,11 @@ describe("environment shell cold start", () => {
 
   it.effect("associates a delayed HTTP bootstrap snapshot with the socket that claims it", () =>
     Effect.gen(function* () {
-      const h = yield* makeColdStart(
-        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
-        { serverResumes: false, holdLoads: true, snapshotSequence: CACHED_SEQUENCE },
-      );
+      const h = yield* makeColdStart(undefined, {
+        serverResumes: false,
+        holdLoads: true,
+        snapshotSequence: CACHED_SEQUENCE,
+      });
       yield* Queue.take(h.loadOptions);
       const configRead = yield* Deferred.make<void>();
       yield* h.connect(FAMILY_CONFIG, configRead);
@@ -1595,7 +1625,7 @@ describe("environment shell cold start", () => {
     }),
   );
 
-  it.effect("resumes held rows on the socket when the HTTP answer does not come", () =>
+  it.effect("resumes held rows as soon as the socket is ready while HTTP is pending", () =>
     Effect.gen(function* () {
       const h = yield* makeColdStart(
         { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
@@ -1605,11 +1635,6 @@ describe("environment shell cold start", () => {
       const claimed = yield* Deferred.make<void>();
       yield* h.connect(FAMILY_CONFIG, claimed);
       yield* Deferred.await(claimed);
-      // Lets the subscription run on from its config read to its wait for the load.
-      yield* TestClock.adjust("1 millis");
-      expect(yield* Queue.size(h.subscriptions)).toBe(0);
-
-      yield* TestClock.adjust("3 seconds");
       const first = yield* Queue.take(h.subscriptions);
       expect(first.input).toMatchObject({
         afterSequence: CACHED_SEQUENCE,
@@ -1628,6 +1653,37 @@ describe("environment shell cold start", () => {
       yield* h.releaseLoads;
       yield* TestClock.adjust("1 millis");
       expect(yield* Ref.get(h.httpLoads)).toBe(0);
+      expect(yield* SubscriptionRef.get(h.shellState)).toMatchObject({
+        status: "live",
+        snapshot: Option.some({ snapshotSequence: HTTP_SEQUENCE + 1 }),
+      });
+    }),
+  );
+
+  it.effect("takes a socket snapshot when the early HTTP load stalls without a usable cursor", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(undefined, {
+        serverResumes: false,
+        holdLoads: true,
+        emptyCache: true,
+      });
+      yield* Queue.take(h.loadOptions);
+      const claimed = yield* Deferred.make<void>();
+      yield* h.connect(FAMILY_CONFIG, claimed);
+      yield* Deferred.await(claimed);
+      yield* TestClock.adjust("30 millis");
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.input).toEqual({ ...FAMILY_FLAGS, requestCompletionMarker: true });
+      yield* Queue.offerAll(first.events, [
+        { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: HTTP_SEQUENCE + 1 } },
+        { kind: "synchronized" },
+      ]);
+      yield* h.liveAt(HTTP_SEQUENCE + 1);
+
+      yield* h.releaseLoads;
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(h.httpLoads)).toBe(0);
+      expect(yield* Queue.size(h.loadOptions)).toBe(0);
       expect(yield* SubscriptionRef.get(h.shellState)).toMatchObject({
         status: "live",
         snapshot: Option.some({ snapshotSequence: HTTP_SEQUENCE + 1 }),
