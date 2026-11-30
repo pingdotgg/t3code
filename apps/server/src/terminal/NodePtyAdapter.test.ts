@@ -94,6 +94,8 @@ it.effect("waits for the Windows PID without requiring output", () =>
     const process = yield* Fiber.join(fiber);
     assert.equal(process.pid, 12345);
     assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
+    assert.equal(nativeProcess._socket.listenerCount("error"), 0);
+    assert.equal(nativeProcess._agent.inSocket.listenerCount("error"), 0);
     assert.equal(nativeProcess.events.listenerCount("exit"), 1);
 
     const output: string[] = [];
@@ -124,7 +126,6 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
       assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
-      assert.equal(nativeProcess._socket.listenerCount("error"), 0);
       assert.equal(nativeProcess._socket.listenerCount("close"), 0);
       assert.equal(nativeProcess.events.listenerCount("exit"), 0);
       assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
@@ -152,6 +153,10 @@ it.effect("fails a Windows startup that never reports readiness and closes its p
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     assert.isTrue(nativeProcess._socket.destroyed);
     assert.isTrue(nativeProcess._agent.inSocket.destroyed);
+    assert.doesNotThrow(() => nativeProcess._socket.emit("error", new Error("late output error")));
+    assert.doesNotThrow(() =>
+      nativeProcess._agent.inSocket.emit("error", new Error("late input error")),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

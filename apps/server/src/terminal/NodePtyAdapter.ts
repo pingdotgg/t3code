@@ -86,11 +86,7 @@ const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
 
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
-const waitForWindowsPid = (
-  process: import("node-pty").IPty,
-  trackedProcess: NodePtyProcess,
-  shell: string,
-) =>
+const waitForWindowsPid = (process: NodePtyProcess, socket: unknown, shell: string) =>
   Effect.callback<void, PtyAdapter.PtySpawnError>((resume) => {
     const hasPid = () => Number.isInteger(process.pid) && process.pid > 0;
     const failure = (cause: unknown) =>
@@ -101,12 +97,11 @@ const waitForWindowsPid = (
       return;
     }
 
-    if (!("_socket" in process) || !(process._socket instanceof NodeNet.Socket)) {
+    if (!(socket instanceof NodeNet.Socket)) {
       resume(failure(new Error("Windows PTY readiness socket is unavailable.")));
       return;
     }
 
-    const socket = process._socket;
     const onReady = () => {
       cleanup();
       resume(
@@ -130,7 +125,7 @@ const waitForWindowsPid = (
     socket.once("ready_datapipe", onReady);
     socket.once("error", onError);
     socket.once("close", onClose);
-    stopExit = trackedProcess.onExit(({ exitCode }) =>
+    stopExit = process.onExit(({ exitCode }) =>
       onError(
         new Error(`Windows PTY exited before its PID was available (exit code ${exitCode}).`),
       ),
@@ -139,29 +134,27 @@ const waitForWindowsPid = (
   });
 
 // The private agent cancels pending connections before a child exists; public kill waits for first output.
-// Its kill leaves both ConPTY pipes open, and nothing listens for errors on them before readiness.
-const killStartingWindowsPty = (process: import("node-pty").IPty) =>
+// The agent may leave pipes open, so close them even if kill throws.
+const killStartingWindowsPty = (
+  process: import("node-pty").IPty,
+  agent: unknown,
+  sockets: readonly NodeNet.Socket[],
+) =>
   Effect.try({
     try: () => {
-      const agent = "_agent" in process ? process._agent : undefined;
-      if (
-        typeof agent !== "object" ||
-        agent === null ||
-        !("kill" in agent) ||
-        typeof agent.kill !== "function"
-      ) {
-        process.kill();
-        return;
-      }
       try {
-        agent.kill();
-      } finally {
-        for (const socket of [
-          "_socket" in process ? process._socket : undefined,
-          "inSocket" in agent ? agent.inSocket : undefined,
-        ]) {
-          if (socket instanceof NodeNet.Socket) socket.destroy();
+        if (
+          typeof agent === "object" &&
+          agent !== null &&
+          "kill" in agent &&
+          typeof agent.kill === "function"
+        ) {
+          agent.kill();
+        } else {
+          process.kill();
         }
+      } finally {
+        for (const socket of sockets) socket.destroy();
       }
     },
     catch: (cause) => new NodePtyCancelError({ terminalPid: process.pid, cause }),
@@ -377,7 +370,21 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
           }),
       });
       if (platform === "win32") {
-        yield* waitForWindowsPid(ptyProcess.nativeProcess, ptyProcess.process, input.shell).pipe(
+        const { nativeProcess, process } = ptyProcess;
+        const agent = "_agent" in nativeProcess ? nativeProcess._agent : undefined;
+        const output = "_socket" in nativeProcess ? nativeProcess._socket : undefined;
+        const sockets = [
+          output,
+          typeof agent === "object" && agent !== null && "inSocket" in agent
+            ? agent.inSocket
+            : undefined,
+        ].filter((socket) => socket instanceof NodeNet.Socket);
+        // A failing wait removes its readiness listener before teardown. Keep both pipes
+        // covered across that handoff and for any queued errors after destroy().
+        const ignorePipeError = () => {};
+        for (const socket of sockets) socket.on("error", ignorePipeError);
+
+        yield* waitForWindowsPid(process, output, input.shell).pipe(
           // Terminal startup runs uninterruptibly under its thread lock; a stalled pipe must not hold it.
           Effect.interruptible,
           Effect.timeoutOrElse({
@@ -391,10 +398,14 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
                 }),
               ),
           }),
-          Effect.onError(() =>
-            Effect.sync(() => ptyProcess.process.disposeExitSubscription()).pipe(
-              Effect.andThen(killStartingWindowsPty(ptyProcess.nativeProcess)),
-            ),
+          Effect.onExit((exit) =>
+            exit._tag === "Success"
+              ? Effect.sync(() => {
+                  for (const socket of sockets) socket.off("error", ignorePipeError);
+                })
+              : Effect.sync(() => process.disposeExitSubscription()).pipe(
+                  Effect.andThen(killStartingWindowsPty(nativeProcess, agent, sockets)),
+                ),
           ),
         );
       }
