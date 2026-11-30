@@ -5678,14 +5678,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,
           };
         }
-        case "thread.pull-request.sync":
+        case "thread.pull-request.sync": {
+          const linkedPullRequest =
+            command.linkedPullRequest &&
+            thread.dismissedPullRequests?.some((entry) =>
+              threadPullRequestKeysEqual(
+                entry,
+                legacyThreadPullRequestKey(command.linkedPullRequest!),
+              ),
+            )
+              ? null
+              : command.linkedPullRequest;
           return {
             ...thread,
             branchPullRequest: command.branchPullRequest,
-            ...(command.linkedPullRequest === undefined
+            ...(linkedPullRequest === undefined
               ? {}
               : {
-                  linkedPullRequest: command.linkedPullRequest,
+                  linkedPullRequest,
                   pullRequests: [
                     ...threadPullRequestsOf(thread).filter(
                       (link) =>
@@ -5697,20 +5707,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           )
                         ) &&
                         !(
-                          command.linkedPullRequest &&
+                          linkedPullRequest &&
                           threadPullRequestKeysEqual(
                             link,
-                            legacyThreadPullRequestKey(command.linkedPullRequest),
+                            legacyThreadPullRequestKey(linkedPullRequest),
                           )
                         ),
                     ),
-                    ...(command.linkedPullRequest
-                      ? [legacyPullRequestLink(thread, command.linkedPullRequest, now)]
+                    ...(linkedPullRequest
+                      ? [legacyPullRequestLink(thread, linkedPullRequest, now)]
                       : []),
                   ],
                 }),
             updatedAt: thread.updatedAt,
           };
+        }
         case "thread.title.regeneration.complete":
           return thread.titleRegeneration?.requestId === command.requestId
             ? {
