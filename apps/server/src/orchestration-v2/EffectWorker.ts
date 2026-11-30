@@ -266,7 +266,7 @@ export const layerExecutor: Layer.Layer<
                 selectionCommandId: effect.commandId,
                 outcome: result._tag === "Failure" ? "failed" : (result.success ?? "superseded"),
               });
-              if (result._tag === "Failure") return yield* Effect.fail(result.failure);
+              if (result._tag === "Failure") return yield* result.failure;
             }).pipe(
               Effect.mapError(
                 (cause) =>
