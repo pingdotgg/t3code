@@ -1101,3 +1101,21 @@ it.each([
     expect(links(`\`\`\`\n${path}\n\`\`\``)).toEqual([]);
   },
 );
+
+// regression: #45793 an absolute path destination with spaces renders as a link, not raw Markdown
+it("renders a link whose bare destination is an absolute path with spaces", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
+  const hrefs = (node: Node): Array<string | undefined> => [
+    ...(node.tagName === "a" ? [node.properties?.href] : []),
+    ...(node.children ?? []).flatMap(hrefs),
+  ];
+  const tree = processor.runSync(
+    processor.parse("[out.pdf](/home/me/Synced Folder/Project/out.pdf)"),
+  ) as Node;
+  expect(hrefs(tree)).toHaveLength(1);
+});

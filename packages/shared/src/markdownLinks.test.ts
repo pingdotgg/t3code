@@ -398,6 +398,13 @@ describe("extractMarkdownLinkHrefs", () => {
   ])("ends bare destinations only at ASCII whitespace in %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
+
+  // regression: #45793 an absolute path destination with spaces is one link
+  it("keeps the spaces in a bare absolute path destination", () => {
+    expect(extractMarkdownLinkHrefs("[out.pdf](/home/me/Synced Folder/Project/out.pdf)")).toEqual([
+      "/home/me/Synced Folder/Project/out.pdf",
+    ]);
+  });
 });
 
 describe("resolveMarkdownFileLinkTarget", () => {
