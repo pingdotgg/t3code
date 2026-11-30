@@ -90,7 +90,7 @@ A thread can move to a linked machine with its conversation and its code: commit
 
 The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Thread moves require a repository without Git submodules.
 
-If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side.
+If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
 
 ## Manage or revoke access
 

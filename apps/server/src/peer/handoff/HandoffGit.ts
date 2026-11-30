@@ -197,7 +197,7 @@ const make = Effect.gen(function* () {
   const ok = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args, { allowNonZeroExit: true }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const requireNoSubmodules = Effect.fn("HandoffGit.requireNoSubmodules")(function* (
+  const requirePortableTree = Effect.fn("HandoffGit.requirePortableTree")(function* (
     cwd: string,
     tree: string,
   ) {
@@ -217,6 +217,33 @@ const make = Effect.gen(function* () {
         detail: "Thread moves do not support repositories with Git submodules.",
       });
     }
+    const lfs = yield* git(
+      cwd,
+      [
+        "grep",
+        "--quiet",
+        "--all-match",
+        "--extended-regexp",
+        "-e",
+        "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1$",
+        "-e",
+        "^oid sha256:[0-9a-f]{64}$",
+        "-e",
+        "^size [0-9]+$",
+        tree,
+        "--",
+      ],
+      { allowNonZeroExit: true },
+    );
+    if (lfs.exitCode !== 1) {
+      return yield* new HandoffGitStepError({
+        step: "grep",
+        detail:
+          lfs.exitCode === 0
+            ? "Thread moves do not support repositories with Git LFS files."
+            : "The checkout could not be checked for Git LFS files.",
+      });
+    }
   });
 
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
@@ -224,7 +251,7 @@ const make = Effect.gen(function* () {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
-    yield* requireNoSubmodules(input.cwd, tip);
+    yield* requirePortableTree(input.cwd, tip);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       allowNonZeroExit: true,
     });
@@ -239,7 +266,7 @@ const make = Effect.gen(function* () {
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(input.cwd, ["add", "--all", "--", ":/"], { env });
       const tree = (yield* git(input.cwd, ["write-tree"], { env })).stdout.trim();
-      yield* requireNoSubmodules(input.cwd, tree);
+      yield* requirePortableTree(input.cwd, tree);
       return (yield* git(
         input.cwd,
         ["commit-tree", tree, "-p", tip, "-m", `T3 Code handoff ${input.handoffId}`],
@@ -333,7 +360,7 @@ const make = Effect.gen(function* () {
           detail: "The snapshot was not made on the commit it was sent with.",
         });
       }
-      yield* requireNoSubmodules(input.repoRoot, input.snapshot);
+      yield* requirePortableTree(input.repoRoot, input.snapshot);
       // The branch here may only move forward to the tip, and only when no
       // checkout has it, so nobody's work is overwritten.
       let branch = input.branch;
