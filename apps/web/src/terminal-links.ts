@@ -80,18 +80,15 @@ function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
   if (output.length === 0) return output;
   let end = output.length;
 
-  const trimUnbalanced = (open: string, close: string) => {
-    if (output[end - 1] !== close) return;
-    let excess = output.split(close).length - output.split(open).length;
-    while (excess > 0 && output[end - 1] === close) {
-      end -= 1;
-      excess -= 1;
-    }
-  };
-
-  trimUnbalanced("(", ")");
-  trimUnbalanced("[", "]");
-  trimUnbalanced("{", "}");
+  const excess: Record<string, number> = {};
+  for (const pair of ["()", "[]", "{}"]) {
+    excess[pair.charAt(1)] =
+      output.split(pair.charAt(1)).length - output.split(pair.charAt(0)).length;
+  }
+  while ((excess[output.charAt(end - 1)] ?? 0) > 0) {
+    excess[output.charAt(end - 1)] = (excess[output.charAt(end - 1)] ?? 0) - 1;
+    end -= 1;
+  }
   return output.slice(0, end);
 }
 
