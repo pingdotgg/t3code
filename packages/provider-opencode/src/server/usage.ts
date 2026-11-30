@@ -33,6 +33,8 @@ function text(value: unknown): string {
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+// claude-agent runs the Claude Code CLI, whose own transcript the Claude Code reader counts.
+const CLAUDE_CODE_PROVIDER_ID = "claude-agent";
 
 function parseOpenCodeMessage(
   source: string,
@@ -55,6 +57,7 @@ function parseOpenCodeMessage(
   const modelReference = object(message.model);
   const model = text(modelReference.id) || text(modelReference.modelID) || text(message.modelID);
   const providerId = text(modelReference.providerID) || text(message.providerID);
+  if (providerId === CLAUDE_CODE_PROVIDER_ID) return null;
   const timestampMs = object(message.time).created ?? fallback.timestampMs;
   if (!model || typeof timestampMs !== "number" || !Number.isFinite(timestampMs)) return null;
   const reasoningTokens = tokens(usage.reasoning);
