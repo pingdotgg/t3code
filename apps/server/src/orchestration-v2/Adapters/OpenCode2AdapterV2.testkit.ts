@@ -186,9 +186,7 @@ const replayHttpClient = (
                 truncated: false,
               },
             }),
-            {
-              headers: { "content-type": "application/json" },
-            },
+            { headers: { "content-type": "application/json" } },
           );
         }
         const operation = operationOf(
