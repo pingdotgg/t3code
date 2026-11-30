@@ -52,6 +52,7 @@ import {
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  type ConnectionAttemptError,
   type ConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -167,7 +168,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly prepareRoute?: (target: ConnectionTarget) => ConnectionBlockedError | undefined;
     readonly beforePrepareRoute?: (
       target: ConnectionTarget,
-    ) => Effect.Effect<ConnectionBlockedError | undefined>;
+    ) => Effect.Effect<ConnectionAttemptError | undefined>;
     readonly initialDisabled?: ReadonlyArray<EnvironmentId>;
     readonly directEndpoints?: ServerConfig["directEndpoints"];
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
