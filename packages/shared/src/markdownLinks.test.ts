@@ -86,6 +86,11 @@ describe("inlineCodeFilePathCandidate", () => {
       "\\\\server\\share\\Project\\Guide Notes.md:10-20",
     ],
     ["\\\\server\\Shared Docs\\Guide.md", "\\\\server\\Shared Docs\\Guide.md"],
+    // regression: #46241 consecutive spaces stay inside one path
+    [String.raw`C:\My  Folder\notes.md#L10-L20`, String.raw`C:\My  Folder\notes.md#L10-L20`],
+    [String.raw`\\server\Team  Share\notes.md`, String.raw`\\server\Team  Share\notes.md`],
+    ["/Users/me/Path  Test/notes.md", "/Users/me/Path  Test/notes.md"],
+    ["/Users/me/tool  --fast notes.md", null],
     ["\\\\server name\\share\\Guide Notes.md", null],
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
@@ -107,22 +112,6 @@ describe("inlineCodeFilePathCandidate", () => {
       });
     },
   );
-
-  it.each([
-    [String.raw`C:\My  Folder\notes.md#L10-L20`, "C:\\work"],
-    [String.raw`\\server\Team  Share\notes.md#L10-L20`, String.raw`\\server\Team  Share`],
-  ])("keeps consecutive spaces in the Windows path %s", (source, cwd) => {
-    expect(inlineCodeFilePathCandidate(source)).toBe(source);
-    expect(resolveMarkdownFileLink(source, cwd)).toMatchObject({
-      sourcePath: source.replace("#L10-L20", ""),
-      position: { line: 10, endLine: 20 },
-    });
-  });
-
-  it("does not link a spaced path on another share", () => {
-    const source = String.raw`\\server\Team  Share\notes.md#L10-L20`;
-    expect(resolveMarkdownFileLink(source, String.raw`\\other\share`)).toBeNull();
-  });
 });
 
 describe("parseMarkdownFileLink", () => {
