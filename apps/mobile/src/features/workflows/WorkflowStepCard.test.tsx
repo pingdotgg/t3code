@@ -164,6 +164,7 @@ it("opens the invoked run from a historical step sheet", () => {
         attempts: 1,
         detail: null,
         threadId: null,
+        environmentId: null,
         result: null,
         said: null,
         startedAt,
