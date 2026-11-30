@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -368,6 +369,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(
     () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
   );
+  const syncLayout = useSyncLayout();
   const toggleExpanded = () => {
     const next = !expanded;
     if (groupView) {
@@ -378,6 +380,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       props.onToggleEntry?.();
     }
     setExpanded(next);
+    syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
   const questionHeading = workEntry.questionAnswer
