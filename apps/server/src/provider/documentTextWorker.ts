@@ -5,8 +5,7 @@ import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser } from "saxes";
 import * as Yauzl from "yauzl";
-import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
-import { terminalOutputCollapseRedraws } from "@t3tools/shared/terminalOutput";
+import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -21,9 +20,17 @@ const PRESENTATIONML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/presentationml/2006/main",
   "http://purl.oclc.org/ooxml/presentationml/main",
 ]);
+const SPREADSHEETML_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+  "http://purl.oclc.org/ooxml/spreadsheetml/main",
+]);
 const WORDPROCESSINGML_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
   "http://purl.oclc.org/ooxml/wordprocessingml/main",
+]);
+const WORD_DRAWING_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+  "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
 ]);
 const WORD_STYLE_ELEMENTS = new Set([
   "styles",
@@ -48,9 +55,12 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
+const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
   | typeof CELL_START
@@ -108,13 +118,18 @@ interface XmlNode {
   children: Array<XmlNode | string>;
   imageDescription?: string;
   pptxHidden?: boolean;
+  docxHidden?: boolean;
+  docxHiddenContent?: boolean;
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
+  wordHorizontalMerge?: string;
   wordStyleAttrs?: Record<string, string>;
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
+  xlsxNamespace?: string | null;
+  xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
   epubTable?: boolean;
   mathmlFirstChildSeen?: boolean;
@@ -135,7 +150,11 @@ function collapseOdfWhitespace(paragraph: XmlNode) {
     for (const [index, child] of node.children.entries()) {
       if (typeof child !== "string") {
         if (HIDDEN.has(child.name)) continue;
-        if (child.spaceCount === undefined && !["tab", "line-break", "p", "h"].includes(child.name))
+        if (
+          child.spaceCount === undefined &&
+          child.imageDescription === undefined &&
+          !["tab", "line-break", "p", "h"].includes(child.name)
+        )
           visit(child);
         else {
           afterSpace = false;
@@ -178,6 +197,10 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
 }
 
+function isSpreadsheetElement(node: XmlNode) {
+  return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
+}
+
 function odfAttribute(
   attributes: Record<string, string>,
   localName: string,
@@ -196,12 +219,13 @@ interface OdfTextStyle {
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
-interface OdfTextStyles {
+interface OdfStyleFamily {
   common: Map<string, OdfTextStyle>;
   automatic: Map<string, OdfTextStyle>;
 }
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
 
-function odfTextStyleHidden(styles: OdfTextStyles, name: string) {
+function odfTextStyleHidden(styles: OdfStyleFamily, name: string) {
   const automatic = styles.automatic.get(name);
   if (!automatic) return odfCommonTextStyleHidden(styles.common, name);
   if (automatic.hidden !== undefined) return automatic.hidden;
@@ -230,9 +254,7 @@ function odfCommonTextStyleHidden(styles: Map<string, OdfTextStyle>, name: strin
 }
 
 function isHiddenOdfField(attributes: Record<string, string>, scope: readonly XmlNode[]) {
-  return /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u.test(
-    odfAttribute(attributes, "is-hidden", scope) ?? "",
-  );
+  return XML_SCHEMA_TRUE.test(odfAttribute(attributes, "is-hidden", scope) ?? "");
 }
 
 function isHiddenOdfSection(
@@ -302,6 +324,7 @@ function xml(
   odfTextStyles?: OdfTextStyles,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
+  const xlsx = extension === ".xlsx";
   const root: XmlNode = { name: "root", attrs: {}, children: [] };
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
@@ -312,15 +335,17 @@ function xml(
   parser.on("opentag", (tag) => {
     if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
     rootTagName ??= tag.name;
+    const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
-      name: tag.name.split(":").at(-1)!,
+      name,
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
           // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
           return (extension === ".epub" &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
-            ((extension === ".odt" || wordStyles !== undefined) && local === "xmlns")
+            ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
+            (xlsx && name === "col")
             ? [[key, String(value)]]
             : [
                 [key, String(value)],
@@ -335,6 +360,25 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (
+      xlsx &&
+      ["worksheet", "cols", "col", "AlternateContent", "Choice", "Fallback"].includes(node.name)
+    ) {
+      const namespace = namespaceOf(tag.name, stack);
+      if (namespace !== undefined) node.xlsxNamespace = namespace;
+      else if (!tag.name.includes(":")) node.xlsxNamespace = null;
+      if (
+        node.name === "AlternateContent" &&
+        namespace === MARKUP_COMPATIBILITY_NS &&
+        ((isSpreadsheetElement(parent) &&
+          ((parent.name === "worksheet" && stack.length === 3) || parent.name === "cols")) ||
+          (parent.xlsxNamespace === MARKUP_COMPATIBILITY_NS &&
+            (parent.name === "Choice" || parent.name === "Fallback") &&
+            stack.at(-3)?.xlsxColumnAlternateContent))
+      ) {
+        node.xlsxColumnAlternateContent = {};
+      }
+    }
     if (
       wordStyles !== undefined &&
       WORD_STYLE_ELEMENTS.has(node.name) &&
@@ -354,13 +398,14 @@ function xml(
     }
     if (odfTextStyles) {
       if (parent.odfSpanHidden) node.odfSpanHidden = true;
+      const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
       if (
-        node.name === "span" &&
-        odfTextStyles.common.size + odfTextStyles.automatic.size > 0 &&
+        (node.name === "span" || node.name === "p" || node.name === "h") &&
+        styles.common.size + styles.automatic.size > 0 &&
         namespaceOf(tag.name, stack) === ODF_TEXT_NS
       ) {
         const style = odfAttribute(tag.attributes, "style-name", stack);
-        const hidden = style === undefined ? undefined : odfTextStyleHidden(odfTextStyles, style);
+        const hidden = style === undefined ? undefined : odfTextStyleHidden(styles, style);
         if (hidden !== undefined) node.odfSpanHidden = hidden;
       }
       if (
@@ -402,7 +447,7 @@ function xml(
       node.mathmlFirstChildSeen = false;
     if (
       extension === ".epub" &&
-      ["nav", "main", "details", "summary"].includes(node.name) &&
+      ["nav", "main", "details", "summary", "center"].includes(node.name) &&
       isXhtmlElement(tag.name, stack, rootTagName)
     )
       node.epubBlock = true;
@@ -415,6 +460,49 @@ function xml(
   parser.on("closetag", (tag) => {
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    const columnAlternateContent = parent.xlsxColumnAlternateContent;
+    if (
+      columnAlternateContent &&
+      !columnAlternateContent.branch &&
+      node.xlsxNamespace === MARKUP_COMPATIBILITY_NS
+    ) {
+      // Column definitions carry attributes without text, so the text-based fallback rule below
+      // cannot determine which branch supplies them.
+      const requires = tag.attributes.Requires?.trim();
+      if (
+        node.name === "Fallback" ||
+        (node.name === "Choice" &&
+          requires &&
+          requires
+            .split(/\s+/)
+            .every((prefix) =>
+              SPREADSHEETML_NAMESPACES.has(namespaceOf(`${prefix}:_`, [...stack, node]) ?? ""),
+            ))
+      ) {
+        columnAlternateContent.branch = node;
+      }
+    }
+    if (extension === ".docx" && node.name === "hMerge" && parent.name === "tcPr") {
+      const scope = [...stack, node];
+      if (WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
+        const value = Object.entries(tag.attributes).find(
+          ([name]) =>
+            name.endsWith(":val") &&
+            WORDPROCESSINGML_NAMESPACES.has(namespaceOf(name, scope) ?? ""),
+        )?.[1];
+        parent.wordHorizontalMerge ??= value?.trim() ?? "continue";
+      }
+    }
+    if (
+      extension === ".docx" &&
+      node.wordHorizontalMerge !== undefined &&
+      parent.name === "tc" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+    ) {
+      parent.wordHorizontalMerge ??= node.wordHorizontalMerge;
+      const table = stack.findLast((ancestor) => ancestor.name === "tbl");
+      if (table) wordMergeTables.add(table);
+    }
     if (extension === ".docx" && node.name === "vMerge" && parent.name === "tcPr") {
       const table = stack.findLast((ancestor) => ancestor.name === "tbl");
       if (table) wordMergeTables.add(table);
@@ -426,13 +514,14 @@ function xml(
       (parent.name === "styles" || parent.name === "automatic-styles")
     ) {
       const scope = [...stack, node];
+      const family = odfAttribute(tag.attributes, "family", scope, ODF_STYLE_NS);
       if (
         namespaceOf(tag.name, scope) === ODF_STYLE_NS &&
-        odfAttribute(tag.attributes, "family", scope, ODF_STYLE_NS) === "text"
+        (family === "text" || family === "paragraph")
       ) {
         const name = odfAttribute(tag.attributes, "name", scope, ODF_STYLE_NS);
         if (name !== undefined) {
-          odfTextStyles[parent.name === "styles" ? "common" : "automatic"].set(name, {
+          odfTextStyles[family][parent.name === "styles" ? "common" : "automatic"].set(name, {
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
           });
@@ -454,6 +543,15 @@ function xml(
       ) {
         drawing.pptxHidden = true;
       }
+    }
+    if (
+      extension === ".docx" &&
+      node.name === "docPr" &&
+      (parent.name === "anchor" || parent.name === "inline") &&
+      ["true", "1"].includes(tag.attributes.hidden?.trim() ?? "") &&
+      WORD_DRAWING_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+    ) {
+      parent.docxHidden = true;
     }
     if (extension === ".docx" && node.name === "outlineLvl" && parent.name === "pPr") {
       const owner = stack.at(-2);
@@ -487,15 +585,21 @@ function xml(
       parent.name === "AlternateContent" &&
       parent.markupCompatibility;
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
+    if (node.docxHidden) parent.docxHiddenContent = true;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
       node.pptxHidden ||
+      node.docxHidden ||
       (node.odfSpanHidden && node.children.length === 0) ||
       (node.odfParagraphHidden && namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS) ||
       isMathmlAlternative ||
       (extension === ".epub" &&
         node.name === "template" &&
         isXhtmlElement(tag.name, [...stack, node], rootTagName)) ||
+      (extension === ".epub" &&
+        node.name === "metadata" &&
+        namespaceOf(tag.name, [...stack, node]) === SVG_NS) ||
       (extension === ".epub" &&
         (stack[1] ?? node).name === "html" &&
         ((Object.hasOwn(tag.attributes, "hidden") &&
@@ -504,6 +608,11 @@ function xml(
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
+      // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
+      (odf &&
+        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+          odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
+        )) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (extension === ".odt" &&
         node.name === "section" &&
@@ -516,6 +625,10 @@ function xml(
       (extension === ".odp" &&
         node.name === "page-thumbnail" &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
+      // Drawings anchored in a cell, even inline in its text, are not cell data.
+      (extension === ".ods" &&
+        stack.some((ancestor) => ancestor.name === "table-cell") &&
+        namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) ||
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
@@ -573,8 +686,38 @@ function xml(
       node.imageDescription = alt;
       node.hasText = true;
     }
-    if (HIDDEN.has(node.name) || (!node.hasText && node.name !== "noBreakHyphen")) return;
-    parent.hasText = true;
+    if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
+      // A drawing object's SVG title and description, such as an image frame's or a shape's, are its
+      // alternative text. They stand in only for themselves, so text in the object still reads as text.
+      const labels = children(node).filter(
+        (child) => child.name === "title" || child.name === "desc",
+      );
+      const description = labels
+        .map((child) => child.children.filter((part) => typeof part === "string").join(""))
+        .join(" ")
+        .replaceAll(/\s+/g, " ")
+        .trim();
+      if (description) {
+        const altText: XmlNode = {
+          name: "desc",
+          attrs: {},
+          children: [],
+          imageDescription: description,
+          hasText: true,
+        };
+        node.children = node.children.flatMap((child) =>
+          typeof child === "string" || !labels.includes(child)
+            ? [child]
+            : child === labels[0]
+              ? [altText]
+              : [],
+        );
+      }
+    }
+    const hasContent = node.hasText || node.name === "noBreakHyphen";
+    if (HIDDEN.has(node.name) || (!hasContent && !node.docxHiddenContent)) return;
+    if (hasContent) parent.hasText = true;
+    if (node.docxHiddenContent) parent.docxHiddenContent = true;
     if (node.name === "Choice") parent.hasTextChoice = true;
     if (isCompatibilityChoice) {
       parent.hasSelectedChoice = true;
@@ -605,6 +748,17 @@ function childNamed(node: XmlNode | undefined, name: string) {
   return node?.children.find(
     (child): child is XmlNode => typeof child !== "string" && child.name === name,
   );
+}
+
+function* worksheetColumnChildren(
+  parent: XmlNode | undefined,
+  name: "cols" | "col",
+): Generator<XmlNode, void> {
+  for (const child of children(parent)) {
+    if (child.name === name && isSpreadsheetElement(child)) yield child;
+    else if (child.xlsxColumnAlternateContent?.branch)
+      yield* worksheetColumnChildren(child.xlsxColumnAlternateContent.branch, name);
+  }
 }
 
 function wordStyleChild(node: XmlNode | undefined, name: string) {
@@ -704,6 +858,12 @@ function decodeXstring(value: string): string {
   );
 }
 
+function normalizeNumberFormatId(value: string | undefined): string | undefined {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return value;
+  const id = Number(value);
+  return id >= 0 && id <= 0xffff_ffff ? String(id) : value;
+}
+
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.name !== "t" && node.name !== "v") {
@@ -801,7 +961,7 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
     if (type === "character") character.set(styleId, defined);
     else if ((type ?? "paragraph") === "paragraph") {
       paragraph.set(styleId, defined);
-      if (["true", "1", "on"].includes(style.wordStyleAttrs.default ?? ""))
+      if (["true", "1", "on"].includes(style.wordStyleAttrs.default?.trim() ?? ""))
         defaultParagraph = styleId;
     }
   }
@@ -907,8 +1067,10 @@ function* inCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
 }
 function repeatCount(value: string | undefined): number {
   if (value === undefined) return 1;
-  if (!/^[0-9]+$/.test(value) || Number(value) < 1) throw new Error("Invalid repeat count");
-  return Number(value);
+  const count = Number(value);
+  if (!/^[ \t\r\n]*\+?[0-9]+[ \t\r\n]*$/.test(value) || count < 1)
+    throw new Error("Invalid repeat count");
+  return count;
 }
 function odfValue(cell: XmlNode): string {
   const type = cell.attrs["office:value-type"] ?? cell.attrs["value-type"];
@@ -948,6 +1110,7 @@ function markWordMergeContinuations(table: XmlNode) {
   // Empty cells and rows still participate in the Word table grid.
   for (const row of all(table, "tr")) {
     let column = wordSkippedColumns(row);
+    let horizontalMerge = false;
     for (const cell of all(row, "tc")) {
       const properties = childNamed(cell, "tcPr");
       const span = wordColumnSpan(properties);
@@ -957,6 +1120,12 @@ function markWordMergeContinuations(table: XmlNode) {
         if (value === "continue" && previous.get(column) === span) cell.wordMergeCovered = true;
         if (value === "restart" || cell.wordMergeCovered) current.set(column, span);
       }
+      const value = cell.wordHorizontalMerge;
+      if (value === "continue" && horizontalMerge) {
+        cell.wordMergeCovered = true;
+      } else {
+        horizontalMerge = value === "restart";
+      }
       column += span;
     }
     previous.clear();
@@ -964,10 +1133,18 @@ function markWordMergeContinuations(table: XmlNode) {
   }
 }
 
+function* wordNoteParagraphs(node: XmlNode): Generator<XmlNode, void> {
+  for (const child of children(node)) {
+    if (child.wordMergeCovered) continue;
+    if (child.name === "p") yield child;
+    else yield* wordNoteParagraphs(child);
+  }
+}
+
 // PowerPoint keeps the cells a merge covers and flags them with hMerge or vMerge.
 const drawingMergeCovered = (cell: XmlNode) =>
   cell.name === "tc" &&
-  [cell.attrs.hMerge, cell.attrs.vMerge].some((flag) => flag === "1" || flag === "true");
+  [cell.attrs.hMerge, cell.attrs.vMerge].some((flag) => XML_SCHEMA_TRUE.test(flag ?? ""));
 const covered = (cell: XmlNode) =>
   cell.name === "covered-table-cell" || cell.wordMergeCovered || drawingMergeCovered(cell);
 function hasCellText(cell: XmlNode): boolean {
@@ -1191,8 +1368,10 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
-    const plain = NodeUtil.stripVTControlCharacters([...lines(value)].join(""));
-    return stream ? terminalOutputCollapseRedraws(plain) : plain;
+    const text = [...lines(value)].join("");
+    return stream
+      ? notebookStreamText(text, NodeUtil.stripVTControlCharacters)
+      : NodeUtil.stripVTControlCharacters(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
@@ -1420,6 +1599,7 @@ function* rtfParts(
   let fallback = 0;
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
+  const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
   let footnoteDepth: number | undefined;
   for (let i = 0; i < source.length; i++) {
     const char = source[i]!;
@@ -1551,7 +1731,8 @@ function* rtfParts(
         else {
           yield* flushBytes();
           // Shape instructions are an optional destination, but a text box keeps its text there.
-          if (rest[0] === "*" && !/^\*[\r\n]*\\shpinst(?![a-z])/i.test(rest)) state.skip = true;
+          shapeInstructions.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source)) state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
@@ -1642,7 +1823,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
         for (const note of all(read(notePath, styleRunHidden), kind)) {
-          const body = Array.from(all(note, "p"), (paragraph) =>
+          const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
             .join("\n")
@@ -1683,8 +1864,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
       yield* paragraphs(doc);
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
+      const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       const odfTextStyles: OdfTextStyles | undefined =
-        extension === ".odt" ? { common: new Map(), automatic: new Map() } : undefined;
+        extension === ".odt" ? { text: odfFamily(), paragraph: odfFamily() } : undefined;
       if (odfTextStyles) {
         const namedStyles = files.get(part("styles.xml"));
         if (namedStyles !== undefined) {
@@ -1692,8 +1874,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             xml(namedStyles, extension, undefined, odfTextStyles);
           } catch {
             // A partial or oversized optional styles part must not hide otherwise readable text.
-            odfTextStyles.common.clear();
-            odfTextStyles.automatic.clear();
+            odfTextStyles.text = odfFamily();
+            odfTextStyles.paragraph = odfFamily();
           }
         }
       }
@@ -1706,7 +1888,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         let index = 0;
         for (const part of all(content, extension === ".ods" ? "table" : "page")) {
           yield extension === ".ods"
-            ? `\n\n## Sheet: ${part.attrs.name ?? "Untitled"}\n`
+            ? `\n\n## Sheet: ${part.attrs.name?.trim() ? part.attrs.name : "Untitled"}\n`
             : `\n\n## Slide ${++index}\n`;
           if (extension === ".ods") {
             yield* table(part);
@@ -1735,20 +1917,24 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const target = workbookRelations.find((rel) => rel.Type?.endsWith(`/${part}`))?.Target;
         return resolveWorkbookPart(target || `${part}.xml`);
       };
-      const dateSystem = ["1", "true"].includes(
-        all(workbook, "workbookPr").next().value?.attrs.date1904 ?? "",
-      )
+      const isTrue = (value = "") => /^[ \t\r\n]*(?:1|true)[ \t\r\n]*$/.test(value);
+      const dateSystem = isTrue(all(workbook, "workbookPr").next().value?.attrs.date1904)
         ? "1904"
         : "1900";
       const stylesPath = workbookPartPath("styles");
       const styles = has(stylesPath) ? read(stylesPath) : undefined;
       const customFormats = new Map(
         styles
-          ? [...all(styles, "numFmt")].map((node) => [node.attrs.numFmtId, node.attrs.formatCode])
+          ? [...all(styles, "numFmt", ["dxfs", "dxf"])].map((node) => [
+              normalizeNumberFormatId(node.attrs.numFmtId),
+              node.attrs.formatCode,
+            ])
           : [],
       );
       const cellFormats = styles ? all(styles, "cellXfs").next().value : undefined;
-      const formats = cellFormats ? children(cellFormats) : [];
+      const formats = cellFormats
+        ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
+        : [];
       const sharedPath = workbookPartPath("sharedStrings");
       const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
@@ -1760,7 +1946,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`sheet relationship ${sheetName}`);
           continue;
         }
-        const name = resolveWorkbookPart(target);
+        const worksheet = read(resolveWorkbookPart(target));
+        const columnLimit = 512;
+        const columnStyles: Array<string | undefined> = [];
+        for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
+          for (const col of worksheetColumnChildren(group, "col")) {
+            if (col.attrs.style === undefined) continue;
+            const min = Number(col.attrs.min);
+            const max = Number(col.attrs.max);
+            if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max < min) continue;
+            for (let column = min - 1; column < Math.min(max, columnLimit); column++) {
+              columnStyles[column] = col.attrs.style;
+            }
+          }
+        }
         const populated = (cell: XmlNode) => {
           const value = all(cell, "v").next().value;
           if (cell.attrs.t === "s") {
@@ -1773,7 +1972,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           return false;
         };
         let rowCount = 0;
-        for (const row of all(read(name), "row")) {
+        for (const row of all(worksheet, "row")) {
+          const rowStyle = isTrue(row.attrs.customFormat) ? (row.attrs.s ?? 0) : undefined;
           const cells: Array<XmlNode | undefined> = [];
           let nextColumn = 0;
           let columnsTruncated = false;
@@ -1784,7 +1984,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
               : nextColumn;
             nextColumn = column + 1;
             if (!populated(cell)) continue;
-            if (column >= 512) {
+            if (column >= columnLimit) {
               columnsTruncated = true;
               continue;
             }
@@ -1806,13 +2006,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             else {
               if (value && hasXstringText(value)) yield* inCell(xstringText(value));
               else for (const formula of all(cell, "f")) yield* inCell(text(formula));
-              const formatId = formats[Number(cell.attrs.s ?? 0)]?.attrs.numFmtId;
+              const style = cell.attrs.s ?? rowStyle ?? columnStyles[column] ?? 0;
+              const formatId = formats[Number(style)];
               const format = formatId ? customFormats.get(formatId) : undefined;
+              // LibreOffice saves General as a custom format; it shows the value as stored.
               if (
                 (cell.attrs.t === undefined || cell.attrs.t === "n") &&
                 raw.trim() &&
                 formatId &&
-                formatId !== "0"
+                formatId !== "0" &&
+                format?.toLowerCase() !== "general"
               )
                 yield ` [Excel numFmtId=${formatId}${format ? `; format=${format}` : ""}; date system ${dateSystem}]`;
             }
@@ -1922,7 +2125,12 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let midLine = false;
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
-  let endsWithWord = false;
+  let endsAtDescriptionBoundary = false;
+  // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
+  const descriptionBoundaryEnd =
+    extension === ".epub"
+      ? /[\p{L}\p{M}\p{N}_]$/u
+      : /[\p{L}\p{M}\p{N}_\p{Sentence_Terminal}\p{Pe}\p{Pf},;:…]['"]?$/u;
   let afterImageDescription = false;
   let truncated = false;
   const takeRaw = (raw: string) => {
@@ -2022,7 +2230,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
       // Pending cell whitespace has already used its share of the output budget.
       if (
         (isImageDescription || afterImageDescription) &&
-        endsWithWord &&
+        endsAtDescriptionBoundary &&
         !(cellDepth > 0 && started && space) &&
         /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
       )
@@ -2049,12 +2257,14 @@ export async function extractDocumentText(path: string, extension: string): Prom
       }
       if (rtfNote === undefined) result += value;
       else rtfNote += rtfNote === "" ? value.trimStart() : value;
-      if (extension === ".epub") {
+      if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsWithWord = /[\p{L}\p{M}\p{N}_]$/u.test(value.slice(Math.max(0, end - 2), end));
+          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
+            value.slice(Math.max(0, end - 3), end),
+          );
           afterImageDescription = isImageDescription;
         }
       }
