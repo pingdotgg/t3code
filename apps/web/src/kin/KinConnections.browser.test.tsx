@@ -160,7 +160,10 @@ const screen = () => (
 async function addWithKey() {
   await userEvent.click(page.getByRole("button", { name: "Add service" }));
   const dialog = page.getByRole("dialog");
-  await userEvent.type(dialog.getByRole("textbox", { name: "Name" }), "Ambermill errors");
+  await userEvent.type(
+    dialog.getByRole("textbox", { name: "Name (optional)" }),
+    "Ambermill errors",
+  );
   await userEvent.type(dialog.getByLabelText("Key"), KEY);
   return dialog;
 }
@@ -204,7 +207,7 @@ describe("adding a connection with a key", () => {
       )
       .toBeVisible();
     await expect
-      .element(dialog.getByRole("textbox", { name: "Name" }))
+      .element(dialog.getByRole("textbox", { name: "Name (optional)" }))
       .toHaveValue("Ambermill errors");
     await expect.element(dialog.getByLabelText("Key")).toHaveValue(KEY);
   });

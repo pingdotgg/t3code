@@ -60,6 +60,7 @@ export const KIN_CONNECTIONS_COPY = {
   addTitle: "Add a connection",
   serviceLabel: "Service",
   nameLabel: "Name",
+  nameOptional: "Name (optional)",
   namePlaceholder: "Shown to you and your agents",
   urlLabel: "Server address",
   urlPlaceholder: "https://mcp.example.com/mcp",

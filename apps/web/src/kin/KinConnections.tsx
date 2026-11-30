@@ -671,7 +671,7 @@ function AddDialog(props: {
                 </div>
               ) : null}
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor={ids.name}>{COPY.nameLabel}</Label>
+                <Label htmlFor={ids.name}>{custom ? COPY.nameLabel : COPY.nameOptional}</Label>
                 <Input
                   id={ids.name}
                   value={draft.label}
@@ -838,7 +838,11 @@ function AddDialog(props: {
               {KIN_SETTINGS_COPY.cancel}
             </Button>
             {setup || waiting !== null ? null : (
-              <Button type="submit" disabled={busy} aria-busy={busy}>
+              <Button
+                type="submit"
+                disabled={busy || (!signIn && !custom && draft.key.trim() === "")}
+                aria-busy={busy}
+              >
                 {busy ? COPY.connecting : signIn ? COPY.signIn : COPY.connect}
               </Button>
             )}

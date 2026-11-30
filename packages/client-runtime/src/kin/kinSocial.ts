@@ -64,7 +64,7 @@ export const KIN_SOCIAL_COPY = {
   keyLabel: "Profile key",
   keyPlaceholder: "Paste the key",
   keyHint: (service: string) =>
-    `Make a key in ${service} limited to this one profile, so it can't reach anyone else's accounts. ${KIN_KEY_KEPT}`,
+    `${service} is the posting service Kin uses. Keep the key to this one profile, so it can't reach anyone else's accounts. ${KIN_KEY_KEPT}`,
   openService: (service: string) => `Open ${service}`,
   check: "Check the key",
   checking: "Checking…",
