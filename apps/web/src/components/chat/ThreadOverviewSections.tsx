@@ -321,11 +321,8 @@ function SideTaskRow({
   const [busy, setBusy] = useState(false);
   const run = async (mutation: Promise<unknown>) => {
     setBusy(true);
-    try {
-      await mutation;
-    } finally {
-      setBusy(false);
-    }
+    // Promise#finally, since React Compiler cannot compile a try/finally block.
+    await mutation.finally(() => setBusy(false));
   };
   const start = (workspace: ThreadSideTaskWorkspace) =>
     run(startSideTask(threadRef, task, workspace, gt("Could not start side task")));
