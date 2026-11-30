@@ -13,6 +13,7 @@ import {
   type KinRecord,
   type KinRecordDetail,
   KinRecordState,
+  KinWidgetId,
   isCalendarDay,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -1313,24 +1314,30 @@ export const propose = Effect.fn("KinRegisters.propose")(function* (input: {
   const [chat] = yield* sql<{ seq: number }>`SELECT last_seq AS seq FROM kin_chats
     WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId}`;
   if (chat === undefined) return yield* invalid("This turn has no chat to propose a list in.");
-  // The same list asked again in this chat, from a later turn such as the owner's tap on it, is
-  // that question still: one card. So is that list proposed again in one turn, however worded.
-  // Only a no an owner or co-owner gave closes it.
+  // An exact retry keeps its card, including the turn prompted by a tap on it.
   const [open] = yield* sql<{ proposalId: string; widgetId: string | null }>`
     SELECT p.proposal_id AS "proposalId", p.widget_id AS "widgetId"
-    FROM kin_list_proposals p
+    FROM kin_list_proposals p LEFT JOIN kin_widgets w
+      ON w.org_id = p.org_id AND w.widget_id = p.widget_id
     WHERE p.org_id = ${input.orgId} AND p.agent_id = ${input.agentId}
       AND p.chat_id = ${input.chatId} AND p.defined_at IS NULL
-      AND (p.definition_json = ${json} OR (p.wakeup_id = ${input.wakeupId}
-        AND p.register_id = ${input.proposal.id}
-        AND p.extends_existing = ${input.proposal._tag === "extend" ? 1 : 0}))
-    ORDER BY p.proposed_at DESC, p.proposal_id LIMIT 1`;
+      AND p.definition_json = ${json}
+      AND COALESCE(json_extract(w.state_json, '$.outcome.text'), '') <> ${LIST_REPLACED}
+    ORDER BY p.rowid DESC LIMIT 1`;
   if (
     open !== undefined &&
     (open.widgetId === null || (yield* cardAnswer(input.orgId, open.widgetId)) !== "no")
   )
     return open.proposalId;
-  const proposalId = proposalIdFor(input.orgId, input.agentId, input.wakeupId, json);
+  const [last] = yield* sql<{ id: string }>`SELECT proposal_id AS id FROM kin_list_proposals
+    WHERE org_id = ${input.orgId} AND agent_id = ${input.agentId} AND wakeup_id = ${input.wakeupId}
+      AND definition_json = ${json} ORDER BY rowid DESC LIMIT 1`;
+  const proposalId = proposalIdFor(
+    input.orgId,
+    input.agentId,
+    input.wakeupId,
+    last === undefined ? json : `${last.id}:${json}`,
+  );
   yield* sql`INSERT INTO kin_list_proposals (org_id, proposal_id, agent_id, chat_id, wakeup_id,
       register_id, extends_existing, definition_json, chat_seq, proposed_at)
     VALUES (${input.orgId}, ${proposalId}, ${input.agentId}, ${input.chatId}, ${input.wakeupId},
@@ -1358,9 +1365,44 @@ export const attachCard = Effect.fn("KinRegisters.attachCard")(function* (input:
   readonly widgetId: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`UPDATE kin_list_proposals SET widget_id = ${input.widgetId}
-    WHERE org_id = ${input.orgId} AND proposal_id = ${input.proposalId} AND widget_id IS NULL`;
+  const [bound] = yield* sql<{ registerId: string; rowId: number; chatId: string }>`
+    UPDATE kin_list_proposals SET widget_id = ${input.widgetId}
+    WHERE org_id = ${input.orgId} AND proposal_id = ${input.proposalId} AND widget_id IS NULL
+    RETURNING register_id AS "registerId", rowid AS "rowId", chat_id AS "chatId"`;
+  if (bound === undefined) return;
+  // Only where the newer card shows: elsewhere "replaced" would point at a card nobody there sees.
+  const siblings = yield* sql<{ widgetId: string; rowId: number }>`
+    SELECT w.widget_id AS "widgetId", p.rowid AS "rowId"
+    FROM kin_list_proposals p JOIN kin_widgets w ON w.org_id = p.org_id AND w.widget_id = p.widget_id
+    WHERE p.org_id = ${input.orgId} AND p.register_id = ${bound.registerId}
+      AND p.chat_id = ${bound.chatId} AND p.defined_at IS NULL AND w.closed_at IS NULL AND p.rowid <> ${bound.rowId}
+      AND json_extract(w.state_json, '$.answer') IS NULL
+    ORDER BY p.rowid DESC`;
+  if (siblings.length === 0) return;
+  // Chat already imports the list answer sink.
+  const { KinChatService } = yield* Effect.promise(() => import("../chat/KinChatService.ts"));
+  const chat = yield* Effect.serviceOption(KinChatService);
+  if (Option.isNone(chat)) return yield* Effect.die("A list proposal card needs the chat service");
+  const older =
+    siblings[0]!.rowId > bound.rowId ? [input.widgetId] : siblings.map((row) => row.widgetId);
+  for (const widgetId of older)
+    yield* chat.value
+      .closeReplaced({
+        orgId: input.orgId,
+        widgetId: KinWidgetId.make(widgetId),
+        outcome: { title: "List proposal replaced", text: LIST_REPLACED, alone: true },
+      })
+      .pipe(Effect.orDie);
 });
+
+const LIST_REPLACED = "Replaced by a newer card.";
+const wasReplaced = (sql: SqlClient.SqlClient, orgId: KinOrgId, widgetId: string | null) =>
+  widgetId === null
+    ? Effect.succeed(false)
+    : sql`SELECT 1 FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${widgetId}
+        AND closed_at IS NOT NULL AND json_extract(state_json, '$.outcome.text') = ${LIST_REPLACED}`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      );
 
 /** The currency a list made now keeps; while the country isn't chosen, the company's once it is. */
 export const listCurrency = Effect.fn("KinRegisters.listCurrency")(function* (orgId: KinOrgId) {
@@ -1460,6 +1502,8 @@ export const carryOut = Effect.fn("KinRegisters.carryOut")(function* (input: {
       message: `No proposal ${input.proposalId.slice(0, 40)} of yours. Propose the list first.`,
     });
   if (row.definedAt !== null) return { id: row.registerId, created: false };
+  if (yield* wasReplaced(sql, input.orgId, row.widgetId))
+    return yield* new KinChatError({ reason: "not_allowed", message: LIST_REPLACED });
   const tapped = row.widgetId === null ? undefined : yield* cardAnswer(input.orgId, row.widgetId);
   if (tapped === "no")
     return yield* new KinChatError({
@@ -1568,12 +1612,17 @@ export const defineProposed = Effect.fn("KinRegisters.defineProposed")(function*
   readonly by: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ json: string; definedAt: number | null }>`SELECT
-      definition_json AS json, defined_at AS "definedAt" FROM kin_list_proposals
+  const [row] = yield* sql<{
+    json: string;
+    definedAt: number | null;
+    widgetId: string | null;
+  }>`SELECT
+      definition_json AS json, defined_at AS "definedAt", widget_id AS "widgetId" FROM kin_list_proposals
     WHERE org_id = ${input.orgId} AND proposal_id = ${input.proposalId}
       AND agent_id = ${input.agentId}`;
   if (row === undefined || row.json !== input.definition) return "the proposal changed";
   if (row.definedAt !== null) return "the list was already made";
+  if (yield* wasReplaced(sql, input.orgId, row.widgetId)) return LIST_REPLACED;
   const proposal = yield* proposalToCreate(input.orgId, row.json);
   if (typeof proposal === "string") return proposal;
   yield* defineList(input.orgId, proposal, input.now, input.by);

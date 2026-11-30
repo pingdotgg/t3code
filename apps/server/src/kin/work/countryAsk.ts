@@ -18,14 +18,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { KinChatHub } from "../chat/KinChatHub.ts";
 import { KinChatRepository } from "../chat/KinChatRepository.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
-import type { PersonIdentity } from "../chat/KinIdentity.ts";
+import type { AgentIdentity, PersonIdentity } from "../chat/KinIdentity.ts";
 import * as LeadAccess from "../lead/LeadAccess.ts";
 import * as Reach from "../lead/Reach.ts";
-import { ownerLevelPeople } from "../people/KinAccess.ts";
+import { ownerLevelPeople, ownerLevelSql } from "../people/KinAccess.ts";
 import type { SenseContext } from "../pulse/senses/shared.ts";
 import { DAY_MS } from "../pulse/thresholds.ts";
 import { holdFor } from "../triggers/quietHold.ts";
 import {
+  companyName,
   countryAskProfile,
   readProfile,
   setProfile,
@@ -71,8 +72,14 @@ const countryCards = Effect.fn("KinCountryAsk.cards")(function* (
   closed = false,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  return yield* sql<{ widgetId: KinWidgetId; clientId: string; closedAt: string | null }>`
-    SELECT w.widget_id AS "widgetId", m.client_message_id AS "clientId", w.closed_at AS "closedAt"
+  return yield* sql<{
+    widgetId: KinWidgetId;
+    clientId: string;
+    closedAt: string | null;
+    chatId: string;
+  }>`
+    SELECT w.widget_id AS "widgetId", m.client_message_id AS "clientId", w.closed_at AS "closedAt",
+      w.chat_id AS "chatId"
     FROM kin_widgets w JOIN kin_messages m ON m.org_id = w.org_id AND m.chat_id = w.chat_id
       AND m.message_id = w.message_id
     WHERE w.org_id = ${orgId} AND w.type = 'country'
@@ -117,6 +124,90 @@ const closeCards = Effect.fn("KinCountryAsk.closeCards")(function* (
   }
 });
 
+const postCard = Effect.fn("KinCountryAsk.postCard")(function* (
+  chats: KinChatService["Service"],
+  agent: AgentIdentity,
+  chatId: KinChatId,
+  personId: KinPersonId,
+  profile: Effect.Success<ReturnType<typeof countryAskProfile>>,
+  round: 1 | 2,
+) {
+  const company = yield* companyName(agent.orgId);
+  if (company === undefined) return false;
+  const fits = recordsFit(profile);
+  const state = {
+    company,
+    round,
+    question: `Which country is ${company} in? It sets tax words and date formats.`,
+    ...(fits === undefined ? {} : { fits }),
+  } satisfies KinCountryCardState;
+  const card = yield* chats.upsertWidget(
+    { ...agent, hostPosted: true },
+    { chatId, type: "country", state, awaiting: [personId] },
+  );
+  const sql = yield* SqlClient.SqlClient;
+  // A server-only key: chat-send retries cannot reserve it or masquerade as a country ask.
+  yield* sql`UPDATE kin_messages SET client_message_id = ${clientMessageId(round, personId)}
+    WHERE org_id = ${agent.orgId} AND chat_id = ${chatId} AND message_id = ${card.messageId}`;
+  return true;
+});
+
+export const postCountryAskIn = Effect.fn("KinCountryAsk.postIn")(function* (
+  orgId: KinOrgId,
+  chatId: KinChatId,
+) {
+  const chats = yield* Effect.serviceOption(KinChatService);
+  if (Option.isNone(chats)) return;
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const profile = yield* countryAskProfile(orgId);
+      if (!profile.pending || profile.country !== null || profile.ask?.done === true) return;
+      const nextAt = profile.ask?.nextAt ?? null;
+      if (nextAt !== null && nextAt > (yield* Clock.currentTimeMillis)) return;
+      if ((yield* countryCards(orgId, undefined, true)).some((card) => card.chatId === chatId))
+        return;
+      const [direct] = yield* sql<{
+        personId: string;
+        agentId: string;
+        ownerPersonId: string;
+        threadId: string;
+      }>`SELECT p.person_id AS "personId", a.agent_id AS "agentId",
+        a.owner_person_id AS "ownerPersonId", l.thread_id AS "threadId"
+      FROM kin_chats c
+      JOIN kin_chat_members p ON p.org_id = c.org_id AND p.chat_id = c.chat_id
+        AND p.principal_kind = 'person' AND p.left_at IS NULL
+      JOIN kin_chat_members m ON m.org_id = c.org_id AND m.chat_id = c.chat_id
+        AND m.principal_kind = 'agent' AND m.left_at IS NULL
+      JOIN kin_agents a ON a.org_id = m.org_id AND a.agent_id = m.agent_id AND a.retired_at IS NULL
+      JOIN kin_leads l ON l.org_id = a.org_id AND l.agent_id = a.agent_id
+      JOIN kin_agent_threads t ON t.org_id = l.org_id AND t.thread_id = l.thread_id
+        AND t.agent_id = a.agent_id AND t.ended_at IS NULL
+      WHERE c.org_id = ${orgId} AND c.chat_id = ${chatId} AND c.kind = 'direct'
+        AND c.archived_at IS NULL AND c.direct_key = p.person_id || ':' || a.agent_id
+        AND ${sql.literal(ownerLevelSql("p.org_id", "p.person_id"))}`;
+      if (direct === undefined) return;
+      const round = nextAt !== null ? 2 : (profile.ask?.round ?? 1);
+      const posted = yield* postCard(
+        chats.value,
+        {
+          _tag: "agent",
+          orgId,
+          agentId: KinAgentId.make(direct.agentId),
+          threadId: ThreadId.make(direct.threadId),
+          ownerPersonId: KinPersonId.make(direct.ownerPersonId),
+        },
+        chatId,
+        KinPersonId.make(direct.personId),
+        profile,
+        round,
+      );
+      if (posted && (profile.ask === undefined || nextAt !== null))
+        yield* writeCountryAsk(orgId, { round, nextAt: null });
+    }),
+  );
+});
+
 export const postCountryAsk = Effect.fn("KinCountryAsk.post")(
   function* (ctx: SenseContext) {
     const chats = yield* Effect.serviceOption(KinChatService);
@@ -149,27 +240,14 @@ export const postCountryAsk = Effect.fn("KinCountryAsk.post")(
         const cards = yield* countryCards(orgId, round);
         // A held owner can still receive this round while another owner's card waits for an answer.
         if (!starts && !cards.some((card) => card.closedAt === null)) return;
-        const posted = new Set(cards.map((card) => card.clientId));
+        const alreadyAsked = new Set(cards.map((card) => card.clientId));
         const people = [...(yield* ownerLevelPeople(orgId))].filter(
-          (personId) => !posted.has(clientMessageId(round, personId)),
+          (personId) => !alreadyAsked.has(clientMessageId(round, personId)),
         );
         if (people.length === 0) return;
-        const company =
-          profile.company ||
-          (yield* sql<{ name: string }>`SELECT name FROM kin_orgs WHERE org_id = ${orgId}`)[0]
-            ?.name;
-        if (company === undefined) return;
-        const fits = recordsFit(profile);
-        const state = {
-          company,
-          round,
-          question: `Which country is ${company} in? It sets tax words and date formats.`,
-          ...(fits === undefined ? {} : { fits }),
-        } satisfies KinCountryCardState;
         let marked = !starts;
         for (const id of people) {
           const personId = KinPersonId.make(id);
-          const clientId = clientMessageId(round, personId);
           if ((yield* holdFor({ orgId, personId, chatId: undefined })) !== undefined) continue;
           const via = yield* Reach.carrierFor(orgId, personId, ctx.chief);
           if (via === null) continue;
@@ -198,21 +276,21 @@ export const postCountryAsk = Effect.fn("KinCountryAsk.post")(
                   { orgId, agentId: via },
                 )).chatId
               : KinChatId.make(open.chatId);
-          const card = yield* chats.value.upsertWidget(
+          const posted = yield* postCard(
+            chats.value,
             {
               _tag: "agent",
-              hostPosted: true,
               orgId,
               agentId: KinAgentId.make(via),
               threadId: ThreadId.make(lead.threadId),
               ownerPersonId: KinPersonId.make(lead.ownerPersonId),
             },
-            { chatId, type: "country", state, awaiting: [personId] },
+            chatId,
+            personId,
+            profile,
+            round,
           );
-          // A server-only key: chat-send retry ids cannot reserve it or masquerade as a country ask.
-          yield* sql`UPDATE kin_messages SET client_message_id = ${clientId}
-          WHERE org_id = ${orgId} AND chat_id = ${chatId} AND message_id = ${card.messageId}`;
-          if (!marked) {
+          if (posted && !marked) {
             yield* writeCountryAsk(orgId, { round, nextAt: null });
             marked = true;
           }

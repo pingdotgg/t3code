@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -5,7 +6,10 @@ import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { resolveLead } from "../lead/LeadMemory.ts";
 import { markOutside } from "../lead/OutsideContent.ts";
 import * as Work from "./leadWork.ts";
+import { iso } from "./recordRows.ts";
+import { isRecipeList, listDef } from "./registers.ts";
 import { originKeyOf } from "./statements/bankList.ts";
+import { TEAM_REFUSED } from "./teamView.ts";
 
 /**
  * The turn is shown entries whose words a bank or a payer wrote: statement and alert rows, and the
@@ -45,10 +49,29 @@ export const query = Effect.fn("KinRecordReads.query")(function* (
   scope: McpInvocationScope,
   input: typeof Work.QueryInput.Type,
 ) {
+  const lead = yield* resolveLead(scope);
+  if (
+    input.list !== undefined &&
+    isRecipeList(input.list) &&
+    (yield* listDef(lead.orgId, input.list)) === undefined
+  ) {
+    const view = yield* Work.viewOf(lead);
+    if (
+      view !== undefined &&
+      (input.client !== undefined ||
+        input.groupBy !== undefined ||
+        input.dateFrom !== undefined ||
+        input.dateTo !== undefined)
+    )
+      return yield* TEAM_REFUSED;
+    return {
+      asOf: iso(yield* Clock.currentTimeMillis),
+      total: 0,
+      records: [],
+      note: `No ${input.list} yet: the list is made with the first one.`,
+    };
+  }
   const result = yield* Work.query(scope, input);
-  yield* bankTextShown(
-    yield* resolveLead(scope),
-    result.records.map((row) => row.key),
-  );
+  yield* bankTextShown(lead, result.records.map((row) => row.key));
   return result;
 }, snapshot);
