@@ -275,13 +275,10 @@ const spawnDiagnosticCodes = new Set([
 ]);
 
 // The spawner puts the full command line, arguments included, in pathOrDescriptor and the
-// nested Node error's spawnargs. Keep the reason fields callers match NotFound on.
-const withoutSpawnArguments = (
-  cause: unknown,
-  executableName: string,
-  args: ReadonlyArray<string>,
-): unknown => {
-  const unavailable = () => new Error("Spawn diagnostics unavailable.");
+// nested Node error's spawnargs. Keep the reason fields callers match NotFound on. Other
+// defects keep only validated structural fields: their free text can quote any argument fragment.
+const withoutSpawnArguments = (cause: unknown, executableName: string): unknown => {
+  const spawnFailed = () => new Error("Process spawn failed.");
   try {
     if (PlatformError.isPlatformError(cause)) {
       const reason = cause.reason;
@@ -295,46 +292,22 @@ const withoutSpawnArguments = (
         pathOrDescriptor: executableName,
       });
     }
-    const argumentsToRedact = [...new Set(args)].filter((arg) => arg.length > 0);
-    argumentsToRedact.sort((left, right) => right.length - left.length);
-    const redact = (value: string) =>
-      argumentsToRedact.reduce((text, arg) => text.replaceAll(arg, "[REDACTED]"), value);
-    const seen = new WeakSet<object>();
-    const sanitize = (value: unknown, depth = 0): unknown => {
-      if (typeof value === "string") return redact(value);
-      if (typeof value !== "object" || value === null || depth >= 8 || seen.has(value)) {
-        return unavailable();
-      }
-      seen.add(value);
-      const data = (key: string): unknown => {
-        const descriptor = Object.getOwnPropertyDescriptor(value, key);
-        return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
-      };
-      const message = data("message");
-      const stack = data("stack");
-      const code = data("code");
-      const errno = data("errno");
-      const syscall = data("syscall");
-      const nested = data("cause");
-      const sanitized = Object.assign(
-        new Error(typeof message === "string" ? redact(message) : "Spawn diagnostics unavailable."),
-        {
-          ...(typeof code === "string" && spawnDiagnosticCodes.has(code) ? { code } : {}),
-          ...(typeof errno === "number" && Number.isSafeInteger(errno) ? { errno } : {}),
-          ...(syscall === "spawn" || syscall === `spawn ${executableName}` ? { syscall } : {}),
-          spawnargs: [],
-          ...(nested === undefined ? {} : { cause: sanitize(nested, depth + 1) }),
-        },
-      );
-      if (typeof stack === "string") {
-        Object.defineProperty(sanitized, "stack", { value: redact(stack), configurable: true });
-      }
-      return sanitized;
+    if (typeof cause !== "object" || cause === null) return spawnFailed();
+    const data = (key: string): unknown => {
+      const descriptor = Object.getOwnPropertyDescriptor(cause, key);
+      return descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
     };
-    return sanitize(cause);
+    const code = data("code");
+    const errno = data("errno");
+    const syscall = data("syscall");
+    return Object.assign(spawnFailed(), {
+      ...(typeof code === "string" && spawnDiagnosticCodes.has(code) ? { code } : {}),
+      ...(typeof errno === "number" && Number.isSafeInteger(errno) ? { errno } : {}),
+      ...(syscall === "spawn" || syscall === `spawn ${executableName}` ? { syscall } : {}),
+    });
   } catch {
     // Even descriptor access can throw for a Proxy received from an external spawner.
-    return unavailable();
+    return spawnFailed();
   }
 };
 
@@ -363,11 +336,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       resolvedCommand: executableName,
       resolvedArgumentCount: spawnCommand.args.length,
       shell: spawnCommand.shell,
-      cause: withoutSpawnArguments(cause, executableName, [
-        ...input.args,
-        ...spawnCommand.args,
-        ...(spawnCommand.shell ? [spawnCommand.command] : []),
-      ]),
+      cause: withoutSpawnArguments(cause, executableName),
     });
 
   const spawn = spawner
