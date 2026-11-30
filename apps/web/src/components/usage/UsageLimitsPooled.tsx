@@ -15,11 +15,10 @@ import {
 import { T, Var, useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, GaugeIcon, TicketIcon } from "lucide-react";
+import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   Fragment,
-  type CSSProperties,
   type ReactNode,
   type RefObject,
   use,
@@ -350,43 +349,6 @@ function RedeemableSegment({
   );
 }
 
-function LimitBarTrack({
-  color,
-  remaining,
-  refillPercent = 0,
-  gap,
-  solid = false,
-}: {
-  readonly color: string;
-  readonly remaining: number;
-  readonly refillPercent?: number;
-  readonly gap?: CSSProperties | undefined;
-  readonly solid?: boolean;
-}) {
-  return (
-    <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
-      {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
-      <div className="absolute inset-0" style={gap}>
-        <div
-          className={cn("absolute inset-y-0 left-0 rounded-md", !solid && "opacity-35")}
-          style={{ width: `${remaining}%`, backgroundColor: color }}
-        />
-        {remaining < 100 && refillPercent > 0 ? (
-          <div
-            className="absolute inset-y-0 right-0 opacity-20"
-            style={{
-              width: `${Math.min(100 - remaining, refillPercent)}%`,
-              // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
-              backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
-              backgroundSize: "7px 7px",
-            }}
-          />
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 function SegmentTriggers({
   account,
   window,
@@ -447,12 +409,28 @@ function SegmentTriggers({
           />
         }
       >
-        <LimitBarTrack
-          color={color}
-          remaining={remaining}
-          refillPercent={reset ? refillPercent : 0}
-          gap={paceMark?.gap}
-        />
+        <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
+          {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
+          <div className="absolute inset-0" style={paceMark?.gap}>
+            <div
+              aria-hidden
+              className="absolute inset-y-0 left-0 rounded-md opacity-35"
+              style={{ width: `${remaining}%`, backgroundColor: color }}
+            />
+            {remaining < 100 && reset && refillPercent > 0 ? (
+              <div
+                aria-hidden
+                className="absolute inset-y-0 right-0 opacity-20"
+                style={{
+                  width: `${Math.min(100 - remaining, refillPercent)}%`,
+                  // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
+                  backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
+                  backgroundSize: "7px 7px",
+                }}
+              />
+            ) : null}
+          </div>
+        </div>
         {paceMark ? (
           <span
             aria-hidden
@@ -615,46 +593,6 @@ function PoolBar({
   );
 }
 
-function LimitWindowCard({
-  label,
-  remaining,
-  pace,
-  refill,
-  description,
-  children,
-}: {
-  readonly label: string | null;
-  readonly remaining: number;
-  readonly pace?: LimitPoolWindow["pace"];
-  readonly refill?: ReactNode;
-  readonly description?: string | undefined;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
-        {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label}</span>
-        ) : null}
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">{remaining}%</span>
-          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>
-              <T context="remaining usage percentage">left</T>
-            </span>
-            {pace ? <PaceIcon pace={pace} /> : null}
-          </span>
-        </span>
-        {refill}
-      </div>
-      {children}
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
-      ) : null}
-    </div>
-  );
-}
-
 function PoolWindowCard({
   pool,
   color,
@@ -671,13 +609,23 @@ function PoolWindowCard({
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
-    <LimitWindowCard
-      label={label === undefined ? pool.label : label}
-      remaining={pool.remainingPercent}
-      pace={pool.pace}
-      description={description}
-      refill={
-        nextRefill && pool.columns.length > 1 ? (
+    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+      <div className="flex flex-col gap-1">
+        {label !== null ? (
+          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
+        ) : null}
+        <span className="flex items-baseline gap-2">
+          <span className="text-3xl font-semibold text-foreground tabular-nums">
+            {pool.remainingPercent}%
+          </span>
+          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <span>
+              <T context="remaining usage percentage">left</T>
+            </span>
+            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
+          </span>
+        </span>
+        {nextRefill && pool.columns.length > 1 ? (
           <span className="text-xs text-muted-foreground tabular-nums">
             <T context="usage limit refill">
               <span className="font-medium text-foreground">
@@ -686,11 +634,13 @@ function PoolWindowCard({
               in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
             </T>
           </span>
-        ) : null
-      }
-    >
+        ) : null}
+      </div>
       <PoolBar pool={pool} color={color} now={now} />
-    </LimitWindowCard>
+      {description ? (
+        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+      ) : null}
+    </div>
   );
 }
 
@@ -775,51 +725,27 @@ export function UsageLimitsPooled({
         }
       </Popover>
       {quotaSources.map((source) => (
-        <section key={source.key} className="flex flex-col gap-3">
-          <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <GaugeIcon aria-hidden className="size-5 p-0.5 text-foreground/80" />
-            {source.label}
-          </h2>
+        <section key={source.key} className="space-y-3 rounded-xl border p-4">
+          <h2 className="text-sm font-medium">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
-            <Fragment key={account.id}>
+            <div key={account.id} className="space-y-1">
+              <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
-                const reset = formatResetsIn(window, now, m, "refill");
-                const remaining = remainingPercent(window);
-                const accentColor = normalizeProviderAccentColor(source.accentColor);
+                const reset = formatResetsIn(window, now, m);
                 return (
-                  <LimitWindowCard key={window.id} label={window.label} remaining={remaining}>
-                    <div className="@container/pool min-w-0 space-y-1">
-                      <div aria-hidden className="relative h-5 rounded-md bg-muted @2xl/pool:h-8">
-                        <LimitBarTrack
-                          color={accentColor ?? "var(--foreground)"}
-                          solid={accentColor !== undefined}
-                          remaining={remaining}
-                          refillPercent={
-                            window.resetsAt && Date.parse(window.resetsAt) > now
-                              ? 100 - remaining
-                              : 0
-                          }
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2">
-                        <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground tabular-nums">
-                          <span className="font-medium text-foreground">{account.label}</span>
-                          {gt("{used}% used · {remaining}% left", {
-                            used: 100 - remaining,
-                            remaining,
-                          })}
-                        </span>
-                        {reset ? (
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            {reset}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </LimitWindowCard>
+                  <div
+                    key={window.id}
+                    className="flex justify-between gap-3 text-sm text-muted-foreground"
+                  >
+                    <span>{window.label}</span>
+                    <span>
+                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                      {reset ? ` · ${reset}` : ""}
+                    </span>
+                  </div>
                 );
               })}
-            </Fragment>
+            </div>
           ))}
         </section>
       ))}

@@ -34,15 +34,13 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
-import { decodeMistralVibeQuota, MISTRAL_VIBE_BUDGET_URL } from "./mistralVibeQuota.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
-const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
-const readHttpQuotaResponse = Effect.fn("UsageLimitSources.readHttpQuotaResponse")(function* (
+const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
   let bytes = 0;
-  return yield* response.stream.pipe(
+  const text = yield* response.stream.pipe(
     Stream.mapEffect((chunk) => {
       bytes += chunk.byteLength;
       return bytes > 1024 * 1024
@@ -61,6 +59,7 @@ const readHttpQuotaResponse = Effect.fn("UsageLimitSources.readHttpQuotaResponse
       (text, chunk) => text + chunk,
     ),
   );
+  return yield* decodeHttpQuotaJson(text);
 });
 
 export class UsageLimitSources extends Context.Service<
@@ -153,12 +152,10 @@ export const make = Effect.gen(function* () {
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
-    const mistralVibe = config.kind === "http" && url?.href === MISTRAL_VIBE_BUDGET_URL;
     const base = {
       id,
       kind: config.kind,
-      label: mistralVibe ? (config.label ?? "Mistral Vibe") : sourceLabel(id, config),
-      ...(mistralVibe ? { accentColor: "#ff6400" } : {}),
+      label: sourceLabel(id, config),
       ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
         ? {
             origin: url.origin,
@@ -175,9 +172,6 @@ export const make = Effect.gen(function* () {
       if (typeof config.managementKey !== "string" && !managementKey) {
         return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
-      if (mistralVibe && !managementKey) {
-        return { ...base, accounts: [], error: "Enter your Mistral Vibe API key." };
-      }
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/json"),
       );
@@ -188,45 +182,15 @@ export const make = Effect.gen(function* () {
             : request,
         )
         .pipe(
-          Effect.flatMap((response) => {
-            if (mistralVibe) {
-              switch (response.status) {
-                case 401:
-                  return Effect.fail(
-                    new UsageLimitSourceError({ detail: "Mistral rejected the API key." }),
-                  );
-                case 403:
-                  return Effect.fail(
-                    new UsageLimitSourceError({
-                      detail: "The Mistral API key does not have access to billing usage.",
-                    }),
-                  );
-                case 429:
-                  return Effect.fail(
-                    new UsageLimitSourceError({
-                      detail: "Mistral rate limited the quota request. Try again later.",
-                    }),
-                  );
-              }
-            }
-            return HttpClientResponse.filterStatusOk(response).pipe(
-              Effect.flatMap(readHttpQuotaResponse),
-              Effect.flatMap(mistralVibe ? decodeMistralVibeQuota : decodeHttpQuotaJson),
-            );
-          }),
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.flatMap(decodeHttpQuotaResponse),
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.timeout("10 seconds"),
           Effect.result,
         );
       return result._tag === "Success"
         ? { ...base, accounts: [], quotaAccounts: result.success.accounts }
-        : {
-            ...base,
-            accounts: [],
-            error: isUsageLimitSourceError(result.failure)
-              ? result.failure.detail
-              : "Could not read the HTTP quota source.",
-          };
+        : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {
       return { ...base, accounts: [], error: missingManagementKey(config) };
