@@ -68,7 +68,6 @@ import {
   ALWAYS_ASK,
   ASKED,
   KinConnections,
-  OFFERED,
   SHARED_CONNECTIONS,
 } from "./ConnectionsService.ts";
 import { closeSubject } from "../open/closeSubject.ts";
@@ -1804,7 +1803,7 @@ describe("KinConnections", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("lists connections and tools for the lead, and offers a card for the rest", () =>
+  it.effect("lists connections and tools, and the offer names the owner's place and promises no card", () =>
     withFake(BASE, () =>
       Effect.gen(function* () {
         const connections = yield* KinConnections;
@@ -1823,7 +1822,10 @@ describe("KinConnections", () => {
         assert.isTrue(yield* outsideRead(turn));
         const one = yield* connections.tools(scope, { connection: id, tool: "query" });
         assert.include(one.quoted ?? "", '"inputSchema"');
-        assert.strictEqual((yield* connections.offer(scope, { service: "github" })).note, OFFERED);
+        assert.strictEqual(
+          (yield* connections.offer(scope, { service: "github" })).note,
+          "Connecting it is the owner's tap: Settings › Connections › Add connection, then GitHub. Tell them that in one line, once; nothing is connected until they do.",
+        );
         assert.include(
           (yield* connections.offer(scope, { service: "posthog" })).note,
           "already connected",
@@ -1852,7 +1854,7 @@ describe("KinConnections", () => {
         );
         assert.strictEqual(
           (yield* connections.offer(scope, { service: "microsoft" })).note,
-          OFFERED,
+          "Connecting it is the owner's tap: Settings › Connections › Add connection, then Microsoft. Tell them that in one line, once; nothing is connected until they do.",
         );
       }),
     ),

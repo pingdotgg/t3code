@@ -247,7 +247,10 @@ export const ASK_CLOSED = {
   edited: (name: string) =>
     `This exact action was sent as ${name} edited it on its card before confirming: what went is quoted below, not your draft. Nothing was sent again.`,
 } as const;
+// The frozen eval transcripts keep the earlier answer.
 export const OFFERED = "The owner will see a card to connect it.";
+const offered = (label: string) =>
+  `Connecting it is the owner's tap: Settings › Connections › Add connection, then ${label}. Tell them that in one line, once; nothing is connected until they do.`;
 /** A shared turn's refusal when the one person it is for has no mailbox of their own connected. */
 export const NO_OWN_MAILBOX =
   "No mailbox of theirs is connected, so nothing can be read or sent from one here. They can connect their own in Settings › Connections › Your mailboxes; until then, write the mail as a doc under the client with draft kind mail.";
@@ -5702,7 +5705,7 @@ const make = Effect.gen(function* () {
         if (account !== null && account.problem === null)
           return { note: `GitHub is already connected as ${account.login}.` };
         yield* record(turn, { ...entry, status: "offered" });
-        return { note: OFFERED };
+        return { note: offered("GitHub") };
       }
       const service = SERVICES.find(
         (entry) => entry.service === wanted || entry.label.toLowerCase() === wanted,
@@ -5739,7 +5742,7 @@ const make = Effect.gen(function* () {
           note: `${service.label} is already connected, as ${own.name}'s own mailbox: it is read in a turn that is theirs alone, in their own chat with an agent. Nothing to connect.`,
         };
       yield* record(turn, { ...entry, status: "offered" });
-      return { note: OFFERED };
+      return { note: offered(service.label) };
     }),
   );
 
