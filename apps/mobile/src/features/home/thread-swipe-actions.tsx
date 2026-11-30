@@ -268,9 +268,6 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const fullSwipeAction =
     props.fullSwipeAction ?? (props.secondaryAction === undefined ? "delete" : "primary");
   const close = useCallback(() => swipeableRef.current?.close(), []);
-  const renderChildren = props.children;
-  // oxlint-disable-next-line react/refs -- Only invoking the close handler accesses the ref.
-  const children = useMemo(() => renderChildren(close), [renderChildren, close]);
   const gateEnabled = !props.dormant && use(SwipeableScrollGateContext);
   const mountedRef = useRef(true);
   const dismissalRef = useRef<{ finished: Promise<void>; restore: () => void } | null>(null);
@@ -568,7 +565,11 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
             simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
           >
-            {children}
+            {
+              /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
+              props.children(close)
+              /* oxlint-enable react/refs */
+            }
           </ReanimatedSwipeable>
         </View>
       </Animated.View>
