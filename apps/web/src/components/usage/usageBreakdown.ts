@@ -5,10 +5,26 @@ import {
   type ModelTotals,
   type SpeedCost,
 } from "@t3tools/shared/usageMerge";
+import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
 
 import { msg } from "gt-react";
 
 import type { ShareSegment } from "./UsageShareBar";
+
+/** Spring-forward can open and close a 24-hour window on the same wall-clock hour; date those rows. */
+export function breakdownHourLabel(
+  hourStart: string,
+  hours: readonly string[],
+  { timeZone }: { readonly timeZone: string },
+  hour12: boolean,
+  locale?: string,
+) {
+  const label = (hour: string) => formatHourShort(hour, timeZone, hour12, locale);
+  const [first = "", last = ""] = [hours[0], hours.at(-1)];
+  return (hourStart === first || hourStart === last) && label(first) === label(last)
+    ? formatDateTimeShort(hourStart, timeZone, hour12, locale)
+    : label(hourStart);
+}
 
 export function sortModelsByTokens(models: readonly ModelTotals[]) {
   return models.toSorted(
