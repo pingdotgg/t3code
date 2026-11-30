@@ -5862,5 +5862,8 @@
   "a0e0e2640219f1b0": "Elige un proyecto",
   "aabea71b4b26c4ea": "Búsquedas recientes",
   "33407bb997d2b213": "Borrar historial de búsqueda",
-  "f8cfb0a4af931a49": "Favoritos"
+  "f8cfb0a4af931a49": "Favoritos",
+  "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }
