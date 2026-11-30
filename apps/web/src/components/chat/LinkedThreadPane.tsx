@@ -2,7 +2,7 @@ import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runt
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
@@ -67,9 +67,6 @@ function LinkedThreadComposer(props: {
   );
 }
 
-/** Environments an unasked connect was tried for; a failed one waits for the button after that. */
-const autoConnectTried = new Set<string>();
-
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
@@ -101,9 +98,10 @@ export function LinkedThread(props: {
   const connection = useConnectLinkedEnvironment(panelRef, surface);
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
+  const autoConnectTried = useRef(false);
   const autoConnect = useEffectEvent(() => {
-    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
-    autoConnectTried.add(surface.environmentId);
+    if (props.autoConnect !== true || autoConnectTried.current || connecting) return;
+    autoConnectTried.current = true;
     void connection.connect({ unasked: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
