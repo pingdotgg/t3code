@@ -6,6 +6,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,7 +33,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -42,6 +46,7 @@ class T3PullWheelModule : Module() {
     Name("T3PullWheel")
     View(T3PullWheelView::class) {
       Prop("icons") { view: T3PullWheelView, value: List<String> -> view.icons = value }
+      Prop("labels") { view: T3PullWheelView, value: List<String> -> view.labels = value }
       Prop("enabledMask") { view: T3PullWheelView, value: Int -> view.enabledMask = value }
       Prop("toneColors") { view: T3PullWheelView, value: List<Int> -> view.toneColors = value }
       Prop("onToneColors") { view: T3PullWheelView, value: List<Int> ->
@@ -68,6 +73,7 @@ class T3PullWheelView(
   override val shouldUseAndroidLayout = true
 
   var icons by mutableStateOf(emptyList<String>())
+  var labels by mutableStateOf(emptyList<String>())
   var enabledMask by mutableIntStateOf(0)
   var toneColors by mutableStateOf(emptyList<Int>())
   var onToneColors by mutableStateOf(emptyList<Int>())
@@ -189,12 +195,26 @@ class T3PullWheelView(
           }
           .background(indicator, CircleShape)
       )
-      iconRes(icon)?.let { res ->
-        Icon(
-          painterResource(res),
-          contentDescription = null,
-          modifier = Modifier.size(ICON_SIZE * iconScale),
-          tint = tint,
+      Column(
+        Modifier.padding(horizontal = LABEL_INSET),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        iconRes(icon)?.let { res ->
+          Icon(
+            painterResource(res),
+            contentDescription = null,
+            modifier = Modifier.size(ICON_SIZE * iconScale),
+            tint = tint,
+          )
+        }
+        Text(
+          labels.getOrElse(index) { "" },
+          Modifier.padding(top = LABEL_GAP),
+          color = tint,
+          style = MaterialTheme.typography.labelMedium,
+          fontSize = (LABEL_SIZE * iconScale).sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -213,7 +233,10 @@ class T3PullWheelView(
     const val STAGE_OPEN = 2
     const val DISABLED_ALPHA = 0.38f
     const val INDICATOR_REST_SCALE = 0.7f
+    const val LABEL_SIZE = 12f
     val SHADOW_ROOM = 8.dp
     val ICON_SIZE = 24.dp
+    val LABEL_INSET = 4.dp
+    val LABEL_GAP = 2.dp
   }
 }

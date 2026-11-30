@@ -3,10 +3,7 @@ import { processColor, type ViewProps } from "react-native";
 import Animated, { interpolate, useAnimatedProps, useAnimatedStyle } from "react-native-reanimated";
 
 import { androidWorkspaceNavigationColors } from "../features/layout/workspace/android-workspace-navigation-colors";
-import {
-  FLOATING_TABS,
-  floatingTabsMetrics,
-} from "../features/layout/workspace/floating-workspace-tabs";
+import { FLOATING_TABS } from "../features/layout/workspace/floating-workspace-tabs";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
 import { pullStage, useTonePalette, type PullActionWheelState } from "./PullActionWheel";
@@ -14,6 +11,7 @@ import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 interface NativePullWheelProps extends ViewProps {
   readonly icons: readonly string[];
+  readonly labels: readonly string[];
   readonly enabledMask: number;
   readonly toneColors: readonly number[];
   readonly onToneColors: readonly number[];
@@ -31,6 +29,9 @@ const NativePullWheel = Animated.createAnimatedComponent(
   requireNativeView<NativePullWheelProps>("T3PullWheel"),
 );
 
+const SLOT_WIDTH = 72;
+const LABEL_ROOM = 8;
+
 function nativeColor(value: string) {
   const color = processColor(value);
   return typeof color === "number" ? color : 0;
@@ -46,7 +47,7 @@ export function PullActionOneUiWheel(props: {
   const { scale, fabSize } = useAndroidControlSizing();
   const palette = useTonePalette(props.screenColor);
   const colors = androidWorkspaceNavigationColors(themeVariables, false, true);
-  const metrics = floatingTabsMetrics(actions.length, scale, fabSize);
+  const unit = Math.max(1, scale);
   const appearStyle = useAnimatedStyle(() => {
     const value = distance.get();
     return {
@@ -72,6 +73,7 @@ export function PullActionOneUiWheel(props: {
         icons={actions.map((action) =>
           typeof action.icon === "string" ? action.icon : action.icon.ios,
         )}
+        labels={actions.map((action) => action.label)}
         enabledMask={actions.reduce(
           (mask, action, index) => (action.enabled ? mask | (1 << index) : mask),
           0,
@@ -85,8 +87,8 @@ export function PullActionOneUiWheel(props: {
         iconScale={scale}
         animatedProps={pullProps}
         style={{
-          width: metrics.pill + 2 * FLOATING_TABS.shadow,
-          height: metrics.height + 2 * FLOATING_TABS.shadow,
+          width: actions.length * SLOT_WIDTH * unit + 2 * FLOATING_TABS.shadow,
+          height: fabSize + LABEL_ROOM * unit + 2 * FLOATING_TABS.shadow,
         }}
       />
     </Animated.View>

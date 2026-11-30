@@ -1,8 +1,7 @@
-import { Box, HorizontalFloatingToolbar, Icon, Row, Text } from "@expo/ui/jetpack-compose";
+import { Box, Column, HorizontalFloatingToolbar, Icon, Text } from "@expo/ui/jetpack-compose";
 import {
   Shapes,
   alpha,
-  animateContentSize,
   animated,
   background,
   clip,
@@ -11,6 +10,7 @@ import {
   height,
   padding,
   spring,
+  width,
 } from "@expo/ui/jetpack-compose/modifiers";
 import { processColor, type ImageSourcePropType } from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
@@ -40,13 +40,12 @@ const ICONS: Partial<Record<string, ImageSourcePropType>> = {
 
 const SPATIAL = spring({ dampingRatio: 0.8, stiffness: 380 });
 const EFFECTS = { animationSpec: spring({ dampingRatio: 1, stiffness: 1600 }) };
-const WIDTH_DAMPING = 0.8;
-const WIDTH_STIFFNESS = 380;
 
-const ITEM_HEIGHT = 48;
-const ITEM_INSET = 12;
-const LABEL_TRAILING = 18;
+const ITEM_WIDTH = 64;
+const ITEM_HEIGHT = 56;
+const ITEM_INSET = 4;
 const ICON_SIZE = 24;
+const LABEL_GAP = 2;
 const PILL = Shapes.RoundedCorner(ITEM_HEIGHT / 2);
 const TONAL_ALPHA = 0.18;
 const DISABLED_ALPHA = 0.38;
@@ -144,31 +143,30 @@ function ToolbarItem(props: {
   const content = armed ? palette.onFill[action.tone] : tone;
   const source = iconSource(action);
   return (
-    <Row
-      verticalAlignment="center"
-      horizontalArrangement={{ spacedBy: 8 }}
+    <Column
+      verticalArrangement="center"
+      horizontalAlignment="center"
       modifiers={[
         alpha(action.enabled ? 1 : DISABLED_ALPHA),
         clip(PILL),
         background(fill, EFFECTS),
-        animateContentSize(WIDTH_DAMPING, WIDTH_STIFFNESS),
+        width(ITEM_WIDTH),
         height(ITEM_HEIGHT),
-        padding(ITEM_INSET, 0, picked ? LABEL_TRAILING : ITEM_INSET, 0),
+        padding(ITEM_INSET, 0, ITEM_INSET, 0),
       ]}
     >
       {source ? (
         <Icon source={source} size={ICON_SIZE} tint={picked ? content : undefined} />
       ) : null}
-      {picked ? (
-        <Text
-          color={content}
-          maxLines={1}
-          softWrap={false}
-          style={{ typography: "labelLarge", fontWeight: "600" }}
-        >
-          {action.label}
-        </Text>
-      ) : null}
-    </Row>
+      <Text
+        color={picked ? content : undefined}
+        maxLines={1}
+        overflow="ellipsis"
+        modifiers={[padding(0, LABEL_GAP, 0, 0)]}
+        style={{ typography: "labelMedium", textAlign: "center" }}
+      >
+        {action.label}
+      </Text>
+    </Column>
   );
 }
