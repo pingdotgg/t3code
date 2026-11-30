@@ -1,4 +1,5 @@
 import {
+  OrchestrationV2AppThread,
   NodeId,
   CommandId,
   OrchestrationV2DomainEvent,
@@ -84,6 +85,8 @@ export const ProviderEventIngestorV2Error = Schema.Union([
   ProviderEventPublishError,
 ]);
 export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.Type;
+
+const sameAppThread = Schema.toEquivalence(OrchestrationV2AppThread);
 
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
@@ -553,30 +556,8 @@ export const layer: Layer.Layer<
                     })),
                   ];
             }
-            case "provider_turn.updated": {
-              const applied = input.event.appliedModelSelection;
-              const thread =
-                applied === undefined || input.event.providerTurn.status !== "running"
-                  ? null
-                  : yield* projections.getThread(input.threadId).pipe(
-                      Effect.catchTags({
-                        ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-                      }),
-                    );
-              const selectionApplied =
-                thread?.liveModelSelectionUpdate?.status === "next-turn" &&
-                thread.activeProviderThreadId === input.event.providerTurn.providerThreadId &&
-                applied !== undefined &&
-                modelSelectionsEqual(thread.modelSelection, applied);
+            case "provider_turn.updated":
               return [
-                ...(selectionApplied
-                  ? [
-                      yield* makeDomainEvent(input, {
-                        type: "thread.model-selection-updated",
-                        payload: { ...thread, liveModelSelectionUpdate: null },
-                      }),
-                    ]
-                  : []),
                 ...(["completed", "interrupted", "failed", "cancelled"].includes(
                   input.event.providerTurn.status,
                 )
@@ -594,7 +575,6 @@ export const layer: Layer.Layer<
                   nodeId: input.event.providerTurn.nodeId,
                 }),
               ];
-            }
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
@@ -796,6 +776,47 @@ export const layer: Layer.Layer<
           ),
       );
 
+    // A picker command can commit between this read and the write, so the write is conditional.
+    const clearAppliedModelSelection = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput | undefined,
+    ) {
+      if (
+        input === undefined ||
+        input.event.type !== "provider_turn.updated" ||
+        input.event.providerTurn.status !== "running" ||
+        input.event.appliedModelSelection === undefined
+      ) {
+        return [];
+      }
+      const applied = input.event.appliedModelSelection;
+      const providerThreadId = input.event.providerTurn.providerThreadId;
+      const deferredThread = projections.getThread(input.threadId).pipe(
+        Effect.map((thread) =>
+          thread.liveModelSelectionUpdate?.status === "next-turn" &&
+          thread.activeProviderThreadId === providerThreadId &&
+          modelSelectionsEqual(thread.modelSelection, applied)
+            ? thread
+            : null,
+        ),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      );
+      const thread = yield* deferredThread;
+      if (thread === null) return [];
+      const event = yield* makeDomainEvent(input, {
+        type: "thread.model-selection-updated",
+        payload: { ...thread, liveModelSelectionUpdate: null },
+      });
+      return yield* eventSink
+        .write({
+          events: [event],
+          onlyIf: deferredThread.pipe(
+            Effect.map((current) => current !== null && sameAppThread(current, thread)),
+            Effect.orElseSucceed(() => false),
+          ),
+        })
+        .pipe(retryLockTimeout);
+    });
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
@@ -852,6 +873,19 @@ export const layer: Layer.Layer<
           },
           (effect, input) =>
             effect.pipe(
+              Effect.flatMap((storedEvents) =>
+                clearAppliedModelSelection(storedEvents.length === 0 ? undefined : input).pipe(
+                  Effect.map((cleared) => [...storedEvents, ...cleared]),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderEventPublishError({
+                        providerSessionId: input.providerSessionId,
+                        eventCount: 1,
+                        cause,
+                      }),
+                  ),
+                ),
+              ),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (
