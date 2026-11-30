@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -371,7 +372,16 @@ describe("ConnectionDriver", () => {
               }),
               Layer.mock(RpcSession.RpcSessionFactory)({
                 connect: () =>
-                  Effect.succeed({ ready: Effect.fail(transport) } as RpcSession.RpcSession),
+                  Effect.succeed({
+                    client: {} as RpcSession.RpcSession["client"],
+                    initialConfig: Effect.never,
+                    subscribeServerConfig: () => Stream.never,
+                    ready: Effect.fail(transport),
+                    probe: Effect.void,
+                    inboundFrames: Effect.succeed(0),
+                    awaitingReply: Effect.succeed(false),
+                    closed: Effect.never,
+                  } satisfies RpcSession.RpcSession),
               }),
               Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
                 rememberCheckedDescriptor: () => Effect.void,
