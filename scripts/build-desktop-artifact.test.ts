@@ -75,6 +75,7 @@ import {
   ReleasePackageManifestError,
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
+import { stagePstackPack } from "./lib/pstack-build.ts";
 import { pstackPackEntries } from "@t3tools/pstack";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -259,11 +260,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const serverDistDir = path.join(root, "dist");
         const stageAppDir = path.join(root, "app");
         const files = [
-          "UPSTREAM.json",
-          "upstream/.gitignore",
-          "upstream/skills/poteto-mode/scripts/bun.lock",
+          "pack.json",
+          "content/.gitignore",
+          "content/roles.json",
+          "content/skills/poteto-mode/scripts/bun.lock",
         ];
-        const testFixture = "upstream/skills/statechart/scripts/test/corpus/Counter/chart.mmd";
+        const testFixture = "content/skills/statechart/scripts/test/corpus/Counter/chart.mmd";
         const testFixturePath = path.join(serverDistDir, "pstack", testFixture);
         yield* fs.makeDirectory(path.dirname(testFixturePath), { recursive: true });
         yield* fs.writeFileString(testFixturePath, "test-only fixture");
@@ -306,7 +308,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const resource = { from: "apps/server/dist/pstack", to: "pstack" };
         assert.deepInclude(DESKTOP_EXTRA_RESOURCES, resource);
         assert.deepInclude(config.extraResources as unknown[], resource);
-        for (const file of ["UPSTREAM.json", "upstream/skills/poteto-mode/scripts/bun.lock"]) {
+        for (const file of ["pack.json", "content/skills/poteto-mode/scripts/bun.lock"]) {
           const packagedPath = `${resource.from}/${file}`;
           assert.isTrue(
             DESKTOP_FILE_EXCLUSIONS.some((glob) =>
@@ -1533,16 +1535,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const path = yield* Path.Path;
       const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
       const packagedPstackDir = path.join(fixture.packagedAppDir, "resources/pstack");
-      yield* fs.copy(
-        path.join(import.meta.dirname, "../packages/pstack/upstream"),
-        path.join(packagedPstackDir, "upstream"),
-      );
-      yield* fs.copy(
-        path.join(import.meta.dirname, "../packages/pstack/UPSTREAM.json"),
-        path.join(packagedPstackDir, "UPSTREAM.json"),
-      );
+      yield* stagePstackPack({
+        sourceRoot: path.join(import.meta.dirname, "../packages/pstack"),
+        outputDir: packagedPstackDir,
+      });
       yield* prunePackagedPstackTestFixtures(packagedPstackDir);
-      const scriptsDir = path.join(packagedPstackDir, "upstream/skills/statechart/scripts");
+      const scriptsDir = path.join(packagedPstackDir, "content/skills/statechart/scripts");
       assert.isFalse(yield* fs.exists(path.join(scriptsDir, "test")));
       assert.isTrue(yield* fs.exists(path.join(scriptsDir, "statechart.ts")));
       for (const { sourcePath } of pstackPackEntries(packagedPstackDir)) {

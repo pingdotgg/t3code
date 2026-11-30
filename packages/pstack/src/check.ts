@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - Pack inspection is synchronous and independent of the server runtime.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { fileFingerprint, packFiles, readManifest } from "./files.ts";
-import { parsePstackRoleDefaults } from "./roles.ts";
+import { packFiles, readManifest } from "./files.ts";
+import { pstackPackEntries } from "./index.ts";
+import { parsePstackRoleDefinitions } from "./roles.ts";
 
 // Adapted from cursor/plugins at 99b609a72323b70204eab407c622f436e858e112; native personas and aliases remain valid.
 const TERMS = [
@@ -44,7 +45,7 @@ const T3_TERMS = [
 
 export function checkPack(packageDir: string): ReadonlyArray<string> {
   const problems: string[] = [];
-  const upstream = NodePath.join(packageDir, "upstream");
+  const content = NodePath.join(packageDir, "content");
   const attempt = <T>(label: string, run: () => T): T | undefined => {
     try {
       return run();
@@ -53,31 +54,19 @@ export function checkPack(packageDir: string): ReadonlyArray<string> {
       return undefined;
     }
   };
-  const paths = attempt("upstream", () => packFiles(upstream)) ?? [];
-  const manifest = attempt("UPSTREAM.json", () => readManifest(packageDir));
-  if (manifest) {
-    const actual = new Set(paths);
-    for (const path of Object.keys(manifest.files)) {
-      if (!actual.has(path)) problems.push(`Missing upstream file: ${path}`);
-    }
-    for (const path of paths) {
-      const expected = manifest.files[path];
-      if (!expected) {
-        problems.push(`Unrecorded upstream file: ${path}`);
-        continue;
-      }
-      const fingerprint = attempt(path, () => fileFingerprint(NodePath.join(upstream, path)));
-      if (!fingerprint) continue;
-      if (fingerprint.sha256 !== expected.sha256) problems.push(`Hash mismatch: ${path}`);
-      if (fingerprint.executable !== expected.executable)
-        problems.push(`Executable flag mismatch: ${path}`);
-    }
-  }
+  const paths = attempt("content", () => packFiles(content)) ?? [];
+  const manifest = attempt("pack.json", () => readManifest(packageDir));
+  if (manifest && paths.length > 0) attempt("pack entries", () => pstackPackEntries(packageDir));
+  const roles = attempt("roles.json", () =>
+    parsePstackRoleDefinitions(NodeFS.readFileSync(NodePath.join(content, "roles.json"), "utf8")),
+  );
+  if (roles && roles.length !== 17)
+    problems.push(`Expected 17 role definitions, found ${roles.length}`);
 
   const skillTexts = paths
     .filter((path) => path.startsWith("skills/") && path.endsWith(".md"))
     .flatMap((path) => {
-      const text = attempt(path, () => NodeFS.readFileSync(NodePath.join(upstream, path), "utf8"));
+      const text = attempt(path, () => NodeFS.readFileSync(NodePath.join(content, path), "utf8"));
       if (text === undefined) return [];
       const skill = path.match(/^skills\/([^/]+)\/SKILL\.md$/)?.[1];
       if (skill) {
@@ -93,21 +82,16 @@ export function checkPack(packageDir: string): ReadonlyArray<string> {
       }
       return [{ path, text }];
     });
-  const setup = skillTexts.find(({ path }) => path === "skills/setup-pstack/SKILL.md");
-  const roles = parsePstackRoleDefaults(setup?.text ?? "");
-  if (roles.length !== 17) problems.push(`Expected 17 role defaults, found ${roles.length}`);
-  if (new Set(roles.map(({ label }) => label)).size !== roles.length)
-    problems.push("Duplicate role default labels");
+  if (!skillTexts.some(({ path }) => path === "skills/setup-pstack/SKILL.md"))
+    problems.push("Missing setup-pstack skill");
 
   for (const path of paths) {
-    if (/\.(?:png|jpe?g|gif|ico|woff2?|pdf)$/.test(path)) continue;
-    const text = attempt(path, () => NodeFS.readFileSync(NodePath.join(upstream, path), "utf8"));
+    if (path === "roles.json" || /\.(?:png|jpe?g|gif|ico|woff2?|pdf)$/.test(path)) continue;
+    const text = attempt(path, () => NodeFS.readFileSync(NodePath.join(content, path), "utf8"));
     if (text === undefined) continue;
     for (const [index, line] of text.split("\n").entries()) {
       for (const { key, re } of [...TERMS, ...T3_TERMS]) {
         if (!re.test(line)) continue;
-        if (["claude-", "grok-", "gpt-"].includes(key) && path === "skills/setup-pstack/SKILL.md")
-          continue;
         // The bundled GitHub reader retains bot protocol names and a status-only verdict helper.
         if (
           path.startsWith("skills/poteto-mode/scripts/watch-pr/") &&

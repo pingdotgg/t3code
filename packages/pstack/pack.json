@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "version": "0.15.49-t3code.1",
+  "executables": [
+    "skills/poteto-mode/scripts/check-plan.mjs",
+    "skills/poteto-mode/scripts/watch-pr/watch-pr",
+    "skills/poteto-mode/scripts/worktree-audit.sh",
+    "skills/show-me-your-work/scripts/log.sh",
+    "skills/statechart/scripts/statechart",
+    "skills/statechart/scripts/test/java.ts"
+  ]
+}

@@ -1,19 +1,29 @@
 # pstack for T3 Code
 
-T3 Code bundles the [native pstack-t3code port](https://github.com/ScriptedAlchemy/pstack-t3code)
-of Lauren Tan's pstack, under the [MIT license](upstream/LICENSE). `upstream/` is an unmodified
-snapshot of that repository's `plugins/pstack/`, including `automate-maintainer` and `automate-team`.
-The skills use T3 Code tools directly; no harness adapter is needed.
+T3 Code owns its pstack skills, playbooks, personas, and helpers in `content/`. They use T3's
+composer, provider routing, and delegation directly. Changes belong in this repository,
+including changes to `automate-maintainer` and `automate-team`.
 
-From the repository root, with a clean pstack-t3code checkout:
+The pack derives from [Lauren Tan's pstack](https://github.com/cursor/plugins/tree/main/pstack)
+under the [MIT license](content/LICENSE). `content/UPSTREAM.json` records the reviewed upstream
+revision for attribution and future comparisons. It does not control which native files ship or
+whether an edited pack is refreshed.
+
+Edit `content/` and the native runtime together. `content/roles.json` defines role defaults;
+setup instructions do not define executable configuration through Markdown formatting.
+`pack.json` records the pack format, version, and executable helpers so archive extraction
+cannot silently remove their executable permissions. Runtime identity comes from the actual
+delivered content, including file paths and executable flags.
+
+From the repository root:
 
 ```sh
-vp run pstack:sync /path/to/pstack-t3code
 vp test run packages/pstack
+vp test run apps/server/src/pstack
 ```
 
-Only the sync command writes `upstream/` and `UPSTREAM.json`. It copies tracked pack files,
-records the source repository, commit, subtree hash, version, file hashes and executable flags,
-then validates native content, skill names, and role defaults. Ignored helper dependencies stay
-out of the snapshot. The port's `UPDATING.md` describes how to bring changes from the original
-pstack into the native source before syncing it here.
+Review upstream changes against the recorded revision and apply the relevant changes directly
+to this package. Preserve native tool contracts, provider choices, and custom skills; review new
+host-specific instructions before adopting them. Update the provenance only after that review.
+Builds and runtime use the committed native content without another repository checkout,
+content-rewriting pass, or network fetch.

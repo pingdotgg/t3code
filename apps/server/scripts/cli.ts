@@ -12,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
 import { stageProjectMemory } from "../../../scripts/lib/project-memory-build.ts";
+import { stagePstackPack } from "../../../scripts/lib/pstack-build.ts";
 import { injectLinuxArm64Sea } from "../../../scripts/lib/linux-arm64-sea.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -95,12 +96,10 @@ const buildCmd = Command.make(
         outputDir: path.join(serverDir, "dist/project-memory"),
       });
 
-      const pstackSource = path.join(repoRoot, "packages/pstack");
-      const pstackTarget = path.join(serverDir, "dist/pstack");
-      yield* fs.makeDirectory(pstackTarget, { recursive: true });
-      for (const entry of ["upstream", "UPSTREAM.json"]) {
-        yield* fs.copy(path.join(pstackSource, entry), path.join(pstackTarget, entry));
-      }
+      yield* stagePstackPack({
+        sourceRoot: path.join(repoRoot, "packages/pstack"),
+        outputDir: path.join(serverDir, "dist/pstack"),
+      });
       yield* Effect.log("[cli] Bundled pstack into dist/pstack");
 
       const webDist = path.join(repoRoot, "apps/web/dist");

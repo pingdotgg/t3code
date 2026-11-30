@@ -3191,7 +3191,7 @@ export const prunePackagedPstackTestFixtures = Effect.fn("prunePackagedPstackTes
   function* (pstackDir: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const fixtureDir = path.join(pstackDir, "upstream", PSTACK_PACKAGED_PRUNED_DIR);
+    const fixtureDir = path.join(pstackDir, "content", PSTACK_PACKAGED_PRUNED_DIR);
     yield* fs.remove(fixtureDir, { recursive: true, force: true });
   },
 );

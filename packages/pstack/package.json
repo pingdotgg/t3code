@@ -13,6 +13,9 @@
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run"
   },
+  "dependencies": {
+    "effect": "catalog:"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "vite-plus": "catalog:"

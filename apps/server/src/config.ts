@@ -311,9 +311,18 @@ export const resolvePstackSourceRoot = Effect.fn("ServerConfig.resolvePstackSour
     const fs = yield* FileSystem.FileSystem;
     const environment = yield* HostProcess.Environment;
     const override = environment[PSTACK_SOURCE_ROOT_ENV];
-    if (override && (yield* fs.exists(join(override, "UPSTREAM.json")))) return resolve(override);
+    if (
+      override &&
+      (yield* fs.exists(join(override, "pack.json"))) &&
+      (yield* fs.exists(join(override, "content")))
+    )
+      return resolve(override);
     const bundled = resolve(join(import.meta.dirname, "pstack"));
-    if (yield* fs.exists(join(bundled, "UPSTREAM.json"))) return bundled;
+    if (
+      (yield* fs.exists(join(bundled, "pack.json"))) &&
+      (yield* fs.exists(join(bundled, "content")))
+    )
+      return bundled;
     return resolve(join(import.meta.dirname, "../../../packages/pstack"));
   },
 );

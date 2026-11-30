@@ -5,9 +5,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { checkPack } from "./check.ts";
-import { fileFingerprint, packFiles, readManifest, type UpstreamManifest } from "./files.ts";
+import { packFiles } from "./files.ts";
 import {
-  parsePstackRoleDefaults,
   pstackContentHash,
   pstackPackEntries,
   PSTACK_PACKAGED_PRUNED_DIR,
@@ -23,92 +22,89 @@ function fixture() {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, path)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(root, path), text);
   };
-  const seal = () => {
-    const manifest: UpstreamManifest = {
-      repository: "https://github.com/ScriptedAlchemy/pstack-t3code",
-      commit: "a".repeat(40),
-      subtreeHash: "b".repeat(40),
-      version: "1.0.0",
-      files: Object.fromEntries(
-        packFiles(NodePath.join(root, "upstream")).map((path) => [
-          path,
-          fileFingerprint(NodePath.join(root, "upstream", path)),
-        ]),
-      ),
-    };
-    write("UPSTREAM.json", `${JSON.stringify(manifest)}\n`);
-  };
   write(
-    "upstream/skills/setup-pstack/SKILL.md",
-    `---\nname: setup-pstack\n---\n### 5. Write the rule\n\n\`\`\`\n---\ndescription: roles\nalwaysApply: true\n---\n# budget: large\n${Array.from({ length: 17 }, (_, index) => `role ${index}: inherit-parent`).join("\n")}\n\`\`\`\n### 6. Confirm\n`,
+    "pack.json",
+    JSON.stringify({ schemaVersion: 1, version: "1.0.0", executables: ["helper.sh"] }),
   );
-  write("upstream/README.md", "# Native T3 Code pack\n");
-  write("upstream/helper.sh", "#!/bin/sh\nexit 0\n");
-  NodeFS.chmodSync(NodePath.join(root, "upstream/helper.sh"), 0o755);
-  seal();
+  write(
+    "content/roles.json",
+    NodeFS.readFileSync(NodePath.join(packageDir, "content/roles.json"), "utf8"),
+  );
+  write(
+    "content/skills/setup-pstack/SKILL.md",
+    "---\nname: setup-pstack\n---\n# Setup\nRead roles.json.\n",
+  );
+  write("content/README.md", "# Native T3 Code pack\n");
+  write("content/helper.sh", "#!/bin/sh\nexit 0\n");
+  NodeFS.chmodSync(NodePath.join(root, "content/helper.sh"), 0o755);
   return {
     root,
     write,
-    seal,
     [Symbol.dispose]: () => NodeFS.rmSync(root, { recursive: true, force: true }),
   };
 }
 
 describe("checkPack", () => {
-  it("checks the shipped native snapshot", () => {
+  it("validates the shipped native pack", () => {
     expect(checkPack(packageDir)).toEqual([]);
   });
 
-  it("accepts a complete fixture", () => {
+  it("accepts native edits and additions without an external snapshot inventory", () => {
     using pack = fixture();
+    pack.write("content/README.md", "# Updated in T3\n");
+    pack.write("content/skills/new-skill/SKILL.md", "---\nname: new-skill\n---\n# New skill\n");
     expect(checkPack(pack.root)).toEqual([]);
   });
 
-  it("reports all missing, extra, modified, and non-executable files", () => {
+  it.each([
+    "missing",
+    "invalid JSON",
+    "invalid metadata",
+    "invalid executable",
+    "duplicate executable",
+  ])("reports a manifest with %s", (kind) => {
     using pack = fixture();
-    pack.write("upstream/helper.sh", "changed\n");
-    NodeFS.chmodSync(NodePath.join(pack.root, "upstream/helper.sh"), 0o644);
-    pack.write("upstream/extra.md", "extra\n");
-    NodeFS.rmSync(NodePath.join(pack.root, "upstream/README.md"));
-    expect(checkPack(pack.root)).toEqual(
-      expect.arrayContaining([
-        "Missing upstream file: README.md",
-        "Unrecorded upstream file: extra.md",
-        "Hash mismatch: helper.sh",
-        "Executable flag mismatch: helper.sh",
-      ]),
+    if (kind === "missing") NodeFS.rmSync(NodePath.join(pack.root, "pack.json"));
+    else if (kind === "invalid JSON") pack.write("pack.json", "{");
+    else if (kind === "invalid metadata") pack.write("pack.json", "{}");
+    else
+      pack.write(
+        "pack.json",
+        JSON.stringify({
+          schemaVersion: 1,
+          version: "1.0.0",
+          executables:
+            kind === "invalid executable" ? ["../helper.sh"] : ["helper.sh", "helper.sh"],
+        }),
+      );
+    expect(checkPack(pack.root).some((problem) => problem.startsWith("pack.json:"))).toBe(true);
+  });
+
+  it("requires declared runtime executables to be present", () => {
+    using pack = fixture();
+    NodeFS.rmSync(NodePath.join(pack.root, "content/helper.sh"));
+    expect(checkPack(pack.root)).toContain("pack entries: Missing pstack executable: helper.sh");
+  });
+
+  it("reports missing content and structured roles without throwing", () => {
+    using pack = fixture();
+    NodeFS.rmSync(NodePath.join(pack.root, "content"), { recursive: true });
+    const problems = checkPack(pack.root);
+    expect(problems.some((problem) => problem.startsWith("content:"))).toBe(true);
+    expect(problems.some((problem) => problem.startsWith("roles.json:"))).toBe(true);
+  });
+
+  it("rejects content that shadows the native manifest", () => {
+    using pack = fixture();
+    pack.write("content/pack.json", "{}");
+    expect(checkPack(pack.root)).toContain(
+      "pack entries: content/pack.json is reserved for pack metadata",
     );
   });
 
-  it.each(["missing", "invalid JSON", "invalid metadata", "invalid file entry"])(
-    "reports an %s manifest",
-    (kind) => {
-      using pack = fixture();
-      if (kind === "missing") NodeFS.rmSync(NodePath.join(pack.root, "UPSTREAM.json"));
-      else if (kind === "invalid JSON") pack.write("UPSTREAM.json", "{");
-      else if (kind === "invalid metadata") pack.write("UPSTREAM.json", "{}");
-      else {
-        const text = NodeFS.readFileSync(NodePath.join(pack.root, "UPSTREAM.json"), "utf8");
-        pack.write("UPSTREAM.json", text.replace('"helper.sh"', '"../helper.sh"'));
-      }
-      expect(checkPack(pack.root).some((problem) => problem.startsWith("UPSTREAM.json:"))).toBe(
-        true,
-      );
-    },
-  );
-
-  it("reports missing source without throwing", () => {
+  it("requires skill frontmatter names to match their folders", () => {
     using pack = fixture();
-    NodeFS.rmSync(NodePath.join(pack.root, "upstream"), { recursive: true });
-    const problems = checkPack(pack.root);
-    expect(problems.some((problem) => problem.startsWith("upstream:"))).toBe(true);
-    expect(problems).toContain("Expected 17 role defaults, found 0");
-  });
-
-  it("requires each skill's frontmatter name to match its folder", () => {
-    using pack = fixture();
-    pack.write("upstream/skills/wrong/SKILL.md", "---\nname: other\n---\n# Wrong\n");
-    pack.seal();
+    pack.write("content/skills/wrong/SKILL.md", "---\nname: other\n---\n# Wrong\n");
     expect(checkPack(pack.root)).toEqual([
       'Frontmatter name mismatch: skills/wrong/SKILL.md has "other", expected wrong',
     ]);
@@ -143,144 +139,148 @@ describe("checkPack", () => {
     "grok-4.7",
     "claude-opus-5-5",
     "grok-4.7-fast",
-  ])("rejects non-native pack content %s", (term) => {
+  ])("rejects non-native pack instructions %s", (term) => {
     using pack = fixture();
-    pack.write("upstream/guide.md", `Use ${term}.\n`);
-    pack.seal();
+    pack.write("content/guide.md", `Use ${term}.\n`);
     expect(checkPack(pack.root)).toEqual(
       expect.arrayContaining([expect.stringMatching(/^Non-native term .+: guide\.md:1$/)]),
     );
   });
 
-  it("checks helper source and permits native personas, defaults, and status-only verdicts", () => {
+  it("permits native personas, structured defaults, and status-only verdicts", () => {
     using pack = fixture();
     pack.write(
-      "upstream/README.md",
+      "content/README.md",
       "poteto-agent comment-sicko inherit-parent\nwatch-pr --status-only\n",
     );
-    pack.write(
-      "upstream/skills/poteto-mode/scripts/watch-pr/github.ts",
-      "function isBugbot() {}\n",
-    );
-    pack.write("upstream/helper.ts", 'import { check } from "./passes/loop-check.ts";\n');
-    pack.seal();
+    pack.write("content/skills/poteto-mode/scripts/watch-pr/github.ts", "function isBugbot() {}\n");
+    pack.write("content/helper.ts", 'import { check } from "./passes/loop-check.ts";\n');
     expect(checkPack(pack.root)).toEqual([]);
-    pack.write("upstream/helper.sh", "AskQuestion\n");
-    pack.seal();
-    expect(checkPack(pack.root)).toEqual(["Non-native term `AskQuestion`: helper.sh:1"]);
   });
 
-  it("requires 17 distinct role defaults", () => {
+  it("keeps role definitions independent of setup prose and section order", () => {
     using pack = fixture();
-    const path = "upstream/skills/setup-pstack/SKILL.md";
-    const original = NodeFS.readFileSync(NodePath.join(pack.root, path), "utf8");
-    pack.write(path, original.replace("role 16: inherit-parent\n", ""));
-    pack.seal();
-    expect(checkPack(pack.root)).toEqual(["Expected 17 role defaults, found 16"]);
-    pack.write(path, original.replace("role 16:", "role 15:"));
-    pack.seal();
-    expect(checkPack(pack.root)).toEqual(["Duplicate role default labels"]);
+    pack.write(
+      "content/skills/setup-pstack/SKILL.md",
+      "---\nname: setup-pstack\n---\n# Rewritten setup\n### 9. Choices\nRead roles.json.\n",
+    );
+    expect(checkPack(pack.root)).toEqual([]);
+    pack.write("content/roles.json", "{}");
+    expect(checkPack(pack.root).some((problem) => problem.startsWith("roles.json:"))).toBe(true);
+  });
+
+  it("treats structured model IDs literally instead of inferring host or speed instructions", () => {
+    using pack = fixture();
+    const rolesPath = NodePath.join(pack.root, "content/roles.json");
+    const manifest = JSON.parse(NodeFS.readFileSync(rolesPath, "utf8"));
+    manifest.roles[0].defaults = [{ kind: "model", model: "provider/custom-fast" }];
+    pack.write("content/roles.json", JSON.stringify(manifest));
+    expect(checkPack(pack.root)).toEqual([]);
   });
 });
 
-describe("pack interface", () => {
-  it("omits gitignore metadata and desktop-pruned fixtures from delivery while verifying upstream bytes", () => {
+describe("native pack delivery", () => {
+  it("discovers new skills and removes deleted files without pin updates", () => {
     using pack = fixture();
-    pack.write("upstream/.gitignore", "node_modules/\n");
-    pack.write("upstream/skills/.gitignore", "local/\n");
-    pack.write("upstream/skills/bun.lock", "lockfile\n");
-    pack.write("upstream/skills/statechart/scripts/statechart.ts", "export {};\n");
-    pack.write("upstream/skills/statechart/scripts/test/chart.test.ts", "test\n");
-    pack.seal();
-    expect(checkPack(pack.root)).toEqual([]);
-    const paths = pstackPackEntries(pack.root).map(({ packPath }) => packPath);
-    expect(paths).not.toContain(".gitignore");
-    expect(paths).not.toContain("skills/.gitignore");
-    expect(paths).toContain("skills/bun.lock");
-    expect(paths).toContain("skills/statechart/scripts/statechart.ts");
-    expect(paths).not.toContain("skills/statechart/scripts/test/chart.test.ts");
-    pack.write("upstream/.gitignore", "changed\n");
-    expect(checkPack(pack.root)).toContain("Hash mismatch: .gitignore");
-    NodeFS.rmSync(NodePath.join(pack.root, "upstream/.gitignore"));
-    expect(checkPack(pack.root)).toContain("Missing upstream file: .gitignore");
-    expect(() => pstackPackEntries(pack.root)).not.toThrow();
-  });
-
-  it("delivers a complete pack when packaging pruned the statechart test corpus", () => {
-    using pack = fixture();
-    pack.write("upstream/skills/statechart/scripts/statechart.ts", "export {};\n");
-    pack.write(`upstream/${PSTACK_PACKAGED_PRUNED_DIR}/corpus/Counter/chart.mmd`, "chart\n");
-    pack.seal();
-    expect(checkPack(pack.root)).toEqual([]);
-    NodeFS.rmSync(NodePath.join(pack.root, "upstream", PSTACK_PACKAGED_PRUNED_DIR), {
-      recursive: true,
-    });
-    const entries = pstackPackEntries(pack.root);
-    expect(entries.map(({ packPath }) => packPath)).toContain(
-      "skills/statechart/scripts/statechart.ts",
+    const initial = pstackContentHash(pack.root);
+    pack.write("content/skills/new-skill/SKILL.md", "---\nname: new-skill\n---\n# New skill\n");
+    const added = pstackContentHash(pack.root);
+    expect(added).not.toBe(initial);
+    expect(pstackPackEntries(pack.root).map(({ packPath }) => packPath)).toContain(
+      "skills/new-skill/SKILL.md",
     );
-    expect(entries.filter(({ sourcePath }) => !NodeFS.existsSync(sourcePath))).toEqual([]);
+    NodeFS.rmSync(NodePath.join(pack.root, "content/skills/new-skill"), { recursive: true });
+    expect(pstackContentHash(pack.root)).toBe(initial);
   });
 
-  it("prunes a corpus the shipped snapshot actually carries", () => {
-    const pruned = (packPath: string) => packPath.startsWith(`${PSTACK_PACKAGED_PRUNED_DIR}/`);
-    expect(Object.keys(readManifest(packageDir).files).some(pruned)).toBe(true);
-    expect(pstackPackEntries(packageDir).some(({ packPath }) => pruned(packPath))).toBe(false);
-  });
-
-  it("invalidates the delivery stamp from the adapter layout", () => {
+  it("invalidates a delivery stamp when authored bytes change", () => {
     using pack = fixture();
-    expect(pstackContentHash(pack.root)).not.toBe(pstackContentHash(pack.root, 2));
+    const initial = pstackContentHash(pack.root);
+    pack.write("content/README.md", "# Edited directly in T3\n");
+    expect(pstackContentHash(pack.root)).not.toBe(initial);
+    expect(pstackContentHash(pack.root)).toMatch(/^[a-f0-9]{16}$/);
+    expect(pstackContentHash(pack.root, PSTACK_LAYOUT_VERSION + 1)).not.toBe(
+      pstackContentHash(pack.root),
+    );
   });
 
-  it("uses manifest executable flags despite archive modes and keeps T3 files non-executable", () => {
+  it("excludes installed dependencies, logs, and pruned fixtures from delivery and identity", () => {
     using pack = fixture();
-    NodeFS.chmodSync(NodePath.join(pack.root, "upstream/helper.sh"), 0o644);
-    NodeFS.chmodSync(NodePath.join(pack.root, "UPSTREAM.json"), 0o755);
-    const entries = pstackPackEntries(pack.root);
-    expect(entries).toContainEqual({
-      packPath: "helper.sh",
-      sourcePath: NodePath.join(pack.root, "upstream/helper.sh"),
-      executable: true,
-    });
-    expect(entries).toContainEqual({
-      packPath: "UPSTREAM.json",
-      sourcePath: NodePath.join(pack.root, "UPSTREAM.json"),
-      executable: false,
-    });
-    expect(entries).toHaveLength(4);
+    const initial = pstackContentHash(pack.root);
+    pack.write("content/.gitignore", "node_modules/\n");
+    pack.write("content/skills/.gitignore", "local/\n");
+    pack.write("content/skills/helper/node_modules/dependency/index.js", "export default 1;\n");
+    pack.write("content/skills/helper/build.log", "local output\n");
+    pack.write(`content/${PSTACK_PACKAGED_PRUNED_DIR}/corpus/Counter/chart.mmd`, "chart\n");
+    expect(pstackContentHash(pack.root)).toBe(initial);
+    const paths = pstackPackEntries(pack.root).map(({ packPath }) => packPath);
+    expect(
+      paths.some(
+        (path) =>
+          path.includes("node_modules") || path.endsWith(".gitignore") || path.endsWith(".log"),
+      ),
+    ).toBe(false);
+    expect(paths.some((path) => path.startsWith(`${PSTACK_PACKAGED_PRUNED_DIR}/`))).toBe(false);
+  });
+
+  it("keeps locked helper dependencies and runtime entrypoints", () => {
+    using pack = fixture();
+    pack.write("content/skills/helper/bun.lock", "lockfile\n");
+    pack.write("content/skills/statechart/scripts/statechart.ts", "export {};\n");
+    expect(pstackPackEntries(pack.root).map(({ packPath }) => packPath)).toEqual(
+      expect.arrayContaining(["skills/helper/bun.lock", "skills/statechart/scripts/statechart.ts"]),
+    );
+  });
+
+  it("uses explicit executable metadata when archives lose file modes", () => {
+    using pack = fixture();
+    const initial = pstackContentHash(pack.root);
+    NodeFS.chmodSync(NodePath.join(pack.root, "content/helper.sh"), 0o644);
+    NodeFS.chmodSync(NodePath.join(pack.root, "pack.json"), 0o755);
+    expect(pstackContentHash(pack.root)).toBe(initial);
+    expect(pstackPackEntries(pack.root)).toEqual(
+      expect.arrayContaining([
+        {
+          packPath: "helper.sh",
+          sourcePath: NodePath.join(pack.root, "content/helper.sh"),
+          executable: true,
+        },
+        {
+          packPath: "pack.json",
+          sourcePath: NodePath.join(pack.root, "pack.json"),
+          executable: false,
+        },
+      ]),
+    );
+    pack.write(
+      "pack.json",
+      JSON.stringify({ schemaVersion: 1, version: "1.0.0", executables: [] }),
+    );
+    expect(pstackContentHash(pack.root)).not.toBe(initial);
     expect(PSTACK_SKILL_PREFIX).toBe("pstack:");
   });
 
-  it("keys content by the layout version and native subtree", () => {
+  it("has identical identity after packaging prunes source-only test executables", () => {
     using pack = fixture();
-    const hash = pstackContentHash(pack.root);
-    expect(hash).toMatch(/^[a-f0-9]{16}$/);
-    expect(pstackContentHash(pack.root)).toBe(hash);
-    expect(pstackContentHash(pack.root, PSTACK_LAYOUT_VERSION + 1)).not.toBe(hash);
-    const manifest = NodeFS.readFileSync(NodePath.join(pack.root, "UPSTREAM.json"), "utf8");
-    pack.write("UPSTREAM.json", manifest.replace("a".repeat(40), "c".repeat(40)));
-    expect(pstackContentHash(pack.root)).toBe(hash);
-    pack.write("UPSTREAM.json", manifest.replace("b".repeat(40), "d".repeat(40)));
-    expect(pstackContentHash(pack.root)).not.toBe(hash);
+    const testPath = `${PSTACK_PACKAGED_PRUNED_DIR}/java.ts`;
+    pack.write(`content/${testPath}`, "export {};\n");
+    pack.write(
+      "pack.json",
+      JSON.stringify({ schemaVersion: 1, version: "1.0.0", executables: ["helper.sh", testPath] }),
+    );
+    const initial = pstackContentHash(pack.root);
+    NodeFS.rmSync(NodePath.join(pack.root, "content", PSTACK_PACKAGED_PRUNED_DIR), {
+      recursive: true,
+    });
+    expect(pstackContentHash(pack.root)).toBe(initial);
+    expect(
+      pstackPackEntries(pack.root).filter(({ sourcePath }) => !NodeFS.existsSync(sourcePath)),
+    ).toEqual([]);
   });
 
-  it("derives all roles from upstream step 5, preserving comma-bearing labels", () => {
-    const markdown = NodeFS.readFileSync(
-      NodePath.join(packageDir, "upstream/skills/setup-pstack/SKILL.md"),
-      "utf8",
-    );
-    const roles = parsePstackRoleDefaults(markdown);
-    expect(roles).toHaveLength(17);
-    expect(roles[0]).toEqual({
-      label: "feature, refactoring",
-      defaultValue: "claude-opus-5-5-xhigh",
-    });
-    expect(roles.find(({ label }) => label === "architect runners")).toEqual({
-      label: "architect runners",
-      defaultValue: "claude-opus-5-5-xhigh, grok-4.7-xhigh",
-    });
-    expect(parsePstackRoleDefaults(markdown.replaceAll("\n", "\r\n"))).toEqual(roles);
-    expect(parsePstackRoleDefaults("### 4. Other\n```\nignore: value\n```\n")).toEqual([]);
+  it("retains the upstream test corpus in source while omitting it from delivery", () => {
+    const pruned = (packPath: string) => packPath.startsWith(`${PSTACK_PACKAGED_PRUNED_DIR}/`);
+    expect(packFiles(NodePath.join(packageDir, "content")).some(pruned)).toBe(true);
+    expect(pstackPackEntries(packageDir).some(({ packPath }) => pruned(packPath))).toBe(false);
   });
 });

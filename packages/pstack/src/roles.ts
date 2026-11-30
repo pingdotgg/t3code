@@ -1,30 +1,41 @@
-export const PSTACK_PANEL_ROLES: ReadonlySet<string> = new Set([
-  "arena runners",
-  "architect runners",
-  "interrogate reviewers",
+import * as Schema from "effect/Schema";
+
+const DefaultSeat = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("inherit") }),
+  Schema.Struct({
+    kind: Schema.Literal("model"),
+    model: Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(/^[^\s,#]+$/)),
+    effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  }),
 ]);
 
-export interface PstackRoleDefault {
-  readonly label: string;
-  readonly defaultValue: string;
-}
+const RoleDefinition = Schema.Struct({
+  label: Schema.String.check(
+    Schema.isNonEmpty(),
+    Schema.isTrimmed(),
+    Schema.isPattern(/^[^\r\n:#]+$/),
+  ),
+  kind: Schema.Literals(["panel", "pool"]),
+  defaults: Schema.Array(DefaultSeat).check(Schema.isMinLength(1)),
+});
 
-export function parsePstackRoleDefaults(
-  setupSkillMarkdown: string,
-): ReadonlyArray<PstackRoleDefault> {
-  const step = setupSkillMarkdown
-    .replaceAll("\r\n", "\n")
-    .match(/^### 5\.[^\n]*\n([\s\S]*?)(?=^### |$(?![\s\S]))/m)?.[1];
-  const block = step?.match(/^```[^\n]*\n([\s\S]*?)^```/m)?.[1];
-  if (block === undefined) return [];
-  return block
-    .replace(/^---\n[\s\S]*?\n---\n/, "")
-    .split("\n")
-    .flatMap((line) => {
-      const match = line.trim().match(/^([^#][^:]*):\s*(\S.*)$/);
-      if (!match) return [];
-      const label = match[1]!.trim();
-      const defaultValue = match[2]!.trim();
-      return [{ label, defaultValue }];
-    });
+const RoleManifest = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  roles: Schema.Array(RoleDefinition).check(
+    Schema.isMinLength(1),
+    Schema.makeFilter((roles) => new Set(roles.map((role) => role.label)).size === roles.length, {
+      message: "Role labels must be unique",
+    }),
+  ),
+});
+
+export type PstackDefaultSeat = typeof DefaultSeat.Type;
+export type PstackRoleDefinition = typeof RoleDefinition.Type;
+
+const decodeRoleManifest = Schema.decodeUnknownSync(Schema.fromJsonString(RoleManifest), {
+  onExcessProperty: "error",
+});
+
+export function parsePstackRoleDefinitions(json: string): ReadonlyArray<PstackRoleDefinition> {
+  return decodeRoleManifest(json).roles;
 }
