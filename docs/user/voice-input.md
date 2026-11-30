@@ -18,7 +18,7 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 
 ### Local models on iPhone
 
-Open **Settings → Voice → This device → Local model**, then download and select a model to dictate offline. The picker shows benchmark accuracy by language and offers downloads that fit the app's available memory. Models with language detection identify the spoken language. Other models use a supported device language when available.
+Open **Settings → Voice → This device**. Tap **Local model** or the name of the selected model. Download and select a model to dictate offline. The picker shows benchmark accuracy by language and offers downloads that fit the app's available memory. Models with language detection identify the spoken language. Other models use a supported device language when available.
 
 Swipe left on a downloaded model to remove it. Choose **Apple Speech** in **Settings → Voice** to switch back.
 

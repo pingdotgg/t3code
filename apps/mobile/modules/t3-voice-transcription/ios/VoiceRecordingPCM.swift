@@ -2,6 +2,8 @@ import AudioToolbox
 import Foundation
 
 enum VoiceRecordingPCM {
+  static let sampleRate = 16_000
+
   static func signed16(file: URL) throws -> Data {
     var pcm = Data()
     try read(file: file, zero: Int16(0), flags: kAudioFormatFlagIsSignedInteger) {
@@ -31,7 +33,6 @@ enum VoiceRecordingPCM {
     guard let file = opened else { throw CocoaError(.fileReadCorruptFile) }
     defer { ExtAudioFileDispose(file) }
 
-    let sampleRate = 16_000
     let bytesPerSample = UInt32(MemoryLayout<Sample>.stride)
     var format = AudioStreamBasicDescription(
       mSampleRate: Double(sampleRate), mFormatID: kAudioFormatLinearPCM,

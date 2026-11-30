@@ -12,6 +12,7 @@ import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
+import { hasDeviceSpeechMethodSelection } from "../../native/deviceSpeechModels";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
@@ -332,7 +333,9 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
-        {!grant && !sheetEnvironment && Platform.OS === "ios" ? <DeviceVoiceEngineSection /> : null}
+        {!grant && !sheetEnvironment && hasDeviceSpeechMethodSelection ? (
+          <DeviceVoiceEngineSection />
+        ) : null}
         {!grant && Platform.OS === "android" && transcriber === null ? (
           <Text className="px-2 text-sm text-foreground-muted">
             {m(

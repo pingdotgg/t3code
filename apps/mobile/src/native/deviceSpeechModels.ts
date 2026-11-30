@@ -62,6 +62,7 @@ const native =
   Platform.OS === "ios"
     ? requireOptionalNativeModule<DeviceSpeechModule>("T3VoiceTranscription")
     : null;
+export const hasDeviceSpeechMethodSelection = native !== null;
 export const deviceSpeechCatalog = Option.getOrElse(
   Schema.decodeUnknownOption(Schema.Array(Model))(native?.getDeviceSpeechCatalog?.()),
   () => [],
