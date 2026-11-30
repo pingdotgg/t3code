@@ -512,6 +512,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
+  it("pastes once when a synthetic Cmd+V releases V before its clipboard read resolves", async () => {
+    const harness = createHarness();
+    const read = Promise.resolve("echo hi");
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { readText: () => read },
+    });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    // Dictation tools post keydown and keyup back to back; Chromium's paste follows.
+    key(surface, "v", "KeyV", { metaKey: true });
+    key(surface, "v", "KeyV", { metaKey: true }, "keyup");
+    await read;
+    paste(surface, "echo hi");
+
+    expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
   it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
     "accepts a later identical menu paste after %s",
     async (end) => {
