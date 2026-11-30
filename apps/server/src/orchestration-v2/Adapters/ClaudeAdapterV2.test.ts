@@ -16112,6 +16112,106 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("a wake turn survives an unanswered live selection change", () =>
+    Effect.gen(function* () {
+      let answeredOnce = false;
+      const setModelEntered = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        setModel: () =>
+          Effect.suspend(() => {
+            if (answeredOnce) return Effect.void;
+            answeredOnce = true;
+            return Deferred.succeed(setModelEntered, undefined).pipe(Effect.andThen(Effect.never));
+          }),
+      });
+      const now = yield* DateTime.now;
+      const opus = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      } satisfies ModelSelection;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-wake-model-unanswered"),
+          text: "Run the sleep in the background.",
+          attachments: [],
+          modelSelection: opus,
+        }),
+      );
+      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+      yield* Queue.offer(harness.sdkMessages, wakeNotification);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000000284",
+          text: "Kicked off.",
+        }),
+      );
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.offerAndWait(wakeAssistant);
+      yield* harness.awaitContinuation(1);
+      // The CLI never answers the model change, so the wake turn waits out the deadline.
+      const wakeTurn = yield* Effect.forkChild(
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-wake-model-unanswered-2"),
+            text: "Background task completed.",
+            attachments: [],
+            providerTurnOrdinal: 2,
+            messageCreatedBy: "agent",
+            messageCreationSource: "provider",
+            modelSelection: { ...opus, model: "claude-sonnet-4-6" },
+          }),
+        ),
+      );
+      yield* Deferred.await(setModelEntered);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(wakeTurn);
+      yield* harness.offerAndWait(wakeResult);
+      yield* harness.awaitTerminal(2);
+      assert.equal(harness.terminalEvents()[1]?.status, "completed");
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+
+      // The unanswered change cleared the live identity, so the next turn resends the model.
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-wake-model-unanswered-3"),
+          text: "Run the build again.",
+          attachments: [],
+          providerTurnOrdinal: 3,
+          modelSelection: { ...opus, model: "claude-sonnet-4-6" },
+        }),
+      );
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(3);
+      assert.deepEqual(harness.liveSelectionChanges, [
+        { model: "claude-sonnet-4-6" },
+        { model: "claude-sonnet-4-6" },
+        { effortLevel: "high", fastMode: null, ultracode: null },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([{ emptyResult: true }, { emptyResult: false }])(
     "an early wakeup after an idle task notification releases its hold (empty result: $emptyResult)",
     ({ emptyResult }) =>

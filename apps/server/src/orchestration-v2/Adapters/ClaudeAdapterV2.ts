@@ -405,6 +405,8 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// A wake turn waits at most this long for the CLI to apply a changed model selection.
+const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
 const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 // The process group is killed on exit, so its stderr closes promptly.
@@ -14225,9 +14227,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (existing.selection.apiModelId === continuationSelection.apiModelId ||
                 existing.openedPermissionMode === queryPolicy.permissionMode)
             ) {
-              // The wake is already in flight on the process's model; a failed apply must not
-              // cost it. The cleared identity makes the next turn retry.
+              // The wake is already in flight on the process's model; a failed or unanswered
+              // apply must not cost it. The cleared identity makes the next turn retry.
               yield* applySelectionLive(existing, continuationSelection).pipe(
+                Effect.timeoutOrElse({
+                  duration: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
+                  orElse: () =>
+                    Effect.sync(() => {
+                      existing.selection = { ...existing.selection, queryIdentity: "" };
+                    }).pipe(
+                      Effect.andThen(
+                        Effect.logWarning("orchestration-v2.claude-live-selection-timeout", {
+                          threadId: turnInput.threadId,
+                          nativeThreadId,
+                          timeoutMs: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
+                        }),
+                      ),
+                    ),
+                }),
                 Effect.catch((cause) =>
                   Effect.logWarning("orchestration-v2.claude-live-selection-failed", { cause }),
                 ),
