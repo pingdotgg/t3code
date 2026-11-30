@@ -190,31 +190,36 @@ function SidebarRowLayoutEditor() {
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
-  const removeEscapeListener = useRef<(() => void) | null>(null);
   const sensors = useSensors(
     useSensor(SidebarPointerSensor, {
       distance: 4,
       onAttach: (sensor) => {
-        // Cancel before the dialog or a focused tooltip can consume Escape.
-        const cancelOnEscape = (event: KeyboardEvent) => {
-          if (event.key !== "Escape" || dragRef.current === null) return;
-          event.preventDefault();
-          event.stopPropagation();
-          sensor.cancel();
-        };
-        window.addEventListener("keydown", cancelOnEscape, true);
-        removeEscapeListener.current = () =>
-          window.removeEventListener("keydown", cancelOnEscape, true);
+        sensorRef.current = sensor;
       },
       onFinish: () => {
-        removeEscapeListener.current?.();
-        removeEscapeListener.current = null;
+        sensorRef.current = null;
       },
     }),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
+  useLayoutEffect(() => {
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      const sensor = sensorRef.current;
+      if (event.key !== "Escape" || dragRef.current === null || sensor === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      sensor.cancel();
+    };
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => {
+      window.removeEventListener("keydown", cancelOnEscape, true);
+      sensorRef.current?.cancel();
+    };
+  }, []);
   const updateDrag = (next: Drag | null) => {
     // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
