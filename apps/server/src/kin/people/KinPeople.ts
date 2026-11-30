@@ -412,7 +412,7 @@ export const make = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           now = (yield* DateTime.now).epochMilliseconds;
-          expiresAt = now + (input.ttlHours ?? KIN_INVITE_DEFAULT_TTL_HOURS) * 3600000;
+          expiresAt = now + KIN_INVITE_DEFAULT_TTL_HOURS * 3600000;
           // Who may invite, and for whom, is read here, so a demotion that lands first counts.
           // It is the check `setPlaces` makes, so whoever may invite may choose what they see.
           const caller = yield* owner(session, input.orgId);

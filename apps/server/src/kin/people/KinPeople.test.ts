@@ -6,6 +6,7 @@ import {
   AuthStandardClientScopes,
   AuthSessionId,
   KIN_DEVICE_LINKED_NOTICE,
+  KIN_INVITE_DEFAULT_TTL_HOURS,
   KinAgentId,
   KinMessageId,
   KinOrgId,
@@ -145,6 +146,13 @@ it.effect(
         handle: "expired",
         ttlHours: 1,
       });
+      yield* TestClock.adjust(`${KIN_INVITE_DEFAULT_TTL_HOURS - 1} hours`);
+      assert.include(
+        (yield* service.listInvites(ownerSession, input.orgId)).invites.map(
+          (invite) => invite.inviteId,
+        ),
+        expired.inviteId,
+      );
       yield* TestClock.adjust("1 hour");
       assert.equal(
         (yield* service.accept({ secret: expired.secret }).pipe(Effect.flip))._tag,
@@ -928,7 +936,7 @@ it.effect("only the owner can list and revoke pending invites; revoked secrets a
       displayName: "Expired",
       ttlHours: 1,
     });
-    yield* TestClock.adjust("1 hour");
+    yield* TestClock.adjust(`${KIN_INVITE_DEFAULT_TTL_HOURS} hours`);
     assert.deepEqual((yield* service.listInvites(ownerSession, orgId)).invites, []);
     assert.propertyVal(
       yield* service
