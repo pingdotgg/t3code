@@ -1,3 +1,7 @@
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -94,5 +98,93 @@ it("/ ranks a skill whose name matches exactly above skills that only mention it
   await act(async () => root.render(<Probe />));
 
   expect(menu?.items[0]?.id).toBe("skill:review");
+  act(() => root.unmount());
+});
+
+it("only subscribes to visible thread shells while @ mention search is active", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const shellsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]).pipe(Atom.keepAlive);
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("env-1");
+  const makeShell = (id: string, title: string) =>
+    ({
+      id: ThreadId.make(id),
+      environmentId,
+      projectId: ProjectId.make("project-1"),
+      title,
+      updatedAt: "2026-11-30T00:00:00.000Z",
+      createdAt: "2026-11-30T00:00:00.000Z",
+      opens: null,
+      archivedAt: null,
+      settledAt: null,
+      snoozedUntil: null,
+      pinnedAt: null,
+      branch: null,
+      worktreePath: null,
+      runtime: null,
+      latestRun: null,
+      latestUserMessageAt: "2026-11-30T00:00:00.000Z",
+      pullRequests: [],
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      source: {
+        id: ThreadId.make(id),
+        title,
+      },
+    }) as unknown as EnvironmentThreadShell;
+
+  registry.set(shellsAtom, [makeShell("thread-1", "Auth token refresh")]);
+
+  let renderCount = 0;
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe({ draftMessage }: { readonly draftMessage: string }) {
+    renderCount += 1;
+    menu = useComposerCommandMenu({
+      draftMessage,
+      ownerKey: "draft",
+      environmentId,
+      threadShellsAtom: shellsAtom,
+      projectCwd: "/repo",
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <Probe draftMessage="normal typing without mention" />
+      </RegistryContext.Provider>,
+    ),
+  );
+  const rendersBeforeBackgroundUpdate = renderCount;
+
+  await act(async () => {
+    registry.set(shellsAtom, [
+      makeShell("thread-1", "Auth token refresh"),
+      makeShell("thread-2", "Background streaming thread"),
+    ]);
+  });
+  expect(renderCount).toBe(rendersBeforeBackgroundUpdate);
+
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={registry}>
+        <Probe draftMessage="@Auth" />
+      </RegistryContext.Provider>,
+    ),
+  );
+  expect(
+    menu?.items.some((item) => item.type === "thread" && item.label === "Auth token refresh"),
+  ).toBe(true);
+
   act(() => root.unmount());
 });
