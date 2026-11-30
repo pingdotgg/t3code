@@ -3535,7 +3535,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 agentRequests.clear();
                 yield* Ref.set(wakeBuffer, []);
                 yield* Ref.set(continuationRequested, false);
-                yield* cancelPendingRuntimeRequests();
+                yield* cancelPendingRuntimeRequestsUnderPermit();
                 for (const tool of held.tools.values()) {
                   const status = toolStatus(tool.status);
                   if (status === "pending" || status === "running" || status === "waiting") {
@@ -11249,7 +11249,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                 : undefined;
             yield* options.testHooks?.beforePromptDispatch?.() ?? Effect.void;
-            context.promptSentAt = yield* Clock.currentTimeMillis;
+            // The cancel hold runs from the runtime's registration of the prompt, so
+            // time spent handing it over cannot shorten the hold.
+            yield* Effect.gen(function* () {
+              yield* Deferred.await(context.promptDispatched);
+              context.promptSentAt = yield* Clock.currentTimeMillis;
+            }).pipe(Effect.forkIn(sessionScope));
             // Set before the fork: an interrupt processed at the fork's own
             // suspension point can no longer recall the prompt, so the cleanup
             // must treat it as dispatched from here on.

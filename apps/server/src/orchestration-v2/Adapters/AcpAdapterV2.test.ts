@@ -7018,6 +7018,95 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("measures the cancel hold from the prompt's registration", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const promptReachedRuntime = yield* Deferred.make<void>();
+      const releasePromptToRuntime = yield* Deferred.make<void>();
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const cancelHeld = yield* Deferred.make<void>();
+      const cancelCalled = yield* Deferred.make<void>();
+      const instanceId = ProviderInstanceId.make("acp-start-cancel-registration");
+      const threadId = ThreadId.make("thread-acp-start-cancel-registration");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          cancelAfterPromptStarts: { bound: "1 second", isStart: () => false },
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+            protocolEvents,
+            wrapCancel: (cancel) =>
+              Deferred.succeed(cancelCalled, undefined).pipe(Effect.andThen(cancel)),
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: (payload, options) =>
+                Deferred.succeed(promptReachedRuntime, undefined).pipe(
+                  Effect.andThen(Deferred.await(releasePromptToRuntime)),
+                  Effect.andThen(runtime.prompt(payload, options)),
+                ),
+            }),
+          }),
+        },
+        testHooks: {
+          afterPromptFork: () => Effect.never,
+          onCancelHeld: () => Deferred.succeed(cancelHeld, undefined).pipe(Effect.asVoid),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-start-cancel-registration"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const start = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(promptReachedRuntime);
+      // Time the prompt spends before its registration must not shorten the hold.
+      yield* TestClock.adjust("2 seconds");
+      yield* Deferred.succeed(releasePromptToRuntime, undefined);
+      yield* Stream.fromQueue(protocolEvents).pipe(
+        Stream.filter(
+          (event) =>
+            event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt",
+        ),
+        Stream.runHead,
+      );
+      const interrupt = yield* Fiber.interrupt(start).pipe(Effect.forkScoped);
+      yield* Deferred.await(cancelHeld);
+      assert.isFalse(yield* Deferred.isDone(cancelCalled));
+      yield* TestClock.adjust("500 millis");
+      assert.isFalse(yield* Deferred.isDone(cancelCalled));
+      yield* TestClock.adjust("500 millis");
+      yield* Deferred.await(cancelCalled);
+      yield* Fiber.join(interrupt);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["approval", "elicitation"] as const)(
     "drains an in-flight %s admission before native start cancellation",
     (kind) =>
