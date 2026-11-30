@@ -35,65 +35,6 @@ const STANDALONE_IMAGE_BLOCKS = new Set([
   "blockquote",
 ]);
 
-const ROOT_BLOCK_ELEMENTS = new Set([
-  "blockquote",
-  "dd",
-  "details",
-  "div",
-  "dl",
-  "dt",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "hr",
-  "li",
-  "ol",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "table",
-  "tbody",
-  "td",
-  "tfoot",
-  "th",
-  "thead",
-  "tr",
-  "ul",
-]);
-
-function hasVisibleText(node: MarkdownImageHastNode): boolean {
-  if (node.type === "text") return Boolean(node.value?.trim());
-  if (node.type !== "element") return false;
-  return (node.children ?? []).some(hasVisibleText);
-}
-
-// Inline nodes between root blocks render as one line, so a `<picture>` there is standalone only
-// when nothing in its line shows text.
-function markRootStandalonePictures(children: readonly MarkdownImageHastNode[]) {
-  let line: MarkdownImageHastNode[] = [];
-  const flush = () => {
-    if (!line.some(hasVisibleText)) {
-      for (const node of line) {
-        const image = node.tagName === "picture" ? soleImageDescendant(node) : undefined;
-        if (image) image.properties = { ...image.properties, dataStandalone: true };
-      }
-    }
-    line = [];
-  };
-  for (const child of children) {
-    if (child.type === "element" && child.tagName && ROOT_BLOCK_ELEMENTS.has(child.tagName)) {
-      flush();
-    } else {
-      line.push(child);
-    }
-  }
-  flush();
-}
-
 function soleImageDescendant(node: MarkdownImageHastNode): MarkdownImageHastNode | undefined {
   const children = meaningfulHastChildren(node);
   if (children.length !== 1) return undefined;
@@ -112,10 +53,6 @@ function markStandaloneImages(node: MarkdownImageHastNode) {
   if (node.type === "root" || (node.tagName && STANDALONE_IMAGE_BLOCKS.has(node.tagName))) {
     const image = soleImageDescendant(node);
     if (image) image.properties = { ...image.properties, dataStandalone: true };
-  }
-  // A raw-HTML `<picture>` block sits directly under the root, beside the other blocks.
-  if (node.type === "root") {
-    markRootStandalonePictures(meaningfulHastChildren(node));
   }
   node.children?.forEach((child) => {
     if (child.type === "element") markStandaloneImages(child);

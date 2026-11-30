@@ -1029,7 +1029,7 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
     "img",
   ]);
   expect(images(tree).map((image) => image.properties)).toEqual([
-    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp", dataStandalone: true },
+    { src: "docs/light.webp", alt: "Studio", dataDarkSrc: "docs/dark.webp" },
     { src: "docs/dark.webp", dataStandalone: true },
     {
       dataLocalSrc: String.raw`C:\shots\light.png`,
@@ -1049,7 +1049,7 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
   ]);
 });
 
-it("marks block and linked <picture> images standalone but not inline ones", () => {
+it("marks a <picture> image standalone exactly where a bare <img> would be", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -1058,86 +1058,27 @@ it("marks block and linked <picture> images standalone but not inline ones", () 
   type Node = { tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
   const images = (node: Node): Node[] =>
     node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
-  const imageProperties = (markdown: string) =>
-    images(processor.runSync(processor.parse(markdown)) as Node).map((image) => image.properties);
+  const standalone = (markdown: string) =>
+    images(processor.runSync(processor.parse(markdown)) as Node).map(
+      (image) => image.properties?.dataStandalone === true,
+    );
+  const image = '<img src="https://example.com/light.png" alt="Logo">';
+  const picture = `<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png">${image}</picture>`;
 
-  expect(
-    imageProperties(
-      [
-        "# Heading",
-        "",
-        "<picture>",
-        '<img src="missing.png" alt="Block">',
-        "</picture>",
-        "",
-        "Paragraph",
-      ].join("\n"),
-    ),
-  ).toEqual([{ src: "missing.png", alt: "Block", dataStandalone: true }]);
-
-  expect(
-    imageProperties(
-      ["<picture>", '<img src="trailing.png" alt="Trailing">', "</picture> text"].join("\n"),
-    ),
-  ).toEqual([{ src: "trailing.png", alt: "Trailing" }]);
-
-  expect(
-    imageProperties(
-      ["<picture>", '<img src="caption.png" alt="Caption">', "</picture> <em>caption</em>"].join(
-        "\n",
-      ),
-    ),
-  ).toEqual([{ src: "caption.png", alt: "Caption" }]);
-
-  expect(
-    imageProperties(
-      [
-        "<picture>",
-        '<img src="gallery-1.png" alt="Gallery1">',
-        "</picture><picture>",
-        '<img src="gallery-2.png" alt="Gallery2">',
-        "</picture>",
-        "",
-        "Divider",
-        "",
-        "<picture>",
-        '<img src="inline-1.png" alt="Inline1">',
-        "</picture><picture>",
-        '<img src="inline-2.png" alt="Inline2">',
-        "</picture> caption",
-      ].join("\n"),
-    ),
-  ).toEqual([
-    { src: "gallery-1.png", alt: "Gallery1", dataStandalone: true },
-    { src: "gallery-2.png", alt: "Gallery2", dataStandalone: true },
-    { src: "inline-1.png", alt: "Inline1" },
-    { src: "inline-2.png", alt: "Inline2" },
-  ]);
-
-  expect(
-    imageProperties(
-      '<div align="center"><a href="https://example.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png"><img src="https://example.com/light.png" alt="Linked"></picture></a></div>',
-    ),
-  ).toEqual([
-    {
-      src: "https://example.com/light.png",
-      alt: "Linked",
-      dataDarkSrc: "https://example.com/dark.png",
-      dataStandalone: true,
-    },
-  ]);
-
-  expect(
-    imageProperties(
-      'Inline <picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/dark.png"><img src="https://example.com/light.png" alt="Badge"></picture> icon',
-    ),
-  ).toEqual([
-    {
-      src: "https://example.com/light.png",
-      alt: "Badge",
-      dataDarkSrc: "https://example.com/dark.png",
-    },
-  ]);
+  for (const wrap of [
+    (img: string) => `<p align="center">${img}</p>`,
+    (img: string) => `<div align="center"><a href="https://example.com">${img}</a></div>`,
+    (img: string) => `Inline ${img} icon`,
+    (img: string) => `<p>${img}${img}</p>`,
+  ]) {
+    expect(standalone(wrap(picture))).toEqual(standalone(wrap(image)));
+  }
+  // A raw-HTML block between other blocks, as an agent's README-style reply writes it.
+  expect(standalone(`# Heading\n\n<picture>\n${image}\n</picture>\n\nParagraph`)).toEqual(
+    standalone(`# Heading\n\n${image}\n\nParagraph`),
+  );
+  expect(standalone(`<p align="center">${picture}</p>`)).toEqual([true]);
+  expect(standalone(`Inline ${picture} icon`)).toEqual([false]);
 });
 
 it.each([
