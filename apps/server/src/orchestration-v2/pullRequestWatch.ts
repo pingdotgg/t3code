@@ -71,10 +71,6 @@ export function evaluatePullRequestWatch(
   // A read without a head says nothing about pushes, so it keeps the last known one.
   const headSha = detail.headSha ?? watch.headSha;
   const failuresOnly = watch.wakeOn === "failures";
-  // A cancelled check is no failure to fix, so failures-only records it like a finished one.
-  const isFailed = failuresOnly
-    ? (check: PullRequestCheck) => check.status === "failure"
-    : isFailedCheck;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
 
@@ -93,13 +89,19 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
-  const failed = checks.filter(isFailed);
+  const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
-  // Compare prior checks under the current mode, even when it changed since the last read.
-  const failedBefore = failuresOnly
-    ? failedChecks.filter((name) => !cancelledChecks.includes(name))
-    : [...failedChecks, ...cancelledChecks];
+  const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  // Both modes record the same state, so switching never replays or hides news. Failures-only
+  // reports only real failures, and a check last seen cancelled was never reported to it.
+  const reportedFailed = failuresOnly
+    ? failed.filter(
+        (check) =>
+          check.status === "failure" &&
+          (!failedBefore.includes(check.name) || cancelledChecks.includes(check.name)),
+      )
+    : newlyFailed;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
@@ -108,8 +110,8 @@ export function evaluatePullRequestWatch(
       (checksBaseline && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
-    if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
-      changes.push({ kind: "checks-failed", failed: newlyFailed });
+    if (reportedFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
+      changes.push({ kind: "checks-failed", failed: reportedFailed });
     }
     if (!approvalAnnounced && awaiting.length > 0) {
       if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
@@ -159,7 +161,7 @@ export function evaluatePullRequestWatch(
   const gate = required.length > 0 ? required : checks;
   const passedNow =
     awaitingApproval.length === 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailed(check));
+    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
@@ -193,7 +195,7 @@ export function evaluatePullRequestWatch(
     } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
-    } else if (gate.some(isFailed)) {
+    } else if (gate.some(isFailedCheck)) {
       // A failed gate never sends the passed wake. A failure seen while other checks still run, or
       // a failed check that ran again, owes one wake once every check has finished. Only whether
       // the list is empty matters here, and the failed checks are never empty.

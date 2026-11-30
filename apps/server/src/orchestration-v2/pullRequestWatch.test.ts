@@ -1395,14 +1395,37 @@ describe("evaluatePullRequestWatch with wakeOn failures", () => {
     const { wakeOn: _mode, ...everyChange } = cancelled.next;
     const switched = evaluatePullRequestWatch(everyChange, checks, noRemarks);
     assert.deepEqual(switched.changes, []);
-    assert.deepEqual(
-      evaluatePullRequestWatch(
-        switched.next,
-        detail({ checks: [check("lint", "cancelled"), check("test", "cancelled")] }),
-        noRemarks,
-      ).changes,
-      [{ kind: "checks-failed", failed: [check("test", "cancelled")] }],
+    // From here on it reports what a watch that always woke on every change would.
+    const finished = detail({ checks: [check("lint", "cancelled"), check("test", "cancelled")] });
+    const always = evaluatePullRequestWatch(
+      evaluatePullRequestWatch(watch(), checks, noRemarks).next,
+      finished,
+      noRemarks,
     );
+    assert.deepEqual(
+      evaluatePullRequestWatch(switched.next, finished, noRemarks).changes,
+      always.changes,
+    );
+    assert.deepEqual(always.changes[0], {
+      kind: "checks-failed",
+      failed: [check("test", "cancelled")],
+    });
+  });
+
+  it("still reports a pass after a cancel seen by failures-only and a switch back", () => {
+    const cancelled = evaluatePullRequestWatch(
+      failuresOnly({ checksPending: true }),
+      detail({ checks: [{ ...check("lint", "cancelled"), required: true }] }),
+      noRemarks,
+    );
+    assert.deepEqual(cancelled.changes, []);
+    const { wakeOn: _mode, ...everyChange } = cancelled.next;
+    const passed = evaluatePullRequestWatch(
+      everyChange,
+      detail({ checks: [{ ...check("lint", "success"), required: true }] }),
+      noRemarks,
+    );
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
   });
 
   it("records passing CI without waking", () => {
@@ -1461,7 +1484,7 @@ describe("evaluatePullRequestWatch with wakeOn failures", () => {
       noRemarks,
     );
     assert.deepEqual(cancelled.changes, []);
-    assert.deepEqual(cancelled.next.failedChecks, []);
+    assert.deepEqual(cancelled.next.cancelledChecks, ["test"]);
     assert.deepEqual(
       evaluatePullRequestWatch(
         cancelled.next,
