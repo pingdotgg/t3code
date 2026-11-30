@@ -305,13 +305,21 @@ const make = Effect.gen(function* () {
   ) {
     // Git names paths from the top of the working tree, and the thread may sit below it.
     const top = (yield* git(cwd, ["rev-parse", "--show-toplevel"])).stdout.replace(/\r?\n$/, "");
-    const onRemote = (yield* out(top, [
+    const unchecked = new HandoffGitStepError({
+      step: "lfs",
+      detail: "The checkout could not be checked for Git LFS files.",
+    });
+    const unpushed = yield* git(top, [
       "rev-list",
       "--boundary",
       commit,
       "--not",
       "--remotes=origin",
-    ]))
+    ]);
+    if (unpushed.stdoutTruncated) return yield* unchecked;
+    // Nothing unpushed: the remote has the commit, and with it every file it names.
+    if (unpushed.stdout.trim() === "") return;
+    const onRemote = unpushed.stdout
       .split("\n")
       .filter((line) => line.startsWith("-"))
       .map((line) => line.slice(1));
@@ -326,7 +334,7 @@ const make = Effect.gen(function* () {
       return;
     }
     // Not trimmed: the names are NUL-separated and may begin or end with a space.
-    const fields = (yield* git(top, [
+    const diff = yield* git(top, [
       "diff",
       "--raw",
       "-z",
@@ -340,7 +348,9 @@ const make = Effect.gen(function* () {
       LFS_OID_LINE,
       first,
       commit,
-    ])).stdout.split("\0");
+    ]);
+    if (diff.stdoutTruncated) return yield* unchecked;
+    const fields = diff.stdout.split("\0");
     const changed = new Map<string, Array<string>>();
     for (let at = 0; at + 1 < fields.length; at += 2) {
       const blob = fields[at]!.split(" ")[3]!;
@@ -376,9 +386,12 @@ const make = Effect.gen(function* () {
       // That index keeps the marks (assume-unchanged, skip-worktree) that hide an edit from
       // `git add`, so a checkout with any starts from the commit instead.
       let marked = false;
+      let partial = "";
       yield* git(cwd, ["ls-files", "-v", "--", ":/"], {
         onStdoutChunk: (chunk) => {
-          marked ||= /(^|\n)[a-zS] /.test(Buffer.from(chunk).toString("latin1"));
+          const lines = (partial + Buffer.from(chunk).toString("latin1")).split("\n");
+          partial = lines.pop() ?? "";
+          marked ||= lines.some((line) => /^[a-zS] /.test(line));
         },
       });
       const derived =

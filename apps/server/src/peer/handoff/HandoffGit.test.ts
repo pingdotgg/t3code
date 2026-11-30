@@ -185,6 +185,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(laptop, ["add", "asset.bin"]);
         yield* sh(laptop, ["commit", "--quiet", "-m", "an asset in LFS"]);
         yield* sh(laptop, ["push", "--quiet", "origin", "main"]);
+
+        // Uncommitted work on a pushed commit: the remote has every file that commit names.
+        yield* fileSystem.writeFileString(path.join(laptop, "note.md"), "draft\n");
+        yield* handoff.pack({ cwd: laptop, handoffId: "lfs-on-pushed-tip", outDir });
+        yield* fileSystem.remove(path.join(laptop, "note.md"));
         yield* workOnLaptop(laptop);
 
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-pushed", outDir });
