@@ -8,10 +8,12 @@ import {
   type StoredVocabulary,
   type Vocabulary,
 } from "./domain/vocabulary.ts";
+import { bearerToken, parseHostTokens, type HostToken } from "./domain/hostTokens.ts";
 
 interface Env {
   AI?: Ai;
-  HOSTS: Fetcher;
+  /** JSON `[{ hash, host, role }]` of the hosts' gils-hosts tokens (secret). */
+  HOST_TOKEN_HASHES?: string;
   LEDGER: DurableObjectNamespace<Ledger>;
   DAILY_CAP_SECONDS?: string;
 }
@@ -21,7 +23,6 @@ const MODEL = "@cf/openai/whisper-large-v3-turbo";
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const LANGUAGE = /^[a-z]{2,3}$/;
 const HISTORY_KEPT = 50;
-const AUTH_CACHE_MILLIS = 10 * 60_000;
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -150,31 +151,29 @@ export class Ledger extends DurableObject<Env> {
   }
 }
 
-const authCache = new Map<string, number>();
-
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+let parsedTokens:
+  | { readonly raw: string | undefined; readonly tokens: ReadonlyMap<string, HostToken> }
+  | undefined;
+
 /**
- * The hosts' gils-hosts token is the key here too, checked by gils-hosts itself: no second secret
- * to hand out, and a rotation there reaches this Worker on its own.
+ * The hosts' gils-hosts token is the key here too, checked against the SHA-256 hashes in the
+ * secret HOST_TOKEN_HASHES (home `tools/hosts/token.mjs sync-voice` sets it after every issue or
+ * revoke). No call to gils-hosts and no storage read, so the check costs nothing per request.
  */
-async function isHost(header: string | null, env: Env): Promise<boolean | "unknown"> {
-  if (!header?.startsWith("Bearer ")) return false;
-  const key = await sha256(header);
-  const now = Date.now();
-  if ((authCache.get(key) ?? 0) > now) return true;
-  const answer = await env.HOSTS.fetch("https://gils-hosts/hosts", {
-    headers: { authorization: header },
-  }).catch(() => null);
-  if (!answer) return "unknown";
-  await answer.body?.cancel();
-  if (answer.status === 401 || answer.status === 403) return false;
-  if (!answer.ok) return "unknown";
-  authCache.set(key, now + AUTH_CACHE_MILLIS);
-  return true;
+async function findHost(header: string | null, env: Env): Promise<HostToken | undefined> {
+  const token = bearerToken(header);
+  if (!token) return undefined;
+  let parsed = parsedTokens;
+  if (!parsed || parsed.raw !== env.HOST_TOKEN_HASHES) {
+    parsed = { raw: env.HOST_TOKEN_HASHES, tokens: parseHostTokens(env.HOST_TOKEN_HASHES) };
+    parsedTokens = parsed;
+  }
+  return parsed.tokens.get(await sha256(token));
 }
 
 type TranscribeBody = { audio?: unknown; seconds?: unknown; language?: unknown; prompt?: unknown };
@@ -262,8 +261,7 @@ export default {
   async fetch(request, env): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === "/health") return json({ ok: true });
-    const host = await isHost(request.headers.get("authorization"), env);
-    if (host === "unknown") return bad("auth-unavailable", 503);
+    const host = await findHost(request.headers.get("authorization"), env);
     if (!host) return bad("unauthorized", 401);
     return route(request, env, path);
   },

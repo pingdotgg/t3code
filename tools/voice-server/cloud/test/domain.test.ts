@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fits, parseCap, shortfall, utcDay, validSeconds } from "../src/domain/budget.ts";
 import { toRecognition } from "../src/domain/recognition.ts";
+import { bearerToken, parseHostTokens } from "../src/domain/hostTokens.ts";
 import { parseVocabulary } from "../src/domain/vocabulary.ts";
 
 describe("budget", () => {
@@ -89,5 +90,32 @@ describe("recognition", () => {
       durationAfterVad: null,
       language: null,
     });
+  });
+});
+
+describe("host tokens", () => {
+  const hash = "a".repeat(64);
+  it("reads the hashes the registry hands out", () => {
+    const tokens = parseHostTokens(JSON.stringify([{ hash, host: "gerrit-pc", role: "admin" }]));
+    expect(tokens.get(hash)).toEqual({ hash, host: "gerrit-pc", role: "admin" });
+  });
+  it("fails closed on a missing or broken secret and drops entries that do not fit", () => {
+    expect(parseHostTokens(undefined).size).toBe(0);
+    expect(parseHostTokens("{").size).toBe(0);
+    expect(parseHostTokens(JSON.stringify({ hash })).size).toBe(0);
+    const tokens = parseHostTokens(
+      JSON.stringify([
+        { hash: "XYZ", host: "a", role: "host" },
+        { hash, host: "", role: "host" },
+        null,
+        { hash, host: "pop-os", role: "host" },
+      ]),
+    );
+    expect([...tokens.values()]).toEqual([{ hash, host: "pop-os", role: "host" }]);
+  });
+  it("takes the token out of a bearer header only", () => {
+    expect(bearerToken("Bearer abc ")).toBe("abc");
+    expect(bearerToken("Basic abc")).toBe("");
+    expect(bearerToken(null)).toBe("");
   });
 });
