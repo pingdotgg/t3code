@@ -3,7 +3,6 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
   DragOverlay,
-  PointerSensor,
   useDraggable,
   useSensor,
   useSensors,
@@ -27,7 +26,6 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
@@ -51,6 +49,7 @@ import {
 } from "../../state/environments";
 import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import { previewThreads } from "./sidebarRowPreviewThreads";
 
@@ -121,7 +120,6 @@ export function SidebarRowLayoutRow() {
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
-  const dragRef = useRef<Drag | null>(null);
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -135,19 +133,7 @@ export function SidebarRowLayoutRow() {
         )
       }
       control={
-        <Dialog
-          onOpenChange={(open, details) => {
-            if (open) return;
-            if (details.reason === "escape-key" && dragRef.current !== null) {
-              // The pointer sensor needs Escape to reach its document listener.
-              details.cancel();
-              details.allowPropagation();
-              details.event.preventDefault();
-              return;
-            }
-            dragRef.current = null;
-          }}
-        >
+        <Dialog>
           <DialogTrigger
             render={<Button type="button" variant="outline" size="sm" className="w-full sm:w-40" />}
           >
@@ -163,7 +149,7 @@ export function SidebarRowLayoutRow() {
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor dragRef={dragRef} />
+              <SidebarRowLayoutEditor />
             </DialogPanel>
             <DialogFooter variant="bare">
               <Button
@@ -191,7 +177,7 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-function SidebarRowLayoutEditor({ dragRef }: { dragRef: RefObject<Drag | null> }) {
+function SidebarRowLayoutEditor() {
   const gt = useGT();
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
@@ -200,15 +186,37 @@ function SidebarRowLayoutEditor({ dragRef }: { dragRef: RefObject<Drag | null> }
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [drag, setDrag] = useState<Drag | null>(null);
+  const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const removeEscapeListener = useRef<(() => void) | null>(null);
+  const sensors = useSensors(
+    useSensor(SidebarPointerSensor, {
+      distance: 4,
+      onAttach: (sensor) => {
+        // Cancel before the dialog or a focused tooltip can consume Escape.
+        const cancelOnEscape = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || dragRef.current === null) return;
+          event.preventDefault();
+          event.stopPropagation();
+          sensor.cancel();
+        };
+        window.addEventListener("keydown", cancelOnEscape, true);
+        removeEscapeListener.current = () =>
+          window.removeEventListener("keydown", cancelOnEscape, true);
+      },
+      onFinish: () => {
+        removeEscapeListener.current?.();
+        removeEscapeListener.current = null;
+      },
+    }),
+  );
   const updateDrag = (next: Drag | null) => {
-    // The drop and dialog dismissal need the latest drag state before React renders it.
+    // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
     setDrag(next);
   };
