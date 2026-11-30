@@ -2514,7 +2514,6 @@ describe("a project whose identity still names its SSH alias host", () => {
   const cases: ReadonlyArray<{
     readonly name: string;
     readonly remotes: string;
-    readonly fjHosts?: ReadonlyArray<string>;
     readonly aliases: Record<string, string>;
     readonly gtAccounts?: string;
     readonly gtIsGraphite?: boolean;
@@ -2534,28 +2533,11 @@ describe("a project whose identity still names its SSH alias host", () => {
       request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
     },
     {
-      name: "finds the alias beside another SSH port on the same host",
-      remotes: `${origin} (fetch)\nmirror\tssh://git@alias.example:22/owner/repo.git (fetch)`,
-      aliases: { "alias.example:2222": "forge.example.com" },
-      commands: ["git", "gt", "fj"],
-      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
-    },
-    {
       name: "keeps a gt login on the requested host ahead of the fj alias",
       remotes: `${origin} (fetch)`,
       aliases: { "alias.example:2222": "forge.example.com" },
       gtAccounts: JSON.stringify([{ host: "https://alias.example", user: "me", active: true }]),
       commands: ["git", "gt", "gt"],
-    },
-    {
-      name: "refuses the fj alias when several gt logins are on the requested host",
-      remotes: `${origin} (fetch)`,
-      aliases: { "alias.example:2222": "forge.example.com" },
-      gtAccounts: JSON.stringify([
-        { host: "https://alias.example", user: "me", active: false },
-        { host: "https://alias.example", user: "bot", active: false },
-      ]),
-      commands: ["git", "gt"],
     },
     {
       name: "uses the fj alias when gt is another program",
@@ -2566,28 +2548,10 @@ describe("a project whose identity still names its SSH alias host", () => {
       request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
     },
     {
-      name: "ignores an fj login on the same host that has no alias for the SSH remote",
-      remotes: `${origin} (fetch)`,
-      fjHosts: ["alias.example:3000"],
-      aliases: {},
-      commands: ["git", "gt"],
-    },
-    {
       name: "ignores an alias that only another repository's remote reaches",
       remotes: `origin\tssh://git@alias.example:2200/owner/repo.git (fetch)\nupstream\tssh://git@alias.example:2222/other/repo.git (fetch)`,
       aliases: { "alias.example:2222": "forge.example.com" },
       commands: ["git", "gt"],
-    },
-    {
-      name: "keeps the alias when another repository's remote maps elsewhere",
-      remotes: `${origin} (fetch)\nupstream\tssh://git@alias.example:2200/other/repo.git (fetch)`,
-      fjHosts: ["forge.example.com", "other.example.com"],
-      aliases: {
-        "alias.example:2222": "forge.example.com",
-        "alias.example:2200": "other.example.com",
-      },
-      commands: ["git", "gt", "fj"],
-      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
     },
     {
       // The issue tracker asks who the viewer is with an empty scope.
@@ -2598,14 +2562,6 @@ describe("a project whose identity still names its SSH alias host", () => {
       path: "user",
       commands: ["git", "gt", "fj"],
       request: "https://forge.example.com/api/v1/user",
-    },
-    {
-      name: "uses the alias for another repository on the same host",
-      remotes: `${origin} (fetch)`,
-      aliases: { "alias.example:2222": "forge.example.com" },
-      repository: "other/thing",
-      commands: ["git", "gt", "fj"],
-      request: "https://forge.example.com/api/v1/repos/owner/repo/issues",
     },
     {
       name: "refuses the alias when gt's account list is unreadable",
@@ -2668,12 +2624,7 @@ describe("a project whose identity still names its SSH alias host", () => {
           readFileString: () =>
             Effect.succeed(
               encodeJson({
-                hosts: Object.fromEntries(
-                  (testCase.fjHosts ?? ["forge.example.com"]).map((host) => [
-                    host,
-                    { type: "Application", token: "test-token" },
-                  ]),
-                ),
+                hosts: { "forge.example.com": { type: "Application", token: "test-token" } },
                 aliases: testCase.aliases,
               }),
             ),

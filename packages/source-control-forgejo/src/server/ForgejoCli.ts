@@ -724,12 +724,16 @@ export const make = Effect.gen(function* () {
         // An identity never refined to its web server names its SSH alias's bare hostname. A web
         // remote on that host means it is a server of its own, not only an alias.
         const host = input.host.toLowerCase();
-        const sshRemotes = result.stdout.split("\n").flatMap((line) => {
-          if (matchingUrls.length > 0) return [];
-          const url = /^\S+\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line.trim())?.[1];
-          const parsed = url ? parseForgejoRemote(url) : null;
-          return parsed?.ssh && (parsed.host === host || parsed.hostname === host) ? [parsed] : [];
-        });
+        const sshRemotes =
+          matchingUrls.length > 0
+            ? []
+            : result.stdout.split("\n").flatMap((line) => {
+                const url = /^\S+\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line.trim())?.[1];
+                const parsed = url ? parseForgejoRemote(url) : null;
+                return parsed?.ssh && (parsed.host === host || parsed.hostname === host)
+                  ? [parsed]
+                  : [];
+              });
         // The repository's own remotes decide; another repository on the host uses them all.
         const scope = input.repository?.toLowerCase().replace(/\.git$/, "");
         const scoped = sshRemotes.filter((ssh) => ssh.path.toLowerCase() === scope);
