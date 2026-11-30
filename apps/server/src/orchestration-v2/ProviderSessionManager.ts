@@ -364,6 +364,8 @@ interface LiveSessionEntry {
 }
 
 interface IdleThreadUnload {
+  /** An in-flight or failed unload invalidated this app thread's cached load. */
+  readonly invalidatedLoad?: true;
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
@@ -1835,6 +1837,7 @@ export const layerWithOptions = (
                 threadId: pending.threadId,
                 providerThreadId,
                 generation: pending.generation,
+                runtime: entry.runtime,
                 archiveOnly: true,
               }),
             { discard: true },
@@ -2265,6 +2268,7 @@ export const layerWithOptions = (
                 threadId: pending.threadId,
                 providerThreadId,
                 generation,
+                runtime: entry.runtime,
               }),
             ),
             Effect.forkIn(layerScope),
@@ -2320,6 +2324,7 @@ export const layerWithOptions = (
           readonly threadId: ThreadId;
           readonly providerThreadId: ProviderThreadId;
           readonly generation: number;
+          readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
           /** Session release unloads only the threads it would archive, and never waits. */
           readonly archiveOnly?: boolean;
         }): Effect.fn.Return<void> {
@@ -2331,7 +2336,7 @@ export const layerWithOptions = (
               const pending = entry?.idleThreadUnloads.get(input.providerThreadId);
               const unloadThread = entry?.exposedRuntime.unloadThread;
               if (
-                entry === undefined ||
+                entry?.runtime !== input.runtime ||
                 pending === undefined ||
                 pending.generation !== input.generation ||
                 unloadThread === undefined ||
@@ -2355,45 +2360,53 @@ export const layerWithOptions = (
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
-              // null when skipped, otherwise whether this native thread is the app thread's loaded one.
-              const unloadsLoadedThread = yield* Ref.modify(
-                sessions,
-                (current): readonly [boolean | null, Map<string, LiveSessionEntry>] => {
-                  const latest = current.get(key);
-                  if (
-                    latest?.runtime !== entry.runtime ||
-                    latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
-                      input.generation
-                  ) {
-                    return [null, current];
-                  }
-                  const idleThreadUnloads = new Map(latest.idleThreadUnloads);
-                  idleThreadUnloads.delete(input.providerThreadId);
-                  // A native thread a fresh session replaced is not what the app thread has loaded.
-                  const isCurrent = isLoadKeyFor(
-                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
-                    pending.providerThread,
-                  );
-                  const loadedProviderThreadKeyByThread = new Map(
-                    latest.loadedProviderThreadKeyByThread,
-                  );
-                  if (isCurrent) loadedProviderThreadKeyByThread.delete(input.threadId);
-                  const updated = new Map(current);
-                  updated.set(key, {
+              const canUnload = yield* Ref.modify(sessions, (current) => {
+                const latest = current.get(key);
+                if (
+                  latest?.runtime !== entry.runtime ||
+                  latest.idleThreadUnloads.get(input.providerThreadId)?.generation !==
+                    input.generation
+                ) {
+                  return [false, current] as const;
+                }
+                // A native thread a fresh session replaced is not what the app thread has loaded.
+                const isCurrent = isLoadKeyFor(
+                  latest.loadedProviderThreadKeyByThread.get(input.threadId),
+                  pending.providerThread,
+                );
+                if (!isCurrent) return [true, current] as const;
+                const loadedProviderThreadKeyByThread = new Map(
+                  latest.loadedProviderThreadKeyByThread,
+                );
+                loadedProviderThreadKeyByThread.delete(input.threadId);
+                const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                idleThreadUnloads.set(input.providerThreadId, {
+                  ...pending,
+                  invalidatedLoad: true,
+                });
+                return [
+                  true,
+                  new Map(current).set(key, {
                     ...latest,
                     loadedProviderThreadKeyByThread,
                     idleThreadUnloads,
-                  });
-                  return [isCurrent, updated];
-                },
-              );
-              if (unloadsLoadedThread === null) return "skipped" as const;
+                  }),
+                ] as const;
+              });
+              if (!canUnload) return "skipped" as const;
               const unload = (archiveThread: boolean) =>
                 unloadThread({
                   providerThread: pending.providerThread,
                   archive: archiveThread,
                 }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
-              yield* unload(archive).pipe(
+              const logFailure = (cause: Cause.Cause<unknown>) =>
+                Effect.logWarning("orchestration-v2.driver-session.idle-unload-failed", {
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  providerThreadId: pending.providerThread.id,
+                  cause,
+                });
+              const unloaded = yield* unload(archive).pipe(
                 // A failed or timed-out archive may have left the thread loaded.
                 Effect.catch((cause) =>
                   archive
@@ -2405,51 +2418,54 @@ export const layerWithOptions = (
                       }).pipe(Effect.andThen(unload(false)))
                     : Effect.fail(cause),
                 ),
-                Effect.andThen(() =>
-                  Ref.modify(sessions, (current) => {
-                    const latest = current.get(key);
-                    if (latest?.runtime !== entry.runtime || !unloadsLoadedThread) {
-                      return [false, current] as const;
-                    }
-                    const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
-                    linkedEnvironmentsByThread.delete(input.threadId);
-                    // Session updates go to every attached thread, so a shared process that kept
-                    // its finished threads attached wrote each update once per thread ever run.
-                    const detach =
-                      latest.supportsMultipleProviderThreads &&
-                      !latest.loadedProviderThreadKeyByThread.has(input.threadId) &&
-                      ![...latest.idleThreadUnloads.values()].some(
-                        (other) => other.threadId === input.threadId,
-                      );
-                    const attachedThreadIds = new Set(latest.attachedThreadIds);
-                    if (detach) attachedThreadIds.delete(input.threadId);
-                    return [
-                      detach,
-                      new Map(current).set(key, {
-                        ...latest,
-                        attachedThreadIds,
-                        linkedEnvironmentsByThread,
-                      }),
-                    ] as const;
-                  }),
-                ),
-                Effect.flatMap((detached) =>
-                  detached
-                    ? writeIdleDetachEvent({
-                        runtime: entry.runtime,
-                        threadId: input.threadId,
-                      })
-                    : Effect.void,
-                ),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("orchestration-v2.driver-session.idle-unload-failed", {
-                    providerSessionId: input.providerSessionId,
-                    threadId: input.threadId,
-                    providerThreadId: pending.providerThread.id,
-                    cause,
-                  }),
-                ),
+                Effect.as(true),
+                Effect.catchCause((cause) => logFailure(cause).pipe(Effect.as(false))),
               );
+              if (!unloaded) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              const detached = yield* Ref.modify(sessions, (current) => {
+                const latest = current.get(key);
+                const latestPending = latest?.idleThreadUnloads.get(input.providerThreadId);
+                if (
+                  latest?.runtime !== entry.runtime ||
+                  latestPending?.generation !== input.generation
+                ) {
+                  return [false, current] as const;
+                }
+                const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                idleThreadUnloads.delete(input.providerThreadId);
+                const updated = { ...latest, idleThreadUnloads };
+                if (
+                  latestPending.invalidatedLoad !== true ||
+                  latest.loadedProviderThreadKeyByThread.has(input.threadId)
+                ) {
+                  return [false, new Map(current).set(key, updated)] as const;
+                }
+                const linkedEnvironmentsByThread = new Map(latest.linkedEnvironmentsByThread);
+                linkedEnvironmentsByThread.delete(input.threadId);
+                // Session updates go to every attached thread, so a shared process that kept
+                // its finished threads attached wrote each update once per thread ever run.
+                const detach =
+                  latest.supportsMultipleProviderThreads &&
+                  ![...idleThreadUnloads.values()].some(
+                    (other) => other.threadId === input.threadId,
+                  );
+                const attachedThreadIds = new Set(latest.attachedThreadIds);
+                if (detach) attachedThreadIds.delete(input.threadId);
+                return [
+                  detach,
+                  new Map(current).set(key, {
+                    ...updated,
+                    attachedThreadIds,
+                    linkedEnvironmentsByThread,
+                  }),
+                ] as const;
+              });
+              if (detached) {
+                yield* writeIdleDetachEvent({
+                  runtime: entry.runtime,
+                  threadId: input.threadId,
+                }).pipe(Effect.catchCause(logFailure));
+              }
               return "unloaded" as const;
             }),
           );
