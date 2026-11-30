@@ -23,7 +23,7 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
-import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
+import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { engineTag, type WorkflowDefinition } from "./workflow.ts";
@@ -465,6 +465,62 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
       Effect.scoped,
       Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("cancellation retries a failed stop for a turn that opens after it returns", () =>
+  Effect.gen(function* () {
+    const opening = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    const firstStop = yield* Deferred.make<void>();
+    const turn = { threadId: "thread", environment: "linked", turnId: "late-turn" };
+    let failed = false;
+    let active = false;
+    const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
+      start: () =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(opening, undefined);
+          yield* Deferred.await(opened);
+          active = true;
+          return turn;
+        }),
+      result: () => Effect.never,
+      interrupt: (target) =>
+        Effect.gen(function* () {
+          assert.deepStrictEqual(target, turn);
+          if (!failed) {
+            failed = true;
+            yield* Deferred.succeed(firstStop, undefined);
+            return yield* new WorkflowAgentError({ reason: "The linked environment is offline" });
+          }
+          assert.isTrue(active, "the stop must be removed after it succeeds");
+          active = false;
+          return "stopped" as const;
+        }),
+    });
+    yield* fileSystem.writeFileString(
+      at("helper.ts"),
+      `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p" })),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      yield* Effect.gen(function* () {
+        const { runId } = yield* workflows.start("helper", {}, { idempotencyKey: "late" });
+        yield* Deferred.await(opening);
+        yield* workflows.cancel(runId);
+        assert.equal((yield* workflows.get(runId)).run.status, "cancelled");
+      }).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+
+      yield* Deferred.succeed(opened, undefined);
+      yield* Deferred.await(firstStop);
+      assert.isTrue(active);
+      yield* workflows.sweep;
+      assert.isFalse(active, "the turn should stop when its environment is reachable again");
+      yield* workflows.sweep;
+    }).pipe(Effect.provide(runtime), Effect.scoped);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
