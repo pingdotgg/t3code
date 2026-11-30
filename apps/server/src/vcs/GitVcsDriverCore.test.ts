@@ -6230,6 +6230,39 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("polling an unborn branch keeps the upstream the full remote read reports", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        const initialBranch = yield* git(cwd, ["symbolic-ref", "--short", "HEAD"]);
+        const seed = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(seed);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(seed, ["push", remote, `HEAD:refs/heads/${initialBranch}`]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["fetch", "origin"]);
+        yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
+        yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
+
+        const remoteStatus = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        const poll = yield* driver.readStatusPoll(cwd, initialBranch, false);
+
+        assert.equal(remoteStatus.hasUpstream, true);
+        assert.equal(remoteStatus.upstreamRef, `origin/${initialBranch}`);
+        assert.equal(remoteStatus.aheadCount, 0);
+        assert.equal(remoteStatus.behindCount, 0);
+        // A null poll falls back to the full read. A poll result must not contradict it.
+        if (poll !== null) {
+          assert.equal(poll.details.hasUpstream, remoteStatus.hasUpstream);
+          assert.equal(poll.details.upstreamRef, remoteStatus.upstreamRef);
+          assert.equal(poll.details.aheadCount, remoteStatus.aheadCount);
+          assert.equal(poll.details.behindCount, remoteStatus.behindCount);
+        }
+      }),
+    );
+
     it.effect("reports no branch while a clone has not checked out HEAD yet", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
