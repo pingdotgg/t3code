@@ -29,8 +29,8 @@ import {
   type BotNotice,
   type BotSectionRow,
   type BotThread,
-  botAsks,
   botAsksDue,
+  botRowAsks,
   botNotice,
   botRowState,
   resolveBotsSection,
@@ -459,7 +459,7 @@ export function sidebarBotRow(
         return collapsed ? (
           <BotAsksBadge count={group.asks} due={group.due} />
         ) : (
-          <BotAsksBadge count={botAsks(thread)} due={botAsksDue(thread)} />
+          <BotAsksBadge count={botRowAsks(state, thread)} due={botAsksDue(thread)} />
         );
       case "botStatus":
         return thread.botReport?.status ? (

@@ -12,6 +12,7 @@ import {
   botAsks,
   botNotice,
   resolveBotsSection,
+  botRowAsks,
   botRowState,
   splitBotThreads,
 } from "./Sidebar.forkBots.logic";
@@ -97,6 +98,14 @@ describe("botRowState", () => {
     );
     expect(botRowState(asks)).toBe("asks");
     expect(botRowState(quiet)).toBe("quiet");
+  });
+
+  it("badges asks only when nothing outranks them in the slot", () => {
+    const waiting = bot("Waiting", { hasPendingUserInput: true, botReport: report(3) });
+    expect(botRowAsks(botRowState(waiting), waiting)).toBe(0);
+    const failing = bot("Failing", { latestRun: failedRun, botReport: report(3) });
+    expect(botRowAsks(botRowState(failing), failing)).toBe(0);
+    expect(botRowAsks(botRowState(asks), asks)).toBe(botAsks(asks));
   });
 
   it("no longer lights up for a completed or unread run", () => {

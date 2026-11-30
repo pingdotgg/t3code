@@ -39,6 +39,14 @@ export function botAsks(thread: Pick<BotThread, "botReport" | "title" | "settled
   return thread.botReport?.asks ?? botTitleCount(thread.title);
 }
 
+/** The asks a row's badge shows: none while Awaiting Input, Failed, or the spinner holds the slot. */
+export function botRowAsks(
+  state: BotRowState,
+  thread: Pick<BotThread, "botReport" | "title" | "settledOverride">,
+) {
+  return state === "asks" ? botAsks(thread) : 0;
+}
+
 export function botAsksDue(thread: Pick<BotThread, "botReport" | "title" | "settledOverride">) {
   return botAsks(thread) > 0 && thread.botReport?.due === true;
 }
