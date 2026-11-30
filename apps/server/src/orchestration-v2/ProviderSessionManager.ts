@@ -3762,19 +3762,43 @@ export const layerWithOptions = (
             const handoff = input.handoffProviderThread;
             // Keep the source attached until it confirms release so a retry can still find it.
             if (handoff?.nativeThreadRef != null) {
-              yield* threadAttachment.withLock(
+              const retryFiber = yield* threadAttachment.withLock(
                 threadAttachmentKey(input),
                 Effect.gen(function* () {
                   const entry = (yield* Ref.get(sessions)).get(key);
-                  if (!entry?.supportsMultipleProviderThreads) return;
-                  const unloadThread = entry.exposedRuntime.unloadThread;
-                  if (unloadThread !== undefined) {
-                    yield* unloadThread({ providerThread: handoff, awaitClosed: true }).pipe(
-                      Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                    );
+                  const unloadThread = entry?.exposedRuntime.unloadThread;
+                  if (!entry?.supportsMultipleProviderThreads || unloadThread === undefined) {
+                    return null;
                   }
+                  const pending = entry.idleThreadUnloads.get(handoff.id);
+                  yield* unloadThread({ providerThread: handoff, awaitClosed: true }).pipe(
+                    Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                  );
+                  if (
+                    pending?.threadId !== input.threadId ||
+                    providerThreadRuntimeKey(pending.providerThread) !==
+                      providerThreadRuntimeKey(handoff)
+                  ) {
+                    return null;
+                  }
+                  return yield* Ref.modify(sessions, (current) => {
+                    const latest = current.get(key);
+                    if (
+                      latest?.runtime !== entry.runtime ||
+                      latest.idleThreadUnloads.get(handoff.id) !== pending
+                    ) {
+                      return [null, current] as const;
+                    }
+                    const idleThreadUnloads = new Map(latest.idleThreadUnloads);
+                    idleThreadUnloads.delete(handoff.id);
+                    return [
+                      pending.fiber,
+                      new Map(current).set(key, { ...latest, idleThreadUnloads }),
+                    ] as const;
+                  });
                 }),
               );
+              yield* cancelIdleFiber(retryFiber);
             }
             const detachResult = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
