@@ -242,17 +242,19 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           }
-          case "provider-session.apply-model-selection": {
+          case "provider-session.apply-model-selection":
+          case "provider-session.confirm-model-selection": {
             const request = effect.request;
             return Effect.gen(function* () {
+              const confirm = request.type === "provider-session.confirm-model-selection";
               const apply = providerTurnControl.applyModelSelection({
                 threadId: effect.threadId,
                 providerSessionId: request.providerSessionId,
                 providerThreadId: request.providerThreadId,
                 modelSelection: request.modelSelection,
-                ...(request.awaitAcknowledgement ? { selectionCommandId: effect.commandId } : {}),
+                ...(confirm ? { selectionCommandId: effect.commandId } : {}),
               });
-              if (!request.awaitAcknowledgement) {
+              if (!confirm) {
                 yield* apply;
                 return;
               }
@@ -1038,8 +1040,7 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : (effect.request.type === "provider-session.apply-model-selection" &&
-                  effect.request.awaitAcknowledgement) ||
+            : effect.request.type === "provider-session.confirm-model-selection" ||
                 (effect.attemptCount >= maxAttempts &&
                   (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)))
               ? yield* outbox

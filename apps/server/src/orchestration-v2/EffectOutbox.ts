@@ -54,7 +54,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     modelSelection: ModelSelection,
-    awaitAcknowledgement: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-session.confirm-model-selection"),
+    providerSessionId: ProviderSessionId,
+    providerThreadId: ProviderThreadId,
+    modelSelection: ModelSelection,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-thread-title"),
@@ -151,6 +156,7 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
   "provider-session.detach",
+  "provider-session.confirm-model-selection",
   "provider-thread.rollback",
   "checkpoint.capture",
   "scheduled-tasks.cleanup",
@@ -566,10 +572,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             last_error = 'Cancelled because the server process ended before the effect completed.'
           WHERE status IN ('pending', 'running')
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
-            AND NOT (
-              effect_type = 'provider-session.apply-model-selection'
-              AND json_extract(payload_json, '$.awaitAcknowledgement') IS 1
-            )
           RETURNING effect_id
         `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
@@ -581,13 +583,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             updated_at = ${now},
             last_error = 'Requeued after the previous server process ended.'
           WHERE status = 'running'
-            AND (
-              effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
-              OR (
-                effect_type = 'provider-session.apply-model-selection'
-                AND json_extract(payload_json, '$.awaitAcknowledgement') IS 1
-              )
-            )
+            AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);

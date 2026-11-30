@@ -151,6 +151,7 @@ function makeTestAdapter(input: {
   readonly rollback?: "truncates" | "replaces_native_thread";
   readonly beforeForcedNativeThread?: Effect.Effect<void>;
   readonly unloadThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["unloadThread"];
+  readonly applyModelSelection?: ProviderAdapter.ProviderAdapterV2SessionRuntime["applyModelSelection"];
 }): ProviderAdapter.ProviderAdapterV2["Service"] {
   return {
     instanceId: input.instanceId,
@@ -194,6 +195,12 @@ function makeTestAdapter(input: {
           providerSession,
           events: Stream.fromPubSub(events),
           ...(input.unloadThread === undefined ? {} : { unloadThread: input.unloadThread }),
+          ...(input.applyModelSelection === undefined
+            ? {}
+            : {
+                applyModelSelection: input.applyModelSelection,
+                applyModelSelectionWhileIdle: true,
+              }),
           ...(input.backgroundTasksEndWithProcess === undefined
             ? {}
             : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -2151,6 +2158,47 @@ describe("orchestration v2 provider switching", () => {
         );
       }),
     );
+  it.live("reports a rejected idle model update while keeping the saved model", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const model = { ...CLAUDE_MODEL_SELECTION, model: "claude-opus-5-5" };
+      yield* unverifiedReplacementHarness(
+        "idle-model-rejection",
+        [
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            applyModelSelection: ({ awaitAcknowledgement }) =>
+              awaitAcknowledgement
+                ? unimplemented(CLAUDE_DRIVER, "Claude rejected the model")
+                : Effect.void,
+          }),
+        ],
+        ({ orchestrator, dispatchRequest, awaitSettled }) =>
+          Effect.gen(function* () {
+            yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
+            yield* awaitSettled(1);
+            const result = yield* Effect.result(
+              orchestrator.dispatch({
+                type: "thread.model-selection.set",
+                commandId: CommandId.make("change-idle-model"),
+                threadId,
+                modelSelection: model,
+              }),
+            );
+            assert.equal(result._tag, "Failure");
+            const shell = yield* orchestrator.getThreadShell(threadId);
+            assert.equal(shell?.liveModelSelectionUpdate?.status, "failed");
+            assert.deepEqual(shell?.modelSelection, model);
+          }),
+      );
+    }),
+  );
+
   // Replacement bookkeeping is a full-thread summary handoff plus a resume-fallback transfer.
   const replacementRecordsFor = (projection: OrchestrationV2ThreadProjection, runId: string) => [
     ...projection.contextHandoffs.filter(

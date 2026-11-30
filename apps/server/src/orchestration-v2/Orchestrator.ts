@@ -5886,7 +5886,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.value.applyModelSelection !== undefined &&
           (running.providerTurn !== undefined || session.value.applyModelSelectionWhileIdle)
         ) {
-          if (running.providerTurn === undefined) {
+          const idle = running.providerTurn === undefined;
+          if (idle) {
             liveModelSelectionUpdate = {
               commandId: command.commandId,
               status: "pending",
@@ -5899,11 +5900,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               commandId: command.commandId,
               threadId: command.threadId,
               request: {
-                type: "provider-session.apply-model-selection",
+                type: idle
+                  ? "provider-session.confirm-model-selection"
+                  : "provider-session.apply-model-selection",
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 modelSelection: command.modelSelection,
-                ...(running.providerTurn === undefined ? { awaitAcknowledgement: true } : {}),
               },
             } satisfies PendingOrchestrationEffectV2,
           ]);
@@ -18074,18 +18076,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const initial = yield* effectOutbox.get(effectId).pipe(mapDispatchError(command));
             if (
               Option.isNone(initial) ||
-              initial.value.request.type !== "provider-session.apply-model-selection" ||
-              !initial.value.request.awaitAcknowledgement
+              initial.value.request.type !== "provider-session.confirm-model-selection"
             ) {
               return;
             }
             // The worker and provider events must be able to take the thread lock while we wait.
-            const confirmed = yield* effectOutbox.awaitSettled(effectId).pipe(
-              Effect.andThen(effectOutbox.get(effectId)),
-              Effect.map((effect) => Option.exists(effect, (row) => row.status === "succeeded")),
-              mapDispatchError(command),
-            );
-            if (!confirmed) {
+            const settled = yield* effectOutbox
+              .awaitSettled(effectId)
+              .pipe(Effect.andThen(effectOutbox.get(effectId)), mapDispatchError(command));
+            if (Option.exists(settled, (row) => row.status === "failed")) {
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,

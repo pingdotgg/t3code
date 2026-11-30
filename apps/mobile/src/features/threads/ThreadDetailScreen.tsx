@@ -1969,7 +1969,7 @@ function ThreadDetailBody(
                       {props.selectedThread.source.liveModelSelectionUpdate?.status ===
                       "pending" ? (
                         <AppText accessibilityLiveRegion="polite" className="px-3 text-xs">
-                          {gt("Model")} · {gt("Pending")}
+                          {gt("Model")} · {gt("Waiting", { $context: "thread status" })}
                         </AppText>
                       ) : props.selectedThread.source.liveModelSelectionUpdate?.status ===
                         "failed" ? (
