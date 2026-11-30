@@ -13,7 +13,7 @@ interface FileRevealHandle {
           id: string;
           instance: {
             getDiffForSearch?(): FileDiffMetadata | undefined;
-            revealLine?(line: number): boolean;
+            revealLine?(line: number, side?: SelectionSide): boolean;
             expandHunk?(hunkIndex: number, direction: "up" | "down", lineCount: number): void;
             getLinePosition(
               line: number,
@@ -126,8 +126,8 @@ export function createCodeViewFileReveal() {
           return;
         }
       }
-      const startExpanded = rendered.instance.revealLine?.(startLine);
-      const endExpanded = rendered.instance.revealLine?.(endLine);
+      const startExpanded = rendered.instance.revealLine?.(range.start, range.side);
+      const endExpanded = rendered.instance.revealLine?.(range.end, range.endSide ?? range.side);
       if (startExpanded || endExpanded) return;
       if (
         !rendered.instance.getLinePosition(range.start, range.side) ||
