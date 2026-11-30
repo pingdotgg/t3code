@@ -46,6 +46,7 @@ describe("safeErrorLogAttributes", () => {
       "module code@https://example.com/app.js:2:2",
       "async*run@https://example.com/app.js:3:3",
       "secret message text@https://example.com/app.js:4:4",
+      "@https://example.com/app.js:5:5 password=secret",
     ].join("\n");
 
     expect(safeErrorLogAttributes(error).stack).toBe(
@@ -59,28 +60,22 @@ describe("safeErrorLogAttributes", () => {
     );
   });
 
-  it("redacts the whole location of Gecko and WebKit frames", () => {
+  it("redacts URLs throughout Gecko and WebKit frames", () => {
     const error = new Error("boom");
     error.stack = [
       "@https://example.com/a(b).js?token=secret#frag:7:3",
       "run@https://user:password@example.com/app.js?token=secret line 2 > eval:1:1",
+      "https://example.com/fn?token=secret@https://example.com/app.js:1:1",
+      "@https://user:password@[::1/app.js?token=secret:9:9",
     ].join("\n");
 
-    const stack = safeErrorLogAttributes(error).stack;
-
-    expect(stack).toBe(
-      ["@https://example.com/a(b).js:7:3", "run@https://example.com/app.js line 2 > eval:1:1"].join(
-        "\n",
-      ),
-    );
-  });
-
-  it("redacts URLs in the function name of Gecko and WebKit frames", () => {
-    const error = new Error("boom");
-    error.stack = "https://example.com/fn?token=secret@https://example.com/app.js:1:1";
-
     expect(safeErrorLogAttributes(error).stack).toBe(
-      "https://example.com/fn@https://example.com/app.js:1:1",
+      [
+        "@https://example.com/a(b).js:7:3",
+        "run@https://example.com/app.js line 2 > eval:1:1",
+        "https://example.com/fn@https://example.com/app.js:1:1",
+        "@https://[unparseable]:9:9",
+      ].join("\n"),
     );
   });
 
