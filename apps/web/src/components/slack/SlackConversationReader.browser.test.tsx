@@ -115,9 +115,14 @@ const row = (overrides: Partial<SlackRow> = {}): SlackRow => ({
   ...overrides,
 });
 
-const activity = (rows: ReadonlyArray<SlackRow> = []): Result<SlackActivityState> =>
+const userId = SlackUserId.make("U0000000002");
+
+const activity = (
+  rows: ReadonlyArray<SlackRow> = [],
+  status: SlackActivityState["status"] = { _tag: "connected", userId, teamId },
+): Result<SlackActivityState> =>
   AsyncResult.success({
-    status: { _tag: "connected", userId: SlackUserId.make("U0000000002"), teamId },
+    status,
     rows,
     listsVersion: { dms: 0, threads: 0, channels: 0 },
   });
@@ -192,6 +197,22 @@ it("shows skeleton rows while loading, then the messages oldest first", async ()
   expect(messageTexts(screen.container)).toEqual(["Message 1", "Message 2", "Message 3"]);
 });
 
+it.each([
+  [1, "panel"],
+  [0, "page"],
+] as const)(
+  "renders %i reconnecting banners in the %s placement, where the page list column owns the page one",
+  async (banners, placement) => {
+    const { registry } = setup();
+    state.activity = activity([], { _tag: "reconnecting", userId, teamId });
+    await using screen = await render(reader(registry, { placement }));
+    await expect.element(screen.getByText("Message 4")).toBeVisible();
+    expect(screen.getByText("Live updates paused. Reconnecting…").elements()).toHaveLength(banners);
+  },
+);
+
+const headerRow = (heading: Element) => heading.parentElement!.parentElement!.parentElement!;
+
 const channelTopic = "<b>Deploy status</b> " + "updates ".repeat(17) + "end";
 const topicSummary = { id: channelId, kind: "channel", name: "deploys", teamId } as const;
 
@@ -200,7 +221,7 @@ it("shows the full channel topic as one muted, truncated plain-text line below t
     AsyncResult.success(conversation({ conversation: { ...topicSummary, topic: channelTopic } })),
   );
   const container = document.createElement("div");
-  container.className = "w-48";
+  container.className = "w-96";
   await using screen = await render(reader(registry, { placement: "page" }), { container });
   const heading = screen.getByRole("heading", { name: "#deploys" });
   const topic = screen.getByText(channelTopic, { exact: true });
@@ -244,8 +265,8 @@ it.each([
   const { registry } = setup(AsyncResult.success(conversation({ ref, conversation: summary })));
   await using screen = await render(reader(registry, { placement, conversation: ref }));
   await expect.element(screen.getByText("Message 4")).toBeVisible();
-  const titleLine = screen.getByRole("heading", { name: "#deploys" }).element().parentElement!;
-  expect(titleLine.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
 });
 
 it("takes the page topic from each loaded summary, ignoring the row topic while loading", async () => {
@@ -256,8 +277,8 @@ it("takes the page topic from each loaded summary, ignoring the row topic while 
       row: row({ conversation: { ...topicSummary, topic: "Row topic" } }),
     }),
   );
-  const titleLine = screen.getByRole("heading", { name: "#deploys" }).element().parentElement!;
-  expect(titleLine.nextElementSibling?.querySelectorAll("[data-slot=skeleton]")).toHaveLength(9);
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.querySelectorAll("[data-slot=skeleton]")).toHaveLength(9);
   await setConversation(
     AsyncResult.success(conversation({ conversation: { ...topicSummary, topic: channelTopic } })),
   );
@@ -266,12 +287,12 @@ it("takes the page topic from each loaded summary, ignoring the row topic while 
     conversation({ conversation: { ...topicSummary, topic: "New topic" } }),
   );
   await setConversation(AsyncResult.waiting(updated));
-  expect(titleLine.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
   await setConversation(updated);
   await expect.element(screen.getByText(channelTopic, { exact: true })).not.toBeInTheDocument();
   await expect.element(screen.getByText("New topic", { exact: true })).toBeVisible();
   await setConversation(AsyncResult.success(conversation()));
-  expect(titleLine.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
+  expect(header.nextElementSibling?.querySelectorAll("article")).toHaveLength(4);
 });
 
 it.each([
@@ -291,8 +312,8 @@ it.each([
   );
   const errorMessage = screen.getByText(text, { exact: true });
   await expect.element(errorMessage).toBeVisible();
-  const titleLine = screen.getByRole("heading", { name: "#deploys" }).element().parentElement!;
-  expect(titleLine.nextElementSibling?.contains(errorMessage.element())).toBe(true);
+  const header = headerRow(screen.getByRole("heading", { name: "#deploys" }).element());
+  expect(header.nextElementSibling?.contains(errorMessage.element())).toBe(true);
 });
 
 it("renders Slack links as new-tab links and an unsafe URL as plain text", async () => {

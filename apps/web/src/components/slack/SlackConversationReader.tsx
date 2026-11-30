@@ -276,7 +276,8 @@ function SlackConversationReaderBody({
   const readable = failure?.reason !== "not-found" && (row?.readable ?? true);
   const title = conversationTitle(gt, summary, row);
   const kind = conversationKindLabel(gt, conversationRef, summary);
-  const reconnecting = status?._tag === "reconnecting" && status.userId !== undefined;
+  const reconnecting =
+    placement === "panel" && status?._tag === "reconnecting" && status.userId !== undefined;
   const viewerId =
     status !== undefined && status._tag !== "not-connected" ? status.userId : undefined;
   const mentionNames = slackMentionNames(
@@ -402,8 +403,22 @@ function SlackConversationReaderBody({
             <ArrowLeftIcon aria-hidden className="size-3.5" />
           </IconAction>
         ) : null}
-        <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
-        <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+        <div className="flex min-w-0 flex-col">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="min-w-0 truncate text-sm font-medium text-foreground">{title}</h2>
+            <span className="shrink-0 text-xs text-muted-foreground">{kind}</span>
+          </div>
+          {placement === "page" && !isThread && !reader.isPending && topic ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<p className="shrink-0 truncate text-xs text-muted-foreground" />}
+              >
+                {topic}
+              </TooltipTrigger>
+              <TooltipPopup>{topic}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
         <span className="ms-auto flex shrink-0 items-center gap-1">
           {markUnseenAction}
           {placement === "panel" ? (
@@ -417,16 +432,6 @@ function SlackConversationReaderBody({
           )}
         </span>
       </div>
-      {placement === "page" && !isThread && !reader.isPending && topic ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={<p className="shrink-0 truncate px-4 pb-2 text-xs text-muted-foreground" />}
-          >
-            {topic}
-          </TooltipTrigger>
-          <TooltipPopup>{topic}</TooltipPopup>
-        </Tooltip>
-      ) : null}
       {reconnecting ? (
         <div className="shrink-0 px-2 pb-1.5">
           <SlackReconnectingBanner />
