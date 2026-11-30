@@ -129,6 +129,43 @@ describe("openCodeToolTurnItem", () => {
     });
   });
 
+  it("keeps glob paths that look like grep matches", () => {
+    const item = openCodeToolTurnItem(
+      {
+        id: TurnItemId.make("glob-item"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: "glob",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+      },
+      {
+        name: "glob",
+        input: { pattern: "*.ts", path: "/workspace/src" },
+        // Captured from OpenCode 1.19.4.
+        output: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+        completedMetadata: { count: 2, truncated: false },
+      },
+    );
+    expect(item).toMatchObject({
+      type: "file_search",
+      results: [
+        {
+          fileName: "/workspace/src",
+          preview: "/workspace/src/index.ts\n/workspace/src/rules:12:strict.ts",
+        },
+      ],
+    });
+  });
+
   it.each([
     { toolName: "grep", field: "preview" },
     { toolName: "websearch", field: "snippet" },
