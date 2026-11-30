@@ -250,6 +250,12 @@ describe("commandDisplayText with shell option terminators", () => {
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
+    [
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+    ],
+    ["bash -c `cat script.sh`", "bash -c `cat script.sh`"],
+    ["bash -c '$(printf x); `printf y`'", "$(printf x); `printf y`"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
@@ -294,19 +300,6 @@ describe("commandDisplayText with Windows shell wrappers", () => {
     ],
     ['pwsh -v ignored -c "git status"', 'pwsh -v ignored -c "git status"'],
     ['powershell -v 5.1 -c "git status"', "git status"],
-  ])("shows %j as %j", (input, expected) => {
-    expect(commandDisplayText(input)).toBe(expected);
-  });
-});
-
-describe("commandDisplayText with substituted shell scripts", () => {
-  it.each([
-    [
-      `bash -c "$(printf '%s' 'printf x; printf y')"`,
-      `bash -c "$(printf '%s' 'printf x; printf y')"`,
-    ],
-    ["bash -c `cat script.sh`", "bash -c `cat script.sh`"],
-    ["bash -c '$(printf x); `printf y`'", "$(printf x); `printf y`"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
