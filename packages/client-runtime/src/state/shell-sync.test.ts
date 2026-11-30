@@ -1375,6 +1375,37 @@ describe("environment shell cold start", () => {
     }),
   );
 
+  it.effect.each(["resume", "snapshot"] as const)(
+    "publishes command history after an equal-cursor %s",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeColdStart(RECENT_ORIGIN);
+        const first = yield* Queue.take(h.subscriptions);
+        yield* Queue.offer(first.events, { kind: "synchronized" });
+        const before = yield* h.liveAt(CACHED_SEQUENCE);
+        expect(before.commandHistory?.synchronizedSession).toBeDefined();
+
+        yield* h.reconnect;
+        const next = yield* Queue.take(h.subscriptions);
+        expect(next.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+        if (kind === "snapshot") {
+          yield* Queue.offer(next.events, {
+            kind: "snapshot",
+            snapshot: { ...v2ShellSnapshot, snapshotSequence: CACHED_SEQUENCE },
+          });
+        }
+        yield* Queue.offer(next.events, { kind: "synchronized" });
+        const after = yield* h.liveAt(CACHED_SEQUENCE);
+        expect(after.commandHistory?.synchronizedSession).toBeDefined();
+        expect(after.commandHistory?.synchronizedSession).not.toBe(
+          before.commandHistory?.synchronizedSession,
+        );
+        expect(after.commandHistory?.rewindGeneration).toBe(
+          kind === "snapshot" ? after.generation : undefined,
+        );
+      }),
+  );
+
   it.effect.each([
     {
       label: "no rows to resume",
