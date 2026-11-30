@@ -481,13 +481,14 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
       const store = Effect.fn("KinUnconfirmed.store")(function* (
         changeId: string,
         items: ReadonlyArray<UnconfirmedItem>,
+        by: { readonly agentId: string; readonly wakeupId: string } = lead,
       ) {
         const patch = yield* encodeProposal({ recordId: record.recordId, items }).pipe(
           Effect.orDie,
         );
         yield* sql`INSERT INTO kin_profile_changes (org_id, change_id, agent_id, wakeup_id,
         patch_json, base_rev, proposed_at)
-      VALUES (${orgId}, ${changeId}, ${lead.agentId}, ${lead.wakeupId}, ${patch}, 0, ${now})
+      VALUES (${orgId}, ${changeId}, ${by.agentId}, ${by.wakeupId}, ${patch}, 0, ${now})
       ON CONFLICT (org_id, change_id) DO NOTHING`;
       });
       const decline = (rows: ReadonlyArray<{ readonly changeId: string }>) =>
@@ -577,6 +578,16 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
         ...(alreadyOpen ? asked.filter((item) => !heldField(item)) : []),
         ...short.map((one) => ({ ...one, from, at: now })),
       ];
+      // Items copied from a proposal made after an outside read keep its reach: the new row is that
+      // proposal's turn's, so it is read only where that one was (`readableBy`).
+      const by =
+        stamp === undefined &&
+        alreadyOpen &&
+        latest !== undefined &&
+        asked.some((item) => !heldField(item)) &&
+        (yield* outsideStamp({ orgId, wakeupId: latest.wakeupId })) !== undefined
+          ? latest
+          : lead;
       const key = itemsKey(items);
       const changeId = yield* rowId(
         orgId,
@@ -584,7 +595,8 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
         carded.find((row) => row.widgetId === null && itemsKey(row.proposal.items) === key)
           ?.changeId,
       );
-      const keepWithoutCard = (why: string) => store(changeId, items).pipe(Effect.as(noCard(why)));
+      const keepWithoutCard = (why: string) =>
+        store(changeId, items, by).pipe(Effect.as(noCard(why)));
       if (who === undefined) return yield* keepWithoutCard("no owner is available to confirm");
       if (!(yield* signedIn(orgId, who.personId)))
         return yield* keepWithoutCard(`${name} hasn't signed in`);
@@ -636,7 +648,7 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
           (widget) =>
             widget === null
               ? Effect.void
-              : (open === undefined ? store(changeId, items) : Effect.void).pipe(
+              : (open === undefined ? store(changeId, items, by) : Effect.void).pipe(
                   Effect.andThen(bindBatch(orgId, open?.changeId ?? changeId, widget, entries)),
                   Effect.provideService(SqlClient.SqlClient, sql),
                 ),

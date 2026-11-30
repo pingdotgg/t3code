@@ -1006,6 +1006,57 @@ it.effect(
       // Nor once Rhea says no to it.
       const [card] = yield* cards;
       yield* answer(card!.widgetId, ownerId, false);
+      assert.isTrue(
+        (yield* lines("owner")).some((line) => line.startsWith("Declined") && line.includes(NEW)),
+      );
       assert.deepStrictEqual(yield* lines("mate alone"), []);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a value proposed after an outside read stays where it was made when a later card copies it",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_people SET access = 'co_owner' WHERE person_id = ${mateId}`;
+      yield* sql`INSERT INTO kin_chats (chat_id, org_id, kind, direct_key, last_seq, created_at)
+        VALUES ('mate-chat', ${orgId}, 'direct', 'mate:lead', 0, ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          person_id, role, joined_at)
+        VALUES ('mate-chat-mate', ${orgId}, 'mate-chat', 'person', ${mateId}, 'owner', ${at})`;
+      yield* sql`INSERT INTO kin_chat_members (member_id, org_id, chat_id, principal_kind,
+          agent_id, role, joined_at)
+        VALUES ('mate-chat-lead', ${orgId}, 'mate-chat', 'agent', ${lead}, 'member', ${at})`;
+      // After reading the web, a GSTIN for Rhea's card; then, in a turn that read nothing, an
+      // address, and the new card carries the GSTIN along.
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn("Use the number from their site", "owner", { outside: true }),
+        gstin: NEW,
+      });
+      const dock = "Invented 7 Dock Road";
+      yield* LeadWork.update(scope, {
+        key: "C-1",
+        sourceEventId: yield* turn(null),
+        address: dock,
+      });
+      const [card, ...others] = yield* cards;
+      assert.lengthOf(others, 0);
+      assert.include(card!.detail, NEW);
+      const lines = (who: "owner" | "mate alone") =>
+        Effect.gen(function* () {
+          yield* turn("What does Harbourline have?", who);
+          return (yield* LeadWork.get(scope, { key: "C-1" })).unconfirmed ?? [];
+        });
+      // Meera's own chat reads neither the copied value nor the one it rode with.
+      assert.deepStrictEqual(yield* lines("mate alone"), []);
+      const rhea = yield* lines("owner");
+      assert.isTrue(rhea.some((line) => line.includes(NEW)));
+      assert.isTrue(rhea.some((line) => line.includes(dock)));
+      // Rhea's tap still writes both.
+      yield* answer(card!.widgetId, ownerId, true);
+      assert.strictEqual((yield* stored("C-1")).gstin, NEW);
+      assert.strictEqual((yield* stored("C-1")).field("address"), dock);
     }).pipe(Effect.provide(layer)),
 );
