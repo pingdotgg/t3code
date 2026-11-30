@@ -355,6 +355,14 @@ describe("withCheckoutLink", () => {
       "c",
       { a: "c", b: "c" },
     ],
+    [
+      "joins the group a target has moved to since the link was chosen",
+      { a: "c" },
+      "x",
+      "a",
+      { a: "c", x: "c" },
+    ],
+    ["refuses a link back to the checkout's own group", { a: "x" }, "x", "a", { a: "x" }],
   ] as const)("%s", (_name, links, checkoutKey, groupKey, expected) => {
     expect(withCheckoutLink(links, checkoutKey, groupKey)).toEqual(expected);
   });

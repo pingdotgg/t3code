@@ -1118,13 +1118,20 @@ function useChatMarkdownState(
       return viewingMachineFileLinkChip(sourceMeta, copyMarkdown, ownership.path);
     }
     // A copy mapped onto the thread's own machine keeps every thread-machine action.
-    const fileLinkMeta =
-      (ownership !== null && ownership.path !== sourceMeta.filePath
+    const mappedMeta =
+      ownership !== null && ownership.path !== sourceMeta.filePath
         ? resolveMarkdownFileLinkMeta(
             formatFilePathPosition({ ...sourceMeta, path: ownership.path }),
             cwd,
           )
-        : null) ?? sourceMeta;
+        : null;
+    // The serialized position carries only the start of a line range.
+    const fileLinkMeta =
+      mappedMeta === null
+        ? sourceMeta
+        : sourceMeta.endLine === undefined
+          ? mappedMeta
+          : { ...mappedMeta, endLine: sourceMeta.endLine };
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
