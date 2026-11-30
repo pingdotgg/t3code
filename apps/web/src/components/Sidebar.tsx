@@ -651,8 +651,7 @@ function useSidebarThreads(input: {
         ...board.done,
       ]),
     ],
-    isWorkersFolded: (leaderKey: string) =>
-      workerFolds[leaderKey] ?? partition.workerGroups.get(leaderKey)?.muted === true,
+    isWorkersFolded: (leaderKey: string) => workerFolds[leaderKey] ?? false,
     toggleWorkersFold: (leaderKey: string, folded: boolean) =>
       setWorkerFolds((current) => ({ ...current, [leaderKey]: !folded })),
     settledVisibleCount,

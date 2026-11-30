@@ -26,8 +26,6 @@ export interface ThreadGroup<T> {
   readonly workers: ReadonlyArray<T>;
   /** A worker is working or waiting on the user, so the group belongs in Active. */
   readonly live: boolean;
-  /** The leader is a Bot that mutes its workers: only workers needing input surface. */
-  readonly muted: boolean;
 }
 
 export interface GroupedThreads<T> {
@@ -90,21 +88,12 @@ export function groupThreads<T extends GroupableThread>(
       leader,
       workers,
       live: workers.some((member) => workerStatus(member) !== "idle"),
-      muted: leader.botConfig?.muteChildren === true,
     });
   }
   return {
     listed: threads.filter((thread) => !workerKeys.has(keyOf(thread))),
     groupByLeaderKey,
   };
-}
-
-/** Whether a worker's updates (unread marks, notifications) reach the user. */
-export function workerSurfaces<T extends GroupableThread>(
-  member: T,
-  group: Pick<ThreadGroup<T>, "muted">,
-): boolean {
-  return !group.muted || workerStatus(member) === "needs-input";
 }
 
 export interface FoldedWorkersSummary<T> {

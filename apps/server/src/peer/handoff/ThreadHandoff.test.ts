@@ -7,6 +7,7 @@ import {
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
+  type OrchestratorMcpImportedBot,
   type OrchestrationV2ThreadProjection,
   type Project,
   ProjectId,
@@ -64,6 +65,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as RemoteDelegation from "../RemoteDelegation.ts";
+import * as HandoffBot from "./HandoffBot.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
@@ -218,6 +220,7 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(PeerForwarding.PeerForwarding)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(HandoffBot.HandoffBot)({}),
   // The box takes moves; it never starts one.
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
@@ -228,6 +231,10 @@ const serveBox = (
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
+  /** Bots arriving here, with the scratch project they land in. */
+  bots:
+    | Layer.Layer<HandoffBot.HandoffBot | ManagedProjectFolders.ManagedProjectFolders>
+    | Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -265,6 +272,7 @@ const serveBox = (
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(bots),
       Layer.provide(
         layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
@@ -295,6 +303,7 @@ const makeLaptop = (
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
+  bots: Layer.Layer<HandoffBot.HandoffBot> = Layer.mock(HandoffBot.HandoffBot)({}),
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -363,6 +372,7 @@ const makeLaptop = (
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
+      Layer.provide(bots),
       Layer.provide(
         layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),
@@ -1134,6 +1144,92 @@ it.live("settling a thread with no move reads no runs or messages", () =>
         .filter((query): query is string => typeof query === "string");
       expect(queries.length).toBeGreaterThan(0);
       expect(queries.filter((query) => /projection_(runs|messages)\b/.test(query))).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a Bot moves with its notes and routines once its workers are done", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const bot: OrchestratorMcpImportedBot = {
+        config: { enabled: true },
+        toolOverrides: { mcpServers: { tracker: true } },
+        preferences: "Watch my PRs.",
+        notes: [{ slug: "prs", title: "PRs", summary: "Open PRs", body: "#1" }],
+        routines: [],
+      };
+      const unpacked = yield* Ref.make<ReadonlyArray<OrchestratorMcpImportedBot>>([]);
+      const released = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+      const working = yield* Ref.make<string | null>("A worker is still working.");
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        Layer.mergeAll(
+          Layer.mock(HandoffBot.HandoffBot)({
+            unpack: (input) => Ref.update(unpacked, (all) => [...all, input.bot]),
+          }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/p",
+            ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("project:box") }),
+          }),
+        ),
+      );
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        Layer.mock(HandoffBot.HandoffBot)({
+          blocker: () => Ref.get(working),
+          pack: () => Effect.succeed(bot),
+          release: (id) => Ref.update(released, (all) => [...all, id]),
+        }),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:bot"),
+        threadId,
+        projectId: ProjectId.make("project:laptop"),
+        title: "Buddy",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        botConfig: { ...bot.config, greets: true },
+        toolOverrides: bot.toolOverrides!,
+      });
+
+      // Its working worker would be left without it.
+      expect(yield* a.handoff.options(threadId)).toMatchObject([
+        { environmentId: box.environmentId, projectId: null, reason: "A worker is still working." },
+      ]);
+      const refused = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      expect(refused.message).toBe("A worker is still working.");
+
+      yield* Ref.set(working, null);
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.botConfig).toEqual(bot.config);
+      expect(there.thread.toolOverrides).toEqual(bot.toolOverrides);
+      expect(yield* Ref.get(unpacked)).toEqual([bot]);
+      const [firstTurn] = yield* Ref.get(turns);
+      expect(firstTurn?.text).toContain("Your workers stayed there");
+      expect(yield* Ref.get(released)).toEqual([threadId]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

@@ -164,8 +164,6 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly expectedEmpty?: boolean;
   /** Group under a top-level thread, or ungroup with null. */
   readonly groupedUnderThreadId?: ThreadId | null;
-  /** Mute or unmute a Bot's workers. */
-  readonly botMuteChildren?: boolean;
   /** Set a Bot's avatar. */
   readonly botAvatar?: BotAvatarChoice;
 }
@@ -768,7 +766,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined ||
       input.groupedUnderThreadId !== undefined ||
-      input.botMuteChildren !== undefined ||
       input.botAvatar !== undefined
     ) {
       result = yield* dispatch({
@@ -787,7 +784,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.groupedUnderThreadId === undefined
           ? {}
           : { groupedUnderThreadId: input.groupedUnderThreadId }),
-        ...(input.botMuteChildren === undefined ? {} : { botMuteChildren: input.botMuteChildren }),
         ...(input.botAvatar === undefined ? {} : { botAvatar: input.botAvatar }),
       });
     }

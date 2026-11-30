@@ -30,6 +30,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as HandoffBot from "../../../peer/handoff/HandoffBot.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -208,6 +209,8 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
+    HandoffBot.HandoffBot,
+    ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],

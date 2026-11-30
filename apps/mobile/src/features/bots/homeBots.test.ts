@@ -6,7 +6,7 @@ import { buildHomeBots } from "./homeBots";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
-const botConfig = { enabled: true, muteChildren: false } as const;
+const botConfig = { enabled: true } as const;
 
 const threads = [
   makeThreadShellFixture({ environmentId: local, id: ThreadId.make("plain"), title: "Plain" }),
@@ -41,7 +41,7 @@ describe("buildHomeBots", () => {
 
     expect(home.rows.map((row) => row.bot.title)).toEqual(["Triage", "Remote"]);
     expect(home.rows[0]?.status).toMatchObject({ state: "waiting", needsYou: 1, unread: false });
-    expect(home.rows[1]?.status).toMatchObject({ state: "idle", unread: true });
+    expect(home.rows[1]?.status).toMatchObject({ state: "done", mood: "happy", unread: true });
     expect(home.rows[0]?.memberKeys).toEqual(["local:bot", "local:worker"]);
     expect(home.listedThreads.map((thread) => thread.title)).toEqual(["Plain"]);
   });

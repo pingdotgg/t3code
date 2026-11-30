@@ -914,7 +914,7 @@ const make = Effect.gen(function* () {
         initialMessage: { text, attachments: [] },
         createdBy: "user",
         creationSource: "server",
-        botConfig: { enabled: true, muteChildren: false },
+        botConfig: { enabled: true },
       })
       .pipe(Effect.mapError(launchFailed));
     // Its workers first: a thread that still leads workers cannot join a group.
@@ -952,10 +952,7 @@ const make = Effect.gen(function* () {
         ...(text === null ? {} : { initialMessage: { text, attachments: [] } }),
         createdBy: "user",
         creationSource: "server",
-        botConfig:
-          text === null
-            ? { enabled: true, muteChildren: false, greets: true }
-            : { enabled: true, muteChildren: false },
+        botConfig: text === null ? { enabled: true, greets: true } : { enabled: true },
       })
       .pipe(Effect.mapError(failed));
     return { threadId: botThreadId };

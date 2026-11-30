@@ -8,7 +8,7 @@ import * as ServerConfig from "../config.ts";
 import * as BotService from "./BotService.ts";
 import { makeOrchestration, model, provideBots } from "./BotTestkit.ts";
 
-const bot = { enabled: true, muteChildren: false } as const;
+const bot = { enabled: true } as const;
 
 const milestone = (
   id: string,

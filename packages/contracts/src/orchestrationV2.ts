@@ -3648,8 +3648,6 @@ export const OrchestrationV2Command = Schema.Union([
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
     /** Group under a top-level thread, or ungroup (null); absent leaves it unchanged. */
     groupedUnderThreadId: Schema.optional(Schema.NullOr(ThreadId)),
-    /** Mutes or unmutes a Bot's workers; refused for a thread that is not a Bot. */
-    botMuteChildren: Schema.optional(Schema.Boolean),
     /** Sets a Bot's avatar; refused for a thread that is not a Bot. */
     botAvatar: Schema.optional(BotAvatarChoice),
     /** Records that a Bot told the user something; refused for a thread that is not a Bot. */

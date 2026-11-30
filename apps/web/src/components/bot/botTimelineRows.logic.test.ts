@@ -77,6 +77,28 @@ describe("deriveBotTimelineRows", () => {
     expect(greeted.map((row) => row.id)).toEqual(["bot-greeting", "ask"]);
   });
 
+  it("shows a moved Bot's earlier chat, whose messages belong to no run", () => {
+    const rows = deriveBotTimelineRows(
+      {
+        timelineEntries: [
+          message("job", "user", 0, "job", null as never),
+          message("started", "assistant", 1, "started", null as never),
+          message("connect", "user", 2, "connect", null as never),
+          message("connected", "assistant", 3, "connected", null as never),
+        ],
+        isWorking: false,
+      },
+      { text: "What should I look after?", createdAt: at(0) },
+    );
+    expect(rows.map((row) => row.id)).toEqual([
+      "bot-greeting",
+      "job",
+      "started",
+      "connect",
+      "connected",
+    ]);
+  });
+
   it("keeps a turn the user did not start private, except what the Bot sends them", () => {
     const wakeRun = RunId.make("turn-2");
     const timelineEntries: TimelineEntry[] = [

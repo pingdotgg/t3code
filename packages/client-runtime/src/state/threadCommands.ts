@@ -407,13 +407,6 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
-    setBotMuteChildren: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:set-bot-mute-children",
-      execute: (input: UpdateThreadMetadataInput & { readonly botMuteChildren: boolean }) =>
-        updateThreadMetadata(input),
-      scheduler,
-      concurrency,
-    }),
     setBotAvatar: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-bot-avatar",
       execute: withShellReceipt(
@@ -751,13 +744,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     setGroup: optimistic.wrap(commands.setGroup, (thread, input) => ({
       ...thread,
       groupedUnderThreadId: input.groupedUnderThreadId,
-    })),
-    setBotMuteChildren: optimistic.wrap(commands.setBotMuteChildren, (thread, input) => ({
-      ...thread,
-      botConfig:
-        thread.botConfig == null
-          ? thread.botConfig
-          : { ...thread.botConfig, muteChildren: input.botMuteChildren },
     })),
     setBotAvatar: optimistic.wrap(commands.setBotAvatar, (thread, input) => ({
       ...thread,

@@ -2,7 +2,6 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  workerSurfaces,
   foldedWorkersSummary,
   groupBots,
   groupThreads,
@@ -18,7 +17,7 @@ function thread(
     readonly under?: string;
     readonly working?: boolean;
     readonly needsInput?: boolean;
-    readonly mutedBot?: boolean;
+    readonly bot?: boolean;
     readonly environment?: string;
     readonly settled?: boolean;
   } = {},
@@ -28,8 +27,7 @@ function thread(
     environmentId:
       options.environment === undefined ? environmentId : EnvironmentId.make(options.environment),
     groupedUnderThreadId: options.under === undefined ? null : ThreadId.make(options.under),
-    botConfig:
-      options.mutedBot === undefined ? null : { enabled: true, muteChildren: options.mutedBot },
+    botConfig: options.bot === true ? { enabled: true } : null,
     settledOverride: options.settled === true ? "settled" : null,
     hasPendingApprovals: false,
     hasPendingUserInput: options.needsInput === true,
@@ -83,7 +81,7 @@ describe("groupThreads", () => {
 
 describe("folded workers", () => {
   const grouped = groupThreads([
-    thread("bot", { mutedBot: true }),
+    thread("bot", { bot: true }),
     thread("idle", { under: "bot" }),
     thread("working", { under: "bot", working: true }),
     thread("asking", { under: "bot", needsInput: true }),
@@ -99,15 +97,6 @@ describe("folded workers", () => {
     expect(ids(visibleWorkers(group, true))).toEqual(["asking"]);
     expect(ids(visibleWorkers(group, false))).toEqual(["idle", "working", "asking"]);
   });
-
-  it("mutes worker updates except workers that need input", () => {
-    expect(group.muted).toBe(true);
-    expect(group.workers.map((member) => workerSurfaces(member, group))).toEqual([
-      false,
-      false,
-      true,
-    ]);
-  });
 });
 
 describe("groupBots", () => {
@@ -122,9 +111,9 @@ describe("groupBots", () => {
       archivedAt: archived ? createdAt : null,
     });
     const groups = groupBots([
-      at(thread("newer-bot", { mutedBot: false }), "2026-11-02T00:00:00.000Z"),
-      at(thread("bot", { mutedBot: false, settled: true }), "2026-11-01T00:00:00.000Z"),
-      at(thread("archived-bot", { mutedBot: false }), "2026-11-01T00:00:00.000Z", true),
+      at(thread("newer-bot", { bot: true }), "2026-11-02T00:00:00.000Z"),
+      at(thread("bot", { bot: true, settled: true }), "2026-11-01T00:00:00.000Z"),
+      at(thread("archived-bot", { bot: true }), "2026-11-01T00:00:00.000Z", true),
       // The Bot answers its workers' questions; only their approvals need you.
       at(thread("asking", { under: "bot", needsInput: true }), "2026-11-03T00:00:00.000Z"),
       at(

@@ -86,25 +86,15 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
-  it("gives a Bot only the actions that apply to it, with its worker muting", () => {
-    const bot = (mutesWorkers: boolean) =>
-      buildThreadActionMenuItems({
-        ...baseState,
-        branch: "main",
-        projectFilter: { label: "No project", isActive: false },
-        canTurnIntoProject: true,
-        grouping: { isBot: true, isGrouped: false, hasWorkers: true, mutesWorkers },
-      }).map((item) => item.id);
-    expect(bot(false)).toEqual([
-      "rename",
-      "mute-workers",
-      "mark-unread",
-      "ungroup",
-      "copy",
-      "archive",
-      "delete",
-    ]);
-    expect(bot(true)).toContain("unmute-workers");
+  it("gives a Bot only the actions that apply to it", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      branch: "main",
+      projectFilter: { label: "No project", isActive: false },
+      canTurnIntoProject: true,
+      grouping: { isBot: true, isGrouped: false, hasWorkers: true },
+    }).map((item) => item.id);
+    expect(items).toEqual(["rename", "mark-unread", "ungroup", "copy", "archive", "delete"]);
   });
 
   it("disables only rename where no inline title editor exists", () => {

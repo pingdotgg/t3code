@@ -48,7 +48,6 @@ export function threadGroupingMenuState(
     isBot: thread.botConfig != null,
     isGrouped: thread.groupedUnderThreadId != null,
     hasWorkers: workersOf(thread, threads).length > 0,
-    ...(thread.botConfig == null ? {} : { mutesWorkers: thread.botConfig.muteChildren }),
   };
 }
 
@@ -81,17 +80,11 @@ export function resolveBulkGroupLeader<
 
 export type ThreadGroupingAction = Extract<
   ThreadActionMenuId,
-  "start-bot" | "remove-from-group" | "ungroup" | "mute-workers" | "unmute-workers"
+  "start-bot" | "remove-from-group" | "ungroup"
 >;
 
 export function isThreadGroupingAction(action: ThreadActionMenuId): action is ThreadGroupingAction {
-  return (
-    action === "start-bot" ||
-    action === "remove-from-group" ||
-    action === "ungroup" ||
-    action === "mute-workers" ||
-    action === "unmute-workers"
-  );
+  return action === "start-bot" || action === "remove-from-group" || action === "ungroup";
 }
 
 function reportFailure(title: string, result: Parameters<typeof isAtomCommandInterrupted>[0]) {
@@ -108,9 +101,6 @@ function reportFailure(title: string, result: Parameters<typeof isAtomCommandInt
 
 export function useThreadGroupingActions() {
   const setGroup = useOrchestrationCommand(threadEnvironment.setGroup, { reportFailure: false });
-  const setBotMuteChildren = useOrchestrationCommand(threadEnvironment.setBotMuteChildren, {
-    reportFailure: false,
-  });
   const startBotCommand = useAtomCommand(botFilesEnvironment.start, { reportFailure: false });
   const router = useRouter();
 
@@ -119,14 +109,6 @@ export function useThreadGroupingActions() {
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, groupedUnderThreadId: leaderId },
     });
-
-  const setMuteWorkers = async (threadRef: ScopedThreadRef, muted: boolean) => {
-    const result = await setBotMuteChildren({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, botMuteChildren: muted },
-    });
-    reportFailure(m(msg("Failed to update Bot")), result);
-  };
 
   /** A new Bot that takes this thread as its first worker; opens the Bot. */
   const startBot = async (threadRef: ScopedThreadRef) => {
@@ -167,10 +149,6 @@ export function useThreadGroupingActions() {
     switch (action) {
       case "start-bot":
         return startBot(threadRef);
-      case "mute-workers":
-        return setMuteWorkers(threadRef, true);
-      case "unmute-workers":
-        return setMuteWorkers(threadRef, false);
       case "remove-from-group":
         return reportFailure(m(msg("Failed to update group")), await group(threadRef, null));
       case "ungroup": {
@@ -203,5 +181,5 @@ export function useThreadGroupingActions() {
     }
   };
 
-  return { run, setMuteWorkers, startBot, groupUnder };
+  return { run, startBot, groupUnder };
 }

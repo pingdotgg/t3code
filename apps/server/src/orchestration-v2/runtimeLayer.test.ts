@@ -3302,7 +3302,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           interactionMode: "default",
           branch: null,
           worktreePath: process.cwd(),
-          ...(bot ? { botConfig: { enabled: true, muteChildren: false } } : {}),
+          ...(bot ? { botConfig: { enabled: true } } : {}),
         });
         const { requestId } = yield* seedPendingQuestion(threadId, null, {
           type: "live",

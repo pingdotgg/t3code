@@ -28,8 +28,6 @@ export type ThreadActionMenuId =
   | "start-bot"
   | "remove-from-group"
   | "ungroup"
-  | "mute-workers"
-  | "unmute-workers"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -143,8 +141,6 @@ export interface ThreadActionMenuState {
         readonly isBot: boolean;
         readonly isGrouped: boolean;
         readonly hasWorkers: boolean;
-        /** A Bot's worker updates are muted. */
-        readonly mutesWorkers?: boolean;
       }
     | undefined;
 }
@@ -197,11 +193,18 @@ function buildBotActionMenuItems(
       icon: "pencil",
       disabled: state.canRename === false,
     },
-    state.grouping?.mutesWorkers === true
-      ? { id: "unmute-workers", label: resolve(msg("Unmute worker updates")), icon: "bell" }
-      : { id: "mute-workers", label: resolve(msg("Mute worker updates")), icon: "bell-off" },
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
+      : []),
+    ...(state.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere" as const,
+            label: resolve(msg("Continue on another machine…")),
+            icon: "monitor-up",
+            disabled: state.isRunning,
+          },
+        ]
       : []),
     ...(state.grouping?.hasWorkers
       ? [{ id: "ungroup" as const, label: resolve(msg("Release workers")), icon: "layers" }]

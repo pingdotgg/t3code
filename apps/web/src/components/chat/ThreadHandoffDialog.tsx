@@ -10,6 +10,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useThreadShell } from "~/state/entities";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
@@ -50,6 +51,7 @@ function ThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const isBot = useThreadShell(threadRef)?.botConfig != null;
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
@@ -107,10 +109,17 @@ function ThreadHandoffDialog({
             <T>Continue on another machine</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              The thread moves with its conversation and its code, including commits you have not
-              pushed and uncommitted changes. This copy becomes read-only.
-            </T>
+            {isBot ? (
+              <T>
+                The Bot moves with its conversation, notes and routines. Its workers stay here and
+                go back to your thread list.
+              </T>
+            ) : (
+              <T>
+                The thread moves with its conversation and its code, including commits you have not
+                pushed and uncommitted changes. This copy becomes read-only.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

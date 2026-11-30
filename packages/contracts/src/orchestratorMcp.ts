@@ -45,6 +45,13 @@ import {
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ThreadToolOverrides } from "./agentTools.ts";
+import {
+  BOT_FILE_MAX_CHARS,
+  BOT_NOTE_MAX_COUNT,
+  BotNoteWriteFields,
+  ThreadBotConfig,
+} from "./bots.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -695,6 +702,27 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
+/** A moving Bot's own state. Its workers stay behind, so none of them comes along. */
+export const OrchestratorMcpImportedBot = Schema.Struct({
+  config: ThreadBotConfig,
+  toolOverrides: Schema.optional(ThreadToolOverrides),
+  preferences: Schema.String.check(Schema.isMaxLength(BOT_FILE_MAX_CHARS)),
+  notes: Schema.Array(Schema.Struct(BotNoteWriteFields)).check(
+    Schema.isMaxLength(BOT_NOTE_MAX_COUNT),
+  ),
+  routines: Schema.Array(
+    Schema.Struct({
+      title: TrimmedNonEmptyString,
+      prompt: TrimmedNonEmptyString,
+      enabled: Schema.Boolean,
+      schedule: ScheduledTaskUpsertSchedule,
+      /** Each run starts a new provider session in the Bot's chat. */
+      freshSession: Schema.optional(Schema.Literal(true)),
+    }),
+  ).check(Schema.isMaxLength(100)),
+});
+export type OrchestratorMcpImportedBot = typeof OrchestratorMcpImportedBot.Type;
+
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
@@ -702,7 +730,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
   }),
-  projectId: ProjectId,
+  /** Omit only with `bot`: a Bot lands in this environment's scratch project. */
+  projectId: Schema.optional(ProjectId),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
@@ -726,6 +755,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /** Set when the thread is a Bot: what it keeps besides its conversation. */
+  bot: Schema.optional(OrchestratorMcpImportedBot),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 

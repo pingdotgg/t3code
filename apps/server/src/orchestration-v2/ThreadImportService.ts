@@ -80,12 +80,15 @@ export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
     readonly importThread: <E = never>(
-      input: OrchestratorMcpThreadImportInput & {
+      input: Omit<OrchestratorMcpThreadImportInput, "projectId"> & {
+        readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        /** Runs on every attempt once the thread exists, before its first run starts. */
+        readonly arrived?: (threadId: ThreadId) => Effect.Effect<void, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -171,6 +174,14 @@ const make = Effect.gen(function* () {
             activeOrderKey: null,
             lastVisitedAt: null,
             deletedAt: null,
+            ...(input.bot === undefined
+              ? {}
+              : {
+                  botConfig: input.bot.config,
+                  ...(input.bot.toolOverrides === undefined
+                    ? {}
+                    : { toolOverrides: input.bot.toolOverrides }),
+                }),
           };
           landed = yield* sink
             .write({
@@ -228,6 +239,7 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
+    if (input.arrived !== undefined) yield* input.arrived(threadId);
     const runId = yield* startContinuation(threadId, input);
     return { threadId, projectId: input.projectId, created, runId };
   });

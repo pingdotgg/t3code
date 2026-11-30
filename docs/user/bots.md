@@ -33,7 +33,12 @@ workers stay out of the thread list.
 - Bots and their workers run in Auto or Full Access, so they can work without stopping for
   approvals.
 - The panel beside a Bot's conversation holds its avatar, instructions and notes, which you can
-  edit, and can mute worker notifications other than requests for input. Its workers are listed
-  there too. You can also ask the Bot to pick its own avatar.
+  edit. Its workers are listed there too. You can also ask the Bot to pick its own avatar.
+- Workers don't notify you themselves: the Bot follows them up and tells you what matters. Only a
+  worker that needs your approval notifies you.
+- To move a Bot to one of your linked machines, choose **Continue on another machine** from its
+  menu. It takes its conversation, instructions, notes, routines and tool switches with it. Its
+  workers stay where they are and go back to that machine's thread list, so a Bot moves only once
+  none of them is working. Webhook routines arrive switched off, because their address changes.
 - Archive a Bot when you are done: its workers go back to the thread list and it stops being
   woken. Unarchive it to take them back.

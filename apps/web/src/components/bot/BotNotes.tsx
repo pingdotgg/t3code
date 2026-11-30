@@ -24,7 +24,6 @@ import { PlusIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { useThreadGroupingActions } from "~/hooks/useThreadGroupingActions";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { botFilesEnvironment } from "~/state/botFiles";
@@ -48,7 +47,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
@@ -542,13 +540,12 @@ function AvatarPicker(props: {
   );
 }
 
-/** A Bot's instructions, notes and worker muting, on its page. */
+/** A Bot's avatar, instructions and notes, on its page. */
 export function BotNotes(props: { threadRef: ScopedThreadRef }) {
   const thread = useQuietThreadShell(props.threadRef);
   const canWrite = useAtomValue(
     botFilesEnvironment.writeNote.permissionAtom(props.threadRef.environmentId),
   );
-  const { setMuteWorkers } = useThreadGroupingActions();
   const files = useEnvironmentQuery(
     botFilesEnvironment.files({
       environmentId: props.threadRef.environmentId,
@@ -572,18 +569,6 @@ export function BotNotes(props: { threadRef: ScopedThreadRef }) {
         choice={botConfig.avatar ?? null}
         canWrite={canWrite}
       />
-      <div className="flex items-center justify-between gap-3">
-        <Label htmlFor="bot-mute-workers">
-          <T>Mute worker updates</T>
-        </Label>
-        <Switch
-          id="bot-mute-workers"
-          size="sm"
-          checked={botConfig.muteChildren}
-          disabled={!canWrite}
-          onCheckedChange={(checked) => void setMuteWorkers(props.threadRef, checked)}
-        />
-      </div>
       {files.data === null ? (
         <p className="text-muted-foreground text-sm">{files.error ?? <T>Loading…</T>}</p>
       ) : (

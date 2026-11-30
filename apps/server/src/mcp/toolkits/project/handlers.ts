@@ -21,6 +21,7 @@ import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as HandoffBot from "../../../peer/handoff/HandoffBot.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
@@ -589,13 +590,34 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message: "Every message needs a createdAt that is a date.",
           });
         const projects = yield* access;
+        // A Bot belongs to no project: it lands in this environment's scratch project.
+        const projectId =
+          input.bot !== undefined
+            ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
+                Effect.flatMap((folders) => folders.ensureScratchProject),
+                Effect.mapError(unavailable),
+              )).projectId
+            : input.projectId;
+        if (projectId === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Name the project the thread moves into.",
+          });
         const project = yield* projects
-          .getById(input.projectId)
+          .getById(projectId)
           .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
         if (project === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The project was not found.",
+          });
+        if (
+          input.bot !== undefined &&
+          (input.bundle !== undefined || input.worktreePath !== undefined)
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A Bot moves without a checkout; omit bundle and worktreePath.",
           });
         if (input.worktreePath !== undefined && input.bundle !== undefined)
           return yield* new OrchestratorMcpFailure({
@@ -643,14 +665,30 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 bundle,
                 uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
+        const bot = input.bot;
+        const handoffBots = yield* HandoffBot.HandoffBot;
         return yield* imports
           .importThread({
             ...input,
+            projectId,
             ...(worktreePath === undefined ? {} : { worktreePath }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            ...(bot === undefined
+              ? {}
+              : {
+                  arrived: (threadId: ThreadId) =>
+                    handoffBots.unpack({
+                      threadId,
+                      projectId,
+                      bot,
+                      modelSelection: input.modelSelection,
+                      runtimeMode: offeredMode,
+                      interactionMode,
+                    }),
+                }),
           })
           .pipe(
             Effect.mapError((error) =>

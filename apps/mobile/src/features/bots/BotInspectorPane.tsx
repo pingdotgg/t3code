@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -7,6 +8,7 @@ import {
   botAvatarFor,
 } from "@t3tools/client-runtime/state/bot-avatar";
 import { noteSlugFromTitle } from "@t3tools/client-runtime/state/bot-files";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
@@ -53,8 +55,10 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useCanMoveThreads } from "../../state/threadHandoff";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { threadCanArchive } from "../home/threadArchive";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
 import { BotAvatar } from "./BotAvatar";
 import { useBotBoard } from "./useBotBoard";
@@ -153,10 +157,6 @@ function BotOverview(props: {
   readonly onOpenNote: (open: OpenNote) => void;
   readonly onOpenThread: (threadRef: ScopedThreadRef) => void;
 }) {
-  const gt = useGT();
-  const setMuteChildren = useAtomCommand(threadEnvironment.setBotMuteChildren, {
-    reportFailure: false,
-  });
   const botConfig = props.bot.botConfig;
   return (
     <SheetPane surface="screen">
@@ -167,19 +167,6 @@ function BotOverview(props: {
           choice={botConfig?.avatar ?? null}
           canWrite={props.canWrite}
         />
-        <ListSection>
-          <ListToggleRow
-            label={gt("Mute worker updates")}
-            value={botConfig?.muteChildren ?? false}
-            disabled={!props.canWrite}
-            onValueChange={(muted) =>
-              void setMuteChildren({
-                environmentId: props.threadRef.environmentId,
-                input: { threadId: props.threadRef.threadId, botMuteChildren: muted },
-              }).then((result) => alertOnFailure(gt("Failed to update Bot"), result))
-            }
-          />
-        </ListSection>
         {props.files === null ? (
           <Text textRole="footnote" className="px-2 text-foreground-muted">
             {props.filesError ?? <T>Loading…</T>}
@@ -202,8 +189,30 @@ function BotOverview(props: {
         <RoutinesSection botRef={props.threadRef} />
         <ToolsSection botRef={props.threadRef} />
         <WorkersSection botRef={props.threadRef} onOpen={props.onOpenThread} />
+        <MoveSection bot={props.bot} botRef={props.threadRef} />
       </PaneScroll>
     </SheetPane>
+  );
+}
+
+/** Moving a Bot leaves its workers here, so the server refuses while one of them works. */
+function MoveSection(props: {
+  readonly bot: EnvironmentThreadShell;
+  readonly botRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const canMove =
+    useCanMoveThreads(props.botRef.environmentId) && threadCanStartHandoff(props.bot.handoff);
+  if (!canMove) return null;
+  return (
+    <ListSection>
+      <ListActionRow
+        label={gt("Continue on another machine")}
+        disabled={!threadCanArchive(props.bot.runtime)}
+        onPress={() => navigation.navigate("ThreadHandoff", props.botRef)}
+      />
+    </ListSection>
   );
 }
 

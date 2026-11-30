@@ -902,7 +902,6 @@ const ORGANIZE_ONLY_METADATA_KEYS: ReadonlySet<string> = new Set([
   "commandId",
   "threadId",
   "groupedUnderThreadId",
-  "botMuteChildren",
   "botAvatar",
 ]);
 
@@ -4880,9 +4879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause,
         });
       if (
-        (command.botMuteChildren !== undefined ||
-          command.botAvatar !== undefined ||
-          command.botMessagedAt !== undefined) &&
+        (command.botAvatar !== undefined || command.botMessagedAt !== undefined) &&
         thread.botConfig == null
       ) {
         return yield* refuse(`Thread ${command.threadId} is not a Bot.`);
@@ -5700,23 +5697,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {}
               : { groupedUnderThreadId: command.groupedUnderThreadId }),
             ...(thread.botConfig == null ||
-            (command.botMuteChildren === undefined &&
-              command.botAvatar === undefined &&
-              command.botMessagedAt === undefined)
+            (command.botAvatar === undefined && command.botMessagedAt === undefined)
               ? {}
               : {
                   botConfig: {
                     ...thread.botConfig,
-                    ...(command.botMuteChildren === undefined
-                      ? {}
-                      : { muteChildren: command.botMuteChildren }),
                     ...(command.botAvatar === undefined ? {} : { avatar: command.botAvatar }),
                     ...(command.botMessagedAt === undefined
                       ? {}
                       : { messagedAt: command.botMessagedAt }),
                   },
                 }),
-            // Grouping and worker muting arrange the sidebar; they are not activity on the thread.
+            // Grouping and a Bot's avatar arrange the sidebar; they are not activity on the thread.
             updatedAt: isOrganizeOnlyMetadataUpdate(command) ? thread.updatedAt : now,
           };
         }

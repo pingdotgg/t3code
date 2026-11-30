@@ -217,12 +217,12 @@ export type { AvatarMood, AvatarState };
 
 export type BotAvatarState = Extract<
   AvatarState,
-  "idle" | "thinking" | "working" | "waiting" | "blocked"
+  "idle" | "thinking" | "working" | "waiting" | "blocked" | "done"
 >;
 
 export interface BotAvatarStatus {
   readonly state: BotAvatarState;
-  /** Happy while it has a reply you have not seen. */
+  /** Happy, in its done pose, while it has a reply you have not seen. */
   readonly mood: AvatarMood;
   /** Workers waiting on the user, plus the Bot itself when it is. */
   readonly needsYou: number;
@@ -265,9 +265,12 @@ export function resolveBotAvatarStatus(input: {
         ? "thinking"
         : input.workersWorking > 0
           ? "working"
-          : "idle";
-  const unread = state === "idle" && input.hasUnseenReply;
-  return { state, mood: unread ? "happy" : "neutral", needsYou, unread };
+          : input.hasUnseenReply
+            ? "done"
+            : "idle";
+  // Its workers may still be busy, but what it said is waiting for the user all the same.
+  const unread = input.hasUnseenReply && !input.botRunning && !input.failed;
+  return { state, mood: state === "done" ? "happy" : "neutral", needsYou, unread };
 }
 
 // Times at which each state's still pose reads clearly; working shows its ribbons at 2s.

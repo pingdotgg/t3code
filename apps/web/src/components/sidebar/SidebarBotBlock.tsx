@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-grouping";
 import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CircleCheckIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { contextMenuSourceOf } from "~/contextMenuSource";
@@ -157,11 +157,13 @@ function BotRow(props: {
           <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
             <T>Working</T>
           </span>
-        ) : status.unread ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-success-foreground">
-            <CircleCheckIcon aria-hidden className="size-3" />
-            {gt("Done", { $context: "thread status" })}
-          </span>
+        ) : null}
+        {status.unread ? (
+          <span
+            role="img"
+            aria-label={gt("Unread")}
+            className="size-2 shrink-0 rounded-full bg-primary"
+          />
         ) : null}
       </button>
     </li>

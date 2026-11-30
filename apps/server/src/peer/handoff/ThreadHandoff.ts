@@ -41,6 +41,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import * as HandoffBot from "./HandoffBot.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -125,6 +126,7 @@ const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
+  const bots = yield* HandoffBot.HandoffBot;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
@@ -261,7 +263,7 @@ const make = Effect.gen(function* () {
   });
 
   /** The conversation as the thread there will see it. */
-  const conversation = (threadId: ThreadId) =>
+  const conversation = (threadId: ThreadId, isBot: boolean) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
@@ -270,9 +272,20 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.map((records) => {
           const messages: Array<OrchestratorMcpImportedMessage> = [];
+          // A Bot's routine turns stay out of its chat; what it found there lives in its notes.
+          const routineRunIds = new Set(
+            isBot
+              ? records.messages.flatMap((message) =>
+                  message.scheduledTaskId !== undefined && message.runId !== null
+                    ? [message.runId]
+                    : [],
+                )
+              : [],
+          );
           let bytes = 0;
           for (const message of records.messages.toReversed()) {
             if (
+              (message.runId !== null && routineRunIds.has(message.runId)) ||
               message.streaming ||
               message.notification !== undefined ||
               message.delegatedCompletion !== undefined ||
@@ -372,18 +385,18 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
+    const isBot = thread.botConfig != null;
     const result = yield* Effect.gen(function* () {
-      const projectId = yield* remoteProject(
-        scope,
-        handoff.environmentId,
-        thread.projectId,
-        handoff.projectId,
-      );
+      // A Bot lands in that machine's scratch project.
+      const projectId = isBot
+        ? undefined
+        : yield* remoteProject(scope, handoff.environmentId, thread.projectId, handoff.projectId);
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       );
-      const cwd = thread.worktreePath ?? project?.workspaceRoot;
+      // A Bot's folder is scratch space; its notes and routines go in the import instead.
+      const cwd = isBot ? undefined : (thread.worktreePath ?? project?.workspaceRoot);
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -417,17 +430,20 @@ const make = Effect.gen(function* () {
             threadId,
             handoffId: handoff.handoffId,
           },
-          projectId,
+          ...(projectId === undefined ? {} : { projectId }),
           title: thread.title,
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
+          messages: yield* conversation(threadId, isBot),
           continuationPrompt:
             handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
+            (isBot
+              ? HandoffBot.BOT_CONTINUATION
+              : packed === undefined
+                ? "This thread was moved here with its conversation. Continue where it left off."
+                : DEFAULT_CONTINUATION),
+          ...(isBot ? { bot: yield* bots.pack(thread) } : {}),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {
@@ -483,6 +499,7 @@ const make = Effect.gen(function* () {
       threadId: result.success.threadId,
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
+    if (isBot) yield* bots.release(threadId);
     stopRecovering();
     return departed;
   });
@@ -511,13 +528,20 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Background subagents outlive their turn and still change the checkout a move would pack. */
-  const subagentsStillWork = (threadId: ThreadId) =>
+  /**
+   * Why the thread cannot leave yet. Background subagents outlive their turn and still change the
+   * checkout a move would pack; a Bot's working workers would be left without it.
+   */
+  const moveBlocker = (threadId: ThreadId) =>
     threads.getThreadShell(threadId).pipe(
-      Effect.map(
-        (shell) => shell?.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false,
+      Effect.orElseSucceed(() => null),
+      Effect.flatMap((shell) =>
+        shell?.pendingBackgroundTasks?.some((task) => task.kind === "subagent")
+          ? Effect.succeed(SUBAGENTS_STILL_WORK)
+          : shell?.botConfig != null
+            ? bots.blocker(threadId)
+            : Effect.succeed(null),
       ),
-      Effect.orElseSucceed(() => false),
     );
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
@@ -535,6 +559,8 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
+      const botBlocker =
+        records.thread.botConfig != null ? yield* bots.blocker(threadId) : undefined;
       return yield* Effect.forEach(
         listed,
         (link) =>
@@ -551,6 +577,10 @@ const make = Effect.gen(function* () {
                       ? "Not answering right now."
                       : "This link is read-only, so nothing can be moved over it.",
               };
+            }
+            // A Bot needs no project there, only for its workers to be done.
+            if (botBlocker !== undefined) {
+              return { ...destination, projectId: null, reason: botBlocker };
             }
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
@@ -753,12 +783,15 @@ const make = Effect.gen(function* () {
         input.projectId ??
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
       // Resolved once and kept, so a restart mid-move lands in the same project.
-      const projectId = yield* remoteProject(
-        scopeFor(thread),
-        input.environmentId,
-        thread.projectId,
-        projectHint,
-      );
+      const projectId =
+        thread.botConfig != null
+          ? undefined
+          : yield* remoteProject(
+              scopeFor(thread),
+              input.environmentId,
+              thread.projectId,
+              projectHint,
+            );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
@@ -772,7 +805,7 @@ const make = Effect.gen(function* () {
         handoffId,
         environmentId: input.environmentId,
         label: link.label,
-        projectId,
+        ...(projectId === undefined ? {} : { projectId }),
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
@@ -806,11 +839,9 @@ const make = Effect.gen(function* () {
           }
           return settled.thread.handoff;
         }
-        if (yield* subagentsStillWork(input.threadId)) {
-          return yield* new ThreadHandoffError({
-            reason: "refused",
-            message: SUBAGENTS_STILL_WORK,
-          });
+        const blocked = yield* moveBlocker(input.threadId);
+        if (blocked !== null) {
+          return yield* new ThreadHandoffError({ reason: "refused", message: blocked });
         }
         const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
@@ -911,12 +942,13 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        if (yield* subagentsStillWork(threadId)) {
+        const blocked = yield* moveBlocker(threadId);
+        if (blocked !== null) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
           yield* setHandoff(
             threadId,
             "pending",
-            { ...failed, state: "failed", lastError: SUBAGENTS_STILL_WORK },
+            { ...failed, state: "failed", lastError: blocked },
             "failed",
           );
           return;

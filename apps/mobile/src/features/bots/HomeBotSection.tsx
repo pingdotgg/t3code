@@ -42,16 +42,17 @@ const BotRow = memo(function BotRow(props: {
         ? gt("Stopped", { $context: "a Bot's status: it failed and stopped" })
         : working
           ? gt("Working", { $context: "a Bot's status" })
-          : status.unread
-            ? gt("Done", { $context: "thread status, turn finished" })
-            : null;
+          : null;
+  const spoken = [bot.title, label, status.unread ? gt("Unread") : null]
+    .filter((part) => part !== null)
+    .join(", ");
   return (
     <RowPressable
       interactionClassName={appearance.interactionClassName}
       interactionOpacity={appearance.interactionOpacity}
       className={appearance.className}
       accessibilityRole="button"
-      accessibilityLabel={label === null ? bot.title : `${bot.title}, ${label}`}
+      accessibilityLabel={spoken}
       accessibilityState={{ selected: props.selected }}
       onPress={() => props.onSelect(bot)}
     >
@@ -90,15 +91,14 @@ const BotRow = memo(function BotRow(props: {
                   ? "font-t3-medium text-warning-foreground"
                   : status.state === "blocked"
                     ? "text-danger-foreground"
-                    : status.unread && !working
-                      ? "font-t3-medium text-adaptive-emerald-700-300"
-                      : appearance.mutedForegroundClassName,
+                    : appearance.mutedForegroundClassName,
             )}
             numberOfLines={1}
           >
             {label}
           </Text>
         )}
+        {status.unread ? <View className="size-2.5 shrink-0 rounded-full bg-primary" /> : null}
       </View>
     </RowPressable>
   );

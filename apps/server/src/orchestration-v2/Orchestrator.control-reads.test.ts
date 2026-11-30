@@ -3728,7 +3728,7 @@ it.effect("keeps thread groups one level deep without bumping activity", () =>
       threadId: ThreadId,
       options: {
         readonly groupedUnderThreadId?: ThreadId;
-        readonly botConfig?: { readonly enabled: true; readonly muteChildren: boolean };
+        readonly botConfig?: { readonly enabled: true };
         readonly projectId?: ProjectId;
       } = {},
     ) =>
@@ -3775,27 +3775,15 @@ it.effect("keeps thread groups one level deep without bumping activity", () =>
     yield* create(launched, { groupedUnderThreadId: worker });
     assert.equal((yield* projections.getThread(launched)).groupedUnderThreadId, leader);
 
-    // Workers of a Bot may work in another project; only a Bot's worker can be muted.
-    yield* create(bot, { botConfig: { enabled: true, muteChildren: false } });
+    // Workers of a Bot may work in another project.
+    yield* create(bot, { botConfig: { enabled: true } });
     yield* create(elsewhere, {
       groupedUnderThreadId: bot,
       projectId: ProjectId.make("project:elsewhere"),
     });
     assert.equal((yield* projections.getThread(elsewhere)).groupedUnderThreadId, bot);
     assert.isTrue(Exit.isFailure(yield* Effect.exit(group(bot, leader))));
-    const mute = (threadId: ThreadId) =>
-      orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make(`mute:${threadId}`),
-        threadId,
-        botMuteChildren: true,
-      });
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(mute(leader))));
-    yield* mute(bot);
-    const muted = yield* projections.getThread(bot);
-    assert.deepEqual(muted.botConfig, { enabled: true, muteChildren: true });
-    assert.deepEqual(muted.updatedAt, muted.createdAt);
-    // A Bot's avatar is set the same way, keeping its other settings.
+    // Only a Bot has an avatar, and setting it is not activity on the thread.
     const avatar = { shape: "rocket" as const, color: "#1f7cf2" };
     const setAvatar = (threadId: ThreadId) =>
       orchestrator.dispatch({
@@ -3806,11 +3794,9 @@ it.effect("keeps thread groups one level deep without bumping activity", () =>
       });
     assert.isTrue(Exit.isFailure(yield* Effect.exit(setAvatar(leader))));
     yield* setAvatar(bot);
-    assert.deepEqual((yield* projections.getThread(bot)).botConfig, {
-      enabled: true,
-      muteChildren: true,
-      avatar,
-    });
+    const withAvatar = yield* projections.getThread(bot);
+    assert.deepEqual(withAvatar.botConfig, { enabled: true, avatar });
+    assert.deepEqual(withAvatar.updatedAt, withAvatar.createdAt);
 
     yield* group(worker, null);
     assert.isNull((yield* projections.getThread(worker)).groupedUnderThreadId);

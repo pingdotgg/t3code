@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-grouping";
 import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { BellOffIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { memo } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -101,9 +101,6 @@ export const SidebarWorkersBlock = memo(function SidebarWorkersBlock(props: {
               count: summary.count,
             })}
           </span>
-          {props.group.muted ? (
-            <BellOffIcon aria-label={gt("Workers muted")} className="size-3 shrink-0" />
-          ) : null}
           <span aria-hidden className="ml-auto flex items-center gap-0.5">
             {summary.statuses.slice(0, MAX_DOTS).map((status, index) => (
               // oxlint-disable-next-line react/no-array-index-key -- dots are identical per status and never reorder in place

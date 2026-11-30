@@ -248,9 +248,12 @@ export function startThreadNotifications(
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
-    // A Bot that mutes its workers hears only what its workers ask, never that it finished.
-    const mutingBotIds = new Set(
-      threads.flatMap((thread) => (thread.botConfig?.muteChildren === true ? [thread.id] : [])),
+    // A Bot answers its workers and tells the user what matters, so of a worker only an
+    // approval, which the user alone can give, notifies.
+    const botIds = new Set(
+      threads.flatMap((thread) =>
+        thread.botConfig != null && thread.archivedAt === null ? [thread.id] : [],
+      ),
     );
     for (const rawThread of threads) {
       if (
@@ -275,12 +278,15 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      const needsAttention =
-        status === "input" ||
-        status === "request" ||
-        status === "approval" ||
-        status === "failed" ||
-        status === "limited";
+      const botWorker =
+        rawThread.groupedUnderThreadId != null && botIds.has(rawThread.groupedUnderThreadId);
+      const needsAttention = botWorker
+        ? status === "approval"
+        : status === "input" ||
+          status === "request" ||
+          status === "approval" ||
+          status === "failed" ||
+          status === "limited";
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
@@ -321,8 +327,7 @@ export function startThreadNotifications(
         archived: state.thread.archivedAt !== null,
         quiet:
           state.raw.latestRunStopRequested === true ||
-          (state.raw.groupedUnderThreadId != null &&
-            mutingBotIds.has(state.raw.groupedUnderThreadId)),
+          (state.raw.groupedUnderThreadId != null && botIds.has(state.raw.groupedUnderThreadId)),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }

@@ -167,7 +167,7 @@ function botRow(
       if (
         reply &&
         (!finalReplyIds.has(message.id) ||
-          message.runId === activeRunId ||
+          (activeRunId !== null && message.runId === activeRunId) ||
           (message.runId !== null && privateRunIds.has(message.runId)))
       )
         return null;
