@@ -520,7 +520,7 @@ export default function DiffPanel({
     (gitRepository === null ? gitStatusQuery.data?.refName : null) ??
     "HEAD";
   const comparisonBaseRef =
-    (selectedGitSource?.baseRef ?? selectedBaseRef)?.replace(/^refs\/(heads|remotes)\//, "") ??
+    (selectedGitSource?.baseRef ?? selectedBaseRef)?.replace(/^refs\/remotes\//, "") ??
     gt("Automatic", { $context: "compare against the default base ref" });
   const selectedCommitSubject =
     selectedCommitSha !== null && selectedGitSource?.headRef === selectedCommitSha
@@ -717,10 +717,6 @@ export default function DiffPanel({
     baseRefChoices.map((choice) => [valueForBaseRefChoice(choice), choice]),
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
-  const legacyLocalBaseRefChoice =
-    selectedBaseRef !== null && !baseRefChoiceByItem.has(selectedBaseRef)
-      ? baseRefChoices.find((choice) => choice.local?.name === selectedBaseRef)
-      : undefined;
   const filteredBaseRefItems = [
     ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
@@ -1351,11 +1347,7 @@ export default function DiffPanel({
             <Combobox
               items={baseRefItems}
               filteredItems={filteredBaseRefItems}
-              value={
-                legacyLocalBaseRefChoice
-                  ? valueForBaseRefChoice(legacyLocalBaseRefChoice)
-                  : (selectedBaseRef ?? AUTOMATIC_BASE_REF)
-              }
+              value={selectedBaseRef ?? AUTOMATIC_BASE_REF}
               onOpenChange={(open) => {
                 if (!open) setBaseRefQuery("");
               }}
