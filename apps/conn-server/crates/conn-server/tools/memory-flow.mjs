@@ -3,6 +3,8 @@
 // just started; a client connected with its streams open; after 20 turns in 3 threads; after
 // 2 idle minutes. Meant for `examples/replay_server` (the engine's fake provider, no model).
 // Usage: node memory-flow.mjs <server-binary> [turns] [threads] [idle-seconds]
+// Append --recorded with 10 turns and 10 threads for the production-binary benchmark
+// (tools/bench/). It pairs with the startup code and uses the recorded Codex app-server fixture.
 // MEM_T3_PIDS=<pid,pid,...> also samples those T3 servers at the same moments (read with
 // `sudo -n cat`, as their smaps are not ours). The server binds 127.0.0.1 on a free port and
 // keeps its state in a temp folder (--state-dir), never ~/.t3. Needs no monorepo.
@@ -14,11 +16,14 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { gitEnv, sealedEnv } from "../../../tools/sealed-env.mjs";
 
+import { pair, rpcWorkload } from "../../../tools/bench/workload.mjs";
+
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const { McpSession } = await import(
   NodeURL.pathToFileURL(NodePath.resolve(here, "../../conn-mcp/tools/mcp-client.mjs")).href
 );
 
+const recorded = process.argv.includes("--recorded");
 const binary = NodePath.resolve(process.argv[2] ?? "");
 if (!NodeFS.existsSync(binary))
   throw new Error("usage: memory-flow.mjs <server-binary> [turns] [threads] [idle-seconds]");
@@ -46,6 +51,14 @@ const origin = `http://127.0.0.1:${port}`;
 const env = { ...sealedEnv(root), T3CODE_HOME: home, DISABLE_AUTOUPDATER: "1" };
 delete env.T3CODE_PORT;
 delete env.T3CODE_HOST;
+if (recorded) {
+  if (turns !== 10 || threadCount !== 10) throw new Error("recorded load needs 10 turns and 10 threads");
+  const bin = NodePath.join(root, "bin");
+  NodeFS.mkdirSync(bin);
+  NodeFS.symlinkSync(NodePath.resolve(here, "../../../tools/bench/codex.mjs"), NodePath.join(bin, "codex"));
+  env.PATH = bin + ":" + env.PATH;
+  env.CONN_BENCH_DIR = root;
+}
 const cli = (...args) =>
   NodeChildProcess.execFileSync(binary, [...args, "--state-dir", state], {
     env,
@@ -100,9 +113,13 @@ NodeChildProcess.execFileSync(
   { cwd: workspace, env: gitEnv() },
 );
 
+const serveArgs = ["serve", "--state-dir", state, "--host", "127.0.0.1", "--port", String(port), "--no-browser"];
+const dhatOutput = recorded && process.env.CONN_BENCH_DHAT;
+const profiler = process.env.CONN_BENCH_VALGRIND ?? "valgrind";
+if (dhatOutput && process.env.VALGRIND_LIB) env.VALGRIND_LIB = process.env.VALGRIND_LIB;
 const server = NodeChildProcess.spawn(
-  binary,
-  ["serve", "--state-dir", state, "--host", "127.0.0.1", "--port", String(port), "--no-browser"],
+  dhatOutput ? profiler : binary,
+  dhatOutput ? ["--tool=dhat", "--dhat-out-file=" + NodePath.resolve(dhatOutput), binary, ...serveArgs] : serveArgs,
   { env, cwd: root, stdio: ["ignore", "pipe", "pipe"] },
 );
 let output = "";
@@ -125,7 +142,9 @@ try {
   sample("just started", server.pid);
 
   cli("project", "add", workspace, "--title", "Workspace");
-  const token = cli("auth", "session", "issue", "--label", "Memory", "--token-only");
+  const token = recorded
+    ? await pair(origin, output)
+    : cli("auth", "session", "issue", "--label", "Memory", "--token-only");
   const bearer = { authorization: `Bearer ${token}` };
   const ticket = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
     method: "POST",
@@ -145,9 +164,11 @@ try {
     socket.addEventListener("error", reject, { once: true });
   });
   const tags = new Map();
+  const workload = recorded ? rpcWorkload(socket, () => String(++nextId)) : null;
   socket.addEventListener("message", (event) => {
     const value = JSON.parse(event.data);
     for (const frame of Array.isArray(value) ? value : [value]) {
+      workload?.receive(frame);
       if (frame._tag === "Chunk") {
         const tag = tags.get(frame.requestId);
         chunks.set(tag, (chunks.get(tag) ?? 0) + frame.values.length);
@@ -189,7 +210,7 @@ try {
         projectId: project.id,
         title: `Memory ${index + 1}`,
         message: `Turn ${n}`,
-        modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
+        modelSelection: recorded ? { instanceId: "codex", model: "gpt-6-luna" } : { instanceId: "claudeAgent", model: "claude-haiku-5-5" },
         runtimeMode: "full-access",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
@@ -209,6 +230,24 @@ try {
     if (waited.status !== "completed") throw new Error(`turn ${n}: ${JSON.stringify(waited)}`);
   }
   await sleep(2000);
+  if (workload) {
+    // Verify what reached storage even when the provider reports a successful empty turn.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(NodePath.join(state, "engine.sqlite"), { readOnly: true });
+    try {
+      const replies = db.prepare(`
+        SELECT DISTINCT thread_id FROM events
+        WHERE type = 'message.updated' AND json_extract(event, '$.payload.text') = ?
+      `).all("fixture simple ok");
+      const replied = new Set(replies.map((row) => row.thread_id));
+      if (replied.size !== threadCount || !threads.every((id) => replied.has(id))) {
+        throw new Error("missing recorded assistant reply");
+      }
+    } finally {
+      db.close();
+    }
+    await workload.run(origin, workspace, threads);
+  }
   sample(`after ${turns} turns in ${threadCount} threads`, server.pid);
   await sleep(idleSeconds * 1000);
   sample(`after ${idleSeconds} idle seconds`, server.pid);
@@ -220,6 +259,17 @@ try {
   server.kill("SIGTERM");
   const result = await Promise.race([exited, sleep(10_000).then(() => ({ code: "timeout" }))]);
   if (result.code === "timeout") server.kill("SIGKILL");
+  if (result.code === "timeout") await exited;
   console.log(`server exit ${result.code ?? result.signal}`);
   NodeFS.rmSync(root, { recursive: true, force: true });
+  if (recorded && result.code !== 0) throw new Error("unexpected server exit");
+}
+
+if (dhatOutput) {
+  const profile = JSON.parse(NodeFS.readFileSync(dhatOutput, "utf8"));
+  if (profile.pid !== server.pid || profile.mode !== "heap") throw new Error("invalid DHAT profile");
+  const peakHeapBytes = profile.pps.reduce((sum, site) => sum + site.gb, 0);
+  const allocations = profile.pps.reduce((sum, site) => sum + site.tbk, 0);
+  if (!peakHeapBytes || !allocations) throw new Error("DHAT did not intercept server allocations");
+  console.log(JSON.stringify({ peakHeapBytes, allocations }));
 }

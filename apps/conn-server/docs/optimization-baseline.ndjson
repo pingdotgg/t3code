@@ -1,0 +1,34 @@
+{"source": "03a5422c99", "harness": "aa8b1f4e40", "host": "Beast", "kernel": "7.0.0-43-generic", "rust": "1.99.1", "workload": "10 10 120 --recorded", "target": "x86_64-unknown-linux-musl"}
+{"run": "startup", "sample": 1, "startupMs": 99.63720500000001, "rssKiB": 25372, "pssAnonKiB": 4468}
+{"run": "startup", "sample": 2, "startupMs": 107.15046700000016, "rssKiB": 25476, "pssAnonKiB": 4508}
+{"run": "startup", "sample": 3, "startupMs": 118.94857900000034, "rssKiB": 25428, "pssAnonKiB": 4460}
+{"run": "startup", "sample": 4, "startupMs": 96.3959879999993, "rssKiB": 25632, "pssAnonKiB": 4664}
+{"run": "startup", "sample": 5, "startupMs": 50.12655699999959, "rssKiB": 25316, "pssAnonKiB": 4348}
+{"run": "startup", "sample": 6, "startupMs": 93.77623099999983, "rssKiB": 25244, "pssAnonKiB": 4276}
+{"run": "startup", "sample": 7, "startupMs": 84.29309400000056, "rssKiB": 25480, "pssAnonKiB": 4512}
+{"run": "startup", "sample": 8, "startupMs": 44.62899599999946, "rssKiB": 25468, "pssAnonKiB": 4500}
+{"run": "startup", "sample": 9, "startupMs": 70.82560100000046, "rssKiB": 25248, "pssAnonKiB": 4280}
+{"run": "startup", "sample": 10, "startupMs": 49.74745499999881, "rssKiB": 25436, "pssAnonKiB": 4468}
+{"run": "repo-load", "observation": "just started: Rss 25.0, Pss 25.0, Pss_Anon 4.5, Pss_File 20.4, Private_Dirty 4.6 MiB"}
+{"run": "repo-load", "observation": "connected, streams open: Rss 26.9, Pss 26.9, Pss_Anon 5.8, Pss_File 21.1, Private_Dirty 5.8 MiB"}
+{"run": "repo-load", "method": "orchestration.dispatchCommand", "count": 120, "p50Ms": 1.7812199999971199, "p99Ms": 21.96038799999951}
+{"run": "repo-load", "method": "visit-to-both-streams", "count": 120, "p50Ms": 43.835675999998784, "p99Ms": 63.87282699999923}
+{"run": "repo-load", "method": "terminal.write", "count": 120, "p50Ms": 0.16734399999768357, "p99Ms": 4.09993200000099}
+{"run": "repo-load", "method": "server.reportClientActivity", "count": 120, "p50Ms": 0.13695799999914016, "p99Ms": 2.185912000000826}
+{"run": "repo-load", "method": "vcs.listRefs", "count": 120, "p50Ms": 13.701924999999392, "p99Ms": 67.81756799999857}
+{"run": "repo-load", "method": "review.getDiffPreview", "count": 120, "p50Ms": 17.4443339999998, "p99Ms": 68.57731699999931}
+{"run": "repo-load", "observation": "after 10 turns in 10 threads: Rss 34.0, Pss 34.0, Pss_Anon 10.8, Pss_File 23.1, Private_Dirty 10.8 MiB"}
+{"run": "repo-load", "observation": "after 120 idle seconds: Rss 34.1, Pss 34.1, Pss_Anon 10.9, Pss_File 23.1, Private_Dirty 10.9 MiB"}
+{"run": "repo-load", "observation": "chunks per stream: {\"subscribeServerLifecycle\":2,\"subscribeServerConfig\":1,\"orchestration.subscribeShell\":209,\"orchestration.subscribeThread\":344}"}
+{"run": "baseline-repeat-1", "observation": "just started: Rss 25.0, Pss 25.0, Pss_Anon 4.5, Pss_File 20.4, Private_Dirty 4.6 MiB"}
+{"run": "baseline-repeat-1", "observation": "connected, streams open: Rss 26.9, Pss 26.9, Pss_Anon 5.8, Pss_File 21.1, Private_Dirty 5.8 MiB"}
+{"run": "baseline-repeat-1", "method": "orchestration.dispatchCommand", "count": 120, "p50Ms": 1.6700410000012198, "p99Ms": 9.469302999998035}
+{"run": "baseline-repeat-1", "method": "visit-to-both-streams", "count": 120, "p50Ms": 43.02675899999849, "p99Ms": 51.61265999999887}
+{"run": "baseline-repeat-1", "method": "terminal.write", "count": 120, "p50Ms": 0.16189500000109547, "p99Ms": 3.5763980000010633}
+{"run": "baseline-repeat-1", "method": "server.reportClientActivity", "count": 120, "p50Ms": 0.1274699999994482, "p99Ms": 2.467452000000776}
+{"run": "baseline-repeat-1", "method": "vcs.listRefs", "count": 120, "p50Ms": 11.050547999999253, "p99Ms": 56.91059600000153}
+{"run": "baseline-repeat-1", "method": "review.getDiffPreview", "count": 120, "p50Ms": 16.167372999996587, "p99Ms": 72.31023499999719}
+{"run": "baseline-repeat-1", "observation": "after 10 turns in 10 threads: Rss 34.0, Pss 34.0, Pss_Anon 10.9, Pss_File 23.1, Private_Dirty 10.9 MiB"}
+{"run": "baseline-repeat-1", "observation": "after 120 idle seconds: Rss 34.2, Pss 34.1, Pss_Anon 11.0, Pss_File 23.1, Private_Dirty 11.0 MiB"}
+{"run": "baseline-repeat-1", "observation": "chunks per stream: {\"subscribeServerConfig\":1,\"subscribeServerLifecycle\":2,\"orchestration.subscribeShell\":209,\"orchestration.subscribeThread\":347}"}
+{"run": "repo-dhat", "peakHeapBytes": 8906248, "allocations": 1610525}
