@@ -145,6 +145,36 @@ describe("TraceDiagnostics", () => {
     assert.equal(diagnostics.slowSpanCount, 1);
   });
 
+  it("keeps a closed subscription's lifetime out of its span name's average and max", () => {
+    const subscription = (spanId: string, lifetimeMs: number) =>
+      JSON.stringify({
+        type: "effect-span",
+        name: "ws.rpc.subscribeVcsStatus",
+        traceId: `trace-${spanId}`,
+        spanId,
+        kind: "internal",
+        startTimeUnixNano: ns(0),
+        endTimeUnixNano: ns(lifetimeMs),
+        durationMs: lifetimeMs,
+        attributes: { "rpc.system": "effect-rpc", "rpc.method": "subscribeVcsStatus" },
+        exit: {
+          _tag: "Interrupted",
+          cause: "InterruptError: All fibers interrupted without error",
+        },
+      });
+    const diagnostics = aggregateLines([
+      subscription("sub-1", 90_000),
+      subscription("sub-2", 60_000),
+    ]);
+    const span = diagnostics.topSpansByCount.find(
+      (entry) => entry.name === "ws.rpc.subscribeVcsStatus",
+    );
+
+    assert.equal(span?.count, 2);
+    assert.equal(span?.maxDurationMs, 0);
+    assert.equal(span?.averageDurationMs, 0);
+  });
+
   it.effect("aggregates failures, slow spans, log levels, and parse errors", () =>
     Effect.sync(() => {
       const diagnostics = aggregateLines([
