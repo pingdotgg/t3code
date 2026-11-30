@@ -9,6 +9,8 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -27,6 +29,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  mcpServerVariableRecord,
   type ProviderInstanceId,
   type ServerProviderModel,
   type ServerProviderSkill,
@@ -221,7 +224,25 @@ export function cursorMcpServers(
   if (session === undefined) {
     return undefined;
   }
+  const servers = session.tools?.servers ?? [];
   return {
+    ...Object.fromEntries(
+      servers.map((server): [string, McpServerConfig] => [
+        server.name,
+        server.transport.type === "stdio"
+          ? {
+              type: "stdio",
+              command: server.transport.command,
+              args: [...server.transport.args],
+              env: mcpServerVariableRecord(server.transport.env),
+            }
+          : {
+              type: "http",
+              url: server.transport.url,
+              headers: mcpServerVariableRecord(server.transport.headers),
+            },
+      ]),
+    ),
     [T3_MCP_SERVER]: {
       type: "http",
       url: session.endpoint,
@@ -949,6 +970,11 @@ interface CursorProjectionTarget {
 
 // Cursor results can omit output; retain more streamed fallback than the persisted tail.
 const MAX_CURSOR_STREAMED_OUTPUT_CHARS = 256 * 1024;
+
+function streamedOutputTail(output: string): string {
+  const start = Math.max(0, output.length - MAX_CURSOR_STREAMED_OUTPUT_CHARS);
+  return output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
+}
 // After a turn ends, a retryable stream error can make Cursor's SDK resume from
 // an older checkpoint inside the same run. When those resumes save nothing, it
 // ends with either retry limit even though the answer was already delivered.
@@ -1660,8 +1686,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             | "updatedAt"
           >;
           const outputText =
-            cursorToolOutputText(toolCall) ||
-            active.streamedOutput.slice(-MAX_CURSOR_STREAMED_OUTPUT_CHARS);
+            cursorToolOutputText(toolCall) || streamedOutputTail(active.streamedOutput);
           let turnItem: OrchestrationV2TurnItem;
           switch (toolCall.type) {
             case "shell":
@@ -2580,9 +2605,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               shell.streamedOutput += chunk;
               // Trimming on every chunk would flatten and copy the whole tail each time.
               if (shell.streamedOutput.length > 2 * MAX_CURSOR_STREAMED_OUTPUT_CHARS) {
-                shell.streamedOutput = shell.streamedOutput.slice(
-                  -MAX_CURSOR_STREAMED_OUTPUT_CHARS,
-                );
+                shell.streamedOutput = streamedOutputTail(shell.streamedOutput);
               }
               yield* emitProviderEvent({
                 type: "command_output.delta",
@@ -3006,7 +3029,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 );
                 return {
                   data: Buffer.from(bytes).toString("base64"),
-                  mimeType: attachment.mimeType,
+                  mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
                 };
               }),
             { concurrency: 1 },

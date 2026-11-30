@@ -160,6 +160,8 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  /** False when labels were asked for and could not be added; the pull request is open anyway. */
+  readonly labelsAdded?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -228,6 +230,7 @@ export class GitManager extends Context.Service<
        * without private pull requests.
        */
       readonly private?: boolean | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
       /**
        * For a caller whose own commands wait for a person: the push runs the repository's hooks
        * only when `approvedDigest` is the digest of what it would run, and otherwise fails with
@@ -498,9 +501,12 @@ export function matchesBranchHeadContext(
 
   const expectedHead = resolveExpectedHeadIdentity(headContext);
   const pullRequestHead = resolvePullRequestHeadIdentity(pr);
+  // A same-repo PR's head is the repository the host listed it from; the remote URL may
+  // still carry that repository's name from before a rename.
+  const isSameRepository = !headContext.isCrossRepository && pr.isCrossRepository === false;
 
   if (expectedHead.repositoryNameWithOwner) {
-    if (pullRequestHead.repositoryNameWithOwner) {
+    if (pullRequestHead.repositoryNameWithOwner && !isSameRepository) {
       if (expectedHead.repositoryNameWithOwner !== pullRequestHead.repositoryNameWithOwner) {
         return false;
       }
@@ -587,6 +593,12 @@ function shortenSha(sha: string | undefined): string | null {
   return sha.slice(0, SHORT_SHA_LENGTH);
 }
 
+// Never cut a combining mark off its letter, or leave the first half of an emoji.
+function cutText(value: string, end: number): string {
+  while (end > 0 && /\p{M}/u.test(value.charAt(end))) end -= 1;
+  return value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 function truncateText(
   value: string | undefined,
   maxLength = TOAST_DESCRIPTION_MAX,
@@ -594,10 +606,7 @@ function truncateText(
   if (!value) return undefined;
   if (value.length <= maxLength) return value;
   if (maxLength <= 3) return "...".slice(0, maxLength);
-  return `${value
-    .slice(0, Math.max(0, maxLength - 3))
-    .replace(/[\uD800-\uDBFF]$/u, "")
-    .trimEnd()}...`;
+  return `${cutText(value, Math.max(0, maxLength - 3)).trimEnd()}...`;
 }
 
 function withDescription(title: string, description: string | undefined) {
@@ -681,10 +690,7 @@ function sanitizeProgressText(value: string): string | null {
   if (trimmed.length <= MAX_PROGRESS_TEXT_LENGTH) {
     return trimmed;
   }
-  return trimmed
-    .slice(0, MAX_PROGRESS_TEXT_LENGTH)
-    .replace(/[\uD800-\uDBFF]$/u, "")
-    .trimEnd();
+  return cutText(trimmed, MAX_PROGRESS_TEXT_LENGTH).trimEnd();
 }
 
 interface CommitAndBranchSuggestion {
@@ -1977,10 +1983,12 @@ export const make = Effect.gen(function* () {
 
     const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
+    // A URL path the generic parser can't settle (a mount, or percent escapes) is the host's to read.
     if (
       remoteUrl !== null &&
       /^https?:\/\//iu.test(remoteUrl) &&
-      (repositoryNameWithOwner?.split("/").length ?? 0) > 2
+      ((repositoryNameWithOwner?.split("/").length ?? 0) > 2 ||
+        repositoryNameWithOwner?.includes("%"))
     ) {
       const kind = sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
       const provider =
@@ -3232,7 +3240,25 @@ export const make = Effect.gen(function* () {
         detail: "Opened the pull request, but the host does not list it yet to make it a draft.",
       });
     }
-    return result;
+    if (input.labels === undefined) return result;
+    const project = yield* projects.getShell(input.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
+    const labelsAdded =
+      key !== null &&
+      (yield* pullRequests
+        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning("GitManager.createPullRequest labels failed", {
+              errorTag: cause._tag,
+            }).pipe(Effect.as(false)),
+          ),
+        ));
+    return { ...result, labelsAdded };
   });
 
   /** A retry after a failed draft finds the PR it opened, so an open one is checked too. */

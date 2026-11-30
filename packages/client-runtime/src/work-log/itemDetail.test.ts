@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  threadReadTarget,
+  toolArgumentLanguage,
+  toolCallLines,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -28,6 +41,49 @@ describe("isJsonToolText", () => {
   });
 });
 
+it("highlights the code argument of OpenCode's execute tool", () => {
+  const code = "const answer: number = 42;";
+  const codeArgument = { key: "code", text: code, inlineJson: false };
+  const tool = {
+    toolName: "execute",
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("opencode"),
+      nativeId: "call-execute",
+      strength: "strong" as const,
+    },
+  };
+  expect(toolArgumentLanguage(codeArgument, tool)).toBe("typescript");
+  expect(toolArgumentLanguage(codeArgument, { ...tool, nativeItemRef: null })).toBeNull();
+  expect(toolArgumentLanguage({ ...codeArgument, key: "description" }, tool)).toBeNull();
+});
+
+it("highlights JSON scalars inline and keeps structured JSON in blocks", () => {
+  const { args } = toolCallLines({
+    args: {
+      limit: 100,
+      includeSubagents: true,
+      dryRun: false,
+      cursor: null,
+      query: "100",
+      label: "",
+      options: { dryRun: false },
+      paths: ["README.md"],
+    },
+  });
+  expect(
+    args?.map((arg) => [arg.key, arg.text, arg.inlineJson, toolArgumentLanguage(arg)]),
+  ).toEqual([
+    ["limit", "100", true, "json"],
+    ["includeSubagents", "true", true, "json"],
+    ["dryRun", "false", true, "json"],
+    ["cursor", "null", true, "json"],
+    ["query", "100", false, null],
+    ["label", '""', false, null],
+    ["options", '{"dryRun":false}', false, "json"],
+    ["paths", '["README.md"]', false, "json"],
+  ]);
+});
+
 function toolItem(output: unknown): OrchestrationV2TurnItem {
   return {
     id: TurnItemId.make("images"),
@@ -51,6 +107,38 @@ function toolItem(output: unknown): OrchestrationV2TurnItem {
   };
 }
 
+it("uses a thread read's saved link and keeps unfinished calls in their requested environment", () => {
+  const source = EnvironmentId.make("source");
+  const remote = EnvironmentId.make("remote");
+  const threadId = ThreadId.make("task(1)");
+  const read = {
+    ...toolItem(undefined),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__t3_thread_read",
+    input: { args: { threadId, environmentId: remote } },
+  } as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+  expect(threadReadTarget(read, source)).toEqual({
+    ref: { threadId, environmentId: remote },
+    title: null,
+  });
+  expect(
+    threadReadTarget(
+      {
+        ...read,
+        input: { threadId },
+        output: {
+          thread: {
+            threadId,
+            title: "Saved title",
+            link: "[Saved title](<t3-thread://v2/remote/task(1)>)",
+          },
+        },
+      },
+      source,
+    ),
+  ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
+});
+
 describe("tool image output parsing", () => {
   it.each(["image-only", "summary", "json"] as const)(
     "keeps structured fields beside %s content",
@@ -70,10 +158,23 @@ describe("tool image output parsing", () => {
         expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
-      for (const structuredContent of [null, {}, [], ""]) {
-        const item = toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] });
-        expect(turnItemOutputText(item)).toBe("Sunny");
+      for (const structuredContent of [null, {}, [], "", undefined]) {
+        expect(turnItemOutputText(toolItem({ structuredContent, content }))).toBe(
+          shape === "image-only" ? null : shape === "summary" ? "Sunny" : '{\n  "temp": 21\n}',
+        );
+        expect(
+          turnItemOutputText(
+            toolItem({ structuredContent, content: [{ type: "text", text: "   " }] }),
+          ),
+        ).toBeNull();
       }
+      const unrecognized = {
+        structuredContent: null,
+        content: [{ type: "audio", data: "abc" }],
+      };
+      expect(turnItemOutputText(toolItem(unrecognized))).toBe(
+        JSON.stringify(unrecognized, null, 2),
+      );
       expect(
         turnItemOutputText(
           toolItem({
@@ -126,17 +227,32 @@ describe("tool text output formatting", () => {
     '{"id":9.007199254740993e15}',
     '{"id":1e309}',
     '{"ratio":1e-400}',
+    '{"price":123456789012345.6789}',
+    '{"ratio":0.1234567890123456789}',
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
 
   it.each([
     '{"id":42,"note":"12345678901234567890"}',
-    '{"ratio":0.1234567890123456789}',
+    '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
       JSON.stringify(JSON.parse(text), null, 2),
+    );
+  });
+});
+
+describe("ACP tool call content output", () => {
+  it("shows the text of ACP content entries, not their JSON", () => {
+    // ACP agents report a tool's result as content entries; the adapter stores them when no rawOutput is sent.
+    const output = [
+      { type: "content", content: { type: "text", text: "Cloud config is up to date." } },
+      { type: "content", content: { type: "text", text: "2 profiles loaded." } },
+    ];
+    expect(turnItemOutputText(toolItem(output))).toBe(
+      "Cloud config is up to date.\n2 profiles loaded.",
     );
   });
 });
@@ -193,6 +309,7 @@ describe("MCP app tool output", () => {
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
+    status: OrchestrationV2TurnItem["status"] = "completed",
   ): OrchestrationV2TurnItem {
     const {
       toolName: _toolName,
@@ -200,7 +317,7 @@ describe("file search output text", () => {
       output: _output,
       ...base
     } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
-    return { ...base, type: "file_search", pattern: "needle", results };
+    return { ...base, type: "file_search", pattern: "needle", status, results };
   }
 
   it("prints matches under one heading per file", () => {
@@ -219,5 +336,24 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+
+  const ripgrepError =
+    "rg: src/cycle: Too many levels of symbolic links (os error 62)\nrg: src/missing: No such file or directory (os error 2)";
+  it.each([
+    [JSON.stringify({ message: ripgrepError }), ripgrepError],
+    [JSON.stringify({ message: "Timed out after 25s" }), "Timed out after 25s"],
+    [ripgrepError, ripgrepError],
+    ['{"message":"Search failed","code":"EACCES"}', '{"message":"Search failed","code":"EACCES"}'],
+  ])("renders a failed search diagnostic as text", (preview, expected) => {
+    expect(turnItemOutputText(searchItem([{ fileName: "src", preview }], "failed"))).toBe(expected);
+  });
+
+  it("keeps a numbered match from a failed search", () => {
+    expect(
+      turnItemOutputText(
+        searchItem([{ fileName: "src/a.ts", line: 3, preview: "needle" }], "failed"),
+      ),
+    ).toBe("src/a.ts\n3: needle");
   });
 });
