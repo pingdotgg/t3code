@@ -517,10 +517,7 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
       const say = (line?: string) => [line, ...tooLong, ...saidNo].filter(Boolean).join(" ");
       if (short.length === 0) return say();
 
-      const onCard = () =>
-        say(
-          `On the card Kin showed ${name}: ${record.key}. Not saved: ${describe(short)}. Until ${name} taps Use it, invoices and quotes print what they had; ${DONT} ${record.title}'s.`,
-        );
+      const onCard = () => say(unconfirmedOnCard(record.key, record.title, describe(short), name));
       const noCard = (why: string) =>
         say(
           `Not on a card: ${record.key} (${why}); these details are kept unconfirmed, and Kin asks for a card again when you next call record_update for them. Invoices and quotes print what they had; ${DONT} ${record.title}'s.`,
@@ -743,6 +740,9 @@ export const closeSavedFacts = Effect.fn("KinUnconfirmed.closeSavedFacts")(funct
 
 /** Each answer line opens with what is true of the record and ends with what to say. */
 const DONT = "never say it is added or on the record, or give it as";
+
+export const unconfirmedOnCard = (key: string, title: string, what: string, name: string) =>
+  `On the card Kin showed ${name}: ${key}. Not saved: ${what}. Until ${name} taps Use it, invoices and quotes print what they had; ${DONT} ${title}'s.`;
 
 /** How a value a person said no to may come back. */
 const UNLESS_TYPED = "unless the owner or a co-owner types it to you in their own chat";
