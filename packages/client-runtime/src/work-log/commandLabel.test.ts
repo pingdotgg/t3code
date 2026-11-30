@@ -250,6 +250,12 @@ describe("commandDisplayText with shell option terminators", () => {
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
+    [
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+      `bash -c "$(printf '%s' 'printf x; printf y')"`,
+    ],
+    ["bash -c `cat script.sh`", "bash -c `cat script.sh`"],
+    ["bash -c '$(printf x); `printf y`'", "$(printf x); `printf y`"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
   });
