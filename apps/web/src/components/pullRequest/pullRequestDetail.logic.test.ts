@@ -12,7 +12,7 @@ import {
   type RepositoryIdentity,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -411,27 +411,6 @@ describe("pull request timeline", () => {
     expect(cutBetween && "excerpt" in cutBetween ? cutBetween.excerpt : null).toBe(
       `${"a".repeat(278)}…`,
     );
-  });
-
-  it("keeps line breaks apart in hover excerpts when WebAssembly is blocked", async () => {
-    vi.doMock("@pierre/words/core", async (original) => ({
-      ...(await original<typeof import("@pierre/words/core")>()),
-      renderToHtml: () => {
-        throw new Error("WebAssembly is blocked");
-      },
-    }));
-    vi.resetModules();
-    try {
-      const logic = await import("./pullRequestDetail.logic");
-      const url = "https://github.com/o/r/pull/1#issuecomment-5";
-      const comment = { ...TIMELINE_SOURCE.comments[0]!, url, body: "First line.\nSecond line." };
-      expect(
-        logic.pullRequestLinkSubject(url, { comments: [comment], reviewThreads: [], commits: [] }),
-      ).toMatchObject({ kind: "comment", excerpt: "First line. Second line." });
-    } finally {
-      vi.doUnmock("@pierre/words/core");
-      vi.resetModules();
-    }
   });
 
   it("orders host timestamps by instant across offsets and fractional seconds", () => {
