@@ -512,15 +512,18 @@ layer("BitbucketPullRequestApi.layer", (it) => {
   it.effect("searches every members page once for a requested reviewer", () =>
     Effect.gen(function* () {
       const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      const viewer = Effect.succeed(response(JSON.stringify({ nickname: "bilal" })));
       mockedRequest
         .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer)
         .mockReturnValueOnce(
           Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
         )
         .mockReturnValueOnce(
           Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
         )
-        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))));
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer);
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
       const byLogin = yield* api.listReviewerCandidates({
@@ -534,8 +537,8 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         query: "557058:hubot",
       });
 
-      expect(callAt(2).url).toBe(next);
-      expect(mockedRequest).toHaveBeenCalledTimes(4);
+      expect(callAt(3).url).toBe(next);
+      expect(mockedRequest).toHaveBeenCalledTimes(6);
       expect(byLogin.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
       assert.isFalse(byLogin.truncated);
       expect(byAccountId.candidates.map((candidate) => [candidate.id, candidate.login])).toEqual([

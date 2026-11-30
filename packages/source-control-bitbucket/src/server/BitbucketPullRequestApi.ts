@@ -130,6 +130,9 @@ const REVISION_PATCH_CAPACITY = 16;
 /** The members endpoint has no search, so a reviewer query reuses one walk of every page. */
 const WORKSPACE_MEMBERS_TTL = Duration.minutes(1);
 const WORKSPACE_MEMBERS_CAPACITY = 4;
+const encodeMembersKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String])),
+);
 const encodeRevisionKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Number])),
 );
@@ -543,15 +546,32 @@ export const make = Effect.gen(function* () {
   const membersUrl = (workspace: string) =>
     `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
 
+  const viewer = Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
+    Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
+      const decoded = decodeViewerJson(response.body);
+      if (!Result.isSuccess(decoded)) {
+        return Effect.fail(
+          new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
+        );
+      }
+      return decoded.success === null
+        ? Effect.fail(new BitbucketViewerUnavailableError())
+        : Effect.succeed(decoded.success);
+    }),
+  );
+
+  // Keyed by account too: credentials can change while the server runs.
   const workspaceMembers = yield* Cache.makeWith(
-    (workspace: string) =>
-      itemPages({
+    (key: string) => {
+      const [, workspace] = JSON.parse(key) as [string, string];
+      return itemPages({
         operation: "listReviewerCandidates",
         url: membersUrl(workspace),
         decode: decodeWorkspaceMembersJson,
         items: [],
         prepend: false,
-      }),
+      });
+    },
     {
       capacity: WORKSPACE_MEMBERS_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? WORKSPACE_MEMBERS_TTL : Duration.zero),
@@ -560,19 +580,7 @@ export const make = Effect.gen(function* () {
 
   return BitbucketPullRequestApi.of({
     getViewer: Effect.fn("BitbucketPullRequestApi.getViewer")(function () {
-      return bitbucket.request({ method: "GET", url: "/user" }).pipe(
-        Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
-          const decoded = decodeViewerJson(response.body);
-          if (!Result.isSuccess(decoded)) {
-            return Effect.fail(
-              new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
-            );
-          }
-          return decoded.success === null
-            ? Effect.fail(new BitbucketViewerUnavailableError())
-            : Effect.succeed(decoded.success);
-        }),
-      );
+      return viewer;
     }),
 
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
@@ -719,7 +727,10 @@ export const make = Effect.gen(function* () {
                     url: membersUrl(workspace),
                     decode: decodeWorkspaceMembersJson,
                   })
-                : Cache.get(workspaceMembers, workspace).pipe(
+                : viewer.pipe(
+                    Effect.flatMap((account) =>
+                      Cache.get(workspaceMembers, encodeMembersKey([account, workspace])),
+                    ),
                     Effect.map((items) => ({ items, next: null })),
                   ),
             ],
