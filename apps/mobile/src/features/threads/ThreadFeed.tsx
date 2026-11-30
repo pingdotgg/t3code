@@ -2939,7 +2939,9 @@ function UserMessageContent(props: UserMessageContentProps) {
     if (record?.kind === "response" && "citation" in record) {
       return `[${ref.label}](${formatAssistantCitationHref(record.citation)})`;
     }
-    const label = record ? displayLabel(ref.label, ref.contextId) : gt("{label} (unavailable)", { label: ref.label });
+    const label = record
+      ? displayLabel(ref.label, ref.contextId)
+      : gt("{label} (unavailable)", { label: ref.label });
     return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
   });
   const onLinkPress = (href: string) => {
