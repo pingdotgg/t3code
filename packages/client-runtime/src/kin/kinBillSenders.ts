@@ -11,6 +11,7 @@ import type { Atom } from "effect/reactivity";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createKinQueryAtomFamily, createKinRpcCommand, type KinPermission } from "./kinAccess.ts";
 import { kinBankSenderAddressSegments } from "./kinBankSenders.ts";
+import { kinFold } from "./kinFold.ts";
 import type { kinGuardedRead } from "./kinClient.ts";
 import { createKinRefreshTriggers } from "./kinRefresh.ts";
 
@@ -336,23 +337,27 @@ export function kinBillSenderGroups(
 export const KIN_BILL_SENDERS_SHOWN = { web: 8, phone: 5 } as const;
 
 /**
- * The groups as shown: the first `limit` senders in order, the rest behind one "Show N more"
- * that opens in place. A group left with no rows is left out; an open list shows every row.
+ * The groups as shown: the first `limit` senders in order, the rest behind one "Show N more" that
+ * opens in place (`kinFold`). A group left with no rows is left out; an open list shows every row.
  */
 export function kinBillSenderFold<G extends { readonly rows: ReadonlyArray<unknown> }>(
   groups: ReadonlyArray<G>,
   limit: number,
   open: boolean,
-): { readonly groups: ReadonlyArray<G>; readonly hidden: number; readonly total: number } {
-  const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
-  if (open || total <= limit) return { groups, hidden: 0, total };
-  let left = limit;
+): { readonly groups: ReadonlyArray<G>; readonly toggle: string | null } {
+  const { rows, toggle } = kinFold(
+    groups.flatMap((group) => group.rows),
+    limit,
+    open,
+    { more: KIN_BILL_SENDERS.more, fewer: KIN_BILL_SENDERS.fewer },
+  );
+  let left = rows.length;
   const shown = groups.flatMap((group) => {
-    const rows = group.rows.slice(0, left);
-    left -= rows.length;
-    return rows.length === 0 ? [] : [{ ...group, rows }];
+    const kept = group.rows.slice(0, left);
+    left -= kept.length;
+    return kept.length === 0 ? [] : [{ ...group, rows: kept }];
   });
-  return { groups: shown, hidden: total - limit, total };
+  return { groups: shown, toggle };
 }
 
 /** Whether the section shows at all, and which taps it offers, from the commands' permissions. */

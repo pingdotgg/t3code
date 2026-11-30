@@ -140,11 +140,10 @@ export function KinBillSendersSection(props: KinWorkTarget) {
   const shown = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const notReading = groups.find((group) => group.state === "declined");
   // Waiting and Reading fold at eight; Not reading has its own fold, and a search shows every match.
-  const fold = kinBillSenderFold(
-    groups.filter((group) => group.state !== "declined"),
-    KIN_BILL_SENDERS_SHOWN.web,
-    allShown || searching,
-  );
+  const listed = groups.filter((group) => group.state !== "declined");
+  const fold = searching
+    ? { groups: listed, toggle: null }
+    : kinBillSenderFold(listed, KIN_BILL_SENDERS_SHOWN.web, allShown);
   const countOf = (state: KinBillSenderState) =>
     groups.find((group) => group.state === state)?.rows.length ?? 0;
 
@@ -280,14 +279,9 @@ export function KinBillSendersSection(props: KinWorkTarget) {
               {group.rows.map(senderRow)}
             </KinSettingsSection>
           ))}
-          {fold.hidden > 0 ? (
-            <KinSettingsShowAll
-              label={KIN_BILL_SENDERS.more(fold.hidden)}
-              onShow={() => setAllShown(true)}
-            />
-          ) : allShown && !searching && fold.total > KIN_BILL_SENDERS_SHOWN.web ? (
-            <KinSettingsShowAll label={KIN_BILL_SENDERS.fewer} onShow={() => setAllShown(false)} />
-          ) : null}
+          {fold.toggle === null ? null : (
+            <KinSettingsShowAll label={fold.toggle} onShow={() => setAllShown(!allShown)} />
+          )}
           {notReading === undefined ? null : (
             <KinSettingsFold
               title={notReading.title}

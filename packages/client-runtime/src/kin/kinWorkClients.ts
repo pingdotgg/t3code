@@ -56,6 +56,7 @@ import {
   type KinWorkRowView,
 } from "./kinWork.ts";
 import { kinCount } from "./kinCount.ts";
+import { kinFold } from "./kinFold.ts";
 import { kinSectionNamed, kinSectionOn } from "./kinShell.ts";
 import { Atom } from "effect/reactivity";
 
@@ -2039,16 +2040,11 @@ export function kinProjectTasks<R>(
 }
 
 /** A project's people as its page draws them: `cap` of them until the row that opens the rest. */
-export function kinProjectPeopleFold<R>(
-  rows: ReadonlyArray<R>,
-  cap: number,
-  open: boolean,
-): { readonly rows: ReadonlyArray<R>; readonly toggle: string | null } {
-  if (rows.length <= cap) return { rows, toggle: null };
-  return open
-    ? { rows, toggle: KIN_PROJECT_PEOPLE.fewerPeople }
-    : { rows: rows.slice(0, cap), toggle: KIN_PROJECT_PEOPLE.morePeople(rows.length - cap) };
-}
+export const kinProjectPeopleFold = <R>(rows: ReadonlyArray<R>, cap: number, open: boolean) =>
+  kinFold(rows, cap, open, {
+    more: KIN_PROJECT_PEOPLE.morePeople,
+    fewer: KIN_PROJECT_PEOPLE.fewerPeople,
+  });
 
 /** Every key a project page shows something of. Its other tasks are asked about, not held. */
 export const kinProjectPageKeys = (page: KinProjectPage): ReadonlySet<string> =>
