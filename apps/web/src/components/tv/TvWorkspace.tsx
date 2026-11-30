@@ -144,6 +144,7 @@ export function TvWorkspace({ selected }: { selected?: ScopedThreadRef }) {
           projects={projects}
           active={active}
           settled={settled}
+          allThreads={allThreads}
           selected={draft ? null : ref}
           draftProject={draft?.project}
           onSelect={() => setDraft(null)}

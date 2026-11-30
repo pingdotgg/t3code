@@ -31,6 +31,7 @@ import {
   FolderOpenIcon,
   ListFilterIcon,
   LoaderCircleIcon,
+  MessageCircleQuestionMarkIcon,
   PinIcon,
   PlusIcon,
   Undo2Icon,
@@ -51,11 +52,11 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { toastManager } from "../ui/toast";
 import { TvAddProjectModal, useTvProjectTargets } from "./TvAddProjectModal";
 import { TvButton, TV_FIELD, TV_MUTED } from "./TvControls";
+import { collectTvMissionActivity, isAwaitingInput, isTvThreadWorking } from "./tvMissionActivity";
 import { tvFontSize, useTvPreferences } from "./tvPreferences";
 
 const SETTLED_INITIAL = 10;
 const SETTLED_STEP = 25;
-const WORKING = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 const projectKey = (project: EnvironmentProject) =>
   scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
 const threadProjectKey = (thread: EnvironmentThreadShell) =>
@@ -90,6 +91,7 @@ export function TvThreadList({
   projects,
   active,
   settled,
+  allThreads,
   selected,
   draftProject,
   onSelect,
@@ -98,6 +100,7 @@ export function TvThreadList({
   projects: readonly EnvironmentProject[];
   active: readonly EnvironmentThreadShell[];
   settled: readonly EnvironmentThreadShell[];
+  allThreads: readonly EnvironmentThreadShell[];
   selected: ScopedThreadRef | null;
   draftProject: EnvironmentProject | undefined;
   onSelect: () => void;
@@ -121,6 +124,16 @@ export function TvThreadList({
   const configs = useServerConfigs();
   const providers = useEnvironmentProviders();
   const { settleThread, unsettleThread } = useThreadActions();
+  const activityByThread = new Map(
+    collectTvMissionActivity(allThreads).map(({ key, working, activeChildren }) => [
+      key,
+      {
+        working,
+        activeChildren: activeChildren.length,
+        childNeedsInput: activeChildren.some(isAwaitingInput),
+      },
+    ]),
+  );
   const term = search.trim();
   const scopes = term
     ? []
@@ -226,6 +239,7 @@ export function TvThreadList({
             <TvThreadCard
               key={threadKey(thread)}
               thread={thread}
+              activity={activityByThread.get(threadKey(thread))}
               project={projectByKey.get(threadProjectKey(thread))}
               host={hosts.get(thread.environmentId) ?? thread.environmentId}
               provider={providers
@@ -265,6 +279,7 @@ export function TvThreadList({
                     <TvThreadCard
                       key={threadKey(thread)}
                       thread={thread}
+                      activity={activityByThread.get(threadKey(thread))}
                       project={projectByKey.get(threadProjectKey(thread))}
                       selected={threadKey(thread) === selection}
                       settled
@@ -478,8 +493,15 @@ function TvFilterOption({
   );
 }
 
+interface TvThreadActivity {
+  working: boolean;
+  activeChildren: number;
+  childNeedsInput: boolean;
+}
+
 export function TvThreadCard({
   thread,
+  activity,
   project,
   host,
   provider,
@@ -489,6 +511,7 @@ export function TvThreadCard({
   onToggleSettlement,
 }: {
   thread: EnvironmentThreadShell;
+  activity?: TvThreadActivity | undefined;
   project: EnvironmentProject | undefined;
   host?: string;
   provider?: ServerProvider | undefined;
@@ -501,9 +524,19 @@ export function TvThreadCard({
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const allowed = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
   const showAction = allowed && onToggleSettlement !== undefined;
-  const pendingInput = thread.hasPendingApprovals || thread.hasPendingUserInput;
-  const working = WORKING.has(thread.source.status);
-  const failed = thread.source.status === "failed";
+  const pendingInput = isAwaitingInput(thread);
+  const working = activity?.working ?? isTvThreadWorking(thread);
+  const activeChildren = activity?.activeChildren ?? 0;
+  const childNeedsInput = activity?.childNeedsInput || thread.pendingSubagentRequest != null;
+  const status = (
+    <TvThreadActivityIndicator
+      thread={thread}
+      working={working}
+      pendingInput={pendingInput}
+      activeChildren={activeChildren}
+      childNeedsInput={childNeedsInput}
+    />
+  );
   const action = settled ? gt("Un-settle thread") : gt("Settle thread");
   const ActionIcon = settled ? Undo2Icon : CheckIcon;
   const timestamp = settled
@@ -544,6 +577,7 @@ export function TvThreadCard({
               {thread.title}
             </span>
             <TvThreadLinks thread={thread} />
+            {working || activeChildren > 0 || childNeedsInput || pendingInput ? status : null}
             <TvThreadTime timestamp={timestamp} />
           </span>
         ) : (
@@ -591,36 +625,7 @@ export function TvThreadCard({
                   />
                 </span>
               ) : null}
-              {working && !pendingInput ? (
-                <LoaderCircleIcon
-                  className="size-3.5 shrink-0 text-(--silk-violet) motion-safe:animate-spin"
-                  role="img"
-                  aria-label={gt("Running", { $context: "checklist step status" })}
-                />
-              ) : (
-                <span
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    pendingInput
-                      ? "bg-(--silk-amber)"
-                      : failed
-                        ? "bg-(--silk-rose)"
-                        : thread.source.status === "completed"
-                          ? "bg-(--silk-green)"
-                          : "bg-current",
-                  )}
-                  role="img"
-                  aria-label={
-                    pendingInput
-                      ? gt("Awaiting input")
-                      : failed
-                        ? gt("Failed", { $context: "thread status" })
-                        : thread.source.status === "completed"
-                          ? gt("Completed", { $context: "checklist step status" })
-                          : gt("Idle", { $context: "thread status" })
-                  }
-                />
-              )}
+              {status}
             </span>
           </>
         )}
@@ -636,6 +641,88 @@ export function TvThreadCard({
         </TvSettlementButton>
       ) : null}
     </div>
+  );
+}
+
+function TvThreadActivityIndicator({
+  thread,
+  working,
+  pendingInput,
+  activeChildren,
+  childNeedsInput,
+}: TvThreadActivity & {
+  thread: EnvironmentThreadShell;
+  pendingInput: boolean;
+}) {
+  const gt = useGT();
+  const failed = thread.source.status === "failed";
+  const completed = thread.source.status === "completed";
+  if (childNeedsInput || activeChildren > 0) {
+    const waiting = pendingInput || childNeedsInput;
+    const label = childNeedsInput
+      ? gt("Subagent needs input")
+      : gt("Subagents {count}", { count: activeChildren });
+    return (
+      <span
+        role="img"
+        aria-label={
+          childNeedsInput
+            ? label
+            : pendingInput
+              ? gt("Subagents {count} · Awaiting input", { count: activeChildren })
+              : gt(
+                  "{count, plural, one {{count} active subagent} other {{count} active subagents}}",
+                  { count: activeChildren },
+                )
+        }
+        className={cn(
+          "inline-flex min-w-0 items-center gap-1 rounded-full border border-current/30 bg-current/5 px-1.5 font-semibold tabular-nums",
+          waiting ? "text-(--silk-amber)" : "text-(--silk-cyan)",
+        )}
+      >
+        {waiting ? (
+          <MessageCircleQuestionMarkIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <LoaderCircleIcon
+            className="size-3.5 shrink-0 motion-safe:animate-spin"
+            aria-hidden="true"
+          />
+        )}
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+  if (working && !pendingInput)
+    return (
+      <LoaderCircleIcon
+        className="size-3.5 shrink-0 text-(--silk-violet) motion-safe:animate-spin"
+        role="img"
+        aria-label={gt("Running", { $context: "checklist step status" })}
+      />
+    );
+  return (
+    <span
+      className={cn(
+        "size-1.5 shrink-0 rounded-full",
+        pendingInput
+          ? "bg-(--silk-amber)"
+          : failed
+            ? "bg-(--silk-rose)"
+            : completed
+              ? "bg-(--silk-green)"
+              : "bg-current",
+      )}
+      role="img"
+      aria-label={
+        pendingInput
+          ? gt("Awaiting input")
+          : failed
+            ? gt("Failed", { $context: "thread status" })
+            : completed
+              ? gt("Completed", { $context: "checklist step status" })
+              : gt("Idle", { $context: "thread status" })
+      }
+    />
   );
 }
 

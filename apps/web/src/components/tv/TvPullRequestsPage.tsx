@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { FileDiff } from "@pierre/diffs/react";
-import { Link } from "@tanstack/react-router";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSourceControlWriteScope,
   type PullRequestListInput,
   type PullRequestMergeMethod,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CloudDownloadIcon, CloudUploadIcon, GitBranchIcon, RefreshCwIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -24,15 +24,9 @@ import {
   PULL_REQUEST_STATE_PRESENTATION,
   PullRequestGlyph,
 } from "~/components/pullRequest/pullRequestIcons";
-import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { getRenderablePatch, resolveFileDiffPath } from "~/lib/diffRendering";
 import { randomUUID } from "~/lib/utils";
-import {
-  useAnyEnvironmentHiding,
-  useEnvironmentThreadRefs,
-  useHiddenThreadKeys,
-  useProjects,
-} from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { pullRequestEnvironment, usePullRequestHostList } from "~/state/pullRequests";
 import { usePaginatedBranches } from "~/state/queries";
@@ -45,6 +39,7 @@ import { TV_ACTION, TV_FIELD, TV_MUTED, TvButton, TvModal } from "./TvControls";
 import { TvCard, TvChangeRow, TvEmpty, TvNoHost, TvPage, tvExternalUrl } from "./TvPage";
 import { useTvPreferences } from "./tvPreferences";
 import { TvSelect } from "./TvSelect";
+import { TvPullRequestThreads } from "./TvPullRequestThreads";
 import { ProjectFavicon } from "../ProjectFavicon";
 
 const FILTERS = [
@@ -266,6 +261,7 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
                 environmentId={selected.environmentId}
                 reference={pullRequestPanelReference(selected)}
                 url={selected.url}
+                refreshList={list.refresh}
               />
             ) : direct ? (
               <TvPullRequestDetail
@@ -274,6 +270,7 @@ export function TvPullRequestsPage({ selectedUrl }: { selectedUrl?: string }) {
                 environmentId={direct.project.environmentId}
                 reference={pullRequestPanelReference({ ...direct, projectId: direct.project.id })}
                 url={explicitUrl}
+                refreshList={list.refresh}
               />
             ) : explicitUrl ? (
               <TvEmpty pending={!isReady || list.isPending}>
@@ -406,11 +403,13 @@ function TvPullRequestDetail({
   environmentId,
   reference,
   url,
+  refreshList,
 }: {
   row: EnvironmentPullRequestEntry | null;
   environmentId: EnvironmentPullRequestEntry["environmentId"];
   reference: ReturnType<typeof pullRequestPanelReference>;
   url: string | undefined;
+  refreshList: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -420,30 +419,18 @@ function TvPullRequestDetail({
     reference,
     row,
   );
-  const linking = usePullRequestLinking(environmentId);
-  const relation = useEnvironmentQuery(
-    linking.mode === "multiple"
-      ? pullRequestEnvironment.linkedThreads({ environmentId, input: reference })
-      : null,
-  );
-  const loadedRefs = useEnvironmentThreadRefs(environmentId);
-  const hiddenKeys = useHiddenThreadKeys();
-  const hidingAnywhere = useAnyEnvironmentHiding();
-  const links = visibleLinkedThreads(
-    relation.data?.threads ?? [],
-    environmentId,
-    loadedRefs,
-    hiddenKeys,
-    hidingAnywhere,
-  );
   const commentAllowed = useAtomValue(pullRequestEnvironment.comment.permissionAtom(environmentId));
   const reviewAllowed = useAtomValue(
     pullRequestEnvironment.submitReview.permissionAtom(environmentId),
   );
-  const mergeAllowed = useAtomValue(pullRequestEnvironment.runAction.permissionAtom(environmentId));
+  const actionAllowed = useAtomValue(
+    pullRequestEnvironment.runAction.permissionAtom(environmentId),
+  );
   const comment = useAtomCommand(pullRequestEnvironment.comment, { reportFailure: false });
   const review = useAtomCommand(pullRequestEnvironment.submitReview, { reportFailure: false });
-  const merge = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
+  const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
+  const [draftPending, setDraftPending] = useState<"ready" | "draft" | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [modal, setModal] = useState<"comment" | "approve" | "merge" | null>(null);
   const [viewedHead, setViewedHead] = useState<string | undefined>();
   const [body, setBody] = useState("");
@@ -456,12 +443,37 @@ function TvPullRequestDetail({
   const canApprove =
     reviewAllowed && !!detail?.headSha && detail.viewerPermissions.verdicts.includes("approve");
   const canMerge =
-    mergeAllowed &&
+    actionAllowed &&
     !!detail?.headSha &&
     detail.state === "open" &&
     !detail.isDraft &&
     detail.viewerPermissions.actions.includes("merge") &&
     !!selectedMethod;
+
+  const draftAction = detail?.isDraft === true ? "ready" : "draft";
+  const canToggleDraft =
+    actionAllowed &&
+    detail?.state === "open" &&
+    detail.capabilities.actions.includes(draftAction) &&
+    detail.viewerPermissions.actions.includes(draftAction);
+  const shownDraftAction = draftPending ?? (canToggleDraft ? draftAction : null);
+
+  async function toggleDraft() {
+    if (!canToggleDraft || busy || draftPending || !canWriteSourceControl) return;
+    setDraftPending(draftAction);
+    setDraftError(null);
+    const result = await runAction({ environmentId, input: { ...reference, action: draftAction } });
+    setDraftPending(null);
+    if (result._tag === "Success") {
+      detailQuery.refresh();
+      refreshList();
+    } else {
+      setDraftError(
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt("The host could not update this pull request."),
+      );
+    }
+  }
 
   const headChanged = modal !== null && modal !== "comment" && detail?.headSha !== viewedHead;
   const canConfirm =
@@ -497,7 +509,7 @@ function TvPullRequestDetail({
                 comments: [],
               },
             })
-          : await merge({
+          : await runAction({
               environmentId,
               input: {
                 ...reference,
@@ -534,16 +546,48 @@ function TvPullRequestDetail({
   return (
     <TvCard className="flex min-h-0 flex-col gap-2">
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain">
-        <header className="space-y-1">
-          <p className="font-mono text-tv-small text-(--silk-violet)">
-            {reference.repository} #{reference.number}
-          </p>
-          <h2 className="text-tv-title font-semibold">{title}</h2>
-          <p className={TV_MUTED}>
-            {headBranch && baseBranch ? `${headBranch} → ${baseBranch}` : null}
-            {author ? ` · ${author.name ?? author.login}` : null}
-          </p>
+        <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <div className="min-w-48 flex-1 space-y-1 wrap-anywhere">
+            <p className="font-mono text-tv-small text-(--silk-violet)">
+              {reference.repository} #{reference.number}
+            </p>
+            <h2 className="text-tv-title font-semibold">{title}</h2>
+            <p className={TV_MUTED}>
+              {headBranch && baseBranch ? `${headBranch} → ${baseBranch}` : null}
+              {author ? ` · ${author.name ?? author.login}` : null}
+            </p>
+          </div>
+          {shownDraftAction ? (
+            <TvButton
+              silk={shownDraftAction === "ready"}
+              aria-busy={draftPending !== null}
+              disabled={busy || draftPending !== null}
+              onClick={() => void toggleDraft()}
+            >
+              {draftPending ? (
+                <T>Updating pull request…</T>
+              ) : shownDraftAction === "ready" ? (
+                <T>Mark ready for review</T>
+              ) : (
+                <T>Convert to draft</T>
+              )}
+            </TvButton>
+          ) : null}
+          {draftError ? (
+            <p role="alert" className="w-full text-tv-small text-(--silk-rose)">
+              {draftError}
+            </p>
+          ) : null}
         </header>
+        {prUrl ? (
+          <TvPullRequestThreads
+            environmentId={environmentId}
+            reference={reference}
+            url={prUrl}
+            title={title}
+            fromList={row !== null}
+          />
+        ) : null}
         {detail ? (
           <>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -608,16 +652,6 @@ function TvPullRequestDetail({
                     ) : null}
                   </span>
                   {activityQuery.error ? <p className={TV_MUTED}>{activityQuery.error}</p> : null}
-                  {links.map((link) => (
-                    <Link
-                      key={link.id}
-                      to="/tv/$environmentId/$threadId"
-                      params={{ environmentId, threadId: link.id }}
-                      className="max-w-full truncate rounded-full border border-(--silk-glass-border) bg-(--silk-surface-well) px-2 py-0.5 text-(--silk-violet) hover:underline"
-                    >
-                      {link.title || gt("Open linked thread")}
-                    </Link>
-                  ))}
                 </div>
               </TvCard>
             </div>
@@ -656,13 +690,26 @@ function TvPullRequestDetail({
             <T>Open on host</T>
           </a>
         ) : null}
-        <TvButton compact disabled={!canComment || busy} onClick={() => openAction("comment")}>
+        <TvButton
+          compact
+          disabled={!canComment || busy || draftPending !== null}
+          onClick={() => openAction("comment")}
+        >
           <T>Submit comment</T>
         </TvButton>
-        <TvButton compact disabled={!canApprove || busy} onClick={() => openAction("approve")}>
+        <TvButton
+          compact
+          disabled={!canApprove || busy || draftPending !== null}
+          onClick={() => openAction("approve")}
+        >
           <T>Approve PR</T>
         </TvButton>
-        <TvButton silk compact disabled={!canMerge || busy} onClick={() => openAction("merge")}>
+        <TvButton
+          silk
+          compact
+          disabled={!canMerge || busy || draftPending !== null}
+          onClick={() => openAction("merge")}
+        >
           <PullRequestGlyph.merged className="size-5" aria-hidden="true" />
           <T>Merge PR</T>
         </TvButton>

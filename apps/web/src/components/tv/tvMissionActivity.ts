@@ -27,12 +27,12 @@ function isRunning(shell: EnvironmentThreadShell) {
   return hasActiveRun(shell) && !isAwaitingInput(shell) && !shell.blockedOnThreadWait;
 }
 
-function isWorking(shell: EnvironmentThreadShell) {
+export function isTvThreadWorking(shell: EnvironmentThreadShell) {
   return hasActiveRun(shell) || backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks);
 }
 
 function isActive(shell: EnvironmentThreadShell) {
-  return isWorking(shell) || isAwaitingInput(shell) || shell.pendingSubagentRequest != null;
+  return isTvThreadWorking(shell) || isAwaitingInput(shell) || shell.pendingSubagentRequest != null;
 }
 
 export function collectTvMissionActivity(shells: readonly EnvironmentThreadShell[]) {
@@ -89,7 +89,7 @@ export function collectTvMissionActivity(shells: readonly EnvironmentThreadShell
         shell,
         key,
         active: isActive(shell) || activeChildren.length > 0,
-        working: isWorking(shell) || activeChildren.some(isWorking),
+        working: isTvThreadWorking(shell) || activeChildren.some(isTvThreadWorking),
         activeChildren,
         finishedChildren: finishedChildren
           .sort((a, b) =>

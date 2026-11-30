@@ -469,6 +469,14 @@ it("shows live and completed subagent status with provider brands and navigable 
     </TvShell>,
     { router: "/tv" },
   );
+  const list = screen.getByRole("navigation", { name: "Project threads" });
+  const parentCard = list.getByRole("link", { name: /Oldest but pinned/ });
+  const childBadge = parentCard.getByRole("img", { name: "1 active subagent" });
+  await expect.element(childBadge).toBeVisible();
+  expectInside(childBadge.element(), parentCard.element());
+  await expect.element(parentCard.getByRole("img", { name: "Idle" })).not.toBeInTheDocument();
+  await expect.element(list.getByRole("link", { name: /Working agent/ })).not.toBeInTheDocument();
+
   const details = screen.getByRole("complementary", { name: "Thread details" });
   await details.getByText("1 active · 2 total").click();
   const running = details.getByRole("link", { name: /Working agent/ });
@@ -486,6 +494,26 @@ it("shows live and completed subagent status with provider brands and navigable 
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/tv/tv-test/completed-child"),
   );
+  const child = workspace.children[0]!;
+  workspace.children = [{ ...child, hasPendingUserInput: true }];
+  await screen.rerender(
+    <TvShell>
+      <TvWorkspace selected={ref} />
+    </TvShell>,
+  );
+  const inputBadge = parentCard.getByRole("img", { name: "Subagent needs input" });
+  await expect.element(inputBadge).toBeVisible();
+  await expect.element(childBadge).not.toBeInTheDocument();
+  workspace.children = [
+    { ...child, source: { ...child.source, activityRunStatus: null, status: "completed" } },
+  ];
+  await screen.rerender(
+    <TvShell>
+      <TvWorkspace selected={ref} />
+    </TvShell>,
+  );
+  await expect.element(inputBadge).not.toBeInTheDocument();
+  await expect.element(parentCard.getByRole("img", { name: "Idle" })).toBeVisible();
 });
 
 it("lists threads flat by pin and activity, filters by project icon, and pages the settled shelf", async () => {
