@@ -2,7 +2,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-  runMessageRefusal,
   type PluginDispatchReadiness,
   type PluginLiveChild,
   type PluginLiveDecision,
@@ -18,7 +17,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_RUN_RECIPIENT,
-  closePairRequestText,
   findRunForThread,
   replyQuote,
   runAttentionChanges,
@@ -666,26 +664,6 @@ it.each([
 it("quotes every line including blank lines and leaves a blank line for the reply", () => {
   expect(replyQuote("One?\r\n\r\nTwo?\rThree?")).toBe("> One?\n> \n> Two?\n> Three?\n\n");
   expect(replyQuote("")).toBe("> \n\n");
-});
-
-it.each([
-  { name: "no reason", reason: null, expected: "Please close this pair now" },
-  { name: "a blank reason", reason: " \t", expected: "Please close this pair now" },
-  { name: "a reason", reason: "Finished", expected: "Please close this pair now: Finished" },
-  {
-    name: "a multiline reason",
-    reason: "!Stop\r\nAll done",
-    expected: "Please close this pair now: !Stop ⏎ All done",
-  },
-  {
-    name: "an overlong reason",
-    reason: "x".repeat(65_537),
-    expected: "Please close this pair now: " + "x".repeat(65_508),
-  },
-])("produces a sendable one-line close request with $name", ({ reason, expected }) => {
-  const text = closePairRequestText(reason);
-  expect(text).toBe(expected);
-  expect(runMessageRefusal(text)).toBeNull();
 });
 
 const dispatch: PluginDispatchReadiness = {

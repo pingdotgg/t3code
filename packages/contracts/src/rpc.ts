@@ -437,6 +437,8 @@ import {
   PluginInitiativeBoardInput,
   PluginInitiativeDropInput,
   PluginInitiativeDropResult,
+  PluginPairCloseInput,
+  PluginPairCloseResult,
   PluginLiveState,
   PluginRunMessageRef,
   PluginRunSendInput,
@@ -649,6 +651,7 @@ export const WS_METHODS = {
   pluginCardsCancelRunMessage: "pluginCards.cancelRunMessage",
   pluginCardsRetryRunMessage: "pluginCards.retryRunMessage",
   pluginCardsDropInitiative: "pluginCards.dropInitiative",
+  pluginCardsClosePair: "pluginCards.closePair",
   pluginCardsRefreshDispatchReadiness: "pluginCards.refreshDispatchReadiness",
   pluginCardsListRunSessions: "pluginCards.listRunSessions",
   iter8SubscribeReview: "iter8.subscribeReview",
@@ -2420,6 +2423,12 @@ const WsPluginCardsDropInitiativeRpc = Rpc.make(WS_METHODS.pluginCardsDropInitia
   error: PluginCardsRpcError,
 });
 
+const WsPluginCardsClosePairRpc = Rpc.make(WS_METHODS.pluginCardsClosePair, {
+  payload: PluginPairCloseInput,
+  success: PluginPairCloseResult,
+  error: PluginCardsRpcError,
+});
+
 const WsPluginCardsRefreshDispatchReadinessRpc = Rpc.make(
   WS_METHODS.pluginCardsRefreshDispatchReadiness,
   {
@@ -2616,6 +2625,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCardsCancelRunMessageRpc,
   WsPluginCardsRetryRunMessageRpc,
   WsPluginCardsDropInitiativeRpc,
+  WsPluginCardsClosePairRpc,
   WsPluginCardsRefreshDispatchReadinessRpc,
   WsPluginCardsListRunSessionsRpc,
   WsIter8SubscribeReviewRpc,

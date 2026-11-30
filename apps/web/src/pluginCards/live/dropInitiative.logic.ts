@@ -43,7 +43,7 @@ const SHELL_SAFE = /^[\w@%+=:,./-]+$/;
 const shellQuote = (value: string) =>
   SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** dp lets only a person at a terminal abandon an unfinished pair, so RuCode can't run this itself. */
+/** For a dispatch older than 0.83, which lets only a person at a terminal abandon a pair. */
 export function abandonPairCommand(slug: string, reason: string): string {
   return `dp pair close ${shellQuote(slug)} --abandon --reason=${shellQuote(reason)}`;
 }

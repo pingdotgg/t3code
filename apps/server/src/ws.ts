@@ -2410,6 +2410,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
             Effect.andThen(pluginCards.dropInitiative(input)),
           ),
+        [WS_METHODS.pluginCardsClosePair]: (input) =>
+          Effect.annotateCurrentSpan({ "dispatch.initiative_slug": input.slug }).pipe(
+            Effect.andThen(pluginCards.closePair(input)),
+          ),
         [WS_METHODS.pluginCardsRefreshDispatchReadiness]: (_input) =>
           pluginCards.refreshDispatchReadiness,
         [WS_METHODS.pluginCardsListRunSessions]: (input) =>

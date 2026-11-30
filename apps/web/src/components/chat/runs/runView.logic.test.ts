@@ -28,6 +28,7 @@ import {
   currentRoleThread,
   commandForEnvironment,
   runBudget,
+  closePairOutcome,
   runCommandOutcome,
   runMenuEntries,
   statusCardLines,
@@ -202,7 +203,7 @@ describe("commandForEnvironment", () => {
 });
 
 describe("runMenuEntries", () => {
-  const ready = { takeOver: { driver: true, supervisor: true }, steering: true };
+  const ready = { takeOver: { driver: true, supervisor: true }, closePair: true };
   const disabled = (entries: ReturnType<typeof runMenuEntries>) =>
     entries.filter((entry) => entry.disabled).map((entry) => entry.id);
 
@@ -241,22 +242,26 @@ describe("runMenuEntries", () => {
     ).toEqual(["take-over-driver"]);
   });
 
-  it("disables close when steering is unavailable", () => {
-    expect(disabled(runMenuEntries(run, running, { ...ready, steering: false }))).toEqual([
+  it("disables close without permission to close pairs", () => {
+    expect(disabled(runMenuEntries(run, running, { ...ready, closePair: false }))).toEqual([
       "close-pair",
     ]);
   });
 
-  it.each(["closed", "closing"] as const)(
-    "disables close and take-over for a %s pair but keeps terminal access",
-    (state) => {
-      expect(disabled(runMenuEntries({ ...run, state }, running, ready))).toEqual([
-        "close-pair",
-        "take-over-driver",
-        "take-over-supervisor",
-      ]);
-    },
-  );
+  it("disables close and take-over for a closed pair but keeps terminal access", () => {
+    expect(disabled(runMenuEntries({ ...run, state: "closed" }, running, ready))).toEqual([
+      "close-pair",
+      "take-over-driver",
+      "take-over-supervisor",
+    ]);
+  });
+
+  it("keeps close for a closing pair, so a close stuck on its supervisor can be finished", () => {
+    expect(disabled(runMenuEntries({ ...run, state: "closing" }, running, ready))).toEqual([
+      "take-over-driver",
+      "take-over-supervisor",
+    ]);
+  });
 
   it.each([
     { kind: "offline", lastSeenAt: at },
@@ -486,5 +491,38 @@ describe("wavesMerged", () => {
 
   it("has nothing to say without a wave plan", () => {
     expect(wavesMerged({ current: 0, total: 0, partsSettled: 0, partsTotal: 0 })).toBeNull();
+  });
+});
+
+describe("closePairOutcome", () => {
+  it.each(["closed", "closing"] as const)("reports a %s pair on success", (state) => {
+    expect(closePairOutcome(AsyncResult.success({ state }))).toEqual({ kind: state });
+  });
+
+  it("turns dispatch's unfinished-work refusal into an abandon offer with its detail", () => {
+    const error = new PluginCardError({ reason: "pair-incomplete", detail: "parts not merged: a" });
+    expect(closePairOutcome(AsyncResult.fail(error))).toEqual({
+      kind: "incomplete",
+      detail: "parts not merged: a",
+    });
+  });
+
+  it("falls back to a terminal command when dispatch predates the operator close", () => {
+    const error = new PluginCardError({ reason: "dp-incompatible", detail: "needs 0.83.0" });
+    expect(closePairOutcome(AsyncResult.fail(error))).toEqual({ kind: "dispatch-too-old" });
+  });
+
+  it("shows any other refusal's message", () => {
+    const error = new PluginCardError({ reason: "pair-close-refused", detail: "inside an agent" });
+    expect(closePairOutcome(AsyncResult.fail(error))).toEqual({
+      kind: "failed",
+      message: error.message,
+    });
+  });
+
+  it("is unknown when the transport failed", () => {
+    expect(closePairOutcome(AsyncResult.fail(new Error("socket closed")))).toEqual({
+      kind: "unknown",
+    });
   });
 });

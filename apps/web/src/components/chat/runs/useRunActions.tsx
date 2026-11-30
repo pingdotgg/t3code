@@ -1,11 +1,11 @@
-import { closePairRequestText, type RunStatus } from "@t3tools/client-runtime/runs/presentation";
+import { useAtomValue } from "@effect/atom-react";
+import type { RunStatus } from "@t3tools/client-runtime/runs/presentation";
 import type { EnvironmentId, PluginRun, PluginRunRole, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { cliSessionRefusal } from "~/components/cliSession.logic";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { randomUUID } from "~/lib/utils";
 import { takeOverCliSession } from "~/rpc/cliSessions";
 import { runsAtoms } from "~/rpc/runs";
 import { useEnvironment } from "~/state/environments";
@@ -25,21 +25,27 @@ import { Label } from "../../ui/label";
 import { Textarea } from "../../ui/textarea";
 import { toastManager } from "../../ui/toast";
 import {
+  abandonPairCommand,
+  DROP_REASON_MAX_CHARS,
+} from "../../../pluginCards/live/dropInitiative.logic";
+import {
+  closePairOutcome,
   commandForEnvironment,
   runCommandOutcome,
   runMenuEntries,
   type RunMenuAction,
 } from "./runView.logic";
-import { useRunSteeringReady, useRunTakeOverAvailable } from "./useRunStatus";
+import { useRunTakeOverAvailable } from "./useRunStatus";
 
 type CloseDialogState = {
   readonly kind: "close";
   readonly slug: string;
+  // Set once dispatch refuses a plain close because work is unfinished.
+  readonly abandon: boolean;
+  readonly unfinished: string | null;
   readonly reason: string;
   readonly pending: boolean;
   readonly error: string | null;
-  // Kept after an unknown outcome so trying again reuses the request id and cannot send twice.
-  readonly attempt: { readonly requestId: string; readonly text: string } | null;
 };
 
 type TakeOverDialogState = {
@@ -74,13 +80,13 @@ export function useRunActions(input: {
   const m = useMessages();
   const environment = useEnvironment(run === null ? null : environmentId);
   const environmentLabel = environment?.label ?? environmentId;
-  const steering = useRunSteeringReady(run === null ? null : environmentId);
+  const canClosePair = useAtomValue(runsAtoms.closePair.permissionAtom(environmentId)) === true;
   const driverTakeOver = useRunTakeOverAvailable(environmentId, run?.roles.driver.threadId ?? null);
   const supervisorTakeOver = useRunTakeOverAvailable(
     environmentId,
     run?.roles.supervisor.threadId ?? null,
   );
-  const sendRunMessage = useAtomCommand(runsAtoms.sendRunMessage, { reportFailure: false });
+  const closePair = useAtomCommand(runsAtoms.closePair, { reportFailure: false });
   const takeOver = useAtomCommand(takeOverCliSession, { reportFailure: false });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const reasonId = useId();
@@ -97,7 +103,7 @@ export function useRunActions(input: {
       ? []
       : runMenuEntries(run, status, {
           takeOver: { driver: driverTakeOver, supervisor: supervisorTakeOver },
-          steering,
+          closePair: canClosePair,
         }).map((entry) => ({ ...entry, label: labels[entry.id] }));
 
   const openInTerminal = async (role: PluginRunRole) => {
@@ -144,10 +150,11 @@ export function useRunActions(input: {
         setDialog({
           kind: "close",
           slug: run.slug,
+          abandon: false,
+          unfinished: null,
           reason: "",
           pending: false,
           error: null,
-          attempt: null,
         });
         return;
       case "take-over-driver":
@@ -159,39 +166,100 @@ export function useRunActions(input: {
     }
   };
 
-  const sendCloseRequest = async (current: CloseDialogState) => {
-    const reason = current.reason.trim();
-    const text = closePairRequestText(reason === "" ? null : reason);
-    const requestId =
-      current.attempt !== null && current.attempt.text === text
-        ? current.attempt.requestId
-        : randomUUID();
-    setDialog({ ...current, pending: true, error: null });
-    const result = await sendRunMessage({
-      environmentId,
-      input: { slug: current.slug, to: "supervisor", text, clientRequestId: requestId },
+  const copyCloseCommand = async (slug: string, reason: string) => {
+    const closeCommand = reason === "" ? `dp pair close ${slug}` : abandonPairCommand(slug, reason);
+    const { command, runsOnThisMachine } =
+      environment === null
+        ? { command: closeCommand, runsOnThisMachine: false }
+        : commandForEnvironment(closeCommand, environment.entry);
+    const copied = await writeTextToClipboard(command, "command").then(
+      () => true,
+      () => false,
+    );
+    toastManager.add({
+      type: "info",
+      title: copied
+        ? runsOnThisMachine
+          ? gt("This dispatch is too old to close pairs from RuCode · copied the close command")
+          : gt(
+              "This dispatch is too old to close pairs from RuCode · copied the close command, for {environment}",
+              { environment: environmentLabel },
+            )
+        : runsOnThisMachine
+          ? gt("This dispatch is too old to close pairs from RuCode · run this in a terminal")
+          : gt(
+              "This dispatch is too old to close pairs from RuCode · run this in a terminal on {environment}",
+              { environment: environmentLabel },
+            ),
+      description: command,
     });
-    const outcome = runCommandOutcome(result);
-    if (outcome.kind === "done") {
-      setDialog(null);
-      toastManager.add({ type: "success", title: gt("Close request sent to the supervisor") });
+  };
+
+  const submitClose = async (current: CloseDialogState) => {
+    const reason = current.reason.trim();
+    if (current.abandon && reason === "") {
+      setDialog({ ...current, error: gt("Say why you're abandoning it.") });
       return;
     }
-    setDialog((latest) =>
-      latest?.kind !== "close"
-        ? latest
-        : {
-            ...latest,
-            pending: false,
-            error:
-              outcome.kind === "refused"
-                ? outcome.error.message
-                : gt(
-                    "Couldn't confirm the close request was sent. Check the sent messages, or try again; it won't be sent twice.",
-                  ),
-            attempt: outcome.kind === "unknown" ? { requestId, text } : null,
-          },
-    );
+    if (reason.length > DROP_REASON_MAX_CHARS) {
+      setDialog({
+        ...current,
+        error: gt("Use {max} characters or fewer.", { max: DROP_REASON_MAX_CHARS }),
+      });
+      return;
+    }
+    setDialog({ ...current, pending: true, error: null });
+    const result = await closePair({
+      environmentId,
+      input: {
+        slug: current.slug,
+        abandon: current.abandon,
+        ...(reason === "" ? {} : { reason }),
+      },
+    });
+    const outcome = closePairOutcome(result);
+    switch (outcome.kind) {
+      case "closed":
+        setDialog(null);
+        toastManager.add({ type: "success", title: gt("Closed the pair") });
+        return;
+      case "closing":
+        setDialog(null);
+        toastManager.add({
+          type: "success",
+          title: gt("Closing the pair"),
+          description: gt("It finishes once the supervisor has cleaned up."),
+        });
+        return;
+      case "dispatch-too-old":
+        setDialog(null);
+        void copyCloseCommand(current.slug, reason);
+        return;
+      case "incomplete":
+      case "failed":
+      case "unknown":
+        setDialog((latest) =>
+          latest?.kind !== "close"
+            ? latest
+            : outcome.kind === "incomplete"
+              ? {
+                  ...latest,
+                  pending: false,
+                  abandon: true,
+                  unfinished: outcome.detail,
+                  error: null,
+                }
+              : {
+                  ...latest,
+                  pending: false,
+                  error:
+                    outcome.kind === "failed"
+                      ? outcome.message
+                      : gt("Couldn't confirm the pair closed. Check the card, or try again."),
+                },
+        );
+        return;
+    }
   };
 
   const confirmTakeOver = async (current: TakeOverDialogState) => {
@@ -238,12 +306,19 @@ export function useRunActions(input: {
       <AlertDialog open={closeState !== null} onOpenChange={closeDialog}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt("Close this pair?")}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {closeState?.abandon ? gt("Abandon this pair?") : gt("Close this pair?")}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {gt(
-                "This asks the supervisor to close the pair; dispatch lets only the supervisor close it. Both threads stay here to read.",
-              )}
+              {closeState?.abandon
+                ? gt(
+                    "Dispatch still lists unfinished work, so the pair can only be abandoned. That ends it without marking the work merged. Both threads stay here to read.",
+                  )
+                : gt("This closes the pair through dispatch. Both threads stay here to read.")}
             </AlertDialogDescription>
+            {closeState?.unfinished ? (
+              <p className="text-sm break-words text-muted-foreground">{closeState.unfinished}</p>
+            ) : null}
             <div className="mt-2 flex flex-col gap-1.5">
               <Label htmlFor={reasonId}>{gt("Reason")}</Label>
               <Textarea
@@ -251,7 +326,11 @@ export function useRunActions(input: {
                 rows={2}
                 value={closeState?.reason ?? ""}
                 disabled={closeState?.pending === true}
-                placeholder={gt("Optional. Sent to the supervisor with the request.")}
+                placeholder={
+                  closeState?.abandon
+                    ? gt("Required. Recorded with the pair.")
+                    : gt("Optional. Recorded with the pair.")
+                }
                 onChange={(event) => {
                   const reason = event.target.value;
                   setDialog((latest) =>
@@ -273,12 +352,17 @@ export function useRunActions(input: {
               {gt("Cancel")}
             </AlertDialogClose>
             <Button
+              variant={closeState?.abandon ? "destructive" : "default"}
               disabled={closeState === null || closeState.pending}
               onClick={() => {
-                if (closeState !== null) void sendCloseRequest(closeState);
+                if (closeState !== null) void submitClose(closeState);
               }}
             >
-              {closeState?.error ? gt("Try again") : gt("Send close request")}
+              {closeState?.error
+                ? gt("Try again")
+                : closeState?.abandon
+                  ? gt("Abandon pair")
+                  : gt("Close pair")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

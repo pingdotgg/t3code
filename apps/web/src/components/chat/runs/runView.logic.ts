@@ -76,16 +76,19 @@ export function runMenuEntries(
   status: RunStatus,
   availability: {
     readonly takeOver: Readonly<Record<PluginRunRole, boolean>>;
-    readonly steering: boolean;
+    readonly closePair: boolean;
   },
 ): ReadonlyArray<{ readonly id: RunMenuAction; readonly disabled: boolean }> {
-  // A closing pair is already on its way out, so it takes no second close or a take-over.
   const live = run.state !== "closed" && run.state !== "closing" && !status.stale;
   const { driver, supervisor } = run.roles;
   return [
     { id: "open-driver-terminal", disabled: driver.attachCommand === null },
     { id: "open-supervisor-terminal", disabled: supervisor.attachCommand === null },
-    { id: "close-pair", disabled: !live || !availability.steering },
+    // Closing again finishes a close stuck waiting on an idle supervisor.
+    {
+      id: "close-pair",
+      disabled: run.state === "closed" || status.stale || !availability.closePair,
+    },
     { id: "take-over-driver", disabled: !live || !availability.takeOver.driver },
     { id: "take-over-supervisor", disabled: !live || !availability.takeOver.supervisor },
   ];
@@ -171,6 +174,29 @@ export function runCommandOutcome(
   if (isAtomCommandInterrupted(result)) return { kind: "unknown" };
   const error = squashAtomCommandFailure(result);
   return isServerRefusal(error) ? { kind: "refused", error } : { kind: "unknown" };
+}
+
+type ClosePairOutcome =
+  | { readonly kind: "closed" | "closing" }
+  | { readonly kind: "incomplete"; readonly detail: string | null }
+  | { readonly kind: "dispatch-too-old" }
+  | { readonly kind: "failed"; readonly message: string }
+  | { readonly kind: "unknown" };
+
+export function closePairOutcome(
+  result: AtomCommandResult<{ readonly state: "closing" | "closed" }, unknown>,
+): ClosePairOutcome {
+  if (result._tag === "Success") return { kind: result.value.state };
+  const outcome = runCommandOutcome(result);
+  if (outcome.kind !== "refused") return { kind: "unknown" };
+  const { error } = outcome;
+  if (error._tag === "PluginCardError") {
+    if (error.reason === "pair-incomplete")
+      return { kind: "incomplete", detail: error.detail ?? null };
+    // A dispatch older than the operator close can still close from a person's terminal.
+    if (error.reason === "dp-incompatible") return { kind: "dispatch-too-old" };
+  }
+  return { kind: "failed", message: error.message };
 }
 
 /** Waves before the current one are merged; the current one counts once all its parts settle. */
