@@ -1,0 +1,424 @@
+internal import CryptoKit
+internal import Foundation
+internal import Network
+internal import NitroModules
+internal import os
+internal import Security
+internal import UIKit
+internal import UserNotifications
+
+final class HybridT3Platform: HybridT3PlatformSpec {
+  private static let launchLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
+
+  func markStartupPhase(phase: String) throws {
+    os_signpost(.event, log: Self.launchLog, name: "Startup phase", "%{public}@", phase)
+  }
+
+  func markLiveThreadShellSubmitted() throws {
+    os_signpost(.event, log: Self.launchLog, name: "Live thread shell submitted")
+  }
+
+  func takePrefetchedGetSync(url: String) throws -> PrefetchedHttpResponse? {
+    T3StartupPrefetch.shared.takeIfReady(url: url)
+  }
+
+  func takePrefetchedGet(url: String) throws -> any Promise<PrefetchedHttpResponse?> {
+    return .async {
+      await T3StartupPrefetch.shared.take(url: url)
+    }
+  }
+
+  func getAppState() throws -> String { DeviceSignals.shared.appState }
+
+  func setAppStateListener(listener: (any Callback<(String), Void>)?) throws {
+    DeviceSignals.shared.appStateListener = listener
+  }
+
+  func getNetworkPath() throws -> NetworkPath { DeviceSignals.shared.networkPath }
+
+  func setNetworkPathListener(listener: (any Callback<(NetworkPath), Void>)?) throws {
+    DeviceSignals.shared.networkPathListener = listener
+  }
+
+  private static let keychainService = "com.t3tools.nitrotrial.secure-store"
+
+  func randomBytes(length: Double) throws -> ArrayBuffer {
+    var bytes = Data(count: Int(length))
+    let status = bytes.withUnsafeMutableBytes { pointer in
+      SecRandomCopyBytes(kSecRandomDefault, Int(length), pointer.baseAddress!)
+    }
+    guard status == errSecSuccess else {
+      throw RuntimeError("SecRandomCopyBytes failed with status \(status)")
+    }
+    return try ArrayBuffer.copy(data: bytes)
+  }
+
+  func digest(algorithm: String, data: ArrayBuffer) throws -> ArrayBuffer {
+    let input = data.toData(copyIfNeeded: false)
+    let output: Data
+    switch algorithm {
+    case "MD5": output = Data(Insecure.MD5.hash(data: input))
+    case "SHA-1": output = Data(Insecure.SHA1.hash(data: input))
+    case "SHA-256": output = Data(SHA256.hash(data: input))
+    case "SHA-384": output = Data(SHA384.hash(data: input))
+    case "SHA-512": output = Data(SHA512.hash(data: input))
+    default: throw RuntimeError("Unsupported digest algorithm \(algorithm)")
+    }
+    return try ArrayBuffer.copy(data: output)
+  }
+
+  func getSecureItem(key: String) throws -> String? {
+    let cached = T3StartupPrefetch.shared.cachedSecureItem(for: key)
+    if cached.hit { return cached.value }
+    var query = Self.query(key)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var result: AnyObject?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data else {
+      throw RuntimeError("Keychain read failed with status \(status)")
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  func setSecureItem(key: String, value: String) throws {
+    T3StartupPrefetch.shared.invalidateSecureItem(for: key)
+    let data = Data(value.utf8)
+    let update = [kSecValueData as String: data] as CFDictionary
+    var status = SecItemUpdate(Self.query(key) as CFDictionary, update)
+    if status == errSecItemNotFound {
+      var insert = Self.query(key)
+      insert[kSecValueData as String] = data
+      insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      status = SecItemAdd(insert as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else {
+      throw RuntimeError("Keychain write failed with status \(status)")
+    }
+  }
+
+  func removeSecureItem(key: String) throws {
+    T3StartupPrefetch.shared.invalidateSecureItem(for: key)
+    let status = SecItemDelete(Self.query(key) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw RuntimeError("Keychain delete failed with status \(status)")
+    }
+  }
+
+  func generateDpopKey() throws -> ArrayBuffer {
+    let key = P256.Signing.PrivateKey()
+    return try ArrayBuffer.copy(data: key.rawRepresentation + key.publicKey.x963Representation)
+  }
+
+  func dpopKeyMatches(privateKey: ArrayBuffer, publicKey: ArrayBuffer) throws -> Bool {
+    let key = try P256.Signing.PrivateKey(rawRepresentation: privateKey.toData(copyIfNeeded: true))
+    return key.publicKey.x963Representation == publicKey.toData(copyIfNeeded: true)
+  }
+
+  func signDpop(privateKey: ArrayBuffer, signingInput: ArrayBuffer) throws -> ArrayBuffer {
+    let key = try P256.Signing.PrivateKey(rawRepresentation: privateKey.toData(copyIfNeeded: true))
+    let signature = try key.signature(for: signingInput.toData(copyIfNeeded: true))
+    return try ArrayBuffer.copy(data: signature.rawRepresentation)
+  }
+
+  func readCacheFile(path: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return try String(contentsOf: url, encoding: .utf8)
+    }
+  }
+
+  func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(contents.utf8).write(to: url, options: .atomic)
+    }
+  }
+
+  func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
+    return .async {
+      try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
+    }
+  }
+
+  func uploadCacheFile(
+    id: String, url: String, path: String, contentType: String,
+    onProgress: any Callback<(Double), Void>
+  ) throws -> any Promise<Double> {
+    let file = try Self.cacheURL(path)
+    guard let target = URL(string: url) else { throw RuntimeError("Invalid upload URL") }
+    var request = URLRequest(url: target)
+    request.httpMethod = "POST"
+    request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+    // Streams the file from disk, so a large video never passes through JS.
+    let task = Task { () throws -> Double in
+      let (_, response) = try await URLSession.shared.upload(
+        for: request, fromFile: file, delegate: UploadProgress(onProgress))
+      return Double((response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+    Uploads.shared.set(id, task)
+    return .async {
+      defer { Uploads.shared.finish(id, task) }
+      return try await task.value
+    }
+  }
+
+  func cancelUpload(id: String) throws {
+    Uploads.shared.cancel(id)
+  }
+
+  func cacheFilesSize(path: String) throws -> any Promise<Double> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+      guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else {
+        let values = try? url.resourceValues(forKeys: keys)
+        return Double(values?.totalFileAllocatedSize ?? 0)
+      }
+      var total = 0
+      for case let file as URL in files {
+        let values = try? file.resourceValues(forKeys: keys)
+        if values?.isRegularFile == true { total += values?.totalFileAllocatedSize ?? 0 }
+      }
+      return Double(total)
+    }
+  }
+
+  func appVersion() throws -> String {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    guard let build = info?["CFBundleVersion"] as? String else { return version }
+    return "\(version) (\(build))"
+  }
+
+  func removeCacheFiles(path: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return }
+      try FileManager.default.removeItem(at: url)
+    }
+  }
+
+  func openURL(url: String) throws -> any Promise<Bool> {
+    return .async { @MainActor in
+      guard let target = URL(string: url), UIApplication.shared.canOpenURL(target) else { return false }
+      return await UIApplication.shared.open(target)
+    }
+  }
+
+  func openAppSettings() throws {
+    DispatchQueue.main.async {
+      guard let target = URL(string: UIApplication.openSettingsURLString) else { return }
+      UIApplication.shared.open(target)
+    }
+  }
+
+  func pastedText() throws -> any Promise<String?> {
+    return .async { @MainActor in UIPasteboard.general.string }
+  }
+
+  func copyText(text: String) throws {
+    DispatchQueue.main.async {
+      UIPasteboard.general.string = text
+      UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+  }
+
+  func getAppBuild() throws -> AppBuild {
+    let info = Bundle.main.infoDictionary ?? [:]
+    #if DEBUG
+    let apsEnvironment = "sandbox"
+    #else
+    let apsEnvironment = "production"
+    #endif
+    return MainActor.assumeIsolated {
+      AppBuild(
+        bundleId: Bundle.main.bundleIdentifier ?? "",
+        version: info["CFBundleShortVersionString"] as? String ?? "",
+        systemVersion: UIDevice.current.systemVersion,
+        deviceName: UIDevice.current.name,
+        apsEnvironment: apsEnvironment)
+    }
+  }
+
+  func setOpenURLListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setOpenURLListener(listener)
+  }
+
+  func getNotificationPermission() throws -> any Promise<String> {
+    return .async {
+      Self.describe(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
+    }
+  }
+
+  func requestNotificationPermission() throws -> any Promise<String> {
+    return .async {
+      let center = UNUserNotificationCenter.current()
+      if await center.notificationSettings().authorizationStatus == .notDetermined {
+        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
+      }
+      return Self.describe(await center.notificationSettings().authorizationStatus)
+    }
+  }
+
+  func registerForPushNotifications() throws -> any Promise<String> {
+    return .async { try await T3AppEvents.shared.registerForPushNotifications() }
+  }
+
+  func setNotificationResponseListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setNotificationResponseListener(listener)
+  }
+
+  func setForegroundSuppressedDeepLink(deepLink: String?) throws {
+    T3AppEvents.shared.setForegroundSuppressedDeepLink(deepLink)
+  }
+
+  private static func describe(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .authorized, .provisional, .ephemeral: return "granted"
+    case .denied: return "denied"
+    default: return "undetermined"
+    }
+  }
+
+  /// Caches/t3code/<path>. The system may purge it, which only costs a refetch.
+  private static func cacheURL(_ path: String) throws -> URL {
+    let components = path.split(separator: "/")
+    guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
+      throw RuntimeError("Invalid cache path \(path)")
+    }
+    let base = try FileManager.default
+      .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent("t3code", isDirectory: true)
+    return components.reduce(base) { $0.appendingPathComponent(String($1)) }
+  }
+
+  private static func query(_ key: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: keychainService,
+      kSecAttrAccount as String: key,
+    ]
+  }
+}
+
+/// Running uploads by caller id, so JS can abort one.
+private final class Uploads: @unchecked Sendable {
+  static let shared = Uploads()
+  private let lock = NSLock()
+  private var tasks: [String: Task<Double, Error>] = [:]
+
+  func set(_ id: String, _ task: Task<Double, Error>) {
+    lock.withLock { tasks[id] = task }
+  }
+
+  func finish(_ id: String, _ task: Task<Double, Error>) {
+    lock.withLock { if tasks[id] == task { tasks[id] = nil } }
+  }
+
+  func cancel(_ id: String) {
+    lock.withLock { tasks.removeValue(forKey: id) }?.cancel()
+  }
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  private let onProgress: any Callback<(Double), Void>
+
+  init(_ onProgress: any Callback<(Double), Void>) { self.onProgress = onProgress }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+    totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+  ) {
+    guard totalBytesExpectedToSend > 0 else { return }
+    onProgress.callAndForget(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+  }
+}
+
+/// App lifecycle and network path, observed once for the process; HybridT3Platform instances read it.
+private final class DeviceSignals: @unchecked Sendable {
+  static let shared = DeviceSignals()
+
+  private let lock = NSLock()
+  private var state = "active"
+  private var path = NetworkPath(status: "unknown", kind: "none")
+  private var onAppState: (any Callback<(String), Void>)?
+  private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
+  private let monitor = NWPathMonitor()
+
+  private init() {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        self.update(state: Self.describe(UIApplication.shared.applicationState))
+      }
+    }
+    let center = NotificationCenter.default
+    let notifications: [(Notification.Name, String)] = [
+      (UIApplication.didBecomeActiveNotification, "active"),
+      (UIApplication.willResignActiveNotification, "inactive"),
+      (UIApplication.didEnterBackgroundNotification, "background"),
+    ]
+    for (name, value) in notifications {
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.update(state: value)
+      }
+    }
+    monitor.pathUpdateHandler = { [weak self] update in
+      self?.update(path: Self.describe(update))
+    }
+    monitor.start(queue: DispatchQueue(label: "t3.platform.network-path"))
+  }
+
+  var appState: String { lock.withLock { state } }
+  var networkPath: NetworkPath { lock.withLock { path } }
+
+  var appStateListener: (any Callback<(String), Void>)? {
+    get { lock.withLock { onAppState } }
+    set { lock.withLock { onAppState = newValue } }
+  }
+
+  var networkPathListener: (any Callback<(NetworkPath), Void>)? {
+    get { lock.withLock { onNetworkPath } }
+    set { lock.withLock { onNetworkPath = newValue } }
+  }
+
+  private func update(state next: String) {
+    let listener: (any Callback<(String), Void>)? = lock.withLock {
+      guard state != next else { return nil }
+      state = next
+      return onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private func update(path next: NetworkPath) {
+    let listener: (any Callback<(NetworkPath), Void>)? = lock.withLock {
+      guard path.status != next.status || path.kind != next.kind else { return nil }
+      path = next
+      return onNetworkPath
+    }
+    listener?.callAndForget(next)
+  }
+
+  private static func describe(_ state: UIApplication.State) -> String {
+    switch state {
+    case .active: return "active"
+    case .background: return "background"
+    default: return "inactive"
+    }
+  }
+
+  private static func describe(_ path: NWPath) -> NetworkPath {
+    guard path.status == .satisfied else { return NetworkPath(status: "offline", kind: "none") }
+    let kind =
+      path.usesInterfaceType(.wifi)
+      ? "wifi"
+      : path.usesInterfaceType(.cellular)
+        ? "cellular" : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
+    return NetworkPath(status: "online", kind: kind)
+  }
+}

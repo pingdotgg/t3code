@@ -1,0 +1,12 @@
+diff --git a/src/appPackage.ts b/src/appPackage.ts
+--- a/src/appPackage.ts
++++ b/src/appPackage.ts
+@@ -19,7 +19,7 @@ export async function writeAppPackage(root: string, modules: NativeModule[]): Pr
+ 
+ let package = Package(
+   name: "ReactNitroApp",
+-  platforms: [.iOS(.v16)],
++  platforms: [.iOS(.v17)],
+   products: [.library(name: "ReactNitroApp", targets: ["ReactNitroApp"])],
+   dependencies: [
+ ${dependencies.join(',\n')}
