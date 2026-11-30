@@ -361,11 +361,20 @@ function shellPayloadProgram(posix: boolean, script: string, depth: number, segm
   }
 }
 
+const QUOTED_DEFAULT_PARAM = /(?:[A-Za-z_]\w*(?:\[[^\]${]*\])?|\d+|[*@#?$!-]):?[-=+?]/uy;
+
+function quotedParamFrame(text: string, braceIndex: number) {
+  QUOTED_DEFAULT_PARAM.lastIndex = braceIndex + 1;
+  return QUOTED_DEFAULT_PARAM.test(text) ? '"}' : "}";
+}
+
 function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
   const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
   if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
   const isArithmetic = open === "(" && text[start + 2] === "(";
-  const stack = isArithmetic ? ["a)", "a)"] : [open === "(" ? "$)" : '"}'];
+  const stack = isArithmetic
+    ? ["a)", "a)"]
+    : [open === "(" ? "$)" : quotedParamFrame(text, start + 1)];
   const heredocFrames: Heredoc[][] = open === "(" && !isArithmetic ? [[]] : [];
   for (let i = start + (isArithmetic ? 3 : 2), wordStart = true; i < text.length; i += 1) {
     const ch = text[i]!;
@@ -375,14 +384,21 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
     const pair = ch === "$" && top !== "'" && top !== "$'" ? text[i + 1] : undefined;
     if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
     else if (ch === top.at(-1)) {
-      if (stack.pop() === "$)") heredocFrames.pop();
+      const closed = stack.pop();
+      if (closed === "$)" || closed === "w)") heredocFrames.pop();
     } else if (pair === "(" || pair === "{" || (pair === "'" && allowSingle)) {
       if (pair === "(" && text[i + 2] === "(") {
         stack.push("a)", "a)");
         i += 2;
       } else {
         stack.push(
-          pair === "(" ? "$)" : pair === "{" ? (top === '"' || top === '"}' ? '"}' : "}") : "$'",
+          pair === "("
+            ? "$)"
+            : pair === "{"
+              ? top === '"' || top === '"}'
+                ? quotedParamFrame(text, i + 1)
+                : "}"
+              : "$'",
         );
         if (pair === "(") heredocFrames.push([]);
         i += 1;
@@ -392,9 +408,11 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
     else if (ch === "(" && inCommand && wordStart && text[i + 1] === "(") {
       stack.push("a)", "a)");
       i += 1;
-    } else if (ch === "(" && (inCommand || top === "a)"))
-      stack.push(top === "a)" ? "a)" : wordStart ? ")" : "w)");
-    else if (ch === "<" && text[i + 1] === "<" && inCommand) {
+    } else if (ch === "(" && (inCommand || top === "a)")) {
+      const frame = top === "a)" ? "a)" : wordStart ? ")" : "w)";
+      stack.push(frame);
+      if (frame === "w)") heredocFrames.push([]);
+    } else if (ch === "<" && text[i + 1] === "<" && inCommand) {
       if (text[i + 2] === "<") i += 2;
       else {
         const stripTabs = text[i + 2] === "-";
