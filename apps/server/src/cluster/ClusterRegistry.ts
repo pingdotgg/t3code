@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the registry credentials live in the user's home, which Effect's Path does not expose.
 import * as NodeOS from "node:os";
 
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Config from "effect/Config";
@@ -9,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -58,9 +60,9 @@ export interface RegistryLeaseGrant {
 }
 
 /**
- * The shared host registry (gils-hosts, gils-studio/home#290): heartbeats, fenced leases and
- * state blobs. URL and token from `T3CODE_CLUSTER_REGISTRY_URL`/`_TOKEN`, else `~/.gils-hosts/`;
- * a token alone means the Gils registry. Without a token the server runs alone.
+ * The shared host registry (gils-studio/home#290). URL and token from
+ * `T3CODE_CLUSTER_REGISTRY_URL`/`_TOKEN`, else `~/.gils-hosts/`, re-read every SETTINGS_TTL so a
+ * moved registry or rotated token needs no restart. Without both at start the server runs alone.
  */
 export class ClusterRegistry extends Context.Service<
   ClusterRegistry,
@@ -94,14 +96,24 @@ export class ClusterRegistry extends Context.Service<
 >()("t3/cluster/ClusterRegistry") {}
 
 const REQUEST_TIMEOUT = Duration.seconds(10);
-// No host had `~/.gils-hosts/url`, so the cluster sat disabled everywhere (gils-studio/home#508).
-const DEFAULT_REGISTRY_URL = "https://gils-hosts.gils.workers.dev";
+/** How long a read of `~/.gils-hosts/{url,token}` is reused before the files are read again. */
+export const SETTINGS_TTL = Duration.minutes(1);
 
-const make = Effect.gen(function* () {
+interface RegistrySettings {
+  readonly url: string;
+  readonly token: string;
+}
+
+export const makeFromDir = Effect.fn("ClusterRegistry.makeFromDir")(function* (configDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
-  const configDir = path.join(NodeOS.homedir(), ".gils-hosts");
+  const envUrl = Option.getOrUndefined(
+    yield* Config.String("T3CODE_CLUSTER_REGISTRY_URL").pipe(Config.option),
+  );
+  const envToken = Option.getOrUndefined(
+    yield* Config.String("T3CODE_CLUSTER_REGISTRY_TOKEN").pipe(Config.option),
+  );
   const setting = (env: string | undefined, file: string) =>
     env?.trim()
       ? Effect.succeed(env.trim())
@@ -109,32 +121,52 @@ const make = Effect.gen(function* () {
           Effect.map((text) => text.trim()),
           Effect.orElseSucceed(() => ""),
         );
-  const configuredUrl = (yield* setting(
-    Option.getOrUndefined(yield* Config.String("T3CODE_CLUSTER_REGISTRY_URL").pipe(Config.option)),
-    "url",
-  )).replace(/\/+$/, "");
-  const token = yield* setting(
-    Option.getOrUndefined(
-      yield* Config.String("T3CODE_CLUSTER_REGISTRY_TOKEN").pipe(Config.option),
-    ),
-    "token",
-  );
-  if (token === "") return ClusterRegistry.of({ client: Option.none() });
-  const url = configuredUrl === "" ? DEFAULT_REGISTRY_URL : configuredUrl;
+  const readSettings: Effect.Effect<RegistrySettings> = Effect.all({
+    url: setting(envUrl, "url").pipe(Effect.map((url) => url.replace(/\/+$/, ""))),
+    token: setting(envToken, "token"),
+  });
 
-  const send = <S extends Schema.Top>(
+  const initial = yield* readSettings;
+  if (initial.url === "" || initial.token === "") {
+    return ClusterRegistry.of({ client: Option.none() });
+  }
+  const cache = yield* Ref.make({ settings: initial, readAt: yield* Clock.currentTimeMillis });
+  const settings = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = yield* Ref.get(cache);
+    if (now - cached.readAt < Duration.toMillis(SETTINGS_TTL)) return cached.settings;
+    const next = yield* readSettings;
+    yield* Ref.set(cache, { settings: next, readAt: now });
+    return next;
+  });
+
+  /** Runs one call against the current URL and token. */
+  const call = Effect.fn("ClusterRegistry.call")(function* <A>(
     operation: string,
-    request: HttpClientRequest.HttpClientRequest,
-    schema: S,
-  ) =>
-    request.pipe(
+    build: (url: string) => HttpClientRequest.HttpClientRequest,
+    handle: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, unknown>,
+  ) {
+    const { url, token } = yield* settings;
+    if (url === "" || token === "") {
+      return yield* new ClusterRegistryError({
+        operation,
+        cause: "no registry URL or token configured",
+      });
+    }
+    return yield* build(url).pipe(
       HttpClientRequest.bearerToken(token),
       http.execute,
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.flatMap(handle),
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((cause) => new ClusterRegistryError({ operation, cause })),
     );
-  const post = (route: string, body: unknown) =>
+  });
+  const send = <A, I>(
+    operation: string,
+    build: (url: string) => HttpClientRequest.HttpClientRequest,
+    schema: Schema.Codec<A, I>,
+  ) => call(operation, build, HttpClientResponse.schemaBodyJson(schema));
+  const post = (route: string, body: unknown) => (url: string) =>
     HttpClientRequest.post(`${url}${route}`).pipe(
       HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
     );
@@ -143,8 +175,8 @@ const make = Effect.gen(function* () {
     client: Option.some({
       heartbeat: (host, info) =>
         send("heartbeat", post("/heartbeat", { host, info }), Schema.Unknown).pipe(Effect.asVoid),
-      hosts: send("hosts", HttpClientRequest.get(`${url}/hosts`), Hosts),
-      leases: send("leases", HttpClientRequest.get(`${url}/leases`), Leases).pipe(
+      hosts: send("hosts", (url) => HttpClientRequest.get(`${url}/hosts`), Hosts),
+      leases: send("leases", (url) => HttpClientRequest.get(`${url}/leases`), Leases).pipe(
         Effect.map((result) => result.leases),
       ),
       acquire: (name, holder, ttlSec) =>
@@ -156,36 +188,38 @@ const make = Effect.gen(function* () {
           })),
         ),
       readState: (name) =>
-        HttpClientRequest.get(`${url}/state/${encodeURIComponent(name)}`).pipe(
-          HttpClientRequest.bearerToken(token),
-          http.execute,
-          Effect.flatMap((response) =>
+        call(
+          "read state",
+          (url) => HttpClientRequest.get(`${url}/state/${encodeURIComponent(name)}`),
+          (response) =>
             response.status === 404
               ? Effect.succeedNone
               : HttpClientResponse.schemaBodyJson(State)(response).pipe(
                   Effect.map((state) => Option.some(state.data)),
                 ),
-          ),
-          Effect.timeout(REQUEST_TIMEOUT),
-          Effect.mapError((cause) => new ClusterRegistryError({ operation: "read state", cause })),
         ),
       writeState: (name, holder, fence, data) =>
-        HttpClientRequest.put(`${url}/state/${encodeURIComponent(name)}`).pipe(
-          HttpClientRequest.setBody(
-            HttpBody.text(JSON.stringify({ holder, fence, data }), "application/json"),
-          ),
-          HttpClientRequest.bearerToken(token),
-          http.execute,
-          Effect.flatMap((response) =>
+        call(
+          "write state",
+          (url) =>
+            HttpClientRequest.put(`${url}/state/${encodeURIComponent(name)}`).pipe(
+              HttpClientRequest.setBody(
+                HttpBody.text(JSON.stringify({ holder, fence, data }), "application/json"),
+              ),
+            ),
+          (response) =>
             response.status === 200
               ? Effect.void
               : Effect.fail(`registry answered ${response.status}`),
-          ),
-          Effect.timeout(REQUEST_TIMEOUT),
-          Effect.mapError((cause) => new ClusterRegistryError({ operation: "write state", cause })),
         ),
     }),
   });
 });
 
-export const layer = Layer.effect(ClusterRegistry, make);
+export const layer = Layer.effect(
+  ClusterRegistry,
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    return yield* makeFromDir(path.join(NodeOS.homedir(), ".gils-hosts"));
+  }),
+);

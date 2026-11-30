@@ -10,8 +10,8 @@
   "preview_urls": false,
   "limits": { "cpu_ms": 5000 },
   "ai": { "binding": "AI" },
-  // Callers prove they are a host with their gils-hosts token; gils-hosts itself checks it.
-  "services": [{ "binding": "HOSTS", "service": "gils-hosts" }],
+  // Callers prove they are a host with their gils-hosts token, checked against the secret
+  // HOST_TOKEN_HASHES (SHA-256 hashes, set by home `tools/hosts/token.mjs sync-voice`).
   "durable_objects": { "bindings": [{ "name": "LEDGER", "class_name": "Ledger" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ledger"] }],
   "vars": {
