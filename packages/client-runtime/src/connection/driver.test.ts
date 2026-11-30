@@ -246,6 +246,57 @@ describe("ConnectionDriver", () => {
       }),
   );
 
+  it.effect.each([
+    {
+      name: "an unchecked route has a version mismatch",
+      outdatedCheck: "unchecked",
+      priorTransient: false,
+    },
+    {
+      name: "a silent route has a version mismatch",
+      outdatedCheck: "silent",
+      priorTransient: false,
+    },
+    {
+      name: "a transient failure precedes a version mismatch",
+      outdatedCheck: "unchecked",
+      priorTransient: true,
+    },
+  ] as const)("tries a silent compatible route after $name", ({ outdatedCheck, priorTransient }) =>
+    Effect.gen(function* () {
+      const alternate = ENTRY.alternateRoutes![0]!;
+      const connection = {
+        prepared: { target: alternate.target } as PreparedConnection,
+        session: {} as RpcSession.RpcSession,
+      };
+      const unreachable = { target: sshTarget("ssh-unreachable"), profile: Option.none() };
+      const outdated = new ConnectionBlockedError({
+        reason: "unsupported",
+        detail: "Update required.",
+      });
+      const lease = yield* ConnectionDriver.connectOverRoutes(
+        priorTransient ? { ...ENTRY, ...unreachable, alternateRoutes: [ENTRY, alternate] } : ENTRY,
+        (route) =>
+          Effect.succeed<ConnectionDriver.RouteCheck>(
+            route.target === ENTRY.target
+              ? outdatedCheck
+              : route.target === alternate.target
+                ? "silent"
+                : "unchecked",
+          ),
+        (route) => {
+          if (route.target === ENTRY.target) return Effect.fail(outdated);
+          if (route.target === alternate.target) return Effect.succeed(connection);
+          return Effect.fail(
+            new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
+          );
+        },
+      ).pipe(Effect.scoped);
+
+      expect(lease.prepared).toBe(connection.prepared);
+    }),
+  );
+
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
     const relay = {
