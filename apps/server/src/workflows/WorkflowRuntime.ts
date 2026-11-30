@@ -47,6 +47,7 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+const WATCH_RETRY = "5 seconds";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -561,20 +562,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
-  yield* fileSystem.watch(directory).pipe(
-    Stream.debounce(RELOAD_SETTLE),
-    Stream.runForEach(() =>
-      lock
-        .withPermits(1)(reload())
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+  yield* Effect.gen(function* () {
+    const watching = yield* Deferred.make<void>();
+    const events = fileSystem.watch(directory, {
+      onReady: () => Deferred.doneUnsafe(watching, Exit.void),
+    });
+    // Rescan once the watch is attached to catch edits made while there was no watch.
+    const changes = Stream.merge(
+      events.pipe(Stream.as(undefined)),
+      Stream.fromEffect(Deferred.await(watching)),
+      { haltStrategy: "left" },
+    );
+    yield* changes.pipe(
+      Stream.debounce(RELOAD_SETTLE),
+      Stream.runForEach(() =>
+        lock
+          .withPermits(1)(reload())
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+            ),
           ),
-        ),
-    ),
+      ),
+    );
+  }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("Workflow definitions are not watched for changes", Cause.pretty(cause)),
     ),
+    Effect.andThen(Effect.sleep(WATCH_RETRY)),
+    Effect.forever,
     Effect.forkIn(outer),
   );
 
