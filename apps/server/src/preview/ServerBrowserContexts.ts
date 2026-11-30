@@ -54,6 +54,8 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 interface Options {
   readonly profilesDir: string;
   readonly executable: () => Promise<string>;
+  /** Runs persistent profiles: strict sign-ins such as Google's refuse the headless shell. */
+  readonly profileExecutable?: () => Promise<string>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
    * Released after the whole launch call, since Playwright retries the same path after a glibc race.
@@ -146,8 +148,8 @@ export class ServerBrowserContexts {
     this.options = options;
   }
 
-  private async launchOptions() {
-    const executable = await this.options.executable();
+  private async launchOptions(executableFor: () => Promise<string> = this.options.executable) {
+    const executable = await executableFor();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
@@ -266,7 +268,9 @@ export class ServerBrowserContexts {
     }
     const directory = this.profileDirectory(profileId);
     await NodeFSP.mkdir(directory, { recursive: true });
-    const { executable, ...options } = await this.launchOptions();
+    const { executable, ...options } = await this.launchOptions(
+      this.options.profileExecutable ?? this.options.executable,
+    );
     const { chromium } = loadPlaywright();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {

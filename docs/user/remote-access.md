@@ -56,12 +56,12 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Port forwarding (desktop)**: Forward any remote host port to your local `localhost` via the thread's **Servers** list or **Forwarded ports** in the command palette (`Cmd/Ctrl-click` forwards and opens in your browser).
 - **Open on this device (mobile)**: Tap **Open on this device** on a streamed `localhost` tab or long-press a `localhost` link in chat for native touch scrolling.
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
-- **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
+- **Take control**: Tap or click an agent's tab (or **Take control**) before typing into it, and release control when done.
 - **Local servers**: T3 Code lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T3CODE_PORT_DISCOVERY=0`.
 
 ### Browser host setup
 
-The first server browser tab downloads ~120 MB headless Chromium (shared with [HTML renders](./html-renders.md)). On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
+The first server browser tab downloads ~120 MB headless Chromium (shared with [HTML renders](./html-renders.md)). Tabs in a saved browser profile run in full Chrome for Testing (~200 MB, downloaded when a profile first opens), because Google and other strict sign-in pages refuse the headless shell; on macOS hosts profiles stay on the headless shell. On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
 
 ```sh
 sudo t3 browser setup

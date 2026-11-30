@@ -196,6 +196,26 @@ describe("ServerBrowserContexts", () => {
     expect(human.close).toHaveBeenCalledTimes(1);
   });
 
+  it("runs persistent profiles on full Chrome and agent contexts on the headless shell", async () => {
+    launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      profileExecutable: vi.fn(async () => "/test/chrome"),
+    });
+    await pool.contextFor("default");
+    await pool.contextFor("default", "agent");
+    await pool.contextFor("incognito");
+    expect(launches.persistent).toHaveBeenCalledExactlyOnceWith(
+      "/test/profiles/default",
+      expect.objectContaining({ executablePath: "/test/chrome" }),
+    );
+    expect(launches.launch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ executablePath: "/test/chromium" }),
+    );
+    await pool.close();
+  });
+
   it("diagnoses a launcher failure against the real executable", async () => {
     const diagnosed = new Error("diagnosed");
     const diagnose = vi.fn(async () => diagnosed);

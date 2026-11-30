@@ -221,6 +221,52 @@ describe("ServerBrowserSurface history", () => {
   });
 });
 
+describe("ServerBrowserSurface control", () => {
+  const tap = (canvas: HTMLCanvasElement, moveBy = 0) => {
+    const { left, top } = canvas.getBoundingClientRect();
+    const at = (type: string, offset: number) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          clientX: left + 20 + offset,
+          clientY: top + 20 + offset,
+          pointerType: "touch",
+          isPrimary: true,
+          bubbles: true,
+        }),
+      );
+    at("pointerdown", 0);
+    at("pointerup", moveBy);
+  };
+  const controlInputs = () => mocks.sent.filter((input) => input.type === "takeControl");
+
+  it.each(["agent", "unclaimed"] as const)(
+    "takes control on a tap while %s holds it",
+    async (controller) => {
+      setup();
+      const { screen, canvas } = await renderSurface(controller);
+      await using _screen = screen;
+      tap(canvas);
+      expect(controlInputs()).toEqual([{ type: "takeControl" }]);
+    },
+  );
+
+  it("leaves control alone after a swipe", async () => {
+    setup();
+    const swiped = await renderSurface("agent");
+    await using _swiped = swiped.screen;
+    tap(swiped.canvas, 40);
+    expect(controlInputs()).toEqual([]);
+  });
+
+  it("does not take control from another viewer", async () => {
+    setup();
+    const { screen, canvas } = await renderSurface("another-viewer");
+    await using _screen = screen;
+    tap(canvas);
+    expect(controlInputs()).toEqual([]);
+  });
+});
+
 describe("ServerBrowserSurface frames", () => {
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();
