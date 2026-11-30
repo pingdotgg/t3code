@@ -1,6 +1,7 @@
+/// <reference types="vite-plus/client" />
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -1007,6 +1008,10 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
+const receiptMigrations = import.meta.glob<typeof WorkflowRunSubjectMigration>(
+  "../persistence/Migrations/*_WorkflowOpenedRunReceipts.ts",
+  { eager: true, import: "default" },
+);
 const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1018,6 +1023,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(Effect.all(Object.values(receiptMigrations))),
     ),
     database,
   );
@@ -2603,6 +2609,72 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         assert.isDefined(yield* store.run(hello.runId));
       }),
     ).pipe(
+      Effect.provide(
+        ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
+  Effect.gen(function* () {
+    const commentedAgain = yield* Deferred.make<void>();
+    let runs = 0;
+    const definition = workflow(
+      "skip-issue",
+      { version: 1, payload: Issue, triggers: [issues.opened({ project: PROJECT })] },
+      (issue) =>
+        Effect.gen(function* () {
+          // prettier-ignore
+          yield* step(
+            "comment",
+            { returns: Schema.Void },
+            issues.comment(issue, "Checking this issue.").pipe(
+              Effect.tap(() =>
+                Effect.suspend(() =>
+                  ++runs === 2 ? Deferred.succeed(commentedAgain, undefined) : Effect.void,
+                ),
+              ),
+            ),
+          );
+          return yield* skip("does not need work");
+        }),
+    );
+    const { boot, forge } = yield* harness();
+    yield* Effect.gen(function* () {
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"));
+          yield* TestClock.adjust("2 minutes");
+          yield* workflows.sweep;
+          const [run] = yield* workflows.list();
+          yield* workflows.waitFor(run!.runId, status("skipped"));
+          forge.open.length = 0;
+          yield* TestClock.adjust("2 hours");
+          yield* workflows.sweep;
+          assert.lengthOf(yield* workflows.list(), 0);
+        }),
+        [definition],
+      );
+      forge.open.push(...["1", "2"].map((key) => issueAt(key, "1970-01-01T00:01:00Z")));
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          yield* Deferred.await(commentedAgain).pipe(Effect.timeoutOption("1 minute"));
+          yield* TestClock.adjust(0);
+          const restartedRuns = yield* workflows.list();
+          expect(restartedRuns.length).toBe(1);
+          yield* workflows.waitFor(restartedRuns[0]!.runId, status("skipped"));
+          assert.lengthOf(forge.comments, 2);
+          assert.equal(forge.comments[0], "1: Checking this issue.");
+          assert.equal(forge.comments[1], "2: Checking this issue.");
+        }),
+        [definition],
+      );
+    }).pipe(
       Effect.provide(
         ServerSettings.ServerSettingsService.layerTest({ workflowSkippedRunsKept: 0 }),
       ),
