@@ -13106,5 +13106,13 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "461acc49f173eb0b": "Thread anheften",
+  "98f2af6b5589c1cd": "Thread archivieren",
+  "a23f6a80bc8334c5": "Aktionen für {name}",
+  "070e8d2523890f69": "{count, plural, one {{count} Thread} other {{count} Threads}}",
+  "afb8bba375e0ff0e": "Pfad kopieren",
+  "cd3dbe69897724f3": "Projekt anheften",
+  "b89807655b7d2dd1": "Projekt loslösen",
+  "ade88c2841e5a424": "Projekteinstellungen"
 }

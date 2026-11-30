@@ -23,6 +23,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -42,6 +43,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 vi.mock("../state/entities", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useThreadActions", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
@@ -365,6 +367,63 @@ describe("sidebar thread menu", () => {
     await userEvent.click(row, { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("mouse");
+  });
+});
+
+describe("sidebar thread row shortcuts", () => {
+  it("pins and archives from the row without opening the thread", async () => {
+    const activeProject = project("active");
+    const thread = threadShell(activeProject.id, 0);
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const previousSettings = getClientSettings();
+    using stack = new DisposableStack();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true });
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    vi.mocked(readLocalApi).mockReturnValue({ dialogs: { confirm } } as unknown as LocalApi);
+    const pinThread = vi.fn().mockResolvedValue({ _tag: "Success" });
+    const archiveThread = vi.fn().mockResolvedValue({ _tag: "Success" });
+    vi.mocked(useThreadActions).mockReturnValue({
+      pinThread,
+      archiveThread,
+    } as unknown as ReturnType<typeof useThreadActions>);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[activeProject.environmentId, {} as unknown as EnvironmentServerConfig]]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = screen.getByRole("button", { name: /Thread 0/ }).first();
+    await userEvent.hover(row);
+
+    await userEvent.click(screen.getByRole("button", { name: "Pin thread" }));
+    expect(pinThread).toHaveBeenCalledExactlyOnceWith(threadRef);
+
+    // A declined confirmation keeps the thread; the next confirmed click archives it.
+    const archive = screen.getByRole("button", { name: "Archive thread" });
+    await userEvent.click(archive);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(archiveThread).not.toHaveBeenCalled();
+    await userEvent.click(archive);
+    await vi.waitFor(() => expect(archiveThread).toHaveBeenCalledOnce());
+    expect(archiveThread.mock.lastCall?.[0]).toEqual(threadRef);
+    expect(screen.router?.state.location.pathname).toBe("/");
   });
 });
 

@@ -13115,5 +13115,13 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "461acc49f173eb0b": "Pin thread",
+  "98f2af6b5589c1cd": "Archive thread",
+  "a23f6a80bc8334c5": "Actions for {name}",
+  "070e8d2523890f69": "{count, plural, one {{count} thread} other {{count} threads}}",
+  "afb8bba375e0ff0e": "Copy path",
+  "cd3dbe69897724f3": "Pin project",
+  "b89807655b7d2dd1": "Unpin project",
+  "ade88c2841e5a424": "Project settings"
 }

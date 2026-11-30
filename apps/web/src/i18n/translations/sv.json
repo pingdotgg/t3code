@@ -13113,5 +13113,13 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "461acc49f173eb0b": "Fäst tråd",
+  "98f2af6b5589c1cd": "Arkivera tråd",
+  "a23f6a80bc8334c5": "Åtgärder för {name}",
+  "070e8d2523890f69": "{count, plural, one {{count} tråd} other {{count} trådar}}",
+  "afb8bba375e0ff0e": "Kopiera sökväg",
+  "cd3dbe69897724f3": "Fäst projekt",
+  "b89807655b7d2dd1": "Lossa projekt",
+  "ade88c2841e5a424": "Projektinställningar"
 }

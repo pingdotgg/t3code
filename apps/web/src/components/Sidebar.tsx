@@ -123,6 +123,7 @@ import {
 import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScopeKeys,
+  getProjectCheckoutSettingsSearch,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -185,6 +186,8 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
+  type MetaProjectRepositoryActions,
+  type MetaProjectRepositoryRef,
   resolveMetaProjectDragEndAssignment,
 } from "./metaProject/MetaProjectSidebarSection";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
@@ -934,6 +937,57 @@ function SidebarHubSection(props: {
     dialogTarget !== null && (dialogTarget.metaProjectId === null || editingMetaProject !== null);
   const worklogActive = pathname === "/worklog";
   const treeQuery = useMetaProjectTree(props.environmentId);
+  const gt = useGT();
+  const projects = useProjects();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
+  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to copy path"),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        }),
+      );
+    },
+  });
+  // Every action acts on the row's own checkout, never on its project group.
+  const findCheckout = (ref: MetaProjectRepositoryRef) =>
+    projects.find(
+      (candidate) =>
+        candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
+    );
+  const checkoutPinGroup = (ref: MetaProjectRepositoryRef) => {
+    const project = findCheckout(ref);
+    if (project === undefined) return null;
+    return {
+      memberProjects: [
+        { environmentId: project.environmentId, id: project.id, environmentLabel: null },
+      ],
+      pinned: project.pinnedAt != null,
+    };
+  };
+  const repositoryActions: MetaProjectRepositoryActions = {
+    readPinned: (ref) => {
+      const group = checkoutPinGroup(ref);
+      return group !== null && canPinProjectGroup(group) ? group.pinned : null;
+    },
+    setPinned: (ref, pinned) => {
+      const group = checkoutPinGroup(ref);
+      if (group !== null) setProjectGroupPinned(group, pinned);
+    },
+    copyPath: (path) => copyPathToClipboard(path, { path }),
+    openSettings: (ref) => {
+      const project = findCheckout(ref);
+      if (project === undefined) return;
+      props.onNavigate();
+      void router.navigate({
+        to: "/settings/projects",
+        search: getProjectCheckoutSettingsSearch(project, projects, projectGroupingSettings),
+      });
+    },
+  };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
   const removeMember = useAtomCommand(metaProjectEnvironment.removeMember);
   const sensors = useSensors(
@@ -997,6 +1051,7 @@ function SidebarHubSection(props: {
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
+          repositoryActions={repositoryActions}
         />
       </DndContext>
       <MetaProjectDialog
@@ -2033,6 +2088,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  // Shared by the thread menu and the row button so both honor the archive confirmation setting.
+  const archiveWithConfirmation = async (threadRef: ScopedThreadRef, title: string) => {
+    const api = readLocalApi();
+    if (!api) return;
+    if (confirmThreadArchive) {
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(gt('Archive thread "{title}"?', { title })),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+    }
+    let didArchive = false;
+    const result = await archiveThread(threadRef, {
+      onArchived: () => {
+        didArchive = true;
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: didArchive
+            ? gt("Thread archived, but navigation failed")
+            : gt("Failed to archive thread"),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        }),
+      );
+    }
+  };
+  const attemptArchive = (threadRef: ScopedThreadRef) => {
+    const thread = threadByKeyRef.current.get(scopedThreadKey(threadRef));
+    if (!thread) return;
+    void archiveWithConfirmation(threadRef, thread.title);
+  };
   const attemptUnpin = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await confirmAndUnpinThread(threadRef);
@@ -2983,34 +3072,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt('Archive thread "{title}"?', { title: thread.title })),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt("Thread archived, but navigation failed")
-                    : gt("Failed to archive thread"),
-                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
-                }),
-              );
-              return;
-            }
+          case "archive":
+            await archiveWithConfirmation(threadRef, thread.title);
             return;
-          }
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -3689,7 +3753,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnsettle={attemptUnsettle}
                             onSnooze={attemptSnooze}
                             onUnsnooze={attemptUnsnooze}
+                            onPin={attemptPin}
                             onUnpin={attemptUnpin}
+                            onArchive={attemptArchive}
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
                           />

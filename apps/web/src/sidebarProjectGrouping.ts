@@ -94,6 +94,23 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
+/** Settings scope for one checkout, so a regrouped or same-named project elsewhere is not chosen. */
+export function getProjectCheckoutSettingsSearch(
+  project: Project,
+  projects: ReadonlyArray<Project>,
+  settings: ProjectGroupingSettings,
+): { project: string; machine: string; checkout: string } {
+  const checkout = derivePhysicalProjectKey(project);
+  return {
+    project:
+      buildPhysicalToLogicalProjectKeyMap({ projects, settings, primaryEnvironmentId: null }).get(
+        checkout,
+      ) ?? checkout,
+    machine: project.environmentId,
+    checkout,
+  };
+}
+
 export function resolveSidebarProjectScopeKey(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly key: string | null;
