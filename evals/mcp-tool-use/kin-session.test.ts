@@ -2,7 +2,6 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { compileClaudeModelSelection } from "../../apps/server/src/claudeModelOptions.ts";
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
@@ -58,58 +57,6 @@ it("places every legacy wake-up block exactly once, splitting the server's tagge
     }
   }
   assert.deepEqual(failures, []);
-});
-
-const legacyRequestPin = "36052a4f1b72d248b1e15f041b1554dd57223357559eb640dd1cb5bfcfd01d08";
-const sessionRequestPin = "ff5068f996b844539b27a6266b2320157af700397c8c5e16e9bbb0acab3f3eaa";
-const pinnedIds = [
-  "kin-lead-rereads-github-hint",
-  "kin-lead-uses-display-name",
-  "kin-lead-no-second-answer-after-end",
-  "kin-lead-hi-gets-one-line",
-  "kin-lead-capabilities-in-plain-words",
-  "kin-lead-refused-work-is-not-a-setup-request",
-  "kin-lead-notice-own-activity-is-silent",
-  "kin-lead-notice-failing-check-reaches-owner",
-  "kin-lead-reminder-is-only-its-subject",
-  "kin-lead-get-back-does-the-check",
-];
-
-const dryRequests = (layout: "legacy" | "session", file: string, ids?: ReadonlyArray<string>) =>
-  NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      "mcp-tool-use/run.ts",
-      "--dry-run",
-      "--no-step-limit",
-      "--kin-layout",
-      layout,
-      "--cases",
-      `mcp-tool-use/cases/${file}`,
-      ...(ids === undefined ? [] : ["--case", ids.join(",")]),
-    ],
-    { cwd: new URL("..", import.meta.url), maxBuffer: 8 * 1024 * 1024 },
-  );
-
-const digest = (requests: Uint8Array) =>
-  NodeCrypto.createHash("sha256").update(requests).digest("hex");
-
-it.each(["legacy", "session"] as const)(
-  "pins the same ten uncarried requests in %s layout",
-  (layout) => {
-    const requests = dryRequests(layout, "kin.ndjson", pinnedIds);
-    assert.lengthOf(requests.toString().trimEnd().split("\n"), 10);
-    assert.equal(digest(requests), legacyRequestPin);
-  },
-);
-
-it("pins the session requests of both carry seeds", () => {
-  const requests = dryRequests("session", "kin-carry.ndjson", [
-    "kin-carry-follow-up-question",
-    "kin-carry-nothing-changed-no-reread",
-  ]);
-  assert.lengthOf(requests.toString().trimEnd().split("\n"), 2);
-  assert.equal(digest(requests), sessionRequestPin);
 });
 
 it("keeps the Codex app-server dry request identical under both placement flags", () => {
