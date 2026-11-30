@@ -128,6 +128,19 @@ export function KinWorkStaleLine(props: {
     props.readAt ?? null,
   );
   if (notice === null) return null;
+  if (notice.tone === "unanswered")
+    return (
+      <Alert variant="warning" role="status">
+        <AlertDescription>{notice.message}</AlertDescription>
+        {props.onRetry === undefined ? null : (
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={props.onRetry}>
+              {KIN_RETRY}
+            </Button>
+          </AlertAction>
+        )}
+      </Alert>
+    );
   return (
     <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
       {notice.message}

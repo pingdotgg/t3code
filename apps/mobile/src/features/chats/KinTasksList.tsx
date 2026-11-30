@@ -225,7 +225,8 @@ export function KinTasksList(
     list.refresh();
   };
   const { filter } = listState;
-  const shown = kinListShown(listState, kinHostLink(useKinHostAt(environmentId)));
+  const link = kinHostLink(useKinHostAt(environmentId));
+  const shown = kinListShown(listState, link);
   const scope = useKinViewerScope(environmentId);
   const overview = kinWorkOverview(
     live.summary,
@@ -396,7 +397,15 @@ export function KinTasksList(
               ]),
           ...(add === null
             ? []
-            : [{ accessibilityLabel: KIN_WORK_NEW, icon: "plus" as const, onPress: add }]),
+            : [
+                {
+                  accessibilityLabel: KIN_WORK_NEW,
+                  icon: "plus" as const,
+                  // Nothing can be saved without the host, so it waits greyed.
+                  disabled: link !== "connected",
+                  onPress: add,
+                },
+              ]),
           ...(within?.bar.actions ?? []),
         ]}
         menus={[filterMenu, ...(within?.bar.menus ?? [])]}

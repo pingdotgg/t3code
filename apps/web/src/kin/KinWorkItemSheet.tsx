@@ -14,6 +14,7 @@ import {
   KIN_WORK_URGENT,
   kinSameRepeat,
   kinWorkEntryKind,
+  kinWorkBackTo,
   kinWorkGone,
   kinWorkItemFailed,
   kinWorkStepProblem,
@@ -428,7 +429,11 @@ export function KinWorkItemSheet(
             <Button size="sm" variant="outline" onClick={() => appAtomRegistry.refresh(itemAtom)}>
               Retry
             </Button>
-          ) : null}
+          ) : (
+            <Button size="sm" variant="outline" onClick={close}>
+              {kinWorkBackTo(kinSectionNamed(shell, entryKind.place))}
+            </Button>
+          )}
         </div>
       </>
     );

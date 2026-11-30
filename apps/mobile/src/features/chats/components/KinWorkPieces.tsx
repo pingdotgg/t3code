@@ -960,6 +960,7 @@ export function KinWorkStaleNotice(props: {
   return (
     <Notice
       message={notice.message}
+      tone={notice.tone === "unanswered" ? "warning" : "default"}
       {...(notice.retry ? { action: { label: KIN_RETRY, onPress: props.onRetry } } : {})}
     />
   );

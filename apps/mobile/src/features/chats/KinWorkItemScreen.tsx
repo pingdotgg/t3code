@@ -50,6 +50,7 @@ import {
   KIN_WORK_NEW_COPY,
   KIN_WORK_NOTES_MAX,
   kinWorkEntryKind,
+  kinWorkBackTo,
   kinWorkGone,
   kinWorkItemFailed,
   kinWorkOnlyOwner,
@@ -392,7 +393,17 @@ function KinWorkItemBody(props: ItemTarget) {
         {state._tag === "loading" ? (
           <KinWorkLoading label={`Loading ${kinSectionNamed(shell, kind.noun)}`} />
         ) : state._tag === "gone" ? (
-          <EmptyState variant="plain" {...gone} />
+          <EmptyState
+            variant="plain"
+            {...gone}
+            action={
+              <Button
+                tone="secondary"
+                label={kinWorkBackTo(kinSectionNamed(shell, kind.place))}
+                onPress={back}
+              />
+            }
+          />
         ) : (
           <EmptyState
             variant="plain"
