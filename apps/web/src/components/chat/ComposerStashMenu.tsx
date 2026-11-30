@@ -135,7 +135,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       ) {
         return;
       }
-      if (!highlightedEntry) return;
+      if (!highlightedEntry || highlightedEntry.queuedMove?.pending) return;
       event.preventDefault();
       event.stopPropagation();
       onRestore(highlightedEntry);
@@ -226,6 +226,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   <button
                     type="button"
                     className="min-w-0 flex-1 cursor-pointer truncate text-left text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring"
+                    disabled={entry.queuedMove?.pending}
                     data-stash-restore={entry.id}
                     aria-label={gt("Restore stashed prompt: {snippet}", {
                       snippet: stashEntrySnippet(entry, m),
@@ -237,7 +238,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   </button>
                 </ComposerBanner.Content>
                 <ComposerBanner.Actions>
-                  {entry.pendingImageCount ? (
+                  {entry.queuedMove?.pending ? (
+                    <span className="shrink-0 text-muted-foreground">{gt("Pending")}</span>
+                  ) : entry.pendingImageCount ? (
                     <span className="shrink-0 text-muted-foreground">
                       {gt(
                         "{count, plural, one {saving {count} image…} other {saving {count} images…}}",

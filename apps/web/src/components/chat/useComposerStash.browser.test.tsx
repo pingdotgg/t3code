@@ -9,6 +9,7 @@ import {
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
+  withQueuedMoveLock,
 } from "../../promptStashStore";
 import {
   addPreparingComposerImages,
@@ -285,4 +286,27 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
+});
+
+it("claims a queued run once and lets recovery wait for the claim", async () => {
+  const move = { threadKey: "stash-thread", runId: "same-run", pending: true };
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const first = withQueuedMoveLock(
+    move,
+    async () => {
+      entered.resolve();
+      await release.promise;
+    },
+    true,
+  );
+  await entered.promise;
+  const competitor = vi.fn();
+  await withQueuedMoveLock({ ...move }, competitor, true);
+  expect(competitor).not.toHaveBeenCalled();
+  const recover = vi.fn();
+  const recovering = withQueuedMoveLock(move, recover);
+  release.resolve();
+  await Promise.all([first, recovering]);
+  expect(recover).toHaveBeenCalledTimes(1);
 });

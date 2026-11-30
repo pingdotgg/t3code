@@ -1,7 +1,10 @@
+import * as Cause from "effect/Cause";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
+  CommandId,
+  OrchestrationV2DispatchCommandError,
   ChatAttachmentId,
   ComposerContextId,
   MessageId,
@@ -43,13 +46,17 @@ interface RunStatus {
   readonly activeAttemptId?: string;
 }
 
+type RemovalResult =
+  | { readonly _tag: "Success" }
+  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<OrchestrationV2DispatchCommandError> };
+
 const mocks = await vi.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
+    cancelQueuedRun: vi.fn<(value: unknown) => Promise<RemovalResult>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -435,11 +442,11 @@ describe("useQueuedRunEdit", () => {
     });
   });
 
-  it.each(["removed", "left-queue", "rejected"] as const)(
+  it.each(["removed", "left-queue", "response-lost", "rejected", "rejected-after-exit"] as const)(
     "keeps stashed file uploads when the edited run is %s",
     async (outcome) => {
       const { hook } = setup();
-      const removal = Promise.withResolvers<{ readonly _tag: "Success" | "Failure" }>();
+      const removal = Promise.withResolvers<RemovalResult>();
       mocks.cancelQueuedRun.mockReturnValue(removal.promise);
       await using _screen = await render(view(THREAD_A, "queued", hook));
       await beginChangedEdit(hook);
@@ -481,11 +488,29 @@ describe("useQueuedRunEdit", () => {
         await act(() => requireHook(hook).cancelEdit());
         expect(requireHook(hook).isEditing).toBe(true);
       }
-      if (outcome === "left-queue") {
+      if (outcome === "left-queue" || outcome === "response-lost") {
         await act(() => useComposerDraftStore.getState().setPrompt(THREAD_A, "Other draft"));
+      }
+      if (outcome === "left-queue" || outcome === "rejected-after-exit") {
         await act(() => setRuns(THREAD_A, "running"));
       }
-      removal.resolve({ _tag: outcome === "removed" ? "Success" : "Failure" });
+      const rejection = outcome === "rejected" || outcome === "rejected-after-exit";
+      removal.resolve(
+        outcome === "removed"
+          ? { _tag: "Success" }
+          : {
+              _tag: "Failure",
+              cause: rejection
+                ? Cause.fail(
+                    new OrchestrationV2DispatchCommandError({
+                      commandId: CommandId.make("cancel-test"),
+                      commandType: "queued-run.cancel",
+                      message: "Cancellation rejected",
+                    }),
+                  )
+                : Cause.die(new Error("Response lost")),
+            },
+      );
       await act(async () => {
         await moved;
       });
@@ -498,9 +523,17 @@ describe("useQueuedRunEdit", () => {
         await act(() => setRuns(THREAD_A, "running"));
         expect(promptOf(THREAD_A)).toBe("Newer edit");
       }
+      if (outcome === "response-lost") {
+        expect(stash.takeEntry(entryId).entry).toBeNull();
+        await act(() => setRuns(THREAD_A, "running"));
+      }
+      if (outcome === "rejected-after-exit") {
+        expect(stash.takeEntry(entryId).entry).toBeNull();
+        expect(promptOf(THREAD_A)).toContain("changed");
+      }
       expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
       expect(readAttachmentUpload(file.id)).toEqual(upload);
-      if (outcome === "left-queue") {
+      if (outcome === "left-queue" || outcome === "response-lost") {
         expect(promptOf(THREAD_A)).toBe("Other draft");
         expect(stash.takeEntry(entryId).entry?.prompt).toBe("changed");
       }

@@ -168,9 +168,7 @@ export function useComposerStash(input: {
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashQueue = usePromptStashStore((state) => state.entries).filter(
-    (entry) => !entry.queuedMove?.pending,
-  );
+  const stashQueue = usePromptStashStore((state) => state.entries);
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
@@ -197,6 +195,7 @@ export function useComposerStash(input: {
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+    if (menuEntry.queuedMove?.pending) return;
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
@@ -491,6 +490,16 @@ export function useComposerStash(input: {
   const restoreStashEntryStable = useStableCallback(restoreStashEntry);
 
   const deleteStashEntry = (entry: PromptStashEntry) => {
+    if (entry.queuedMove?.pending) {
+      void withQueuedMoveLock(
+        entry.queuedMove,
+        () => {
+          usePromptStashStore.getState().settleQueuedMove(entry.id, "discard");
+        },
+        true,
+      );
+      return;
+    }
     const { entry: removed, durable } = takeStashEntry(entry.id);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
       setIsStashMenuOpen(false);
@@ -615,6 +624,11 @@ export function useComposerStash(input: {
     const stashTarget = composerDraftTarget;
     const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
+    const queuedMove = movedQueuedMessage && {
+      pending: true,
+      threadKey: scopedThreadKey(routeThreadRef),
+      runId: movedQueuedMessage.runId,
+    };
     const stashAndEncode = async () => {
       // Ordering matters in both directions: writing before clearing means a
       // crash or closed tab mid-encode still leaves the prompt recoverable,
@@ -628,15 +642,7 @@ export function useComposerStash(input: {
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],
         unreadableImageNames: [],
-        ...(movedQueuedMessage
-          ? {
-              queuedMove: {
-                pending: true,
-                threadKey: scopedThreadKey(routeThreadRef),
-                runId: movedQueuedMessage.runId,
-              },
-            }
-          : {}),
+        ...(queuedMove ? { queuedMove } : {}),
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
       });
@@ -685,6 +691,12 @@ export function useComposerStash(input: {
       const removed = movedQueuedMessage
         ? await movedQueuedMessage.removeQueuedMessage(entryId)
         : false;
+      if (
+        movedQueuedMessage &&
+        !removed &&
+        !usePromptStashStore.getState().entries.some(({ id }) => id === entryId)
+      )
+        return;
       if (!movedQueuedMessage) {
         promptRef.current = "";
         clearComposerDraftPromptAndImages(stashTarget);
@@ -753,7 +765,7 @@ export function useComposerStash(input: {
             data: { hideCopyButton: true },
           });
         }
-      } else if (kept.length > 0) {
+      } else if (kept.length > 0 && (!movedQueuedMessage || removed)) {
         toastManager.add({
           type: "warning",
           title: m(msg("Stashed images did not attach")),
@@ -767,8 +779,8 @@ export function useComposerStash(input: {
         });
       }
     };
-    const stash = movedQueuedMessage
-      ? withQueuedMoveLock(entryId, stashAndEncode)
+    const stash = queuedMove
+      ? withQueuedMoveLock(queuedMove, stashAndEncode, true)
       : stashAndEncode();
     await stash.finally(() => stashInFlightRef.current.delete(snapshotKey));
   };

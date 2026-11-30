@@ -363,7 +363,7 @@ describe("promptStashStore", () => {
   );
 });
 
-it("keeps a pending queue move unavailable to a second tab until it is published", async () => {
+it("replaces an abandoned move under the same queue claim", async () => {
   vi.stubGlobal("localStorage", createMemoryStorage());
   vi.resetModules();
   try {
@@ -379,9 +379,9 @@ it("keeps a pending queue move unavailable to a second tab until it is published
       queuedMove: { threadKey: "local-thread", runId: "queued-run", pending: true },
     });
     expect(secondTab.getState().takeEntry("queued-edit").entry).toBeNull();
-    expect(secondTab.getState().settleQueuedMove("queued-edit").written).toBe(true);
-    expect(firstTab.getState().takeEntry("queued-edit").entry?.prompt).toBe("prompt queued-edit");
-    expect(firstTab.getState().takeEntry("other-edit").entry).toBeNull();
+    expect(secondTab.getState().settleQueuedMove("queued-edit").written).toBe(false);
+    expect(secondTab.getState().settleQueuedMove("other-edit").written).toBe(true);
+    expect(firstTab.getState().takeEntry("other-edit").entry?.prompt).toBe("prompt other-edit");
   } finally {
     vi.unstubAllGlobals();
     vi.resetModules();

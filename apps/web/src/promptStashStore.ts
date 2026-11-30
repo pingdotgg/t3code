@@ -90,6 +90,16 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 const unpersistedDiscardedMoveIds = new Set<string>();
+const discardedMoveKey = (id: string) => `${PROMPT_STASH_STORAGE_KEY}:discarded:${id}`;
+
+function wasMoveDiscarded(id: string) {
+  if (unpersistedDiscardedMoveIds.has(id)) return true;
+  try {
+    return baseStashStorage.getItem(discardedMoveKey(id)) === "1";
+  } catch {
+    return false;
+  }
+}
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
@@ -105,6 +115,11 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
       }),
     );
     unpersistedFinalizedEntryIds.clear();
+    for (const id of unpersistedDiscardedMoveIds) {
+      try {
+        baseStashStorage.removeItem(discardedMoveKey(id));
+      } catch {}
+    }
     unpersistedDiscardedMoveIds.clear();
     return { written: true, durable: storageIsDurable };
   } catch (error) {
@@ -120,7 +135,9 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
     const parsed: unknown = JSON.parse(raw);
     const state = (parsed as { state?: unknown } | null)?.state;
     if (!state) return null;
-    return decodePersistedPromptStashState(state).entries;
+    return decodePersistedPromptStashState(state).entries.filter(
+      (entry) => !entry.queuedMove?.pending || !wasMoveDiscarded(entry.id),
+    );
   } catch {
     return null;
   }
@@ -143,7 +160,7 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return stored
-    .filter((entry) => !unpersistedDiscardedMoveIds.has(entry.id))
+
     .map((entry) => {
       const local = memoryById.get(entry.id);
       if (
@@ -185,12 +202,15 @@ interface PromptStashStoreState {
 export const usePromptStashStore = create<PromptStashStoreState>()((set, get) => ({
   entries: [],
   stashEntry: (entry) => {
-    const currentEntries = latestEntries(get().entries);
-    // Pending moves are hidden and must not consume the user's visible stash capacity.
-    if (
-      currentEntries.filter((candidate) => !candidate.queuedMove?.pending).length >=
-      MAX_STASH_ENTRIES
-    ) {
+    const move = entry.queuedMove;
+    const currentEntries = latestEntries(get().entries).filter(
+      (candidate) =>
+        !move ||
+        !candidate.queuedMove?.pending ||
+        candidate.queuedMove.threadKey !== move.threadKey ||
+        candidate.queuedMove.runId !== move.runId,
+    );
+    if (currentEntries.length >= MAX_STASH_ENTRIES) {
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
@@ -218,8 +238,12 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 
     const { written } = persistEntries(nextEntries);
     if (!written) {
-      if (outcome === "discard") unpersistedDiscardedMoveIds.add(entryId);
-      else unpersistedFinalizedEntryIds.add(entryId);
+      if (outcome === "discard") {
+        unpersistedDiscardedMoveIds.add(entryId);
+        try {
+          baseStashStorage.setItem(discardedMoveKey(entryId), "1");
+        } catch {}
+      } else unpersistedFinalizedEntryIds.add(entryId);
     }
     set({ entries: nextEntries });
     return { written };
@@ -265,18 +289,27 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
-      if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
+      if (
+        event.key !== null &&
+        event.key !== PROMPT_STASH_STORAGE_KEY &&
+        !event.key.startsWith(`${PROMPT_STASH_STORAGE_KEY}:discarded:`)
+      )
+        return;
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
     });
   }
 }
 
 /** Reconciliation can settle a persisted move only after the tab that started it releases it. */
-export async function withQueuedMoveLock(entryId: string, settle: () => Promise<void> | void) {
+export async function withQueuedMoveLock(
+  move: NonNullable<PromptStashEntry["queuedMove"]>,
+  settle: () => Promise<void> | void,
+  ifAvailable = false,
+) {
   if (!navigator.locks) return settle();
   await navigator.locks.request(
-    `t3code:queued-stash:${entryId}`,
-    { ifAvailable: true },
+    `t3code:queued-stash:${JSON.stringify([move.threadKey, move.runId])}`,
+    { ifAvailable },
     async (lock) => {
       if (lock) await settle();
     },
