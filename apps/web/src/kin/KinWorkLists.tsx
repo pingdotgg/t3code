@@ -34,6 +34,8 @@ import {
 } from "@t3tools/client-runtime/kin/kinLists";
 import { KIN_MONEY_FORMS } from "@t3tools/client-runtime/kin/kinMoneyForms";
 import type { KinWorkRef } from "@t3tools/client-runtime/kin/kinWork";
+import { kinWorkDayOf } from "@t3tools/client-runtime/kin/kinWork";
+import { kinMoneyListChips } from "@t3tools/client-runtime/kin/kinMoney";
 import type { KinWorkLive } from "@t3tools/client-runtime/kin/kinWorkStream";
 import type {
   KinListDefinition,
@@ -94,6 +96,7 @@ import {
   useKinListEntries,
   useKinLists,
 } from "./useKinMoney";
+import { useNowMinuteMs } from "./useKinClock";
 import { useKinWorkChoices, type KinWorkDirectory, type KinWorkTarget } from "./useKinWork";
 import { useKinAttention } from "./useKinAttention";
 import { useKinOwnerLevel } from "./useKinOwnerLevel";
@@ -214,6 +217,9 @@ function KinListEntries(
   const shell = useKinShell(props.environmentId);
   // Late, due today or off its check, in the host's own words: the pulse read Tasks shares.
   const facts = kinEntryFacts(useKinAttention(props));
+  // Money's own lists open on its few tabs; every other list keeps a chip per status.
+  const month = kinWorkDayOf(new Date(useNowMinuteMs())).slice(0, 7);
+  const chips = kinMoneyListChips(def, filter, month) ?? kinListChips(def, filter);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-8 scrollbar-gutter-both">
       <div
@@ -267,13 +273,13 @@ function KinListEntries(
             variant="pill"
             size="sm"
             aria-label={KIN_LISTS.entry.status}
-            value={[kinListChips(def, filter).find((chip) => chip.selected)?.id ?? "all"]}
+            value={[chips.find((chip) => chip.selected)?.id ?? "all"]}
             onValueChange={(value) => {
-              const chip = kinListChips(def, filter).find((held) => held.id === value[0]);
+              const chip = chips.find((held) => held.id === value[0]);
               if (chip !== undefined) entries.setFilter(chip.filter);
             }}
           >
-            {kinListChips(def, filter).map((chip) => (
+            {chips.map((chip) => (
               <Toggle key={chip.id} value={chip.id}>
                 {chip.label}
               </Toggle>

@@ -35,6 +35,7 @@ import {
   kinListSettingsOnPhone,
   kinMoneyAgent,
   kinMoneyHeadline,
+  kinMoneyListChips,
   kinMoneyView,
 } from "./kinMoney.ts";
 
@@ -681,5 +682,60 @@ describe("company details", () => {
     const tax = glance(nz).find((section) => section.title === "Tax")?.rows;
     expect(tax).toEqual(["Country: New Zealand", "Tax charged: Invented levy at 15%"]);
     expect(JSON.stringify(glance(nz))).not.toMatch(/GST|IFSC/);
+  });
+});
+
+describe("Money's list tabs", () => {
+  const tabs = (def: KinListDefinition, filter = KIN_LIST_DEFAULT_FILTER) =>
+    kinMoneyListChips(def, filter, "2026-11")?.map((chip) => ({
+      label: chip.label,
+      selected: chip.selected,
+    }));
+
+  it("names Invoices and Quotes by what a person looks for, each one of today's status filters", () => {
+    expect(tabs(list("invoices"))).toEqual([
+      { label: "Owing", selected: false },
+      { label: "Drafts", selected: false },
+      { label: "Paid", selected: false },
+      { label: "All", selected: true },
+    ]);
+    const owing = kinMoneyListChips(list("invoices"), KIN_LIST_DEFAULT_FILTER, "2026-11")?.[0];
+    expect(owing?.filter).toEqual({ ...KIN_LIST_DEFAULT_FILTER, show: "waiting" });
+    expect(tabs(list("quotes"), { ...KIN_LIST_DEFAULT_FILTER, show: "waiting" })).toEqual([
+      { label: "Waiting", selected: true },
+      { label: "Accepted", selected: false },
+      { label: "Closed", selected: false },
+      { label: "All", selected: false },
+    ]);
+  });
+
+  it("gives Expenses this month's spending as a tab, the same filter Money's figure opens", () => {
+    const expenses = { ...list("expenses"), states: ["open", "done", "dropped"] as const };
+    const chips = kinMoneyListChips(expenses as never, KIN_LIST_DEFAULT_FILTER, "2026-11") ?? [];
+    expect(chips.map((chip) => chip.label)).toEqual(["To pay", "November", "All"]);
+    const month = chips[1]!.filter;
+    expect(month).toMatchObject({ show: "done", spent: { from: "2026-11-01", to: "2026-11-30" } });
+    expect(tabs(expenses as never, month)?.map((chip) => chip.selected)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    // Leaving the month for To pay drops the month with it.
+    expect(chips[0]!.filter).toMatchObject({ show: "open", spent: null });
+  });
+
+  it("keeps a narrowing no tab names on its own chip while it is on", () => {
+    const invoices = { ...list("invoices"), dueLabel: "Due" } as KinListDefinition;
+    expect(tabs(invoices, { ...KIN_LIST_DEFAULT_FILTER, late: true })).toEqual([
+      { label: "Owing", selected: false },
+      { label: "Drafts", selected: false },
+      { label: "Paid", selected: false },
+      { label: "All", selected: false },
+      { label: "Overdue", selected: true },
+    ]);
+  });
+
+  it("leaves every other list to its own status chips", () => {
+    expect(kinMoneyListChips(list("vendors"), KIN_LIST_DEFAULT_FILTER, "2026-11")).toBeNull();
   });
 });

@@ -24,6 +24,8 @@ import {
   kinMoneyText,
   kinTotalsLines,
   kinTotalsText,
+  kinListChips,
+  type KinListChip,
   type KinListFilter,
 } from "./kinLists.ts";
 import { kinCount } from "./kinCount.ts";
@@ -506,4 +508,87 @@ export function kinMoneyAgent<
   const named = (pattern: RegExp) =>
     live.find((lead) => pattern.test(`${lead.name} ${lead.domain}`));
   return named(/financ|account|money|books/i) ?? named(/chief/i) ?? live[0] ?? null;
+}
+
+/** The tabs Money's own lists open on, named for what a person looks for in each. */
+const KIN_MONEY_TABS = {
+  owing: "Owing",
+  drafts: "Drafts",
+  paid: "Paid",
+  waiting: "Waiting",
+  accepted: "Accepted",
+  closed: "Closed",
+  toPay: "To pay",
+  all: "All",
+} as const;
+
+type MoneyTab = { readonly id: string; readonly label: string } & (
+  | { readonly show: KinListFilter["show"] }
+  | { readonly month: true }
+);
+
+const MONEY_TABS: Readonly<Record<string, ReadonlyArray<MoneyTab>>> = {
+  invoices: [
+    { id: "waiting", label: KIN_MONEY_TABS.owing, show: "waiting" },
+    { id: "open", label: KIN_MONEY_TABS.drafts, show: "open" },
+    { id: "done", label: KIN_MONEY_TABS.paid, show: "done" },
+    { id: "all", label: KIN_MONEY_TABS.all, show: "all" },
+  ],
+  quotes: [
+    { id: "waiting", label: KIN_MONEY_TABS.waiting, show: "waiting" },
+    { id: "done", label: KIN_MONEY_TABS.accepted, show: "done" },
+    { id: "dropped", label: KIN_MONEY_TABS.closed, show: "dropped" },
+    { id: "all", label: KIN_MONEY_TABS.all, show: "all" },
+  ],
+  expenses: [
+    { id: "open", label: KIN_MONEY_TABS.toPay, show: "open" },
+    { id: "month", label: "", month: true },
+    { id: "all", label: KIN_MONEY_TABS.all, show: "all" },
+  ],
+};
+
+/**
+ * Invoices, Quotes and Expenses open on Money's own few tabs (Owing / Drafts / Paid / All; To pay /
+ * this month / All), each the same list request as today's status chips; null for any other list.
+ * A narrowing no tab names, such as Overdue from Money's figure, keeps its own chip while it's on.
+ * `month` is this month, `YYYY-MM`: its tab is what Money counts as spent in it.
+ */
+export function kinMoneyListChips(
+  def: KinListDefinition,
+  filter: KinListFilter,
+  month: string,
+): ReadonlyArray<KinListChip> | null {
+  const tabs = MONEY_TABS[def.list];
+  if (tabs === undefined) return null;
+  const period = kinMonthPeriod(month);
+  const unspent = def.list === "expenses" ? { spent: null } : {};
+  const chips = tabs
+    .filter(
+      (tab) =>
+        !("show" in tab) || tab.show === "all" || def.states.some((state) => state === tab.show),
+    )
+    .map((tab): KinListChip =>
+      "month" in tab
+        ? {
+            id: tab.id,
+            label: kinMonthLabel(month).split(" ")[0]!,
+            selected:
+              !filter.late && filter.spent?.from === period.from && filter.spent.to === period.to,
+            filter: { ...filter, show: "done", late: false, spent: period },
+          }
+        : {
+            id: tab.id,
+            label: tab.label,
+            selected:
+              !filter.late &&
+              (def.list !== "expenses" || filter.spent === null) &&
+              (tab.show === "all"
+                ? filter.show === "all" || filter.show === "notClosed"
+                : filter.show === tab.show),
+            filter: { ...filter, show: tab.show, late: false, ...unspent },
+          },
+    );
+  if (chips.some((chip) => chip.selected)) return chips;
+  const other = kinListChips(def, filter).find((chip) => chip.selected);
+  return other === undefined ? chips : [...chips, other];
 }
