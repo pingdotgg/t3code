@@ -37,6 +37,7 @@ import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
   buildPendingUserInputNotes,
+  pendingUserInputTakesNote,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -561,8 +562,7 @@ export function usePendingThreadRequests(input: {
       return;
     }
     const takesNote = activePendingUserInput.questions.some(
-      (entry) =>
-        entry.id === questionId && entry.supportsNote === true && entry.allowCustomAnswer !== false,
+      (entry) => entry.id === questionId && pendingUserInputTakesNote(entry),
     );
     // The option replaces the custom answer, unless the text becomes a note on it. Replaced
     // text is the user's, so it goes back to the thread draft instead of vanishing.

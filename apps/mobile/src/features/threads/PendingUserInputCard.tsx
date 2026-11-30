@@ -35,6 +35,7 @@ import { useLiveThreadLinkLabels } from "../../state/entities";
 import {
   isPendingUserInputOptionSelected,
   normalizeSelectedOptionValues,
+  pendingUserInputTakesNote,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "../../lib/threadActivity";
@@ -371,7 +372,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   disabled={responseDisabled}
                   value={draft?.customAnswer ?? ""}
                   takesNote={
-                    question.supportsNote === true &&
+                    pendingUserInputTakesNote(question) &&
                     normalizeSelectedOptionValues(question, draft?.selectedOptionValues).length > 0
                   }
                   onChangeText={(value) =>

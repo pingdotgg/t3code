@@ -41,7 +41,7 @@ function resolvePendingUserInputOptionValue(
 }
 
 // With a picked option the typed text is a note on it; with none it is the answer itself.
-function takesNote(question: PendingUserInputQuestion): boolean {
+export function pendingUserInputTakesNote(question: PendingUserInputQuestion): boolean {
   return question.supportsNote === true && question.allowCustomAnswer !== false;
 }
 
@@ -69,7 +69,7 @@ export function resolvePendingUserInputAnswer(
   draft: PendingUserInputDraftAnswer | undefined,
 ): PendingUserInputAnswer | null {
   if (draft?.attachmentsBlocked) return null;
-  if (takesNote(question)) {
+  if (pendingUserInputTakesNote(question)) {
     const selected = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
     if (selected.length > 0) return question.multiSelect ? selected : (selected[0] ?? null);
   }
@@ -104,7 +104,7 @@ function resolvePendingUserInputNote(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
 ): string | null {
-  if (!takesNote(question)) return null;
+  if (!pendingUserInputTakesNote(question)) return null;
   if (normalizeSelectedOptionValues(question, draft?.selectedOptionValues).length === 0) {
     return null;
   }
@@ -121,7 +121,8 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    !takesNote(question) && (question.initialAnswer !== undefined || customAnswer.trim().length > 0)
+    !pendingUserInputTakesNote(question) &&
+    (question.initialAnswer !== undefined || customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
@@ -137,7 +138,7 @@ export function isPendingUserInputOptionSelected(
 ): boolean {
   if (
     question.allowCustomAnswer !== false &&
-    !takesNote(question) &&
+    !pendingUserInputTakesNote(question) &&
     normalizeDraftAnswer(draft?.customAnswer)
   ) {
     return false;
@@ -162,7 +163,7 @@ export function togglePendingUserInputOptionSelection(
   if (resolvedOptionValue === null) {
     return draft ?? {};
   }
-  const customAnswer = takesNote(question) ? (draft?.customAnswer ?? "") : "";
+  const customAnswer = pendingUserInputTakesNote(question) ? (draft?.customAnswer ?? "") : "";
 
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(
@@ -183,7 +184,7 @@ export function togglePendingUserInputOptionSelection(
 
   // With a note in play, tapping the pick again clears it so the text can be the answer.
   if (
-    takesNote(question) &&
+    pendingUserInputTakesNote(question) &&
     normalizeSelectedOptionValues(question, draft?.selectedOptionValues).includes(
       resolvedOptionValue,
     )

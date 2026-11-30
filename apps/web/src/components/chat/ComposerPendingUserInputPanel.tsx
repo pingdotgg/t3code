@@ -6,7 +6,10 @@ import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  pendingUserInputTakesNote,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -109,7 +112,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
   const customAnswerActive =
-    activeQuestion?.supportsNote !== true && progress.customAnswer.trim().length > 0;
+    !(activeQuestion && pendingUserInputTakesNote(activeQuestion)) &&
+    progress.customAnswer.trim().length > 0;
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
@@ -155,7 +159,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
     const clearsPick =
-      activeQuestion?.supportsNote === true && progress.selectedOptionValues.includes(optionValue);
+      activeQuestion !== null &&
+      pendingUserInputTakesNote(activeQuestion) &&
+      progress.selectedOptionValues.includes(optionValue);
     cancelAutoAdvance();
     if (activeQuestion?.multiSelect || clearsPick || addingNote) {
       onToggleOption(questionId, optionValue);
@@ -198,8 +204,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ) {
         return;
       }
-      // Shift changes the key's character, so Shift+digit reads the physical key.
-      const noteDigit = event.shiftKey ? /^Digit([1-9])$/.exec(event.code)?.[1] : undefined;
+      // Shift+digit adds a note where Shift changes the character; on AZERTY, Shift types the digit.
+      const noteDigit =
+        event.shiftKey && !/^[1-9]$/.test(event.key)
+          ? /^Digit([1-9])$/.exec(event.code)?.[1]
+          : undefined;
       const digit = Number.parseInt(noteDigit ?? event.key, 10);
       if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
       if (noteDigit !== undefined && !offersNoteButton) return;
