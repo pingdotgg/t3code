@@ -72,7 +72,7 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-/** Configured instances come after every default instance, so they only win when no default qualifies. */
+/** Ranked by driver, each driver's default instance before its configured ones, so a later driver's default never beats an earlier driver's other accounts. */
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
@@ -95,16 +95,12 @@ export function fallbackTextGenerationModelSelection(
       ? [threadDefault, driverDefault]
       : [driverDefault];
   };
-  const candidates = [
-    ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
-      (driver) => [defaultInstanceIdForDriver(driver), driver] as const,
-    ),
+  const candidates = TEXT_GENERATION_FALLBACK_DRIVERS.flatMap((driver) => [
+    [defaultInstanceIdForDriver(driver), driver] as const,
     ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-      TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
-        ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
-        : [],
+      instance.driver === driver ? [[ProviderInstanceId.make(instanceId), driver] as const] : [],
     ),
-  ];
+  ]);
   if (rejected !== undefined) {
     const rejectedDriver =
       providerInstances[rejected.instanceId]?.driver ??
