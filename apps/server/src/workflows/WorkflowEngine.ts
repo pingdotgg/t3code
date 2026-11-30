@@ -1543,7 +1543,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (filter.before !== undefined && !(yield* store.runExists(filter.before))) {
         return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
       }
-      return (yield* store.runsWhere({ ...filter, omitResult: true })).map((row) => ({
+      // Exclude top-level skips before the limit so they cannot crowd out other runs.
+      const rows = yield* store.runsWhere({
+        ...filter,
+        skippedTopLevel: filter.status === undefined ? false : undefined,
+        omitResult: true,
+      });
+      return rows.map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
         key: row.idempotency_key,
