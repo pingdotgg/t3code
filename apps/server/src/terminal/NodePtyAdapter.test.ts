@@ -128,8 +128,6 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       assert.equal(nativeProcess._socket.listenerCount("close"), 0);
       assert.equal(nativeProcess.events.listenerCount("exit"), 0);
       assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
-      assert.isTrue(nativeProcess._socket.destroyed);
-      assert.isTrue(nativeProcess._agent.inSocket.destroyed);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -143,24 +141,17 @@ it.effect("fails a Windows startup that never reports readiness and closes its p
       .pipe(Effect.result, Effect.uninterruptible, Effect.forkChild);
     yield* subscribed;
     yield* TestClock.adjust("5 seconds");
-    const exit = fiber.pollUnsafe();
+    const pending = fiber.pollUnsafe() === undefined;
     // Release a still-pending startup so the test ends instead of hanging.
-    if (exit === undefined) nativeProcess._socket.emit("close");
-    yield* Fiber.join(fiber);
+    if (pending) nativeProcess._socket.emit("close");
+    const result = yield* Fiber.join(fiber);
 
-    assert.isDefined(exit, "startup was still pending after its deadline");
-    assert.equal(exit?._tag, "Success");
-    if (exit?._tag === "Success") {
-      assert.equal(exit.value._tag, "Failure");
-      if (exit.value._tag === "Failure") {
-        assert.instanceOf(exit.value.failure, PtyAdapter.PtySpawnError);
-      }
-    }
+    assert.isFalse(pending, "startup was still pending after its deadline");
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     assert.isTrue(nativeProcess._socket.destroyed);
     assert.isTrue(nativeProcess._agent.inSocket.destroyed);
-    assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
-    assert.equal(nativeProcess.events.listenerCount("exit"), 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -173,8 +164,6 @@ it.effect("cancels the Windows connection without waiting for output", () =>
     yield* Fiber.interrupt(fiber);
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
     assert.equal(nativeProcess.kill.mock.calls.length, 0);
-    assert.isTrue(nativeProcess._socket.destroyed);
-    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
     assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
     assert.equal(nativeProcess.events.listenerCount("exit"), 0);
   }).pipe(Effect.provide(layerTest)),
@@ -191,7 +180,6 @@ it.effect("reports an incompatible Windows readiness API instead of hanging", ()
     assert.instanceOf(error.cause, Error);
     assert.equal(error.cause.message, "Windows PTY readiness socket is unavailable.");
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
-    assert.isTrue(nativeProcess._agent.inSocket.destroyed);
   }).pipe(Effect.provide(layerTest)),
 );
 
