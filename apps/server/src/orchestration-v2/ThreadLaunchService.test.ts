@@ -1,4 +1,3 @@
-import { expect } from "vite-plus/test";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -2113,19 +2112,17 @@ it.effect.each(["departing", "departed"] as const)("keeps setup stopped when %s"
         },
       });
 
-      const result = yield* launches
+      const error = yield* launches
         .retryPreparation({
           commandId: CommandId.make("command:moved-setup:retry"),
           threadId,
           runId,
         })
-        .pipe(Effect.result);
+        .pipe(Effect.flip);
       const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
-      expect(runs[0]?.status).toBe("interrupted");
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "OrchestratorThreadMovedError", state, label: "Box" },
-      });
+      assert.equal(runs[0]?.status, "interrupted");
+      assert.equal(error._tag, "OrchestratorThreadMovedError");
+      assert.include(error, { state, label: "Box" });
     }).pipe(Effect.provide(harness.layer));
   }),
 );
