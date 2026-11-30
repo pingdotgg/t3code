@@ -726,23 +726,49 @@ export interface KinClientRowView {
   readonly noNext: boolean;
   /** Something either side owes is past its date. */
   readonly late: boolean;
+  /** The line's one urgent fact: red for overdue money, amber for a month without contact. */
+  readonly tone: "bad" | "warn" | null;
+  /** The next step is late: said in red. */
+  readonly nextLate: boolean;
   readonly private: boolean;
   readonly closed: boolean;
   readonly accessibilityLabel: string;
 }
+
+/** Days without logged contact after which a client's row says so in amber. */
+const QUIET_DAYS = 30;
 
 export function kinClientRow(row: KinPartyRow, names: KinWorkNames, now: Date): KinClientRowView {
   const prospect = row.prospect === true;
   const who = kinWorkName(row.owner, names);
   // A teammate's row comes without counts (and without a contact day): it names, it doesn't count.
   const counted = row.lastContactAt !== undefined;
+  const overdue = row.owedOverdue ?? [];
+  const quiet =
+    row.lastContactAt == null ? null : daysBetween(row.lastContactAt, now) >= QUIET_DAYS;
+  // One fact the row leads with: overdue money, else a month or more without contact.
+  const tone: KinClientRowView["tone"] = !row.active
+    ? null
+    : overdue.length > 0
+      ? "bad"
+      : quiet === true && row.kind === "client" && !prospect
+        ? "warn"
+        : null;
   const line = [
     row.contact === undefined ? null : KIN_CLIENTS.foundContact(row.contact),
     row.kind === "vendor" ? KIN_CLIENTS.kindVendor : null,
     prospect && who !== "You" ? who : null,
-    !row.active ? KIN_CLIENTS.closed : prospect || !counted ? null : kinOwedLine(row),
-    row.active && row.kind === "client" && !prospect
-      ? kinLastContactLine(row.lastContactAt, now)
+    !row.active
+      ? KIN_CLIENTS.closed
+      : tone === "bad"
+        ? `${kinTotalsText(overdue)} overdue · ${kinCount(row.oldestOverdueDays ?? 0, "day")}`
+        : prospect || !counted
+          ? null
+          : kinOwedLine(row),
+    row.active && row.kind === "client" && !prospect && tone !== "bad"
+      ? tone === "warn"
+        ? `Last contact ${daysBetween(row.lastContactAt!, now)} days ago`
+        : kinLastContactLine(row.lastContactAt, now)
       : null,
   ]
     .filter((part) => part !== null)
@@ -766,12 +792,23 @@ export function kinClientRow(row: KinPartyRow, names: KinWorkNames, now: Date): 
     next,
     noNext,
     late,
+    tone,
+    nextLate: row.next?.late === true,
     private: row.sensitive,
     closed: !row.active,
     accessibilityLabel: [row.name, mark, line, next, row.sensitive ? "Private" : null]
       .filter((part) => part !== null && part !== "")
       .join(". "),
   };
+}
+
+/**
+ * "Search 150 clients": the box says how many it covers, from the total the list already has,
+ * once there are enough to search and while nothing is typed.
+ */
+export function kinClientsSearchLabel(label: string, text: string, total: number | null): string {
+  if (total === null || total < 2 || text !== "") return label;
+  return label.replace(/^Search (.+)$/, (_all, what: string) => `Search ${total} ${what}`);
 }
 
 /** Why the clients list shows nothing, and whether to offer a new client. */

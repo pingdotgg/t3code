@@ -45,6 +45,8 @@ export const KIN_MARKETING = {
   resultsNote:
     'Counted by Kin from the prospects and clients whose "came from" is this campaign, as far as you can see them.',
   exportList: "Export list",
+  /** In the Add menu beside Import: the clients list as it is filtered now. */
+  exportThisList: "Export this list",
   exporting: "Exporting…",
   exportFailed: "Couldn't export the list.",
   list: "List",

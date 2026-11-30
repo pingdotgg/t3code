@@ -1222,7 +1222,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something.",
+    "note": "A member reaches Clients only with the Clients place on. On the phone a Mine / Everyone switch sits on the tab with each side's count, opening on Mine when it holds something. Each row leads with one fact: overdue money in red, a month without contact in amber, a late next step in red. The search box says how many clients it covers.",
     "form": false
   },
   {
@@ -1570,7 +1570,7 @@ export const KIN_PLACES = [
       "lead": "both",
       "member": "both"
     },
-    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names.",
+    "note": "A campaign is a project. Its results, lists and exports hold only what the reader sees in Clients; without Clients there are no results or tag lists, and a project's lead exports names. On the web the owner level exports the clients list from the bar's Add menu (\"Export this list\", beside Import); a teammate keeps Export list under the list.",
     "form": false
   },
   {

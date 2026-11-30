@@ -45,6 +45,7 @@ import {
   KIN_CLIENT_PAGE,
   KIN_CLIENT_PROJECTS_SHOWN,
   kinClientCloseDetail,
+  kinClientsSearchLabel,
   kinClientMainContact,
   kinClientNextList,
   kinClientOwes,
@@ -171,6 +172,7 @@ export function KinWorkClientsList(
   const { names } = props.directory;
   const now = new Date(useNowMinuteMs());
   const scope = useKinViewerScope(props.environmentId);
+  const ownerLevel = useKinOwnerLevel(props.environmentId);
   const seesClients = useKinSeesClients(props.environmentId);
   const viewerStart = useKinClientsStart(props.environmentId);
   // A list opened on its own start, such as a campaign's prospects, neither reads nor keeps it.
@@ -251,7 +253,7 @@ export function KinWorkClientsList(
               <Input
                 type="search"
                 aria-label={KIN_CLIENTS.search}
-                placeholder={KIN_CLIENTS.search}
+                placeholder={kinClientsSearchLabel(KIN_CLIENTS.search, filter.text, state.total)}
                 value={filter.text}
                 onChange={(event) => setFilter({ ...filter, text: event.currentTarget.value })}
               />
@@ -378,7 +380,8 @@ export function KinWorkClientsList(
               onMore={() => void list.loadMore()}
             />
           )}
-          {state.records.length === 0 ? null : (
+          {/* The owner level exports from the bar's Add menu, beside Import. */}
+          {state.records.length === 0 || ownerLevel ? null : (
             <div className="mx-auto w-full max-w-3xl px-4 pt-3">
               <KinExportListButton
                 environmentId={props.environmentId}
@@ -410,7 +413,11 @@ export function KinWorkClientsList(
                   <span
                     className={cn(
                       "truncate text-xs",
-                      row.noNext ? "text-warning-foreground" : "text-muted-foreground",
+                      row.nextLate
+                        ? "text-destructive-foreground"
+                        : row.noNext
+                          ? "text-warning-foreground"
+                          : "text-muted-foreground",
                     )}
                   >
                     {row.next}
@@ -435,10 +442,19 @@ export function KinWorkClientsList(
 
 /** "Prospect · Zoya": the mark in the accent colour, then the rest of the line. */
 function KinClientRowLine(props: { readonly row: KinClientRowView }) {
-  const { mark, line } = props.row;
+  const { mark, line, tone } = props.row;
   if (mark === null && line === "") return null;
   return (
-    <span className="truncate text-xs text-muted-foreground">
+    <span
+      className={cn(
+        "truncate text-xs",
+        tone === "bad"
+          ? "text-destructive-foreground"
+          : tone === "warn"
+            ? "text-warning-foreground"
+            : "text-muted-foreground",
+      )}
+    >
       {mark === null ? null : <span className="font-medium text-primary">{mark}</span>}
       {mark !== null && line !== "" ? " · " : null}
       {line}

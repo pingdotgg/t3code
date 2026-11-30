@@ -26,6 +26,7 @@ import {
   kinClientNextList,
   kinClientOwes,
   kinClientCloseDetail,
+  kinClientsSearchLabel,
   KIN_CLIENT_PAGE,
   kinProjectsChip,
   kinProjectsQuery,
@@ -200,6 +201,30 @@ describe("kinClientRow", () => {
     ]);
   });
 
+  it("leads with one urgent fact: red for overdue money, amber past a month without contact", () => {
+    const owing = {
+      ...row,
+      owed: [{ currency: "INR", minor: 24_800_000 }],
+      owedOverdue: [{ currency: "INR", minor: 9_600_000 }],
+      oldestOverdueDays: 18,
+    };
+    const red = kinClientRow(owing, names, now);
+    expect(red.tone).toBe("bad");
+    expect(red.line).toMatch(/96,000 overdue · 18 days$/);
+    const quiet = kinClientRow(
+      { ...row, lastContactAt: new Date(now.getTime() - 34 * 86_400_000).toISOString() },
+      names,
+      now,
+    );
+    expect([quiet.tone, quiet.line.endsWith("Last contact 34 days ago")]).toEqual(["warn", true]);
+    expect(kinClientRow(row, names, now).tone).toBeNull();
+    // The search box says how many it covers, in the company's own word for clients.
+    expect(kinClientsSearchLabel("Search clients", "", 150)).toBe("Search 150 clients");
+    expect(kinClientsSearchLabel("Search patients", "", 150)).toBe("Search 150 patients");
+    expect(kinClientsSearchLabel("Search clients", "har", 150)).toBe("Search clients");
+    expect(kinClientsSearchLabel("Search clients", "", null)).toBe("Search clients");
+  });
+
   it("names the next step it has, late or not, and never says there is none", () => {
     const next = {
       key: KinRecordKey.make("W-4"),
@@ -211,6 +236,7 @@ describe("kinClientRow", () => {
     expect(kinClientRow({ ...prospect, next }, named, now)).toMatchObject({
       next: "Late: Send the plan",
       noNext: false,
+      nextLate: true,
     });
   });
 });

@@ -178,7 +178,8 @@ describe("the Clients list", () => {
     await userEvent.click(page.getByRole("menuitem", { name: /^Tag/ }));
     await userEvent.click(page.getByRole("menuitemradio", { name: "clinics" }));
     expect(state.filters.at(-1)).toMatchObject({ tag: "clinics" });
-    await expect.element(page.getByRole("button", { name: "Export list" })).toBeVisible();
+    // The owner level exports from the bar's Add menu, not from under the list.
+    expect(page.getByRole("button", { name: "Export list" }).elements()).toHaveLength(0);
   });
 
   it("offers a prospect, not an import, when there are none yet", async () => {

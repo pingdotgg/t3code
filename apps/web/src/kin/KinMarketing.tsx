@@ -200,22 +200,24 @@ export function KinCameFromField(props: {
   );
 }
 
-/** Downloads a list as the host made it: a CSV of what this reader may see. */
-export function KinExportListButton(
-  props: KinWorkTarget & { readonly input: KinContactListInput; readonly size?: "sm" | "default" },
-) {
+/**
+ * Downloads a list as the host made it: a CSV of what this reader may see. Says why when it
+ * can't, and is busy while it runs.
+ */
+export function useKinExportList(target: KinWorkTarget) {
   const exportList = useAtomCommand(kinClient.workContactsExport, { reportFailure: false });
   const [state, setState] = useState<"idle" | "busy" | { readonly failed: string }>("idle");
-  const run = async () => {
+  const run = async (input: KinContactListInput) => {
     setState("busy");
-    const result = await exportList({ environmentId: props.environmentId, input: props.input });
-    if (!AsyncResult.isSuccess(result))
-      return setState({
-        failed: kinFailureText(
-          AsyncResult.isFailure(result) ? squashAtomCommandFailure(result) : null,
-          KIN_MARKETING.exportFailed,
-        ),
-      });
+    const result = await exportList({ environmentId: target.environmentId, input });
+    if (!AsyncResult.isSuccess(result)) {
+      const failed = kinFailureText(
+        AsyncResult.isFailure(result) ? squashAtomCommandFailure(result) : null,
+        KIN_MARKETING.exportFailed,
+      );
+      setState({ failed });
+      return failed;
+    }
     const url = URL.createObjectURL(
       new Blob([result.value.csv], { type: "text/csv;charset=utf-8" }),
     );
@@ -225,7 +227,17 @@ export function KinExportListButton(
     link.click();
     URL.revokeObjectURL(url);
     setState("idle");
+    return null;
   };
+  return { state, run };
+}
+
+/** Downloads a list as the host made it: a CSV of what this reader may see. */
+export function KinExportListButton(
+  props: KinWorkTarget & { readonly input: KinContactListInput; readonly size?: "sm" | "default" },
+) {
+  const { state, run: runFor } = useKinExportList(props);
+  const run = () => runFor(props.input);
   return (
     <div className="flex flex-col items-start gap-1">
       <Button
