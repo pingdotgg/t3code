@@ -64,6 +64,8 @@ import type {
   CodexArtifactTemplateKind,
 } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
+import { GENUI_FENCE, parseGenUiCode } from "@t3tools/shared/genui";
+import { GenUiReply } from "./chat/GenUiReply";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
@@ -587,6 +589,7 @@ function useChatMarkdownState(
     environmentId: explicitEnvironmentId,
     onTaskListChange,
     isStreaming = false,
+    streamingId,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1114,6 +1117,7 @@ function useChatMarkdownState(
     inline,
     mathEnabled,
     isStreaming,
+    streamingId,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
@@ -1151,6 +1155,7 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+const ChatMarkdownSourceOffsetContext = React.createContext(0);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1856,16 +1861,49 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   pre: function MarkdownPre({ node, children, ...props }) {
     const gt = useGT();
-    const { resolvedTheme, diffThemeName, expandMedia, isStreaming, onRunShellCommand } = use(
-      ChatMarkdownRendererContext,
-    );
+    const {
+      resolvedTheme,
+      diffThemeName,
+      expandMedia,
+      isStreaming,
+      onRunShellCommand,
+      streamingId,
+      threadRef,
+    } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const sourceOffset = use(ChatMarkdownSourceOffsetContext);
     const codeBlock = extractCodeBlock(children);
     if (!codeBlock) {
       return <pre {...props}>{children}</pre>;
     }
 
     const language = extractFenceLanguage(codeBlock.className);
+    if (
+      language === GENUI_FENCE &&
+      (!isStreaming || isClosedCodeFence(node, text, codeBlock.code))
+    ) {
+      const document = parseGenUiCode(codeBlock.code);
+      if (document) {
+        const fenceOffset = node?.position?.start.offset;
+        const scope =
+          threadRef && streamingId && fenceOffset !== undefined
+            ? JSON.stringify([
+                threadRef.environmentId,
+                threadRef.threadId,
+                streamingId,
+                sourceOffset + fenceOffset,
+              ])
+            : undefined;
+        return (
+          <GenUiReply
+            key={codeBlock.code}
+            document={document}
+            code={codeBlock.code}
+            storageScope={scope}
+          />
+        );
+      }
+    }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const highlightedCode = (
       <RenderErrorBoundary
@@ -2068,10 +2106,12 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
 
 const MarkdownSource = memo(function MarkdownSource({
   text,
+  sourceOffset,
   markdown,
   cache,
 }: {
   text: string;
+  sourceOffset: number;
   markdown: WordsHastOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
@@ -2085,9 +2125,11 @@ const MarkdownSource = memo(function MarkdownSource({
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      <ChatMarkdownSourceOffsetContext value={sourceOffset}>
+        {islandState
+          ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+          : render.element(entry)}
+      </ChatMarkdownSourceOffsetContext>
     </ChatMarkdownTextContext>
   );
 });
@@ -2130,6 +2172,12 @@ function ChatMarkdown({
     insights: renderInsights && text.includes("★ Insight"),
   });
   const blocks = streamingBlocks ?? [text];
+  const sources: Array<{ source: string; offset: number }> = [];
+  let sourceOffset = 0;
+  for (const source of blocks) {
+    sources.push({ source, offset: sourceOffset });
+    sourceOffset += source.length;
+  }
 
   return (
     <Root
@@ -2146,11 +2194,12 @@ function ChatMarkdown({
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {blocks.map((source, index) => (
+        {sources.map(({ source, offset }, index) => (
           <MarkdownSource
             // oxlint-disable-next-line react/no-array-index-key -- streamed blocks only change at the end
             key={index}
             text={source}
+            sourceOffset={offset}
             markdown={markdown}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming || index < blocks.length - 1}

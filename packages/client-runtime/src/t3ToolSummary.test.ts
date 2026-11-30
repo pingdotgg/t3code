@@ -36,6 +36,15 @@ describe("summarizeT3ToolCalls", () => {
     ).toBe("Sent 2 messages to 1 thread");
   });
 
+  it("counts host resource checks", () => {
+    expect(summarizeT3ToolCalls("environment-host-resources", [completed({})]).label).toBe(
+      "Checked host resources 1 time",
+    );
+    expect(
+      summarizeT3ToolCalls("environment-host-resources", [completed({}), completed({})]).label,
+    ).toBe("Checked host resources 2 times");
+  });
+
   it("counts the pull requests batch link and unlink calls changed", () => {
     const urls = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1", "not-a-pr"];
     const links = completed({ urls }, { linkedCount: 1 });

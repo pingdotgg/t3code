@@ -17,6 +17,9 @@ import {
 import type { MarkdownExtensions } from "../markdown/wordsHast";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { GenUiReply } from "./chat/GenUiReply";
+import { TimelineRowCtx, type TimelineRowSharedState } from "./chat/timelineRowContext";
+import { genUiChecklistStateKey, parseGenUiCode } from "@t3tools/shared/genui";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
@@ -208,6 +211,355 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 }
 
 const USER_MESSAGE = { userMessage: true };
+
+it("renders a closed GenUI checklist in a reply and changes the selected option", async () => {
+  setup();
+  const document = {
+    version: 1,
+    blocks: [
+      {
+        type: "checklist",
+        title: "Choose a priority",
+        multiple: false,
+        options: [
+          { id: "qa", label: "Run checks" },
+          { id: "ship", label: "Prepare release" },
+        ],
+      },
+    ],
+  };
+  await using screen = await renderText(
+    ["Here is the next decision.\n", "```genui", JSON.stringify(document), "```"].join("\n"),
+  );
+  const checks = screen.getByRole("radio", { name: "Run checks" });
+  const release = screen.getByRole("radio", { name: "Prepare release" });
+  await checks.click();
+  await expect.element(checks).toBeChecked();
+  await release.click();
+  await expect.element(release).toBeChecked();
+  await expect.element(checks).not.toBeChecked();
+});
+
+it("keeps a GenUI checklist selection when the reply remounts", async () => {
+  setup();
+  const text = [
+    "Pick a lane.\n",
+    "```genui",
+    JSON.stringify({
+      version: 1,
+      blocks: [
+        {
+          type: "checklist",
+          title: "Lane",
+          multiple: false,
+          options: [
+            { id: "remount-a", label: "Remount alpha" },
+            { id: "remount-b", label: "Remount beta" },
+          ],
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+  const scope = {
+    streamingId: "genui-checklist-first",
+    threadRef: { environmentId: EnvironmentId.make("genui"), threadId: ThreadId.make("genui") },
+  };
+  {
+    await using screen = await renderText(text, scope);
+    const alpha = screen.getByRole("radio", { name: "Remount alpha" });
+    await alpha.click();
+    await expect.element(alpha).toBeChecked();
+  }
+  await using differentReply = await renderText(text, {
+    ...scope,
+    streamingId: "genui-checklist-second",
+  });
+  await expect
+    .element(differentReply.getByRole("radio", { name: "Remount alpha" }))
+    .not.toBeChecked();
+  await using screen = await renderText(text, scope);
+  await expect.element(screen.getByRole("radio", { name: "Remount alpha" })).toBeChecked();
+  await expect.element(screen.getByRole("radio", { name: "Remount beta" })).not.toBeChecked();
+});
+
+it("isolates identical GenUI fences within a single reply", async () => {
+  setup();
+  const fence = ["```genui", genUiSendCode(), "```"].join("\n");
+  await using screen = await renderText([fence, fence].join("\n\n"), {
+    streamingId: "genui-two-fences",
+    threadRef: { environmentId: EnvironmentId.make("genui"), threadId: ThreadId.make("genui") },
+  });
+  const options = screen.getByRole("checkbox", { name: "Sendable docs" });
+  await options.nth(0).click();
+  await expect.element(options.nth(0)).toBeChecked();
+  await expect.element(options.nth(1)).not.toBeChecked();
+});
+
+function genUiReplyContext(onSendAppMessage: (text: string) => Promise<void>) {
+  return {
+    threadRef: { threadId: "thread-genui-send", environmentId: "env-genui-send" },
+    onSendAppMessage,
+  } as unknown as TimelineRowSharedState;
+}
+
+function genUiSendCode() {
+  return JSON.stringify({
+    version: 1,
+    blocks: [
+      {
+        type: "checklist",
+        title: "Ship",
+        options: [
+          { id: "send-a", label: "Sendable pack" },
+          { id: "send-b", label: "Sendable docs" },
+        ],
+      },
+    ],
+  });
+}
+
+it("sends a GenUI checklist selection to the thread", async () => {
+  setup();
+  const sent: string[] = [];
+  const code = genUiSendCode();
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(
+    <TimelineRowCtx.Provider
+      value={genUiReplyContext(async (text) => {
+        sent.push(text);
+      })}
+    >
+      <GenUiReply document={document!} code={code} />
+    </TimelineRowCtx.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Send selection" })).toBeDisabled();
+  await screen.getByRole("checkbox", { name: "Sendable docs" }).click();
+  await screen.getByRole("button", { name: "Send selection" }).click();
+  await vi.waitFor(() => {
+    expect(sent).toEqual(["- [ ] Sendable pack\n- [x] Sendable docs"]);
+    screen.getByText("Sent to the thread.");
+  });
+});
+
+it("retries a failed GenUI checklist send", async () => {
+  setup();
+  const sent: string[] = [];
+  let fail = true;
+  const code = JSON.stringify({
+    version: 1,
+    blocks: [
+      {
+        type: "checklist",
+        title: "Retry",
+        options: [{ id: "retry-a", label: "Retryable pack" }],
+      },
+    ],
+  });
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(
+    <TimelineRowCtx.Provider
+      value={genUiReplyContext(async (text) => {
+        if (fail) throw new Error("thread offline");
+        sent.push(text);
+      })}
+    >
+      <GenUiReply document={document!} code={code} />
+    </TimelineRowCtx.Provider>,
+  );
+  await screen.getByRole("checkbox", { name: "Retryable pack" }).click();
+  await screen.getByRole("button", { name: "Send selection" }).click();
+  await vi.waitFor(() => {
+    screen.getByText("thread offline");
+  });
+  fail = false;
+  await screen.getByRole("button", { name: "Retry send" }).click();
+  await vi.waitFor(() => {
+    expect(sent).toEqual(["- [x] Retryable pack"]);
+    screen.getByText("Sent to the thread.");
+  });
+});
+
+it("sends a GenUI checklist selection only once when toggled mid-send", async () => {
+  setup();
+  let resolveSend!: () => void;
+  let calls = 0;
+  const code = JSON.stringify({
+    version: 1,
+    blocks: [
+      {
+        type: "checklist",
+        title: "Once",
+        options: [
+          { id: "once-a", label: "Once alpha" },
+          { id: "once-b", label: "Once beta" },
+        ],
+      },
+    ],
+  });
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(
+    <TimelineRowCtx.Provider
+      value={genUiReplyContext(
+        () =>
+          new Promise<void>((resolve) => {
+            calls += 1;
+            resolveSend = resolve;
+          }),
+      )}
+    >
+      <GenUiReply document={document!} code={code} />
+    </TimelineRowCtx.Provider>,
+  );
+  await screen.getByRole("checkbox", { name: "Once alpha" }).click();
+  await screen.getByRole("button", { name: "Send selection" }).click();
+  await vi.waitFor(() => {
+    screen.getByRole("button", { name: "Sending…" });
+  });
+  await expect.element(screen.getByRole("checkbox", { name: "Once beta" })).toBeDisabled();
+  resolveSend();
+  await vi.waitFor(() => {
+    screen.getByText("Sent to the thread.");
+  });
+  expect(calls).toBe(1);
+});
+
+it("hides GenUI send where the thread cannot receive messages", async () => {
+  setup();
+  await using screen = await renderText(
+    [
+      "No provider here.\n",
+      "```genui",
+      JSON.stringify({
+        version: 1,
+        blocks: [{ type: "checklist", options: [{ id: "hidden-a", label: "Hidden send" }] }],
+      }),
+      "```",
+    ].join("\n"),
+  );
+  const names = [...screen.container.querySelectorAll("button")].map(
+    (button) => button.textContent,
+  );
+  expect(names).toEqual(["Copy checklist"]);
+});
+
+it("recovers a GenUI checklist from corrupt stored state", async () => {
+  setup();
+  const code = JSON.stringify({
+    version: 1,
+    blocks: [{ type: "checklist", options: [{ id: "corrupt-a", label: "Corrupt alpha" }] }],
+  });
+  const storageScope = "genui-corrupt-state";
+  localStorage.setItem(genUiChecklistStateKey(storageScope, code, 0), "{not-json");
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(
+    <GenUiReply document={document!} code={code} storageScope={storageScope} />,
+  );
+  await expect.element(screen.getByRole("checkbox", { name: "Corrupt alpha" })).not.toBeChecked();
+});
+
+it("renders an uppercase GENUI fence as code", async () => {
+  setup();
+  await using screen = await renderText(
+    [
+      "```GENUI",
+      JSON.stringify({
+        version: 1,
+        blocks: [{ type: "checklist", options: [{ id: "upper-a", label: "Uppercase opt" }] }],
+      }),
+      "```",
+    ].join("\n"),
+  );
+  expect(screen.container.querySelector("fieldset")).toBeNull();
+  expect(screen.container.querySelector("pre")).not.toBeNull();
+});
+
+it("renders an ordered GenUI plan with step progress", async () => {
+  setup();
+  const code = JSON.stringify({
+    version: 1,
+    blocks: [
+      {
+        type: "checklist",
+        title: "Release plan",
+        ordered: true,
+        options: [
+          { id: "plan-a", label: "Plan alpha" },
+          { id: "plan-b", label: "Plan beta" },
+        ],
+      },
+    ],
+  });
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(<GenUiReply document={document!} code={code} />);
+  screen.getByText("0 of 2 done");
+  await screen.getByRole("checkbox", { name: "Plan beta" }).click();
+  await vi.waitFor(() => {
+    screen.getByText("1 of 2 done");
+  });
+});
+
+it("renders a GenUI result panel with expandable details", async () => {
+  setup();
+  const code = JSON.stringify({
+    version: 1,
+    blocks: [
+      {
+        type: "result",
+        status: "failure",
+        title: "Result checks failed",
+        summary: "2 failures in shared.",
+        details: "genui.test.ts: key mismatch",
+      },
+    ],
+  });
+  const document = parseGenUiCode(code);
+  expect(document).not.toBeNull();
+  await using screen = await render(<GenUiReply document={document!} code={code} />);
+  screen.getByText("Result checks failed");
+  screen.getByText("2 failures in shared.");
+  await screen.getByText("Details").click();
+  expect(screen.container.querySelector("details")?.hasAttribute("open")).toBe(true);
+  screen.getByText("genui.test.ts: key mismatch");
+});
+
+it("renders ordered plans and result panels from a genui fence", async () => {
+  setup();
+  await using screen = await renderText(
+    [
+      "Status update.\n",
+      "```genui",
+      JSON.stringify({
+        version: 1,
+        blocks: [
+          {
+            type: "checklist",
+            title: "Fence plan",
+            ordered: true,
+            options: [{ id: "fp-a", label: "Fence alpha" }],
+          },
+          { type: "result", status: "success", title: "Fence result ok", summary: "All good." },
+        ],
+      }),
+      "```",
+    ].join("\n"),
+  );
+  screen.getByText("0 of 1 done");
+  screen.getByText("Fence result ok");
+  screen.getByText("All good.");
+});
+
+it("renders an invalid genui fence as code", async () => {
+  setup();
+  await using screen = await renderText(["```genui", "{oops", "```"].join("\n"));
+  expect(screen.container.querySelector("fieldset")).toBeNull();
+  expect(screen.container.querySelector("pre")).not.toBeNull();
+});
 
 it("keeps decimal markers in nested user lists while documents keep their counter styles", async () => {
   setup();

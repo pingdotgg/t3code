@@ -51,6 +51,7 @@ export type T3McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
+  | "environment-host-resources"
   | "environment-links"
   | "environment-link"
   | "environment-unlink"
@@ -407,6 +408,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",
+  ),
+  t3_environment_host_resources: tool(
+    ["Read", "Reading", "Read", "host resources"],
+    "environment-host-resources",
   ),
   t3_environment_link: tool(
     ["Ask to link", "Asking to link", "Asked to link", "an environment"],

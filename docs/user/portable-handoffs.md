@@ -2,6 +2,16 @@
 
 When you switch providers mid-thread, continue after a portable restart, or fork a thread the provider cannot resume natively, T3 Code transfers a budgeted selection of conversation history to the new provider session.
 
+## Discuss first, then switch to a coding agent
+
+1. In the composer, select the current model name. Select **Antigravity** and a Gemini model for discussion, or **Codex** and a model available through your ChatGPT sign-in.
+2. Choose **Supervised** in [Permissions](./permission-modes.md) for approval before commands and edits. Ask for a plan or explanation and say to leave files untouched.
+3. When ready to implement, open the model picker again and choose **Codex**, **Antigravity**, or **Muse Code**. Send the implementation request from the composer to apply the new model. Include any constraints that matter and reattach needed files. If the thread restricts provider switching, copy the plan into a new thread with the coding provider.
+
+**Send selection** on a native interactive reply sends to the thread's active provider. Use **Copy checklist** and send from the composer if you also want to change the provider.
+
+To discuss in the **ChatGPT** web app and have it direct T3 coding threads, use [Outside agents](./outside-agents.md) with T3 Connect and grant **Supervised** access. Gemini models are available inside T3 through [Antigravity](./providers-antigravity.md). If you prefer the Gemini web app, copy the plan and any constraints into your coding thread in T3. The T3 setup wizard currently has no working Gemini connection.
+
 ## What transfers
 
 - Short conversations transfer intact.

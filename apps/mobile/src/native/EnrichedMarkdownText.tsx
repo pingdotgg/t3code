@@ -1,4 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { GENUI_FENCE, parseGenUiCode } from "@t3tools/shared/genui";
 import {
   collectComposerContextReferences,
   formatComposerContextHref,
@@ -14,7 +15,7 @@ import {
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Platform, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -181,7 +182,7 @@ function enrichedStyle(
 }
 
 /**
- * Diagram and math fences, as web draws them, and code enriched-markdown cannot colour.
+ * Rich fences and code enriched-markdown cannot colour.
  * Diagrams and math stay native until the library reports them complete; fallback code keeps one block throughout.
  */
 function codeBlockElement(
@@ -193,6 +194,52 @@ function codeBlockElement(
   accessibilityLabels: AccessibilityLabels,
   selectionMenuConfig: TextSelectionMenuConfig,
 ): ReactElement | undefined {
+  if (block.language === GENUI_FENCE && block.isComplete) {
+    const document = parseGenUiCode(block.code);
+    if (document) {
+      const content = document.blocks
+        .map((section) => {
+          switch (section.type) {
+            case "checklist":
+              return [
+                section.title,
+                ...section.options.map(
+                  (option, index) =>
+                    `${section.ordered ? `${index + 1}.` : "•"} ${option.label}${option.description ? ` (${option.description})` : ""}`,
+                ),
+              ];
+            case "progress":
+              return [
+                section.title,
+                ...section.items.map(
+                  (item) => `${item.label}: ${item.value}%${item.hint ? ` (${item.hint})` : ""}`,
+                ),
+              ];
+            case "actions":
+              return [
+                section.title,
+                ...section.buttons.map((button) => `${button.label}\n${button.text}`),
+              ];
+            case "result":
+              return [section.title, section.summary, section.details];
+          }
+        })
+        .map((lines) => lines.filter(Boolean).join("\n"))
+        .join("\n\n");
+      return (
+        <Text
+          selectable
+          style={{
+            color: textStyle.color,
+            fontSize: textStyle.fontSize,
+            lineHeight: textStyle.lineHeight,
+          }}
+        >
+          {content}
+        </Text>
+      );
+    }
+  }
   const renderer = codeFenceRenderer(block.language, mathRenderingEnabled);
   if (renderer.kind === "mermaid") {
     return block.isComplete ? (

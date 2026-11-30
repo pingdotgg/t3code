@@ -17,3 +17,5 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.
+
+For small decisions and status, agents can also return [native interactive replies](./generative-ui.md) (option pickers, step plans, result panels) instead of a full page.

@@ -273,6 +273,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt("Choose models")
     : undefined;
   const triggerTooltipContent = [
+    props.isComposerOwned && props.selectedModels === undefined
+      ? gt("Switch provider or model")
+      : undefined,
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
     shortcutLabel,

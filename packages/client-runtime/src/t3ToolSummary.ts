@@ -1187,6 +1187,23 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "environment-host-resources": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Checked host resources {count} time} other {Checked host resources {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to check host resources {count} time} other {Tried to check host resources {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "environment-links": {
       const count = selected.length;
       label = done
