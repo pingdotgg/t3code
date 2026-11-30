@@ -908,17 +908,17 @@ jobs:
           shopt -s nullglob dotglob
 
           specs=(
-            "desktop-mac-arm64:*.dmg *.zip"
-            "desktop-mac-x64:*.dmg *.zip"
-            "desktop-linux-x64:*.AppImage *.deb"
-            "desktop-linux-arm64:*.AppImage *.deb"
-            "desktop-win-x64:*.exe"
-            "desktop-win-arm64:*.exe"
-            "cli-mac-arm64:*.tar.gz"
-            "cli-linux-x64:*.tar.gz"
-            "cli-linux-arm64:*.tar.gz"
-            "cli-win-x64:*.zip"
-            "cli-win-arm64:*.zip"
+            "desktop-mac-arm64:.dmg .zip"
+            "desktop-mac-x64:.dmg .zip"
+            "desktop-linux-x64:.AppImage .deb"
+            "desktop-linux-arm64:.AppImage .deb"
+            "desktop-win-x64:.exe"
+            "desktop-win-arm64:.exe"
+            "cli-mac-arm64:.tar.gz"
+            "cli-linux-x64:.tar.gz"
+            "cli-linux-arm64:.tar.gz"
+            "cli-win-x64:.zip"
+            "cli-win-arm64:.zip"
           )
 
           mkdir -p release-assets "$RUNNER_TEMP/release-attestation"
@@ -933,19 +933,27 @@ jobs:
             dir="release-artifacts/$artifact"
             [[ -d "$dir" ]] || { echo "::error::Missing downloaded artifact directory: $artifact" >&2; exit 1; }
             read -r -a required <<< "${spec#*:}"
-            for pattern in "${required[@]}"; do
-              # shellcheck disable=SC2206
-              matched=("$dir"/$pattern)
-              (( ${#matched[@]} > 0 )) || { echo "::error::Missing $pattern in artifact: $artifact" >&2; exit 1; }
-            done
-            for pattern in '*.dmg' '*.zip' '*.AppImage' '*.deb' '*.exe' '*.tar.gz'; do
-              for file in "$dir"/$pattern; do
-                [[ -f "$file" && ! -L "$file" ]] || { echo "::error::Expected regular file: $file" >&2; exit 1; }
+            for ext in "${required[@]}"; do
+              found=0
+              for file in "$dir"/*; do
                 base="$(basename "$file")"
-                [[ "$base" != .* ]] || { echo "::error::Unexpected hidden release asset: $base" >&2; exit 1; }
-                [[ ! -e "release-assets/$base" ]] || { echo "::error::Duplicate release asset filename: $base" >&2; exit 1; }
-                mv "$file" "release-assets/$base"
+                if [[ "$base" != .* && "$base" == *"$ext" ]]; then
+                  found=1
+                  break
+                fi
               done
+              (( found == 1 )) || { echo "::error::Missing *$ext in artifact: $artifact" >&2; exit 1; }
+            done
+            for file in "$dir"/*; do
+              base="$(basename "$file")"
+              case "$base" in
+                *.dmg|*.zip|*.AppImage|*.deb|*.exe|*.tar.gz)
+                  [[ -f "$file" && ! -L "$file" ]] || { echo "::error::Expected regular file: $file" >&2; exit 1; }
+                  [[ "$base" != .* ]] || { echo "::error::Unexpected hidden release asset: $base" >&2; exit 1; }
+                  [[ ! -e "release-assets/$base" ]] || { echo "::error::Duplicate release asset filename: $base" >&2; exit 1; }
+                  mv "$file" "release-assets/$base"
+                  ;;
+              esac
             done
           done
 

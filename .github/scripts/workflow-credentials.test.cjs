@@ -94,6 +94,10 @@ test("release attestation enforces complete per-platform inventory and promoted-
         },
       });
       assert.equal(idsResult.status, 0, idsResult.stderr);
+      assert.equal(
+        readFileSync(githubOutput, "utf8").trim(),
+        "ids=101,102,103,104,105,106,201,202,203,204,205",
+      );
 
       for (const [name, files] of Object.entries(artifacts)) {
         if (name === omitArtifact) continue;

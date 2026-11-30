@@ -5,14 +5,14 @@ const path = require("node:path");
 const BINARY_ASSET_PATTERN = /\.(?:dmg|zip|AppImage|deb|exe|tar\.gz)$/i;
 const CHECKSUM_LINE_PATTERN = /^([0-9a-f]{64})  ([^\r\n/]+)$/;
 
-// Only the two fields needed to find matching releases (including drafts).
+// Only the three fields needed to find matching releases (including drafts).
 // The REST list also returns every asset and body, making a full scan tens of MB.
 const RELEASES_QUERY = `
   query ($owner: String!, $repo: String!, $cursor: String) {
     repository(owner: $owner, name: $repo) {
       releases(first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { databaseId tagName }
+        nodes { databaseId tagName isDraft }
       }
     }
   }
@@ -100,6 +100,11 @@ async function assertNoStaleReleaseBinaries({ github, context, tag, checksumsPat
     const { nodes, pageInfo } = repository.releases;
     for (const release of nodes) {
       if (!release || release.tagName !== tag) continue;
+      if (!release.isDraft) {
+        throw new Error(
+          `Refusing to overwrite assets on already-published release ${tag}; cut a new version or delete the release first.`,
+        );
+      }
       if (release.databaseId == null) {
         throw new Error(`Matched release for ${tag} without a databaseId.`);
       }

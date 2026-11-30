@@ -101,16 +101,16 @@ test("verifyReleaseInventory rejects hidden, extra, missing, modified, and symli
   }
 });
 
-test("assertNoStaleReleaseBinaries paginates GraphQL releases and rejects unattested binaries", async () => {
+test("assertNoStaleReleaseBinaries rejects already-published releases and stale draft binaries", async () => {
   const fixture = makeFixture();
   try {
     const pages = {
       null: {
-        nodes: [{ databaseId: 10, tagName: "v0.9.0" }],
+        nodes: [{ databaseId: 10, tagName: "v0.9.0", isDraft: false }],
         pageInfo: { hasNextPage: true, endCursor: "cursor-2" },
       },
       "cursor-2": {
-        nodes: [null, { databaseId: 42, tagName: "v1.0.0" }],
+        nodes: [null, { databaseId: 42, tagName: "v1.0.0", isDraft: true }],
         pageInfo: { hasNextPage: false, endCursor: null },
       },
     };
@@ -137,6 +137,17 @@ test("assertNoStaleReleaseBinaries paginates GraphQL releases and rejects unatte
       tag: "v1.0.0",
       checksumsPath: fixture.checksumsPath,
     });
+
+    await assert.rejects(
+      () =>
+        assertNoStaleReleaseBinaries({
+          github: makeGithub([]),
+          context,
+          tag: "v0.9.0",
+          checksumsPath: fixture.checksumsPath,
+        }),
+      /Refusing to overwrite assets on already-published release v0\.9\.0/,
+    );
 
     await assert.rejects(
       () =>
