@@ -151,6 +151,14 @@ export function restartCancelledBackgroundWorkNote(
   ].join("\n");
 }
 
+/** The run's delegated tasks may include ones a Stop interrupted. */
+export function cohortWasStopped(run: Pick<OrchestrationV2Run, "delegatedCompletion">): boolean {
+  return (
+    run.delegatedCompletion?.disposition === "stopped" ||
+    run.delegatedCompletion?.reopenedAfterStop === true
+  );
+}
+
 /**
  * Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
  * ended completes. A run's turn start reads tasks after its request, but can record startedAt
@@ -166,11 +174,7 @@ export function pendingStoppedDelegatedTasks(input: {
 }): ReadonlyArray<OrchestrationV2Subagent> {
   const stoppedRunIds = new Set(
     input.runs
-      .filter(
-        (run) =>
-          run.providerThreadId === input.providerThreadId &&
-          run.delegatedCompletion?.disposition === "stopped",
-      )
+      .filter((run) => run.providerThreadId === input.providerThreadId && cohortWasStopped(run))
       .map((run) => run.id),
   );
   if (stoppedRunIds.size === 0) return [];
@@ -179,16 +183,20 @@ export function pendingStoppedDelegatedTasks(input: {
       .filter((turn) => turn.status === "completed")
       .map((turn) => turn.runAttemptId),
   );
-  const toldRunRequests = input.runs
-    .filter(
-      (run) =>
-        run.providerThreadId === input.providerThreadId &&
-        !input.compactionMessageIds.has(run.userMessageId) &&
-        input.attempts.some(
-          (attempt) => attempt.runId === run.id && completedAttemptIds.has(attempt.id),
-        ),
-    )
-    .map((run) => DateTime.toEpochMillis(run.requestedAt));
+  const completedRunIds = new Set<OrchestrationV2Run["id"]>();
+  for (const attempt of input.attempts) {
+    if (completedAttemptIds.has(attempt.id)) completedRunIds.add(attempt.runId);
+  }
+  let lastToldRequest = Number.NEGATIVE_INFINITY;
+  for (const run of input.runs) {
+    if (
+      run.providerThreadId === input.providerThreadId &&
+      !input.compactionMessageIds.has(run.userMessageId) &&
+      completedRunIds.has(run.id)
+    ) {
+      lastToldRequest = Math.max(lastToldRequest, DateTime.toEpochMillis(run.requestedAt));
+    }
+  }
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
@@ -198,9 +206,7 @@ export function pendingStoppedDelegatedTasks(input: {
       task.cancelledRunId === undefined &&
       task.completionDelivery?.state === "disposed" &&
       task.completedAt !== null &&
-      !toldRunRequests.some(
-        (requestedAt) => requestedAt > DateTime.toEpochMillis(task.completedAt!),
-      ),
+      lastToldRequest <= DateTime.toEpochMillis(task.completedAt),
   );
 }
 
