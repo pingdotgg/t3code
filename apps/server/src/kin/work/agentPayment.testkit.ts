@@ -21,42 +21,41 @@ export const agentPaid = (
     const asked = yield* LeadMoney.payment(scope, input);
     if (!("status" in asked) || asked.status !== "proposed")
       return yield* Effect.die(new Error("expected a card"));
-    const sql = yield* SqlClient.SqlClient;
-    const [card] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
-      FROM kin_receipt_proposals WHERE org_id = ${orgId} AND proposal_id = ${asked.proposal}`;
-    if (card?.widgetId == null) return yield* Effect.die(new Error("no card was drawn"));
-    const tapped = yield* sql.withTransaction(
-      answerReceiptCard({
-        orgId,
-        widgetId: card.widgetId,
-        personId,
-        confirmed: true,
-        via: "tap",
-        now: yield* Clock.currentTimeMillis,
-      }),
-    );
+    const tapped = yield* agentPaymentTap(orgId, personId, asked.proposal);
     if (tapped?._tag !== "paid") return yield* Effect.die(new Error("the tap recorded nothing"));
     const summary = yield* LeadMoney.paymentSummary(orgId, input.key);
     return { ...summary, paymentId: tapped.paymentId, tdsPaymentId: tapped.tdsPaymentId };
   });
 
+export const agentPaymentTap = Effect.fn("Test.agentPaymentTap")(function* (
+  orgId: KinOrgId,
+  personId: string,
+  proposal: string,
+  confirmed = true,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [card] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
+    FROM kin_receipt_proposals WHERE org_id = ${orgId} AND proposal_id = ${proposal}`;
+  if (card?.widgetId == null) return yield* Effect.die(new Error("no card was drawn"));
+  return yield* sql.withTransaction(
+    answerReceiptCard({
+      orgId,
+      widgetId: card.widgetId,
+      personId,
+      confirmed,
+      via: "tap",
+      now: yield* Clock.currentTimeMillis,
+    }),
+  );
+});
+
 /** The owner level's Confirm on the card an agent's call to take a payment back drew. */
-export const agentTook = (orgId: KinOrgId, personId: string, proposal: string) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const [card] = yield* sql<{ widgetId: string | null }>`SELECT widget_id AS "widgetId"
-      FROM kin_receipt_proposals WHERE org_id = ${orgId} AND proposal_id = ${proposal}`;
-    if (card?.widgetId == null) return yield* Effect.die(new Error("no card was drawn"));
-    const tapped = yield* sql.withTransaction(
-      answerReceiptCard({
-        orgId,
-        widgetId: card.widgetId,
-        personId,
-        confirmed: true,
-        via: "tap",
-        now: yield* Clock.currentTimeMillis,
-      }),
-    );
-    if (tapped?._tag !== "takenBack") return yield* Effect.die(new Error("nothing was taken back"));
-    return tapped;
-  });
+export const agentTook = Effect.fn("Test.agentTook")(function* (
+  orgId: KinOrgId,
+  personId: string,
+  proposal: string,
+) {
+  const tapped = yield* agentPaymentTap(orgId, personId, proposal);
+  if (tapped?._tag !== "takenBack") return yield* Effect.die(new Error("nothing was taken back"));
+  return tapped;
+});

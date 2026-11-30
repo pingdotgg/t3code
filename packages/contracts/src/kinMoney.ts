@@ -132,6 +132,8 @@ export const KinPayment = Schema.Struct({
   appliedCredit: Schema.optionalKey(Schema.String),
   /** Set from a client's credit; voided, it went back to that credit rather than being taken back. */
   fromCredit: Schema.optionalKey(Schema.Literal(true)),
+  /** The payment this one replaced. */
+  corrects: Schema.optionalKey(Schema.String),
   paymentId: TrimmedNonEmptyString,
   amount: KinMoney,
   received: Schema.optionalKey(KinMoney),

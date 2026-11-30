@@ -34,10 +34,12 @@ import { takeLogo } from "../gendocs/brand.ts";
 import {
   attachReceiptCard,
   cardLines,
+  correctQuestion,
   dayText,
   proposeReceipt,
   type ReceiptRequest,
   samePayment,
+  type Snapshot,
   snapshotOf,
   takeBackQuestion,
 } from "../gendocs/receiptProposals.ts";
@@ -73,6 +75,7 @@ import {
 import { cashAnswer, cashPosition, outlook, outlookAnswer } from "./moneyAnswers.ts";
 import { partnersAnswer, partnersOwed, partnersUnsaid } from "./partnersOwed.ts";
 import { BankAnswer, bankAnswer, bankKnown } from "./statements/bankKnown.ts";
+import { BANK_CREDIT_ORIGIN } from "./statements/bankList.ts";
 import { homeCurrency, notRegisteredFact } from "./companyProfile.ts";
 import { dayIn, formatMinor, formatMoney, parseAmount, timeIn } from "./money.ts";
 import { bankShowsPayment, rateMoney } from "./statements/invoiceCredits.ts";
@@ -89,6 +92,7 @@ import {
 } from "./moneyViews.ts";
 import { KIN_OWNER_LEVEL, viewerOfPeople } from "./teamView.ts";
 import {
+  amountOf,
   endOfDay,
   iso,
   isSuggestion,
@@ -186,6 +190,7 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
   lead: Lead,
   request: ReceiptRequest,
   question: string,
+  preparedSnapshot?: Snapshot,
 ) {
   const chat = yield* turnChat(lead);
   if (chat === undefined)
@@ -195,7 +200,7 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
     });
   // Every new card names the payer and the invoice as the owner knows them.
   const asked: ReceiptRequest = { ...request, version: 2 };
-  const snapshot = yield* snapshotOf(lead.orgId, asked);
+  const snapshot = preparedSnapshot ?? (yield* snapshotOf(lead.orgId, asked));
   const proposal = yield* proposeReceipt({
     orgId: lead.orgId,
     agentId: lead.agentId,
@@ -233,6 +238,12 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
       message:
         "The owner already answered the card for taking this payment back in this turn, so nothing more changed. Don't ask again unless they do.",
     });
+  if (request.correct !== undefined && row !== undefined && row.state !== "open")
+    return yield* new KinChatError({
+      reason: "conflict",
+      message:
+        "The owner already answered this correction card in this turn, so nothing more changed. Don't ask again unless they do.",
+    });
   // A card that closed or stopped taking taps is never put to the agent as there to confirm.
   if (
     row?.updatedAt != null &&
@@ -250,7 +261,9 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
       message:
         request.takeBack !== undefined
           ? "The owner's card for taking this payment back closed before they answered it, so nothing changed. Ask them to take it back themselves on the invoice in Money."
-          : `The owner's card for this ${request.received === undefined ? "money" : "payment"} closed before they answered it, so nothing was recorded. Ask them to record it themselves in Money.`,
+          : request.correct !== undefined
+            ? "The owner's correction card closed before they answered it, so nothing changed. Ask them to correct it themselves in Money."
+            : `The owner's card for this ${request.received === undefined ? "money" : "payment"} closed before they answered it, so nothing was recorded. Ask them to record it themselves in Money.`,
     });
   // Asked again, it is the card already drawn, as it was drawn: its first figures stand. One
   // never shown is drawn only while those first figures are still the records'.
@@ -688,23 +701,189 @@ const TAKE_BACK_NO_CARD_NEXT =
 const PAYMENT_NO_CARD_NEXT =
   "Nothing was recorded. Kin couldn't show the owner a card for this payment, so ask them to record it themselves in Money.";
 
+const CORRECT_PROPOSED_NEXT =
+  "Nothing is changed yet. Kin put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.";
+const CORRECT_NO_CARD_NEXT =
+  "Nothing was changed. Kin couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
+
+const proposePaymentChange = Effect.fn("KinWorkTools.proposePaymentChange")(function* (
+  lead: Lead,
+  input: typeof PaymentInput.Type,
+  paymentId: string,
+) {
+  const orgId = lead.orgId;
+  const records = yield* KinRecords;
+  const writer = yield* writerFor(lead);
+  const sql = yield* SqlClient.SqlClient;
+  // The figures sealed on the card must come from the same read as the correction's validation.
+  const { request, snapshot, key } = yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const target = yield* records.get(orgId, input.key);
+      if (target === undefined) return yield* notFound(input.key);
+      yield* refuseKinOwn(orgId, writer, KIN_OWN_REFUSAL.payment);
+      const [held] = yield* sql<{
+        recordId: string;
+        voided: number;
+        originKey: string;
+        minor: number;
+        currency: string;
+        paidOn: string;
+        note: string;
+        withheld: number;
+        receivedMinor: number | null;
+        receivedCurrency: string | null;
+      }>`SELECT record_id AS "recordId", voided_at IS NOT NULL AS voided, origin_key AS "originKey",
+          amount_minor AS minor, currency, paid_on AS "paidOn", note, withheld,
+          received_minor AS "receivedMinor", received_currency AS "receivedCurrency"
+        FROM kin_record_payments WHERE org_id = ${orgId} AND payment_id = ${paymentId}`;
+      const source =
+        held === undefined
+          ? undefined
+          : held.recordId === target.recordId
+            ? target
+            : yield* records.getById(orgId, held.recordId);
+      if (held === undefined || source === undefined)
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: `No payment ${paymentId.slice(0, 40)} on ${target.key}.`,
+        });
+      const blocked = yield* takeBackBlocked(orgId, source, {
+        paymentId,
+        originKey: held.originKey,
+        voided: held.voided === 1,
+      });
+      if (blocked !== undefined) return yield* blocked;
+      if (held.voided === 1)
+        return yield* invalid("That payment was already taken back, so nothing changed.");
+
+      const moving = source.recordId !== target.recordId;
+      const from = { key: source.key, paymentId };
+      const old = { minor: held.minor, currency: held.currency };
+      const total = amountOf(target);
+      // A tax-withheld row's figure is said as withheld, as the tool asks it to be recorded.
+      const given = held.withheld === 1 ? (input.withheld ?? input.amount) : input.amount;
+      const parsed =
+        given === undefined ? undefined : parseAmount(given, total?.currency ?? old.currency);
+      if (parsed !== undefined && "error" in parsed) return yield* parsed.error;
+      const amount = parsed?.money ?? old;
+      const paidOn = input.paidOn ?? held.paidOn;
+      let request: ReceiptRequest = { takeBack: from };
+      if (
+        moving ||
+        amount.minor !== old.minor ||
+        amount.currency !== old.currency ||
+        paidOn !== held.paidOn
+      ) {
+        if (
+          source.registerId !== "invoices" ||
+          target.registerId !== "invoices" ||
+          target.takesPayments !== 1
+        )
+          return yield* invalid("Nothing was changed: a payment correction belongs on an invoice.");
+        // Its take-back reopens the bank credit; a replacement would record that money unlinked.
+        if (held.originKey.startsWith(BANK_CREDIT_ORIGIN))
+          return yield* invalid(
+            "Nothing was changed: this payment came from a bank credit. Take it back with void alone; the credit is then open to record against the right invoice.",
+          );
+        if (moving) {
+          if (source.partyId === null || source.partyId !== target.partyId)
+            return yield* invalid(
+              `Nothing was changed: ${target.key} is another client's invoice. A payment moves only between one client's invoices.`,
+            );
+          const [issued] = yield* sql`SELECT 1 FROM kin_issued_numbers
+            WHERE org_id = ${orgId} AND record_id = ${target.recordId} AND register_id = 'invoices'`;
+          if (issued === undefined)
+            return yield* invalid(
+              `Nothing was changed: issue ${target.key} before moving a payment to it.`,
+            );
+        }
+        if (isSuggestion(target)) return yield* invalid(stillSuggestion(target.key));
+        if (target.state === "dropped")
+          return yield* invalid(
+            `${target.key} is void; it takes no payments. Nothing was changed.`,
+          );
+        if (total === undefined)
+          return yield* invalid(
+            `${target.key} has no amount yet; set it before correcting payments. Nothing was changed.`,
+          );
+        if (amount.currency !== total.currency)
+          return yield* invalid(
+            `${target.key} is in ${total.currency}; record the payment in ${total.currency}. Nothing was changed.`,
+          );
+        if (amount.minor <= 0)
+          return yield* invalid("A payment is more than nothing. Nothing was changed.");
+        const owed = total.minor - target.paid + (moving ? 0 : old.minor);
+        if (amount.minor > owed)
+          return yield* new SensitiveRefusal({
+            reason: "invalid_state",
+            message: `That is more than the ${formatMoney({ minor: owed, currency: total.currency })} still owed on ${target.key}.`,
+          });
+
+        let receivedAs =
+          held.receivedMinor === null || held.receivedCurrency === null
+            ? undefined
+            : { minor: held.receivedMinor, currency: held.receivedCurrency };
+        if (input.received !== undefined) {
+          const received = parseAmount(input.received, total.currency);
+          if ("error" in received) return yield* received.error;
+          receivedAs = received.money;
+        }
+        if (
+          receivedAs !== undefined &&
+          (receivedAs.minor <= 0 || receivedAs.currency === total.currency || held.withheld === 1)
+        )
+          return yield* invalid(
+            "Only a payment received in a different currency has a received amount and rate. Nothing was changed.",
+          );
+        request = {
+          correct: {
+            from,
+            to: {
+              key: target.key,
+              ...(held.withheld === 1 ? { withheld: amount } : { amount }),
+              paidOn,
+              ...(receivedAs === undefined ? {} : { receivedAs }),
+              note: input.note ?? held.note,
+            },
+          },
+        };
+      }
+      const snapshot = yield* snapshotOf(orgId, { ...request, version: 2 });
+      return { request, snapshot, key: target.key };
+    }),
+  );
+  const correcting = request.correct !== undefined;
+  const question = correcting ? correctQuestion(snapshot) : takeBackQuestion(snapshot, key);
+  const asked = yield* proposeMoney(lead, request, question, snapshot);
+  return {
+    status: "proposed" as const,
+    key,
+    proposal: asked.proposal,
+    shown: asked.shown,
+    next: correcting
+      ? asked.card === undefined
+        ? CORRECT_NO_CARD_NEXT
+        : CORRECT_PROPOSED_NEXT
+      : asked.card === undefined
+        ? TAKE_BACK_NO_CARD_NEXT
+        : TAKE_BACK_PROPOSED_NEXT,
+    sensitive: true as const,
+  };
+});
+
 const runPayment = Effect.fnUntraced(function* (lead: Lead, input: typeof PaymentInput.Type) {
   yield* admitted(lead, "payment_record", input);
   yield* sourceOf(lead, input.sourceEventId);
-  const records = yield* KinRecords;
-  const writer = yield* writerFor(lead);
-  const before = yield* records.get(lead.orgId, input.key);
-  if (before === undefined) return yield* notFound(input.key);
-  // A suggestion's refusal says who keeps it, which comes before issuing it.
-  if (
-    input.void === undefined &&
-    !isSuggestion(before) &&
-    (yield* isUnissuedDraft(lead.orgId, before))
-  )
-    return yield* invalid(
-      `${before.key} is a draft, so nothing is owed on it yet. Issue it first with kin_issue, which takes its date as the issue day (else today; set date with record_update first if the owner gave another), then record the payment.`,
-    );
   if (input.void === undefined) {
+    const records = yield* KinRecords;
+    const writer = yield* writerFor(lead);
+    const before = yield* records.get(lead.orgId, input.key);
+    if (before === undefined) return yield* notFound(input.key);
+    // A suggestion's refusal says who keeps it, which comes before issuing it.
+    if (!isSuggestion(before) && (yield* isUnissuedDraft(lead.orgId, before)))
+      return yield* invalid(
+        `${before.key} is a draft, so nothing is owed on it yet. Issue it first with kin_issue, which takes its date as the issue day (else today; set date with record_update first if the owner gave another), then record the payment.`,
+      );
     yield* refuseKinOwn(lead.orgId, writer, KIN_OWN_REFUSAL.payment);
     const paidOn = input.paidOn;
     if ((input.amount === undefined && input.withheld === undefined) || paidOn === undefined)
@@ -804,41 +983,7 @@ const runPayment = Effect.fnUntraced(function* (lead: Lead, input: typeof Paymen
       sensitive: true as const,
     };
   }
-  // Taking a payment back is the owner's tap too: the agent's call only draws its card.
-  yield* refuseKinOwn(lead.orgId, writer, KIN_OWN_REFUSAL.payment);
-  const sql = yield* SqlClient.SqlClient;
-  const [held] = yield* sql<{ voided: number; originKey: string }>`SELECT
-      voided_at IS NOT NULL AS voided, origin_key AS "originKey"
-    FROM kin_record_payments WHERE org_id = ${lead.orgId} AND payment_id = ${input.void}
-      AND record_id = ${before.recordId}`;
-  if (held === undefined)
-    return yield* new KinChatError({
-      reason: "not_found",
-      message: `No payment ${input.void.slice(0, 40)} on ${before.key}.`,
-    });
-  // A kind of payment with its own way back is refused as the owner's Take back refuses it.
-  const blocked = yield* takeBackBlocked(lead.orgId, before, {
-    paymentId: input.void,
-    originKey: held.originKey,
-    voided: held.voided === 1,
-  });
-  if (blocked !== undefined) return yield* blocked;
-  if (held.voided === 1)
-    return yield* invalid("That payment was already taken back, so nothing changed.");
-  const request: ReceiptRequest = { takeBack: { key: before.key, paymentId: input.void } };
-  const question = takeBackQuestion(
-    yield* snapshotOf(lead.orgId, { ...request, version: 2 }),
-    before.key,
-  );
-  const asked = yield* proposeMoney(lead, request, question);
-  return {
-    status: "proposed" as const,
-    key: before.key,
-    proposal: asked.proposal,
-    shown: asked.shown,
-    next: asked.card === undefined ? TAKE_BACK_NO_CARD_NEXT : TAKE_BACK_PROPOSED_NEXT,
-    sensitive: true as const,
-  };
+  return yield* proposePaymentChange(lead, input, input.void);
 });
 export const payment = leadTool("KinWorkTools.payment", runPayment);
 

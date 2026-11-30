@@ -1250,9 +1250,11 @@ const paymentsOf = Effect.fn("KinRecords.paymentsOf")(function* (
   return rows.map((payment): KinPayment => {
     const receipt = receipts.find((one) => one.payment === payment.paymentId);
     const noted = fromImport(payment) ? numbers.get(payment.note) : undefined;
+    const corrects = /^receipt-proposal:[^:]+:correct:([^:]+)$/.exec(payment.originKey)?.[1];
     const applied = receipt === undefined ? undefined : `receipt:${receipt.recordId}`;
     return {
       paymentId: payment.paymentId,
+      ...(corrects === undefined ? {} : { corrects }),
       amount: { minor: payment.minor, currency: payment.currency },
       ...(payment.receivedMinor === null || payment.receivedCurrency === null
         ? {}
