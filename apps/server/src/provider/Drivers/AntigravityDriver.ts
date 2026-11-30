@@ -4,7 +4,9 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   RuntimeMode,
+  ServerProviderSlashCommand,
   settingsSecretLiteral,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -98,6 +100,15 @@ const RememberedRuntimeModes = Schema.fromJsonString(
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
+const RememberedMetadata = Schema.fromJsonString(
+  Schema.Struct({
+    authMethod: Schema.String,
+    version: Schema.NullOr(TrimmedNonEmptyString),
+    slashCommands: Schema.Array(ServerProviderSlashCommand),
+  }),
+);
+const decodeRememberedMetadata = Schema.decodeUnknownOption(RememberedMetadata);
+const encodeRememberedMetadata = Schema.encodeSync(RememberedMetadata);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
@@ -195,6 +206,18 @@ export const AntigravityDriver: ProviderDriver<
         decodeRememberedRuntimeModes(contents).pipe(
           Option.filter((saved) => saved.authMethod === auth.authMethod),
           Option.map((saved) => saved.modes),
+          Option.getOrUndefined,
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    // The health check does not run a PATH agy, so keep what the last session reported.
+    const metadataPath = path.join(profileDirectory, "t3-session-metadata.json");
+    const rememberedMetadata = yield* fileSystem.readFileString(metadataPath).pipe(
+      Effect.map((contents) =>
+        decodeRememberedMetadata(contents).pipe(
+          Option.filter((saved) => saved.authMethod === auth.authMethod),
+          Option.map(({ version, slashCommands }) => ({ version, slashCommands })),
           Option.getOrUndefined,
         ),
       ),
@@ -638,6 +661,16 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
+        ),
+      ...(rememberedMetadata ? { rememberedMetadata } : {}),
+      rememberMetadata: (metadata) =>
+        writeFileStringAtomically({
+          filePath: metadataPath,
+          contents: encodeRememberedMetadata({ authMethod: auth.authMethod, ...metadata }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch(() => Effect.logWarning("Could not save Antigravity version and commands.")),
         ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -335,14 +335,11 @@ const mergeProviderModels = (
     : mergedModels;
 };
 
-/**
- * Antigravity health checks only initialize (a PATH agy is not even run), so preserve the
- * previously verified auth, CLI version and slash commands across restarts.
- */
+/** Antigravity health checks only initialize; preserve previously verified Google auth across restarts. */
 const carrySavedAntigravityAccount = (
   previousProvider: ServerProvider,
   nextProvider: ServerProvider,
-): Pick<ServerProvider, "auth" | "status" | "version" | "slashCommands"> | undefined => {
+): Pick<ServerProvider, "auth" | "status"> | undefined => {
   const antigravity = ProviderDriverKind.make("antigravity");
   if (
     nextProvider.driver !== antigravity ||
@@ -358,15 +355,7 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return {
-    auth: previousProvider.auth,
-    status,
-    version: nextProvider.version ?? previousProvider.version,
-    slashCommands:
-      nextProvider.slashCommands.length === 0
-        ? previousProvider.slashCommands
-        : nextProvider.slashCommands,
-  };
+  return { auth: previousProvider.auth, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */

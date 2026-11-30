@@ -2363,16 +2363,6 @@ it.layer(
         );
       });
 
-      it("keeps the saved version and slash commands when a PATH agy restart probe reports neither", () => {
-        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, {
-          ...restartProbe,
-          version: null,
-          slashCommands: [],
-        });
-        assert.equal(merged.version, signedIn.version);
-        assert.deepStrictEqual(merged.slashCommands, signedIn.slashCommands);
-      });
-
       it("does not invent an account after sign-out, disable, uninstall, or for other providers", () => {
         const untouched = [
           { ...restartProbe, auth: { status: "unauthenticated" } },
