@@ -172,21 +172,49 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses an LFS pointer added to the workspace", () =>
+  it.effect("moves a repository whose LFS files the remote has, and refuses one it lacks", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
-        const { laptop, outDir } = yield* repos;
-        yield* fileSystem.writeFileString(
-          path.join(laptop, "asset.bin"),
-          `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
+        const { laptop, box, outDir, root } = yield* repos;
+        const pointer = (digit: string) =>
+          `version https://git-lfs.github.com/spec/v1\noid sha256:${digit.repeat(64)}\nsize 123\n`;
+        yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("a"));
+        yield* sh(laptop, ["add", "asset.bin"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "an asset in LFS"]);
+        yield* sh(laptop, ["push", "--quiet", "origin", "main"]);
+        yield* workOnLaptop(laptop);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-pushed", outDir });
+        const worktree = path.join(root, "box-worktree");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "lfs-pushed",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "asset.bin")),
+          pointer("a"),
         );
-        const refused = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "lfs-pointer", outDir }),
+
+        // Only this machine holds the file a new or changed pointer stands for.
+        yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("b"));
+        const changed = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-changed", outDir }),
         );
-        assert.match(refused.message, /Git LFS files/);
+        assert.match(changed.message, /changed Git LFS files/);
+        yield* sh(laptop, ["checkout", "--quiet", "--", "asset.bin"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "more.bin"), pointer("c"));
+        const added = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-added", outDir }),
+        );
+        assert.match(added.message, /changed Git LFS files/);
       }),
     ),
   );

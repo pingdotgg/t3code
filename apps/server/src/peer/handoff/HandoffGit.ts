@@ -150,6 +150,9 @@ const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${h
  */
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
+const LFS_OID_LINE = "^oid sha256:[0-9a-f]{64}$";
+const LFS_PATHS_PER_GREP = 200;
+
 const make = Effect.gen(function* () {
   const processes = yield* VcsProcess.VcsProcess;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -217,9 +220,18 @@ const make = Effect.gen(function* () {
         detail: "Thread moves do not support repositories with Git submodules.",
       });
     }
-    const lfs = yield* git(
+  });
+
+  /** Whether any of `paths` in `tree` is a Git LFS pointer; every path when there are none. */
+  const holdsLfsPointer = Effect.fn("HandoffGit.holdsLfsPointer")(function* (
+    cwd: string,
+    tree: string,
+    paths: ReadonlyArray<string>,
+  ) {
+    const found = yield* git(
       cwd,
       [
+        "--literal-pathspecs",
         "grep",
         "--quiet",
         "--all-match",
@@ -227,21 +239,77 @@ const make = Effect.gen(function* () {
         "-e",
         "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1$",
         "-e",
-        "^oid sha256:[0-9a-f]{64}$",
+        LFS_OID_LINE,
         "-e",
         "^size [0-9]+$",
         tree,
         "--",
+        ...paths,
       ],
       { allowNonZeroExit: true },
     );
-    if (lfs.exitCode !== 1) {
+    if (found.exitCode > 1) {
       return yield* new HandoffGitStepError({
         step: "grep",
+        detail: "The checkout could not be checked for Git LFS files.",
+      });
+    }
+    return found.exitCode === 0;
+  });
+
+  /**
+   * A bundle carries LFS pointers but not the files they stand for, and the other machine
+   * downloads those from the remote. Pointers `origin` already has are fine; one the thread
+   * added or changed names a file that only this machine holds.
+   */
+  const requireLfsOnRemote = Effect.fn("HandoffGit.requireLfsOnRemote")(function* (
+    cwd: string,
+    snapshot: string,
+  ) {
+    const onRemote = (yield* out(cwd, [
+      "rev-list",
+      "--boundary",
+      snapshot,
+      "--not",
+      "--remotes=origin",
+    ]))
+      .split("\n")
+      .filter((line) => line.startsWith("-"))
+      .map((line) => line.slice(1));
+    let unpushed = onRemote.length === 0 && (yield* holdsLfsPointer(cwd, snapshot, []));
+    // New against every commit the remote has: a pointer one of them holds is already there.
+    for (const base of onRemote) {
+      const changed = (yield* out(cwd, [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=AM",
+        "--text",
+        "--no-textconv",
+        "--no-ext-diff",
+        "-G",
+        LFS_OID_LINE,
+        base,
+        snapshot,
+      ]))
+        .split("\0")
+        .filter((file) => file !== "");
+      unpushed = false;
+      for (let at = 0; at < changed.length && !unpushed; at += LFS_PATHS_PER_GREP) {
+        unpushed = yield* holdsLfsPointer(
+          cwd,
+          snapshot,
+          changed.slice(at, at + LFS_PATHS_PER_GREP),
+        );
+      }
+      if (!unpushed) return;
+    }
+    if (unpushed) {
+      return yield* new HandoffGitStepError({
+        step: "lfs",
         detail:
-          lfs.exitCode === 0
-            ? "Thread moves do not support repositories with Git LFS files."
-            : "The checkout could not be checked for Git LFS files.",
+          "This thread changed Git LFS files that the remote does not have yet. Commit and push them, then move it.",
       });
     }
   });
@@ -262,7 +330,16 @@ const make = Effect.gen(function* () {
     // the user's staging is untouched. Ignored files stay behind.
     const snapshot = yield* Effect.gen(function* () {
       const env = { GIT_INDEX_FILE: indexPath, ...IDENTITY };
-      yield* git(input.cwd, ["read-tree", "HEAD"], { env });
+      // Derived from the checkout's own index, which keeps what git knows is unchanged, so
+      // large files, LFS ones above all, are not read and filtered again. Git writes it, so
+      // an edit too recent for its timestamps to tell apart is still read.
+      const derived = yield* ok(input.cwd, [
+        "read-tree",
+        "--reset",
+        `--index-output=${indexPath}`,
+        "HEAD",
+      ]);
+      if (!derived) yield* git(input.cwd, ["read-tree", "HEAD"], { env });
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(input.cwd, ["add", "--all", "--", ":/"], { env });
       const tree = (yield* git(input.cwd, ["write-tree"], { env })).stdout.trim();
@@ -279,6 +356,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    yield* requireLfsOnRemote(input.cwd, snapshot);
     const snapshotRef = handoffRef(input.handoffId, "snapshot");
     yield* git(input.cwd, ["update-ref", snapshotRef, snapshot]);
     const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);

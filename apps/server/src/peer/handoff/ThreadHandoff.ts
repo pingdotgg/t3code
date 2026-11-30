@@ -6,6 +6,7 @@ import {
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
@@ -111,7 +112,10 @@ const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
 
 const SUBAGENTS_STILL_WORK =
-  "Background subagents are still working in this thread. Move it once they finish, or stop them.";
+  "Background subagents are still working in this thread. Move it once they finish. If you stop them, their unfinished work stays on this machine.";
+
+const MAX_SUBAGENT_REPORTS = 20;
+const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
@@ -261,35 +265,95 @@ const make = Effect.gen(function* () {
   });
 
   /** The conversation as the thread there will see it. */
+  /**
+   * What the thread's subagents last reported. They and their checkouts stay here, and the
+   * agent that continues there cannot ask this machine for them.
+   */
+  const subagentReports = Effect.fn("ThreadHandoff.subagentReports")(function* (
+    parent: OrchestrationV2AppThread,
+    subagents: ReadonlyArray<OrchestrationV2Subagent>,
+  ) {
+    const reports = yield* Effect.forEach(subagents.slice(-MAX_SUBAGENT_REPORTS), (subagent) =>
+      Effect.gen(function* () {
+        const child =
+          subagent.childThreadId === null
+            ? undefined
+            : yield* threads
+                .getThreadRecords(subagent.childThreadId, ["messages"], {
+                  messageRoles: ["assistant"],
+                  recentMessageLimit: 1,
+                })
+                .pipe(Effect.orElseSucceed(() => undefined));
+        const said =
+          [subagent.result, child?.messages.at(-1)?.text, subagent.progress].find(
+            (text) => text != null && text.trim() !== "",
+          ) ?? "It reported nothing.";
+        const checkout = child?.thread.worktreePath ?? null;
+        return [
+          `## ${subagent.title ?? child?.thread.title ?? "Subagent"} (${subagent.status})`,
+          `Task: ${subagent.prompt.trim().slice(0, 2_000)}`,
+          ...(checkout === null || checkout === parent.worktreePath
+            ? []
+            : [
+                `Its own checkout stayed on that machine: ${checkout}${
+                  child?.thread.branch == null ? "" : `, branch ${child.thread.branch}`
+                }. Its files did not move.`,
+              ]),
+          said.trim().slice(0, MAX_SUBAGENT_REPORT_CHARS),
+        ].join("\n\n");
+      }),
+    );
+    return reports.length === 0
+      ? undefined
+      : [
+          "Subagents this thread started before it moved. They stayed on the machine it came from and cannot be reached from here. This is the task each one had and what it last reported.",
+          ...reports,
+        ].join("\n\n");
+  });
+
   const conversation = (threadId: ThreadId) =>
     threads
-      .getThreadRecords(threadId, ["messages"], {
+      .getThreadRecords(threadId, ["messages", "subagents"], {
         messageRoles: ["user", "assistant"],
         recentMessageLimit: 2_000,
       })
       .pipe(
-        Effect.map((records) => {
-          const messages: Array<OrchestratorMcpImportedMessage> = [];
-          let bytes = 0;
-          for (const message of records.messages.toReversed()) {
-            if (
-              message.streaming ||
-              message.notification !== undefined ||
-              message.delegatedCompletion !== undefined ||
-              message.text.trim() === ""
-            )
-              continue;
-            const imported = {
-              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-              text: message.text.slice(0, 200_000),
-              createdAt: DateTime.formatIso(message.createdAt),
-            };
-            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-            if (bytes > 4 * 1024 * 1024) break;
-            messages.push(imported);
-          }
-          return messages.reverse();
-        }),
+        Effect.flatMap((records) =>
+          Effect.zip(subagentReports(records.thread, records.subagents), DateTime.now).pipe(
+            Effect.map(([reports, now]) => {
+              const messages: Array<OrchestratorMcpImportedMessage> =
+                reports === undefined
+                  ? []
+                  : [
+                      {
+                        role: "assistant",
+                        text: reports.slice(0, 200_000),
+                        createdAt: DateTime.formatIso(now),
+                      },
+                    ];
+              let bytes = Buffer.byteLength(reports ?? "");
+              for (const message of records.messages.toReversed()) {
+                if (messages.length === 2_000) break;
+                if (
+                  message.streaming ||
+                  message.notification !== undefined ||
+                  message.delegatedCompletion !== undefined ||
+                  message.text.trim() === ""
+                )
+                  continue;
+                const imported = {
+                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+                  text: message.text.slice(0, 200_000),
+                  createdAt: DateTime.formatIso(message.createdAt),
+                };
+                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+                if (bytes > 4 * 1024 * 1024) break;
+                messages.push(imported);
+              }
+              return messages.reverse();
+            }),
+          ),
+        ),
         Effect.mapError(
           () =>
             new ThreadHandoffError({
