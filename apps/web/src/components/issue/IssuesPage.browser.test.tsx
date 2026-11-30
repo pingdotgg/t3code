@@ -7,7 +7,6 @@ import {
   type IssueListResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { use } from "react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -64,18 +63,15 @@ vi.mock(import("~/state/entities"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => ({
   ...(await original()),
-  useIssueList: () => {
-    const registry = use(RegistryContext);
-    return {
-      answers: useAtomValue(answers),
-      readAnswers: () => registry.get(answers),
-      isPending: false,
-      error: null,
-      refresh: () => {},
-      reload: () => {},
-      retry: () => {},
-    };
-  },
+  useIssueList: () => ({
+    answers: useAtomValue(answers),
+    readAnswers: () => registry.get(answers),
+    isPending: false,
+    error: null,
+    refresh: () => {},
+    reload: () => {},
+    retry: () => {},
+  }),
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
