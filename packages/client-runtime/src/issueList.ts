@@ -96,15 +96,19 @@ export async function rereadIssuePage(
   load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
 ): Promise<HeldIssuePage> {
   let next = freshIssuePage(page.rereading, page.list);
+  const stopped = new Set<string>();
   for (;;) {
     const asked = Object.fromEntries(
       Object.entries(next.nextCursors).filter(
-        ([key]) => (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
+        ([key]) => !stopped.has(key) && (next.depth[key] ?? 0) < (page.depth[key] ?? 0),
       ),
     );
     if (Object.keys(asked).length === 0) return next;
     next = continueIssuePage(next, await load(asked), asked);
     if (next.moreFailure !== null) return next;
+    for (const key of Object.keys(asked)) {
+      if (next.nextCursors[key] === asked[key]) stopped.add(key);
+    }
   }
 }
 
@@ -160,8 +164,15 @@ export function continueIssuePage(
     const moreFailures = { ...page.moreFailures, ...failed };
     return { ...page, moreFailure: next.failure, moreFailures, moreFailed: true };
   }
+  const keys = Object.keys(asked);
+  const advanced = keys.filter((key) => next.nextCursors[key] !== asked[key]);
+  const stayed = keys.filter((key) => next.nextCursors[key] === asked[key]);
   const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
-  if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
+  if (next.errors.length > 0)
+    moreErrors.push({ asked: stayed.length > 0 ? stayed : keys, errors: next.errors });
+  const moreFailures = Object.fromEntries(
+    Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
+  );
   return {
     list: page.list,
     answer: page.answer,
@@ -173,14 +184,12 @@ export function continueIssuePage(
       ...next.nextCursors,
     },
     moreFailure: null,
-    moreFailures: Object.fromEntries(
-      Object.entries(page.moreFailures).filter(([key]) => !(key in asked)),
-    ),
+    moreFailures,
     // A scope that failed keeps its cursor, so the page failed even though the request answered.
-    moreFailed: next.errors.length > 0,
+    moreFailed: moreErrors.length > 0 || Object.keys(moreFailures).length > 0,
     depth: {
       ...page.depth,
-      ...Object.fromEntries(Object.keys(asked).map((key) => [key, (page.depth[key] ?? 0) + 1])),
+      ...Object.fromEntries(advanced.map((key) => [key, (page.depth[key] ?? 0) + 1])),
     },
     rereading: page.rereading,
   };
