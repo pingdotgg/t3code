@@ -886,9 +886,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
   // Retry independently of scheduling and reconciliation, even with no definitions left.
-  yield* Effect.sleep(SWEEP_EVERY).pipe(
-    Effect.andThen(stopPendingTurns),
-    Effect.catchCause((cause) => Effect.logWarning("Workflow turn stop retry failed", cause)),
+  yield* stopPendingTurns.pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.logWarning("Workflow turn stop retry failed", cause),
+    ),
+    Effect.andThen(Effect.sleep(SWEEP_EVERY)),
     Effect.forever,
     Effect.forkScoped,
   );
@@ -1220,7 +1224,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     runId: string,
     reason?: string,
     stopTurns: "now" | "later" = "now",
-  ): Effect.fn.Return<void, Workflows.WorkflowError> {
+  ): Effect.fn.Return<void, WorkflowRunNotFoundError> {
     const row = yield* requireRun(runId);
     if (row.ended_at !== null) return;
     const engine = byTag.get(row.engine_tag);
