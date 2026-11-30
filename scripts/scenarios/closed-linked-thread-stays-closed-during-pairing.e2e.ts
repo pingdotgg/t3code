@@ -18,7 +18,6 @@ test(
       project,
       title: "Current work",
       messages: ["Keep this conversation open"],
-      model: "default",
     });
     const origin = app.baseUrl ?? "";
     const server = startSecondServer(origin);
