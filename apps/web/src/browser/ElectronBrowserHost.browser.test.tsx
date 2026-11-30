@@ -194,9 +194,13 @@ describe("ElectronBrowserHost", () => {
     });
     await using screen = await renderHost();
     const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_9");
-    const webview = screen.container.querySelector('webview[data-preview-server-tab="tab_9"]')!;
-    const pageSize = () =>
-      `${webview.getAttribute("data-preview-css-width")}x${webview.getAttribute("data-preview-css-height")}`;
+    const webview = screen.container.querySelector<HTMLElement>(
+      'webview[data-preview-server-tab="tab_9"]',
+    )!;
+    const expectPageSize = async (width: number, height: number) => {
+      await expect.element(webview).toHaveAttribute("data-preview-css-width", String(width));
+      await expect.element(webview).toHaveAttribute("data-preview-css-height", String(height));
+    };
     const contentWidth = () =>
       useBrowserSurfaceStore.getState().byTabId[runtimeTabId]?.content?.width;
     // A scroll publishes the current layout at once, as the frame after each render does.
@@ -207,9 +211,9 @@ describe("ElectronBrowserHost", () => {
     const panelRect = { x: 0, y: 0, width: 1402, height: 876 };
     await act(() => panel.present(panelRect, true));
     await act(() => publishLayout());
-    expect(contentWidth()).toBe(1402);
+    await vi.waitFor(() => expect(contentWidth()).toBe(1402));
     await act(() => panel.present(panelRect, false));
-    expect(pageSize()).toBe("1402x876");
+    await expectPageSize(1402, 876);
 
     await act(() =>
       applyPreviewDesktopState(threadRef, "tab_9", {
@@ -217,7 +221,7 @@ describe("ElectronBrowserHost", () => {
         viewerSize: { width: 1200, height: 900 },
       }),
     );
-    expect(pageSize()).toBe("1200x900");
+    await expectPageSize(1200, 900);
     await act(() => publishLayout());
 
     await act(() =>
@@ -227,10 +231,10 @@ describe("ElectronBrowserHost", () => {
         viewerSize: { width: 1200, height: 900 },
       }),
     );
-    expect(pageSize()).toBe("1402x876");
+    await expectPageSize(1402, 876);
 
     await act(() => applyPreviewDesktopState(threadRef, "tab_9", overlay));
-    expect(pageSize()).toBe("1402x876");
+    await expectPageSize(1402, 876);
     panel.release();
 
     // A mounted but hidden mini player fits its thumbnail only while no viewer sizes the tab.
@@ -242,7 +246,7 @@ describe("ElectronBrowserHost", () => {
         viewerSize: { width: 1200, height: 900 },
       }),
     );
-    expect(pageSize()).toBe("1200x900");
+    await expectPageSize(1200, 900);
     miniPlayer.release();
   });
 });
