@@ -663,6 +663,39 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // OpenCode's claude-agent provider runs the Claude Code CLI, whose own transcript the Claude
+  // reader already counts (tagged "entrypoint":"opencode"), so OpenCode must not count it again.
+  it.effect("leaves claude-agent turns to the Claude Code reader", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const base = {
+        sessionID: "session-1",
+        role: "assistant",
+        time: { created: 1780000000000 },
+        cost: 0,
+        tokens: { input: 2, output: 4, reasoning: 0, cache: { read: 0, write: 17208 } },
+      };
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+      yield* db.unsafe("INSERT INTO message VALUES ('msg-claude-agent', 'session-1', ?)", [
+        JSON.stringify({
+          ...base,
+          model: { id: "haiku", providerID: "claude-agent", variant: "default" },
+        }),
+      ]);
+      yield* db.unsafe("INSERT INTO message VALUES ('msg-anthropic', 'session-1', ?)", [
+        JSON.stringify({ ...base, model: { id: "claude-haiku-4-5", providerID: "anthropic" } }),
+      ]);
+      const result = yield* readOpenCodeUsage(dir, 0);
+      assert.deepStrictEqual(
+        result.files.flatMap((file) => file.records).map((record) => record.dedupeKey),
+        ["opencode:msg-anthropic"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("never follows symlinks in the legacy OpenCode store", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
