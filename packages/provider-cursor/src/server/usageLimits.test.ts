@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { cursorUsageResponseToLimits, readCursorUsageLimits } from "./usageLimits.ts";
@@ -51,6 +54,88 @@ describe("Cursor usage limits", () => {
       ).windows.map((window) => window.windowDurationMins);
     expect(durations("1794045847072", "1796637847072")).toEqual([43_200, 43_200, 43_200]);
     expect(durations(1_796_637_847_072, "1799316247072")).toEqual([44_640, 44_640, 44_640]);
+  });
+
+  it("recognizes a weekly allowance from millisecond string bounds, not a rounded duration", () => {
+    const billingCycleStart = "1789516800000";
+    const end = Number(billingCycleStart) + 7 * 24 * 60 * 60_000;
+    const weeklyUsage = (billingCycleEnd: string) =>
+      cursorUsageResponseToLimits(
+        {
+          billingCycleStart,
+          billingCycleEnd,
+          planUsage: { totalPercentUsed: 17, autoPercentUsed: 17, apiPercentUsed: 0 },
+        },
+        checkedAt,
+      ).windows;
+    expect(weeklyUsage(String(end))).toEqual([
+      expect.objectContaining({
+        id: "apiPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
+      expect.objectContaining({
+        id: "autoPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
+      expect.objectContaining({
+        id: "totalPercentUsed",
+        kind: "weekly",
+        windowDurationMins: 10_080,
+      }),
+    ]);
+    expect(weeklyUsage(String(end + 1)).map((window) => window.kind)).toEqual([
+      "monthly",
+      "monthly",
+      "monthly",
+    ]);
+  });
+
+  it("uses the published plan cadence, rather than the separate billing-cycle clocks", () => {
+    const response = {
+      billingCycleStart: String(Date.parse("2026-09-01T00:00:00.000Z")),
+      billingCycleEnd: String(Date.parse("2026-10-01T00:00:00.000Z")),
+      planUsage: { totalPercentUsed: 17, autoPercentUsed: 17, apiPercentUsed: 0 },
+    };
+    const includedReset = "2026-09-20T00:00:00.000Z";
+    for (const includedUsagePeriod of ["WEEKLY", "INCLUDED_USAGE_PERIOD_WEEKLY", 2]) {
+      const limits = cursorUsageResponseToLimits(response, checkedAt, {
+        planName: "Premium",
+        includedUsagePeriod,
+        includedUsageResetsAt: String(Date.parse(includedReset)),
+      });
+      expect(limits.plan).toBe("Premium");
+      expect(limits.windows.find((window) => window.id === "totalPercentUsed")).toMatchObject({
+        kind: "weekly",
+        resetsAt: includedReset,
+        windowDurationMins: 10_080,
+      });
+      expect(limits.windows.find((window) => window.id === "apiPercentUsed")).toMatchObject({
+        kind: "monthly",
+        resetsAt: "2026-10-01T00:00:00.000Z",
+        windowDurationMins: 43_200,
+      });
+    }
+    const missingClock = cursorUsageResponseToLimits(response, checkedAt, {
+      includedUsagePeriod: "WEEKLY",
+      includedUsageResetsAt: "invalid",
+    }).windows.find((window) => window.id === "totalPercentUsed");
+    expect(missingClock?.kind).toBe("weekly");
+    expect(missingClock?.resetsAt).toBeUndefined();
+    expect(missingClock?.windowDurationMins).toBeUndefined();
+
+    const shortBillingPeriod = {
+      ...response,
+      billingCycleEnd: String(Date.parse("2026-09-08T00:00:00.000Z")),
+    };
+    for (const includedUsagePeriod of ["MONTHLY", "INCLUDED_USAGE_PERIOD_MONTHLY", 1]) {
+      expect(
+        cursorUsageResponseToLimits(shortBillingPeriod, checkedAt, {
+          includedUsagePeriod,
+        }).windows.find((window) => window.id === "totalPercentUsed")?.kind,
+      ).toBe("monthly");
+    }
   });
 
   it("omits the cycle length when the start is missing or invalid", () => {
@@ -184,6 +269,10 @@ describe("Cursor usage limits", () => {
           "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
           "Bearer api-key-access-token",
         ],
+        [
+          "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo",
+          "Bearer api-key-access-token",
+        ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
     }),
@@ -206,6 +295,109 @@ describe("Cursor usage limits", () => {
         expect(limits.unavailable?.reason).toBe("unsupported");
         expect(limits.unavailable?.message).toContain("default Cursor endpoint");
       }
+    }),
+  );
+
+  it.effect("reads the prefixed wire cadence and plan name, and tolerates a slow plan lookup", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const reset = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+      const limits = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_AUTH_TOKEN: "token" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            requests.push(request.url);
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                request.url.endsWith("/GetPlanInfo")
+                  ? Response.json({
+                      planInfo: {
+                        planName: "Super",
+                        includedUsagePeriod: "INCLUDED_USAGE_PERIOD_WEEKLY",
+                        includedUsageResetsAt: String(reset),
+                      },
+                    })
+                  : Response.json({ planUsage: { totalPercentUsed: 12 } }),
+              ),
+            );
+          }),
+        ),
+      );
+      expect(requests).toEqual([
+        "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
+        "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo",
+      ]);
+      expect(limits.windows[0]?.usedPercent).toBe(12);
+      expect(limits.plan).toBe("Super");
+      expect(limits.windows[0]).toMatchObject({
+        kind: "weekly",
+        resetsAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+        windowDurationMins: 10_080,
+      });
+
+      const degraded = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_AUTH_TOKEN: "token" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            request.url.endsWith("/GetPlanInfo")
+              ? Effect.never
+              : Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({ planUsage: { totalPercentUsed: 12 } }),
+                  ),
+                ),
+          ),
+        ),
+        Effect.forkChild,
+        Effect.tap(() => TestClock.adjust("5 seconds")),
+        Effect.flatMap(Fiber.join),
+      );
+      expect(degraded.windows[0]?.usedPercent).toBe(12);
+      expect(degraded.plan).toBeUndefined();
+    }),
+  );
+  it.effect("keeps usage after a slow API-key exchange and a stalled optional plan lookup", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const read = readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: "api-key" }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            const method = request.url.split("/").at(-1) ?? "";
+            requests.push(method);
+            if (method === "exchange_user_api_key") {
+              return Effect.sleep("6 seconds").pipe(
+                Effect.as(
+                  HttpClientResponse.fromWeb(request, Response.json({ accessToken: "token" })),
+                ),
+              );
+            }
+            if (method === "GetPlanInfo") return Effect.never;
+            expect(method).toBe("GetCurrentPeriodUsage");
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ planUsage: { totalPercentUsed: 37 } }),
+              ),
+            );
+          }),
+        ),
+      );
+      const fiber = yield* Effect.forkChild(read);
+      yield* TestClock.adjust("10 seconds");
+      const limits = yield* Fiber.join(fiber);
+      expect(requests).toEqual(["exchange_user_api_key", "GetCurrentPeriodUsage", "GetPlanInfo"]);
+      expect(limits.windows[0]?.usedPercent).toBe(37);
+      expect(limits.plan).toBeUndefined();
+      expect(limits.unavailable).toBeUndefined();
     }),
   );
 });

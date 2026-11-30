@@ -134,10 +134,15 @@ export const CURSOR_USAGE_WINDOWS = [
   },
 ] as const;
 
-export function cursorUsageWindowDetails(id: string, pool: LimitPool) {
+export function cursorUsageWindowDetails(
+  id: string,
+  pool: LimitPool,
+  kind?: LimitPoolWindow["kind"],
+) {
+  const windows = kind === undefined ? pool.windows : pool.windows.filter((w) => w.kind === kind);
   const details = CURSOR_USAGE_WINDOWS.find((window) => window.id === id);
   return details &&
-    ((pool.windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(pool))
+    ((windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(windows))
     ? { ...details, label: null, description: undefined }
     : details;
 }
@@ -331,7 +336,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
-  const planSources = new Map<string, LimitAccount>();
+  const planSources = new Map<string, { plan: string; checkedAt: string; reported: boolean }>();
   const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
@@ -351,12 +356,18 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       creditSources.set(key, next);
     }
     const previousPlan = planSources.get(key);
+    // Cursor's authentication method labels are only a fallback for subscription data.
+    const reported =
+      next.driver === "cursor" &&
+      Boolean((next.environments.length === 0 ? next.plan : next.limits.plan)?.trim());
     if (
       next.plan &&
       (!previousPlan ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousPlan.limits.checkedAt))
+        (reported && !previousPlan.reported) ||
+        (reported === previousPlan.reported &&
+          Date.parse(next.limits.checkedAt) > Date.parse(previousPlan.checkedAt)))
     ) {
-      planSources.set(key, next);
+      planSources.set(key, { plan: next.plan, checkedAt: next.limits.checkedAt, reported });
     }
     const previous = accounts.get(key);
     if (!previous) {
@@ -410,7 +421,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
-        plan: provider.auth.label,
+        plan: provider.usageLimits.plan ?? provider.auth.label,
         accentColor: provider.accentColor,
         environments: [{ environmentId, label }],
         sourceLabel: null,
@@ -522,13 +533,14 @@ export interface LimitPool {
   readonly windows: readonly LimitPoolWindow[];
 }
 
-function hasDuplicateCursorTotal(pool: LimitPool): boolean {
-  if (pool.windows.length !== 2) return false;
-  const total = pool.windows.find((window) => window.id === "totalPercentUsed");
-  const auto = pool.windows.find((window) => window.id === "autoPercentUsed");
+function hasDuplicateCursorTotal(windows: readonly LimitPoolWindow[]): boolean {
+  if (windows.length !== 2) return false;
+  const total = windows.find((window) => window.id === "totalPercentUsed");
+  const auto = windows.find((window) => window.id === "autoPercentUsed");
   return (
     total !== undefined &&
     auto !== undefined &&
+    total.kind === auto.kind &&
     total.members.length === auto.members.length &&
     total.members.every(({ account, window }) =>
       account.limits.windows.some(
@@ -544,12 +556,16 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
 
 export function displayLimitWindows(pool: LimitPool) {
   if (pool.driver !== "cursor") return pool.windows;
-  const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
-  const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");
-  const hideTotal = (hasAuto && hasApi) || hasDuplicateCursorTotal(pool);
-  return pool.windows
-    .filter((window) => !hideTotal || window.id !== "totalPercentUsed")
-    .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
+  const kinds = new Set(pool.windows.map((window) => window.kind));
+  return [...kinds].flatMap((kind) => {
+    const windows = pool.windows.filter((window) => window.kind === kind);
+    const hasAuto = windows.some((window) => window.id === "autoPercentUsed");
+    const hasApi = windows.some((window) => window.id === "apiPercentUsed");
+    const hideTotal = (hasAuto && hasApi) || hasDuplicateCursorTotal(windows);
+    return windows
+      .filter((window) => !hideTotal || window.id !== "totalPercentUsed")
+      .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
+  });
 }
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
@@ -603,14 +619,39 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
 };
 // Claude's published plan multipliers describe the session allowance only.
 const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
+// Cursor's published Plus-relative multipliers apply to its current included weekly pool.
+const CURSOR_PLAN_CAPACITY: Record<string, number> = {
+  plus: 1,
+  premium: 4,
+  super: 15,
+  ultra: 50,
+};
 
-function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
+function cursorPlanKey(plan: string): string {
+  return plan
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:cursor|the x)\s+/, "")
+    .replace(/\s+plan$/, "")
+    .replace(/\s+/g, " ");
+}
+
+function planCapacity(account: LimitAccount, window: ServerProviderUsageWindow) {
+  const { kind, id } = window;
   if (!account.plan) return undefined;
   if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
     return CODEX_PLAN_CAPACITY[account.plan];
   }
   if (account.driver === "claudeAgent" && kind === "session") {
     return CLAUDE_SESSION_CAPACITY[account.plan];
+  }
+  if (
+    account.driver === "cursor" &&
+    kind === "weekly" &&
+    (id === "totalPercentUsed" || id === "autoPercentUsed")
+  ) {
+    const key = cursorPlanKey(account.plan);
+    return Object.hasOwn(CURSOR_PLAN_CAPACITY, key) ? CURSOR_PLAN_CAPACITY[key] : undefined;
   }
   return undefined;
 }
@@ -696,7 +737,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const first = members[0]!.window;
     const id = members[0]!.account.driver === "codex" ? key : first.id;
     // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
+    const capacities = members.map((m) => planCapacity(m.account, m.window));
     const weights = capacities.every((capacity) => capacity !== undefined)
       ? capacities
       : members.map(() => 1);

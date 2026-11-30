@@ -1017,6 +1017,143 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("weights pooled Cursor quota by each subscription's published allowance", () => {
+    const cursorWeekly = {
+      id: "totalPercentUsed",
+      kind: "weekly" as const,
+      label: "Overall",
+      usedPercent: 0,
+    };
+    const cursorAccounts = (
+      entries: ReadonlyArray<readonly [string, string, number]>,
+    ): LimitAccount[] =>
+      entries.map(([id, plan, usedPercent]) => ({
+        key: id,
+        driver: ProviderDriverKind.make("cursor"),
+        displayName: id,
+        email: `${id}@example.com`,
+        plan,
+        accentColor: undefined,
+        environments: [],
+        sourceLabel: null,
+        redeem: null,
+        limits: { checkedAt, windows: [{ ...cursorWeekly, usedPercent }] },
+      }));
+
+    // Super is 15x Plus and Ultra is 50x Plus, so Ultra holds 50 of 65 parts.
+    const [weighted] = collectLimitPools(
+      cursorAccounts([
+        ["super", "Super", 0],
+        ["ultra", "Ultra Plan", 100],
+      ]),
+      now,
+    );
+    expect(weighted?.windows[0]?.usedPercent).toBe(77);
+    expect(weighted?.windows[0]?.remainingPercent).toBe(23);
+
+    const [unweighted] = collectLimitPools(
+      cursorAccounts([
+        ["super", "Super", 0],
+        ["ultra", "Ultra", 100],
+      ]).map((account) => {
+        const window = account.limits.windows[0]!;
+        return {
+          ...account,
+          limits: {
+            ...account.limits,
+            windows: [
+              { ...window, kind: "monthly" },
+              { ...window, id: "apiPercentUsed" },
+            ],
+          },
+        };
+      }),
+      now,
+    );
+    expect(unweighted?.windows.map((window) => window.remainingPercent)).toEqual([50, 50]);
+
+    // Unknown plan names, including inherited object keys, use equal weighting.
+    for (const name of ["Pro", ...Object.getOwnPropertyNames(Object.prototype)]) {
+      const [fallback] = collectLimitPools(
+        cursorAccounts([
+          ["super", "Super", 0],
+          ["legacy", name, 100],
+        ]),
+        now,
+      );
+      expect(fallback?.windows[0]?.remainingPercent).toBe(50);
+    }
+  });
+
+  it("uses a Cursor account's reported plan, not the auth method label, when weighting", () => {
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [
+                provider({
+                  instanceId: ProviderInstanceId.make("cursor-1"),
+                  driver: ProviderDriverKind.make("cursor"),
+                  auth: { status: "authenticated", label: "Cursor API key" },
+                  usageLimits: {
+                    checkedAt,
+                    plan: "Ultra",
+                    windows: [
+                      {
+                        id: "totalPercentUsed",
+                        kind: "monthly",
+                        label: "Overall",
+                        usedPercent: 40,
+                      },
+                    ],
+                  },
+                }),
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(accounts.map((account) => account.plan)).toEqual(["Ultra"]);
+  });
+
+  it("keeps a reported Cursor subscription when a newer snapshot only has the auth label", () => {
+    const cursorSnapshot = (checkedAt: string, usedPercent: number, plan?: string) =>
+      provider({
+        driver: ProviderDriverKind.make("cursor"),
+        auth: { status: "authenticated", label: "Cursor API key", email: "same@example.com" },
+        usageLimits: {
+          checkedAt,
+          ...(plan === undefined ? {} : { plan }),
+          windows: [{ id: "totalPercentUsed", kind: "monthly", label: "Overall", usedPercent }],
+        },
+      });
+    const old = cursorSnapshot("2026-09-03T11:00:00.000Z", 10, "Ultra");
+    const latest = cursorSnapshot("2026-09-03T11:30:00.000Z", 100);
+    const reported = cursorSnapshot("2026-09-03T11:15:00.000Z", 30, "Super");
+    for (const reports of [
+      [old, latest],
+      [old, latest, reported],
+    ] as const) {
+      for (const order of [reports, reports.toReversed()]) {
+        const accounts = collectLimitAccounts(
+          new Map(
+            order.map((entry, index) => [
+              EnvironmentId.make(`env-${index}`),
+              { ...laptop, serverConfig: { providers: [entry] } },
+            ]),
+          ),
+        );
+        expect(accounts).toHaveLength(1);
+        expect(accounts[0]?.plan).toBe(reports.length === 2 ? "Ultra" : "Super");
+        expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(100);
+      }
+    }
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
@@ -1241,6 +1378,40 @@ describe("pooled account columns", () => {
     expect(visible.map((window) => window.id)).toEqual(ids);
     expect(visible.map((window) => window.remainingPercent)).toEqual(remaining);
     expect(cursorUsageWindowDetails(ids.at(-1)!, pool)?.label).toBe(label);
+  });
+
+  it("does not hide a weekly Cursor total using monthly buckets or double-count a duplicate", () => {
+    const cursor = (key: string, windows: Parameters<typeof account>[1]) => ({
+      ...account(key, windows),
+      driver: ProviderDriverKind.make("cursor"),
+    });
+    const monthly = { ...weekly, kind: "monthly" as const };
+    const legacy = cursor("legacy", [
+      { ...monthly, id: "autoPercentUsed" },
+      { ...monthly, id: "apiPercentUsed" },
+    ]);
+    const total = { ...weekly, id: "totalPercentUsed", usedPercent: 17 };
+    const pool = collectLimitPools([legacy, cursor("current", [total])], now)[0]!;
+    expect(displayLimitWindows(pool).map(({ kind, id }) => [kind, id])).toEqual([
+      ["weekly", "totalPercentUsed"],
+      ["monthly", "autoPercentUsed"],
+      ["monthly", "apiPercentUsed"],
+    ]);
+
+    const duplicate = { ...total, id: "autoPercentUsed" };
+    const duplicatePool = collectLimitPools(
+      [legacy, cursor("current", [total, duplicate])],
+      now,
+    )[0]!;
+    expect(displayLimitWindows(duplicatePool).map(({ kind, id }) => [kind, id])).toEqual([
+      ["weekly", "autoPercentUsed"],
+      ["monthly", "autoPercentUsed"],
+      ["monthly", "apiPercentUsed"],
+    ]);
+    expect(cursorUsageWindowDetails(duplicate.id, duplicatePool, "weekly")?.label).toBeNull();
+    expect(cursorUsageWindowDetails(duplicate.id, duplicatePool, "monthly")?.label).toBe(
+      "Cursor Models",
+    );
   });
 
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
